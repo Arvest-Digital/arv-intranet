@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { EmploymentTerms, Holidays, RateSegment } from './capacity';
 import {
+  allocationImpact,
+  changeImpact,
   overbookedWeeks,
   overbookingOf,
-  allocationImpact as ruledAllocationImpact,
-  changeImpact as ruledChangeImpact,
   workOnLeaveDays,
 } from './overbooking';
 import { hoursToTicks, minutesToTicks } from './ticks';
@@ -52,27 +52,15 @@ const leave = (id: string, startsOn: string, endsOn: string): Alloc => ({
   segments: [{ startsOn, endsOn, rateMinutes: null, ratePeriod: 'full-day' }],
 });
 
-type Schedule = { readonly terms: EmploymentTerms; readonly allocations: ReadonlyArray<Alloc> };
-
-// The rule tables judge with the per-day rule of schedule-daily-view (AC-06, AC-07, AC-08).
-const allocationImpact = (s: Schedule, proposed: Alloc, holidays: Holidays, today: string) =>
-  ruledAllocationImpact(s, proposed, holidays, today, 'per-day');
-const changeImpact = (
-  s: Schedule,
-  current: Alloc,
-  proposed: Alloc,
-  holidays: Holidays,
-  today: string,
-) => ruledChangeImpact(s, current, proposed, holidays, today, 'per-day');
-
-describe('weekly-only rule (default until callers move to per-day, T04)', () => {
+describe('weekly-only rule', () => {
   it('judges week totals alone and names no day', () => {
     const twentyHours = work('w', 'week', 20, MON, SUN);
-    const impact = ruledAllocationImpact(
+    const impact = allocationImpact(
       { terms: fullTime, allocations: [twentyHours] },
       leave('l', THU, FRI),
       NO_HOLIDAYS,
       MON,
+      'weekly-only',
     );
     expect(impact.overbookedDays).toEqual([]);
     expect(impact.overbookedWeeks).toEqual([]);

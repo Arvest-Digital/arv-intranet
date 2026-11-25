@@ -6,7 +6,8 @@ import type { AllocationId, BookingContext, IsoDate } from '../../domain/allocat
 import { addDays, type EmploymentTerms, type Holidays, isoWeekStart } from '../../domain/capacity';
 import {
   EmployeeRecordNotFound,
-  type OverbookedWeek,
+  type OverbookedDay,
+  type OverbookedWeekOfSave,
   OverbookingConfirmationRequired,
   ProjectNotFound,
   type WorkOnLeaveDays,
@@ -116,23 +117,37 @@ export const loadSchedule = (
   });
 
 /**
- * AC-10, AC-15: fails `OverbookingConfirmationRequired` when the impact is not empty, unless the
- * user confirmed. The confirmed request has recomputed it on fresh data (ADR-0010).
+ * AC-10, AC-15, schedule-daily-view AC-06: fails `OverbookingConfirmationRequired` when the impact
+ * is not empty, unless the user confirmed — also when only a day is made worse while its week stays
+ * within capacity. The confirmed request has recomputed it on fresh data (ADR-0010).
  */
 export const requireConfirmation = (
   impact: AllocationImpact<PlannedAllocation>,
   confirm: boolean | undefined,
 ): Effect.Effect<void, OverbookingConfirmationRequired> => {
   if (confirm === true) return Effect.void;
-  if (impact.overbookedWeeks.length === 0 && impact.workOnLeaveDays.length === 0) {
+  if (
+    impact.overbookedDays.length === 0 &&
+    impact.overbookedWeeks.length === 0 &&
+    impact.workOnLeaveDays.length === 0
+  ) {
     return Effect.void;
   }
-  const overbookedWeeks: ReadonlyArray<OverbookedWeek> = impact.overbookedWeeks.map((week) => ({
-    weekStart: week.weekStart,
-    capacity: week.capacity,
-    allocated: week.allocated,
-    over: week.over,
+  const overbookedDays: ReadonlyArray<OverbookedDay> = impact.overbookedDays.map((day) => ({
+    date: day.date,
+    capacity: day.capacity,
+    allocated: day.allocated,
+    over: day.over,
   }));
+  const overbookedWeeks: ReadonlyArray<OverbookedWeekOfSave> = impact.overbookedWeeks.map(
+    (week) => ({
+      weekStart: week.weekStart,
+      capacity: week.capacity,
+      allocated: week.allocated,
+      over: week.over,
+      overbookedDays: week.overbookedDays,
+    }),
+  );
   const workOnLeaveDays: ReadonlyArray<WorkOnLeaveDays> = impact.workOnLeaveDays.map(
     ({ allocation, days }) => ({
       allocationId: allocation.id,
@@ -140,5 +155,7 @@ export const requireConfirmation = (
       days: days as [IsoDate, ...IsoDate[]],
     }),
   );
-  return Effect.fail(new OverbookingConfirmationRequired({ overbookedWeeks, workOnLeaveDays }));
+  return Effect.fail(
+    new OverbookingConfirmationRequired({ overbookedDays, overbookedWeeks, workOnLeaveDays }),
+  );
 };

@@ -506,11 +506,14 @@ describe('schedule-daily-view stage 1 contracts round-trip the OpenAPI examples'
 });
 
 describe('schedule-daily-view stage 1 shapes are additive', () => {
-  it('week cells, weeks over and the impact still decode without overbookedDays', () => {
+  it('week cells still decode without overbookedDays', () => {
     const { overbookedDays: _cellDays, ...weekCell } = overbookedWeekCell;
-    const { overbookedDays: _impactDays, ...weekImpact } = dayImpact;
     expect(roundTrips(BoardCell, weekCell)).toEqual(weekCell);
-    expect(decodes(AllocationImpact, { ...weekImpact, overbookedWeeks: [] })).toBe(true);
+  });
+
+  it('the impact of every save names its overbooked days (T04)', () => {
+    const { overbookedDays: _impactDays, ...weekImpact } = dayImpact;
+    expect(decodes(AllocationImpact, { ...weekImpact, overbookedWeeks: [] })).toBe(false);
   });
 
   it('day views keep the rate segment until stage 3 (D-5)', () => {

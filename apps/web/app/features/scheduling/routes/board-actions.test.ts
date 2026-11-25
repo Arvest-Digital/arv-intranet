@@ -61,15 +61,19 @@ const overbooking = () =>
   apiError(
     'ConfirmationRequired',
     'scheduling.overbooking_confirmation_required',
-    'The resource will be overbooked in 1 week',
+    'The resource will be overbooked on 1 day and in 1 week',
     409,
     {
+      overbookedDays: [
+        { date: '2026-11-25', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 },
+      ],
       overbookedWeeks: [
         {
           weekStart: '2026-11-23',
           capacityMinutes: 1920,
           allocatedMinutes: 2400,
           overMinutes: 480,
+          overbookedDays: ['2026-11-25'],
         },
       ],
       workOnLeaveDays: [],
@@ -359,6 +363,7 @@ describe('allocation action: leave (AC-15)', () => {
         '1 work allocation falls on the leave days',
         409,
         {
+          overbookedDays: [],
           overbookedWeeks: [],
           workOnLeaveDays: [
             { allocationId: ALLOCATION, project: ATLAS, days: ['2026-11-30', '2026-12-01'] },

@@ -202,17 +202,30 @@ describe('POST /scheduling/allocations (AC-07, AC-09, AC-10, AC-11, AC-12, AC-13
     expect(error).toMatchObject({
       _tag: 'ConfirmationRequired',
       code: 'scheduling.overbooking_confirmation_required',
-      message: 'The resource will be overbooked in 4 weeks',
+      message: 'The resource will be overbooked on 20 days and in 4 weeks',
     });
     const impact = detailsOf(AllocationImpact, error);
     expect(impact.workOnLeaveDays).toEqual([]);
+    const weekdays = (monday: string) => [0, 1, 2, 3, 4].map((d) => addDays(monday, d));
     expect(impact.overbookedWeeks).toEqual(
       [0, 7, 14, 21].map((offset) => ({
         weekStart: addDays(MONDAY, offset),
         capacityMinutes: 2400,
         allocatedMinutes: 3600,
         overMinutes: 1200,
+        overbookedDays: weekdays(addDays(MONDAY, offset)),
       })),
+    );
+    // 12 h on each working day against 8 h of daily capacity (schedule-daily-view AC-06).
+    expect(impact.overbookedDays).toEqual(
+      [0, 7, 14, 21].flatMap((offset) =>
+        weekdays(addDays(MONDAY, offset)).map((date) => ({
+          date,
+          capacityMinutes: 480,
+          allocatedMinutes: 720,
+          overMinutes: 240,
+        })),
+      ),
     );
 
     const confirmed = await send(
@@ -664,5 +677,103 @@ describe('POST /scheduling/leave (AC-15, AC-29)', () => {
       leaveWeek(s, { rateMinutes: 480 }),
     );
     expect(extra.status).toBe(400);
+  });
+});
+
+describe('per-day overbooking on saves (schedule-daily-view AC-06, AC-08)', () => {
+  const WEDNESDAY = addDays(MONDAY, 2);
+  const THURSDAY = addDays(MONDAY, 3);
+  const FRIDAY = addDays(MONDAY, 4);
+
+  /** Ann on `projectId` at `hours` a day from `startsOn` to `endsOn`. */
+  const seedAnnDaily = (s: Setup, projectId: string, startsOn: string, endsOn: string, hours = 8) =>
+    withDb(async (db) => {
+      const [allocation] = await seedAllocations(db, [
+        makeAllocation({
+          employeeId: s.ann.id,
+          projectId,
+          segments: [{ startsOn, endsOn, rateMinutes: hours * 60, ratePeriod: 'day' }],
+          lastChangedBy: s.planner.id,
+        }),
+      ]);
+      return allocation!;
+    });
+
+  const daily = (s: Setup, startsOn: string, endsOn: string, hours: number) => ({
+    employeeId: s.ann.id,
+    projectId: s.beacon.id,
+    startsOn,
+    endsOn,
+    rateMinutes: hours * 60,
+    ratePeriod: 'day',
+  });
+
+  it('names Wednesday +8 h and the 40/40 week, then saves with confirm (AC-06)', async () => {
+    const s = await setup();
+    await seedAnnDaily(s, s.atlas.id, MONDAY, WEDNESDAY);
+    const proposed = daily(s, WEDNESDAY, THURSDAY, 8);
+
+    const first = await send('POST', '/scheduling/allocations', s.plannerToken, proposed);
+    expect(first.status).toBe(409);
+    const error = await errorOf(first);
+    expect(error).toMatchObject({
+      _tag: 'ConfirmationRequired',
+      code: 'scheduling.overbooking_confirmation_required',
+      message: 'The resource will be overbooked on 1 day and in 1 week',
+    });
+    expect(detailsOf(AllocationImpact, error)).toEqual({
+      overbookedDays: [
+        { date: WEDNESDAY, capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 },
+      ],
+      overbookedWeeks: [
+        {
+          weekStart: MONDAY,
+          capacityMinutes: 2400,
+          allocatedMinutes: 2400,
+          overMinutes: 0,
+          overbookedDays: [WEDNESDAY],
+        },
+      ],
+      workOnLeaveDays: [],
+    });
+
+    const confirmed = await send('POST', '/scheduling/allocations', s.plannerToken, {
+      ...proposed,
+      confirm: true,
+    });
+    expect(confirmed.status).toBe(201);
+    expect((await body(Allocation, confirmed)).segments).toEqual([
+      { startsOn: WEDNESDAY, endsOn: THURSDAY, rateMinutes: 480, ratePeriod: 'day' },
+    ]);
+  });
+
+  it('saves 2 h on Friday next to an overbooked Wednesday without confirmation (AC-08)', async () => {
+    const s = await setup();
+    await seedAnnDaily(s, s.atlas.id, MONDAY, WEDNESDAY);
+    await seedAnnDaily(s, s.beacon.id, WEDNESDAY, WEDNESDAY);
+
+    const res = await send(
+      'POST',
+      '/scheduling/allocations',
+      s.plannerToken,
+      daily(s, FRIDAY, FRIDAY, 2),
+    );
+    expect(res.status).toBe(201);
+  });
+
+  it('moves an allocation off the overbooked Wednesday without confirmation (AC-08)', async () => {
+    const s = await setup();
+    await seedAnnDaily(s, s.atlas.id, MONDAY, WEDNESDAY);
+    const onWednesday = await seedAnnDaily(s, s.beacon.id, WEDNESDAY, THURSDAY);
+
+    const res = await send('PATCH', `/scheduling/allocations/${onWednesday.id}`, s.plannerToken, {
+      version: 1,
+      startsOn: THURSDAY,
+      endsOn: FRIDAY,
+    });
+    expect(res.status).toBe(200);
+    expect((await body(Allocation, res)).segments).toEqual([
+      { startsOn: THURSDAY, endsOn: FRIDAY, rateMinutes: 480, ratePeriod: 'day' },
+    ]);
   });
 });

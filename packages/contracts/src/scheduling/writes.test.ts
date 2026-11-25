@@ -89,14 +89,21 @@ const errorExamples = {
   confirm: {
     _tag: 'ConfirmationRequired',
     code: 'scheduling.overbooking_confirmation_required',
-    message: 'The resource will be overbooked in 1 week',
+    message: 'The resource will be overbooked on 4 days and in 1 week',
     details: {
+      overbookedDays: [
+        { date: '2026-11-09', capacityMinutes: 480, allocatedMinutes: 600, overMinutes: 120 },
+        { date: '2026-11-10', capacityMinutes: 480, allocatedMinutes: 600, overMinutes: 120 },
+        { date: '2026-11-11', capacityMinutes: 480, allocatedMinutes: 600, overMinutes: 120 },
+        { date: '2026-11-12', capacityMinutes: 480, allocatedMinutes: 600, overMinutes: 120 },
+      ],
       overbookedWeeks: [
         {
           weekStart: '2026-11-09',
           capacityMinutes: 1920,
           allocatedMinutes: 2400,
           overMinutes: 480,
+          overbookedDays: ['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12'],
         },
       ],
       workOnLeaveDays: [],
@@ -107,6 +114,7 @@ const errorExamples = {
     code: 'scheduling.overbooking_confirmation_required',
     message: '1 work allocation falls on the leave days',
     details: {
+      overbookedDays: [],
       overbookedWeeks: [],
       workOnLeaveDays: [
         { allocationId: '01933b8e-0000-7000-8000-000000000601', project, days: ['2026-11-06'] },
@@ -181,9 +189,23 @@ describe('scheduling write bodies refuse what the contract forbids', () => {
   it('work on leave days for the allocation being created has no id yet', () => {
     expect(
       decodes(AllocationImpact, {
+        overbookedDays: [],
         overbookedWeeks: [],
         workOnLeaveDays: [{ allocationId: null, project, days: ['2026-11-06'] }],
       }),
     ).toBe(true);
+  });
+
+  it('every save names its overbooked days (schedule-daily-view AC-06)', () => {
+    const { overbookedDays: _days, ...withoutDays } = errorExamples.confirm.details;
+    expect(decodes(AllocationImpact, withoutDays)).toBe(false);
+    const week = errorExamples.confirm.details.overbookedWeeks[0];
+    const { overbookedDays: _weekDays, ...weekWithoutDays } = week;
+    expect(
+      decodes(AllocationImpact, {
+        ...errorExamples.confirm.details,
+        overbookedWeeks: [weekWithoutDays],
+      }),
+    ).toBe(false);
   });
 });

@@ -108,7 +108,7 @@ describe('bookLeave', () => {
     expect(figures?.leaveDays).toBe(5);
   });
 
-  it('names a work allocation on the leave days even when the week fits, then saves on confirm (AC-15)', async () => {
+  it('names a work allocation on the leave days and the day it overbooks, then saves on confirm (AC-15)', async () => {
     const resource = fakes.seedResource();
     const client = fakes.seedProject();
     const annual = fakes.seedProject({ type: 'leave' });
@@ -127,8 +127,26 @@ describe('bookLeave', () => {
 
     const warning = left(await as(bookLeave(input)));
     expect(warning).toBeInstanceOf(OverbookingConfirmationRequired);
+    // The leave takes Wednesday's 8 hours on top of the work's 1.6: Wednesday is 1.6 hours over
+    // while the week stays at 16 of 40 (schedule-daily-view AC-06, AC-13).
     expect(warning as OverbookingConfirmationRequired).toMatchObject({
-      overbookedWeeks: [],
+      overbookedDays: [
+        {
+          date: '2026-11-04',
+          capacity: 8 * TICKS_PER_HOUR,
+          allocated: (48 * TICKS_PER_HOUR) / 5,
+          over: (8 * TICKS_PER_HOUR) / 5,
+        },
+      ],
+      overbookedWeeks: [
+        {
+          weekStart: '2026-11-02',
+          capacity: 40 * TICKS_PER_HOUR,
+          allocated: 16 * TICKS_PER_HOUR,
+          over: 0,
+          overbookedDays: ['2026-11-04'],
+        },
+      ],
       workOnLeaveDays: [
         { allocationId: work.allocation.id, projectId: client.id, days: ['2026-11-04'] },
       ],
@@ -168,6 +186,15 @@ describe('bookLeave', () => {
         weekStart: '2026-11-09',
         capacity: 40 * TICKS_PER_HOUR,
         allocated: 48 * TICKS_PER_HOUR,
+        over: 8 * TICKS_PER_HOUR,
+        overbookedDays: ['2026-11-13'],
+      },
+    ]);
+    expect((warning as OverbookingConfirmationRequired).overbookedDays).toEqual([
+      {
+        date: '2026-11-13',
+        capacity: 8 * TICKS_PER_HOUR,
+        allocated: 16 * TICKS_PER_HOUR,
         over: 8 * TICKS_PER_HOUR,
       },
     ]);

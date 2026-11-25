@@ -21,7 +21,7 @@ export interface LeaveBookingInput {
   readonly projectId: ProjectId;
   readonly startsOn: IsoDate;
   readonly endsOn: IsoDate;
-  /** The user saw the work on leave days or the overbooked weeks and confirms (AC-15, ADR-0010). */
+  /** The user saw the work on leave days or the overbooked days and weeks and confirms (AC-15). */
   readonly confirm?: boolean;
 }
 
@@ -36,7 +36,8 @@ export interface LeaveBookingInput {
  *   (`not_a_leave_project`), a start before today (AC-09b), outside the employment period (AC-13)
  *   or past the project's close date; a closed leave project → `ProjectClosed` (AC-11).
  * - Work allocations with hours on the leave days, even when the week stays within capacity, or
- *   overbooked weeks → `OverbookingConfirmationRequired` naming them, unless `confirm` (AC-15).
+ *   days and weeks it makes overbooked or worse → `OverbookingConfirmationRequired` naming them,
+ *   unless `confirm` (AC-15; schedule-daily-view AC-06, AC-13).
  * - Otherwise stores the leave allocation and its `created` history entry in one unit of work.
  */
 export const bookLeave = (input: LeaveBookingInput) =>

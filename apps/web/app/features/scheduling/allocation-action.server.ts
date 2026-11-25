@@ -47,7 +47,12 @@ export function allocationFailure(
         onSome: (impact) => ({
           ok: false,
           kind: 'confirm',
-          weeks: impact.overbookedWeeks.map((w) => ({ ...w })),
+          weeks: impact.overbookedWeeks.map((w) => ({
+            weekStart: w.weekStart,
+            capacityMinutes: w.capacityMinutes,
+            allocatedMinutes: w.allocatedMinutes,
+            overMinutes: w.overMinutes,
+          })),
           onLeave: impact.workOnLeaveDays.map((w) => ({
             projectId: w.project.id,
             projectName: w.project.name,

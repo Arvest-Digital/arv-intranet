@@ -219,19 +219,27 @@ export const allocationVersionConflict = (current: WithRefs<AllocationView>) => 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /**
- * AC-10, AC-15: the overbooked weeks and the work on leave days, with the projects named; nothing
- * was saved until the request is re-sent with `confirm: true` (ADR-0010).
+ * AC-10, AC-15, schedule-daily-view AC-06: the overbooked days, the overbooked weeks naming their
+ * overbooked days, and the work on leave days with the projects named; nothing was saved until the
+ * request is re-sent with `confirm: true` (ADR-0010).
  */
 export const overbookingConfirmationRequired = ({
   value: impact,
   refs,
 }: WithRefs<OverbookingConfirmationRequired>) => {
   const details: AllocationImpact = {
+    overbookedDays: impact.overbookedDays.map((day) => ({
+      date: day.date,
+      capacityMinutes: minutes(day.capacity as Ticks),
+      allocatedMinutes: minutes(day.allocated as Ticks),
+      overMinutes: minutes(day.over as Ticks),
+    })),
     overbookedWeeks: impact.overbookedWeeks.map((week) => ({
       weekStart: week.weekStart,
       capacityMinutes: minutes(week.capacity as Ticks),
       allocatedMinutes: minutes(week.allocated as Ticks),
       overMinutes: minutes(week.over as Ticks),
+      overbookedDays: week.overbookedDays,
     })),
     workOnLeaveDays: impact.workOnLeaveDays.map((conflict) => ({
       allocationId: conflict.allocationId,
@@ -239,10 +247,17 @@ export const overbookingConfirmationRequired = ({
       days: conflict.days,
     })),
   };
+  const days = impact.overbookedDays.length;
   const weeks = impact.overbookedWeeks.length;
   const onLeave = impact.workOnLeaveDays.length;
+  const overbooked = [
+    ...(days > 0 ? [`on ${plural(days, 'day', 'days')}`] : []),
+    ...(weeks > 0 ? [`in ${plural(weeks, 'week', 'weeks')}`] : []),
+  ];
   const parts = [
-    ...(weeks > 0 ? [`The resource will be overbooked in ${plural(weeks, 'week', 'weeks')}`] : []),
+    ...(overbooked.length > 0
+      ? [`The resource will be overbooked ${overbooked.join(' and ')}`]
+      : []),
     ...(onLeave > 0
       ? [`${plural(onLeave, 'work allocation falls', 'work allocations fall')} on the leave days`]
       : []),

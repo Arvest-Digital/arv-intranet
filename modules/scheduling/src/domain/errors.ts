@@ -70,6 +70,26 @@ export const OverbookedWeek = Schema.Struct({
 });
 export type OverbookedWeek = typeof OverbookedWeek.Type;
 
+/** A day the save would overbook, in exact ticks (schedule-daily-view AC-06: «Wednesday by 8 hours»). */
+export const OverbookedDay = Schema.Struct({
+  /** `YYYY-MM-DD`. */
+  date: Schema.String,
+  capacity: Schema.Number,
+  allocated: Schema.Number,
+  over: Schema.Number,
+});
+export type OverbookedDay = typeof OverbookedDay.Type;
+
+/**
+ * A week a save would overbook, naming its overbooked days (schedule-daily-view AC-06); `over` is
+ * zero when only its days are overbooked («40/40»).
+ */
+export const OverbookedWeekOfSave = Schema.Struct({
+  ...OverbookedWeek.fields,
+  overbookedDays: Schema.Array(Schema.String),
+});
+export type OverbookedWeekOfSave = typeof OverbookedWeekOfSave.Type;
+
 /**
  * A work allocation with hours on leave days (AC-15). `allocationId` is null for the allocation
  * being created, which has no id yet.
@@ -82,14 +102,15 @@ export const WorkOnLeaveDays = Schema.Struct({
 export type WorkOnLeaveDays = typeof WorkOnLeaveDays.Type;
 
 /**
- * `scheduling.overbooking_confirmation_required`: the save would overbook these weeks or put work
- * on leave days; nothing was saved until the request is re-sent with `confirm` (AC-10, AC-15,
- * ADR-0010). At least one of the two lists is non-empty.
+ * `scheduling.overbooking_confirmation_required`: the save would overbook these days or weeks or
+ * put work on leave days; nothing was saved until the request is re-sent with `confirm` (AC-10,
+ * AC-15, schedule-daily-view AC-06, ADR-0010). At least one of the lists is non-empty.
  */
 export class OverbookingConfirmationRequired extends Schema.TaggedError<OverbookingConfirmationRequired>()(
   'OverbookingConfirmationRequired',
   {
-    overbookedWeeks: Schema.Array(OverbookedWeek),
+    overbookedDays: Schema.Array(OverbookedDay),
+    overbookedWeeks: Schema.Array(OverbookedWeekOfSave),
     workOnLeaveDays: Schema.Array(WorkOnLeaveDays),
   },
 ) {}

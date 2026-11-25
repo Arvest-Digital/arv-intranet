@@ -104,9 +104,9 @@ export const overbookedWeeks = (
 };
 
 /**
- * Which rule judges: `per-day` is the rule of this feature (AC-06, AC-07); `weekly-only` judges
- * week totals alone and names no day — the rule before it, kept as the default of
- * `allocationImpact`/`changeImpact` only until their callers move to `per-day` (T04).
+ * Which rule judges: `per-day` is the rule of every view and warning (AC-06, AC-07) and the
+ * default; `weekly-only` judges week totals alone and names no day (the rule before per-day
+ * judging).
  */
 export type OverbookingRule = 'per-day' | 'weekly-only';
 
@@ -263,15 +263,14 @@ const worseOverbooking = <A extends ScheduledAllocation>(
  * so an allocation starting mid-week is judged on its week's total. Only what the save makes worse
  * is named (AC-08): hours that keep a day within its capacity, in a week that stays within its own,
  * ask for nothing even next to an already overbooked day. Nothing is overbooked for an incomplete
- * record, whose capacity is unknown (AC-06). An empty impact means it fits. `rule` defaults to
- * `weekly-only` until the save use cases move to `per-day` (T04).
+ * record, whose capacity is unknown (AC-06). An empty impact means it fits.
  */
 export const allocationImpact = <A extends ScheduledAllocation>(
   schedule: ResourceSchedule<A>,
   proposed: A,
   holidays: Holidays,
   today: IsoDate,
-  rule: OverbookingRule = 'weekly-only',
+  rule: OverbookingRule = 'per-day',
 ): AllocationImpact<A> => {
   const span = spanFrom(proposed.segments, today);
   if (Option.isNone(span)) return { overbookedDays: [], overbookedWeeks: [], workOnLeaveDays: [] };
@@ -318,7 +317,7 @@ export const changeImpact = <A extends ScheduledAllocation>(
   proposed: A,
   holidays: Holidays,
   today: IsoDate,
-  rule: OverbookingRule = 'weekly-only',
+  rule: OverbookingRule = 'per-day',
 ): AllocationImpact<A> => {
   const after = allocationImpact(schedule, proposed, holidays, today, rule);
   const before = allocationImpact(schedule, current, holidays, today, rule);

@@ -58,8 +58,9 @@ const newRate = (current: Segment, input: AllocationChangeInput): Rate | undefin
  *   write → `AllocationChangedMeanwhile` with the current values (AC-07b).
  * - Closed project → `ProjectClosed` (AC-11); every broken rule → `AllocationRulesBroken`, including
  *   a change that leaves it running past the employment end date (AC-13, AC-21b).
- * - Hours that grow into an overbooked week or onto leave days → `OverbookingConfirmationRequired`,
- *   unless `confirm` (AC-10); shrinking never asks.
+ * - Hours that make a day or week overbooked or worse, or land on leave days →
+ *   `OverbookingConfirmationRequired`, unless `confirm` (AC-10; schedule-daily-view AC-06, AC-08);
+ *   shrinking or moving hours off an overbooked day never asks.
  * - Otherwise stores the segments and a `changed` history entry effective today in one unit of work.
  */
 export const changeAllocation = (id: AllocationId, input: AllocationChangeInput) =>

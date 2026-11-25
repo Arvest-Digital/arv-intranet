@@ -1415,10 +1415,10 @@ components:
           type: array
           items: { $ref: "#/components/schemas/ResourceWeekOver" }
     AllocationImpact:
-      x-stage: S1 (schedule-daily-view `overbookedDays`, `overbookedWeeks[].overbookedDays`; required once every save sends them)
+      x-stage: S1 (schedule-daily-view `overbookedDays`, `overbookedWeeks[].overbookedDays`)
       description: "`scheduling.overbooking_confirmation_required` (AC-10, AC-15; schedule-daily-view AC-06)"
       type: object
-      required: [overbookedWeeks, workOnLeaveDays]
+      required: [overbookedDays, overbookedWeeks, workOnLeaveDays]
       additionalProperties: false
       properties:
         overbookedDays:
@@ -1426,7 +1426,7 @@ components:
           type: array
           items: { $ref: "#/components/schemas/DayOver" }
         overbookedWeeks:
-          description: Every affected week of the allocation with the minutes over capacity
+          description: Every week the change makes worse, with the minutes over capacity and its overbooked days
           type: array
           items: { $ref: "#/components/schemas/WeekOver" }
         workOnLeaveDays:
@@ -1573,12 +1573,12 @@ components:
         allocatedMinutes: { $ref: "#/components/schemas/Minutes" }
         overMinutes: { $ref: "#/components/schemas/Minutes" }
     WeekOver:
-      x-stage: S1 (schedule-daily-view `overbookedDays`; required once every save sends it)
+      x-stage: S1 (schedule-daily-view `overbookedDays`)
       description: |
         A week the change makes worse. From schedule-daily-view S1 it names its overbooked days, and
         `overMinutes` is 0 when the week is named only for a newly overbooked day (e.g. «40/40»).
       type: object
-      required: [weekStart, capacityMinutes, allocatedMinutes, overMinutes]
+      required: [weekStart, capacityMinutes, allocatedMinutes, overMinutes, overbookedDays]
       additionalProperties: false
       properties:
         weekStart: { type: string, format: date }
@@ -2679,10 +2679,15 @@ components:
         error:
           _tag: ConfirmationRequired
           code: scheduling.overbooking_confirmation_required
-          message: The resource will be overbooked in 1 week
+          message: The resource will be overbooked on 4 days and in 1 week
           details:
+            overbookedDays:
+              - { date: "2026-11-09", capacityMinutes: 480, allocatedMinutes: 600, overMinutes: 120 }
+              - { date: "2026-11-10", capacityMinutes: 480, allocatedMinutes: 600, overMinutes: 120 }
+              - { date: "2026-11-11", capacityMinutes: 480, allocatedMinutes: 600, overMinutes: 120 }
+              - { date: "2026-11-12", capacityMinutes: 480, allocatedMinutes: 600, overMinutes: 120 }
             overbookedWeeks:
-              - { weekStart: "2026-11-09", capacityMinutes: 1920, allocatedMinutes: 2400, overMinutes: 480 }
+              - { weekStart: "2026-11-09", capacityMinutes: 1920, allocatedMinutes: 2400, overMinutes: 480, overbookedDays: ["2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12"] }
             workOnLeaveDays: []
     DayOverbookingConfirmationRequired:
       summary: schedule-daily-view AC-06 — Wednesday over by 8 h while the week stays at 40/40
@@ -2690,7 +2695,7 @@ components:
         error:
           _tag: ConfirmationRequired
           code: scheduling.overbooking_confirmation_required
-          message: The resource will be overbooked on 1 day
+          message: The resource will be overbooked on 1 day and in 1 week
           details:
             overbookedDays:
               - { date: "2026-12-02", capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 }
@@ -2704,6 +2709,7 @@ components:
           code: scheduling.overbooking_confirmation_required
           message: 1 work allocation falls on the leave days
           details:
+            overbookedDays: []
             overbookedWeeks: []
             workOnLeaveDays:
               - allocationId: 01933b8e-0000-7000-8000-000000000601

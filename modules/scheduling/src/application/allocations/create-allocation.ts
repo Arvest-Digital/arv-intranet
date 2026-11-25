@@ -34,8 +34,9 @@ export interface AllocationCreateInput {
  * - Unknown project or resource → `ProjectNotFound` / `EmployeeRecordNotFound`.
  * - Closed project → `ProjectClosed` (AC-11); every broken rule at once → `AllocationRulesBroken`
  *   (AC-09, AC-09b, AC-13).
- * - Overbooked weeks or work on leave days → `OverbookingConfirmationRequired`, unless `confirm`
- *   (AC-10, AC-15).
+ * - Days or weeks it makes overbooked or worse, judged per day and per week, or work on leave
+ *   days → `OverbookingConfirmationRequired`, unless `confirm` (AC-10, AC-15; schedule-daily-view
+ *   AC-06, AC-08).
  * - Otherwise stores the allocation and its `created` history entry in one unit of work, stamped
  *   with the actor as last changed by (AC-07).
  */

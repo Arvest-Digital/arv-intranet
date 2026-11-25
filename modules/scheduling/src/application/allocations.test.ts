@@ -160,14 +160,25 @@ describe('createAllocation', () => {
 
     const warning = left(await as(createAllocation(input)));
     expect(warning).toBeInstanceOf(OverbookingConfirmationRequired);
+    const monToThu = ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05'];
     expect((warning as OverbookingConfirmationRequired).overbookedWeeks).toEqual([
       {
         weekStart: '2026-11-02',
         capacity: 32 * TICKS_PER_HOUR,
         allocated: 40 * TICKS_PER_HOUR,
         over: 8 * TICKS_PER_HOUR,
+        overbookedDays: monToThu,
       },
     ]);
+    // 10 hours on each of the 4 working days against 8 (schedule-daily-view AC-06).
+    expect((warning as OverbookingConfirmationRequired).overbookedDays).toEqual(
+      monToThu.map((date) => ({
+        date,
+        capacity: 8 * TICKS_PER_HOUR,
+        allocated: 10 * TICKS_PER_HOUR,
+        over: 2 * TICKS_PER_HOUR,
+      })),
+    );
     expect(fakes.allocations()).toHaveLength(1);
     expect(fakes.history()).toEqual([]);
 
@@ -388,8 +399,10 @@ describe('changeAllocation', () => {
         capacity: 40 * TICKS_PER_HOUR,
         allocated: 50 * TICKS_PER_HOUR,
         over: 10 * TICKS_PER_HOUR,
+        overbookedDays: ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06'],
       },
     ]);
+    expect((warning as OverbookingConfirmationRequired).overbookedDays).toHaveLength(5);
     expect(fakes.allocation(allocation.id)?.allocation.version).toBe(1);
 
     right(
@@ -627,5 +640,128 @@ describe('permissions (AC-12, AC-14)', () => {
 
     expect(error).toBeInstanceOf(PermissionDenied);
     expect(fakes.allocation(saved.allocation.id)?.allocation.version).toBe(1);
+  });
+});
+
+describe('per-day overbooking on saves (schedule-daily-view AC-06, AC-08)', () => {
+  const MON = '2026-11-02';
+  const WED = '2026-11-04';
+  const THU = '2026-11-05';
+  const FRI = '2026-11-06';
+  const daily = (startsOn: string, endsOn: string, hours: number) =>
+    new Segment({ startsOn, endsOn, rateMinutes: hours * H, ratePeriod: 'day' });
+
+  /** 8 h a day Monday to Wednesday: the week is at 24 of 40. */
+  const seedMonToWed = () => {
+    const resource = fakes.seedResource();
+    const other = fakes.seedProject();
+    const project = fakes.seedProject();
+    fakes.seedAllocation(resource.employeeId, other.id, [daily(MON, WED, 8)], plannerId);
+    return { resource, other, project };
+  };
+
+  it('warns that Wednesday goes 8 h over in a 40/40 week, then saves on confirm (AC-06)', async () => {
+    const { resource, project } = seedMonToWed();
+    const input = {
+      employeeId: resource.employeeId,
+      projectId: project.id,
+      startsOn: WED,
+      endsOn: THU,
+      rateMinutes: 8 * H,
+      ratePeriod: 'day' as const,
+    };
+
+    const warning = left(await as(createAllocation(input)));
+    expect(warning).toBeInstanceOf(OverbookingConfirmationRequired);
+    expect(warning as OverbookingConfirmationRequired).toMatchObject({
+      overbookedDays: [
+        {
+          date: WED,
+          capacity: 8 * TICKS_PER_HOUR,
+          allocated: 16 * TICKS_PER_HOUR,
+          over: 8 * TICKS_PER_HOUR,
+        },
+      ],
+      overbookedWeeks: [
+        {
+          weekStart: MON,
+          capacity: 40 * TICKS_PER_HOUR,
+          allocated: 40 * TICKS_PER_HOUR,
+          over: 0,
+          overbookedDays: [WED],
+        },
+      ],
+      workOnLeaveDays: [],
+    });
+    expect(fakes.allocations()).toHaveLength(1);
+
+    right(await as(createAllocation({ ...input, confirm: true })));
+    expect(fakes.allocations()).toHaveLength(2);
+  });
+
+  it('saves 2 h on Friday next to an overbooked Wednesday without asking (AC-08)', async () => {
+    const { resource, other, project } = seedMonToWed();
+    fakes.seedAllocation(resource.employeeId, other.id, [daily(WED, WED, 8)], plannerId);
+
+    right(
+      await as(
+        createAllocation({
+          employeeId: resource.employeeId,
+          projectId: project.id,
+          startsOn: FRI,
+          endsOn: FRI,
+          rateMinutes: 2 * H,
+          ratePeriod: 'day',
+        }),
+      ),
+    );
+    expect(fakes.allocations()).toHaveLength(3);
+  });
+
+  it('moves an allocation off the overbooked Wednesday without asking (AC-08)', async () => {
+    const { resource, project } = seedMonToWed();
+    const { allocation } = fakes.seedAllocation(
+      resource.employeeId,
+      project.id,
+      [daily(WED, THU, 8)],
+      plannerId,
+    );
+
+    right(await as(changeAllocation(allocation.id, { version: 1, startsOn: THU, endsOn: FRI })));
+    expect(fakes.allocation(allocation.id)?.allocation.version).toBe(2);
+  });
+
+  it('asks when only a day is made worse while its week stays within capacity (AC-06, AC-08)', async () => {
+    // Wednesday already 8 h over (32/40); growing it to +10 h leaves the week at 34/40.
+    const { resource, project } = seedMonToWed();
+    const { allocation } = fakes.seedAllocation(
+      resource.employeeId,
+      project.id,
+      [daily(WED, WED, 8)],
+      plannerId,
+    );
+
+    const warning = left(
+      await as(changeAllocation(allocation.id, { version: 1, rateMinutes: 10 * H })),
+    );
+    expect(warning).toBeInstanceOf(OverbookingConfirmationRequired);
+    expect(warning as OverbookingConfirmationRequired).toMatchObject({
+      overbookedDays: [
+        {
+          date: WED,
+          capacity: 8 * TICKS_PER_HOUR,
+          allocated: 18 * TICKS_PER_HOUR,
+          over: 10 * TICKS_PER_HOUR,
+        },
+      ],
+      overbookedWeeks: [],
+      workOnLeaveDays: [],
+    });
+    expect(fakes.allocation(allocation.id)?.allocation.version).toBe(1);
+
+    right(
+      await as(changeAllocation(allocation.id, { version: 1, rateMinutes: 10 * H, confirm: true })),
+    );
+    expect(fakes.allocation(allocation.id)?.allocation.version).toBe(2);
   });
 });
