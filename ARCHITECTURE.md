@@ -29,7 +29,7 @@ flowchart LR
   subgraph cf["Cloudflare"]
     web["@arv/web Worker<br/>React Router 7 SSR<br/>features/*"]
     subgraph api["@arv/api Worker · host"]
-      host["middleware<br/>authenticate → actor<br/>provideAppLayer"]
+      host["middleware<br/>requestLog → one JSON line<br/>authenticate → actor<br/>provideAppLayer"]
       mods["modules<br/>identity · org · projects · scheduling"]
       host --> mods
     end
@@ -39,6 +39,8 @@ flowchart LR
   web -- "service binding API" --> api
   mods --> hd --> pg
 ```
+
+**Request log.** The api's `requestLog` middleware (`apps/api/src/middleware/request-log.ts`, registered right after `requestId`) writes one structured JSON line per request, `{"route":"GET /scheduling/day-view","status":200,"ms":42}`: the method plus the Hono route pattern of the route that answered (`routePath` from `hono/route`, read after `next()`), the response status and the duration in whole ms. It never carries the raw path, query string or personal data (names, dates, leave types); a request answered by a middleware (401) or by `notFound` logs that middleware's pattern. Workers Observability computes p95 per `route` from it ([schedule-daily-view SAD §7](docs/features/schedule-daily-view/sad.md#7-deployment-view)). It replaces `hono/logger`; defects are still logged with their `Cause` by `runEffect`.
 
 The api has no public URL; only web can call it. It has two entry points: `fetch`, and `scheduled` for its Cron Triggers (`triggers.crons` in `wrangler.jsonc`). Today the one cron, `0 3 1 * *`, runs scheduling's monthly allocation-history purge through the `SchedulingApi` facade, with a Layer built by `makeScheduledLayer` (no request, no actor). The outbox relay joins `scheduled`, and a `queue` entry point (event consumers) is added, together with the first asynchronous use case (see [Cross-module communication](#cross-module-communication)). All entry points go through the same composition root.
 
@@ -59,7 +61,7 @@ arv-intranet/
 │   ├── api/                       @arv/api: host Worker. No business logic.
 │   │   ├── src/index.ts           entry point; mounts module routers; exports route types
 │   │   ├── src/composition.ts     builds the app Layer from module Layers
-│   │   ├── src/middleware/        authenticate → actor; provideAppLayer → Hono context
+│   │   ├── src/middleware/        requestLog → log line; authenticate → actor; provideAppLayer → Hono context
 │   │   └── test/integration/<m>/  workerd + arv_test, one folder per module
 │   └── web/                       @arv/web: React Router 7
 │       └── app/features/<m>/      routes, components, <m>.server.ts gateway
