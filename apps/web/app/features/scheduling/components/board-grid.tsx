@@ -100,8 +100,8 @@ export function PersonName({
   board,
   lead,
 }: {
-  row: BoardRow;
-  board: Board;
+  row: Pick<BoardRow, 'employee' | 'employmentEnd'>;
+  board: Pick<Board, 'to'>;
   lead?: React.ReactNode;
 }) {
   const end = endsWithin(row, board);

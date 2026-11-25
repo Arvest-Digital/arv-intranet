@@ -1,9 +1,13 @@
 import type {
+  AllocationSegment,
   Board,
   BoardAllocation,
   BoardCell,
   BoardRow,
   CellState,
+  DayCell,
+  DayView,
+  DayViewRow,
   MySchedule,
 } from '@arv/contracts/scheduling';
 import type { HistoryEntry } from './history';
@@ -280,3 +284,165 @@ export const visibleLeaveHistory: ReadonlyArray<HistoryEntry> = redactedLeaveHis
   ...e,
   project: SICK,
 }));
+
+// ---------- day view (schedule-daily-view T08) ----------
+
+// The AC-01 window: W47–W48 2026 (Mon 16 – Sun 29 Nov), public holiday Mon 23 Nov.
+
+export const ANNUAL = {
+  id: '01933b8e-0000-7000-8000-000000000508',
+  name: 'Annual leave',
+  type: 'leave' as const,
+};
+
+export const DAYS = Array.from({ length: 14 }, (_, i) => `2026-11-${String(16 + i)}`);
+export const HOLIDAY = '2026-11-23';
+
+export const dayCell = (
+  date: string,
+  state: CellState,
+  allocatedHours: number,
+  capacityHours: number | null,
+  away = false,
+): DayCell => ({
+  date,
+  state,
+  allocatedMinutes: allocatedHours * H,
+  capacityMinutes: capacityHours === null ? null : capacityHours * H,
+  away,
+  timeOverlap: false,
+});
+
+/** Mon–Fri 8h except the holiday; `spec` overrides a day as [state, allocated, away?]. */
+const fortnight = (
+  spec: Record<string, readonly [CellState, number, boolean?]>,
+): ReadonlyArray<DayCell> =>
+  DAYS.map((date) => {
+    const weekend = (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7 >= 5;
+    const capacity = weekend || date === HOLIDAY ? 0 : 8;
+    const s = spec[date];
+    if (s) return dayCell(date, s[0], s[1], capacity, s[2] ?? false);
+    return dayCell(date, capacity === 0 ? 'non-working' : 'free', 0, capacity);
+  });
+
+const daySegment = (
+  startsOn: string,
+  endsOn: string,
+  ratePeriod: AllocationSegment['ratePeriod'],
+  rateHours: number | null,
+): AllocationSegment => ({
+  startsOn,
+  endsOn,
+  ratePeriod,
+  rateMinutes: rateHours === null ? null : rateHours * H,
+});
+
+export const dayAllocation = (
+  project: BoardAllocation['project'],
+  segments: ReadonlyArray<AllocationSegment>,
+  perWeek: ReadonlyArray<readonly [string, number]>,
+): BoardAllocation => ({
+  ...allocation(
+    project,
+    perWeek,
+    segments.every((s) => s.ratePeriod === 'full-day'),
+  ),
+  segments,
+});
+
+const dayRow = (
+  n: number,
+  fullName: string,
+  days: ReadonlyArray<DayCell>,
+  weeks: ReadonlyArray<BoardCell>,
+  allocations: ReadonlyArray<BoardAllocation>,
+): DayViewRow => ({
+  employee: { id: `01933b8e-0000-7000-8000-00000000030${n}`, fullName, team: TEAM_DELIVERY },
+  employmentEnd: null,
+  incomplete: false,
+  days,
+  weeks,
+  allocations,
+});
+
+/**
+ * The AC-01 day view. Olena: 40h Mon–Fri, Atlas CRM 20h/week Mon 16 – Wed 25 Nov («4/8»), annual
+ * leave Thu 26, the holiday Mon 23. Taras: Cobalt 4h/day Mon 16 – Fri 20 and sick leave on Fri 20,
+ * a work-on-leave day («Away · 4h», overbooked). Iryna: Atlas 8h/day Mon–Wed and Cobalt 8h/day
+ * Wed–Thu, overbooked on Wed 18 («16/8»). Without `leaveReasons` the leave arrives redacted
+ * (`project: null`), as for a viewer without see-leave-reasons (AC-05).
+ */
+export function dayViewFixture({ leaveReasons = true } = {}): DayView {
+  const annual = leaveReasons ? ANNUAL : null;
+  const sick = leaveReasons ? SICK : null;
+  const olena = dayRow(
+    1,
+    'Olena Kovalenko',
+    fortnight({
+      '2026-11-16': ['partly-booked', 4],
+      '2026-11-17': ['partly-booked', 4],
+      '2026-11-18': ['partly-booked', 4],
+      '2026-11-19': ['partly-booked', 4],
+      '2026-11-20': ['partly-booked', 4],
+      '2026-11-24': ['partly-booked', 4],
+      '2026-11-25': ['partly-booked', 4],
+      '2026-11-26': ['partly-booked', 8, true],
+    }),
+    [cell(W47, 'partly-booked', 20, 40), cell(W48, 'partly-booked', 16, 32, 1)],
+    [
+      dayAllocation(
+        ATLAS,
+        [daySegment(W47, '2026-11-25', 'week', 20)],
+        [
+          [W47, 20],
+          [W48, 8],
+        ],
+      ),
+      dayAllocation(annual, [daySegment('2026-11-26', '2026-11-26', 'full-day', null)], [[W48, 8]]),
+    ],
+  );
+  const taras = dayRow(
+    2,
+    'Taras Melnyk',
+    fortnight({
+      '2026-11-16': ['partly-booked', 4],
+      '2026-11-17': ['partly-booked', 4],
+      '2026-11-18': ['partly-booked', 4],
+      '2026-11-19': ['partly-booked', 4],
+      '2026-11-20': ['overbooked', 12, true],
+    }),
+    [
+      { ...cell(W47, 'overbooked', 28, 40, 1), overbookedDays: ['2026-11-20'] },
+      cell(W48, 'free', 0, 32),
+    ],
+    [
+      dayAllocation(COBALT, [daySegment(W47, '2026-11-20', 'day', 4)], [[W47, 20]]),
+      dayAllocation(sick, [daySegment('2026-11-20', '2026-11-20', 'full-day', null)], [[W47, 8]]),
+    ],
+  );
+  const iryna = dayRow(
+    3,
+    'Iryna Bondar',
+    fortnight({
+      '2026-11-16': ['partly-booked', 8],
+      '2026-11-17': ['partly-booked', 8],
+      '2026-11-18': ['overbooked', 16],
+      '2026-11-19': ['partly-booked', 8],
+    }),
+    [
+      { ...cell(W47, 'overbooked', 40, 40), overbookedDays: ['2026-11-18'] },
+      cell(W48, 'free', 0, 32),
+    ],
+    [
+      dayAllocation(ATLAS, [daySegment(W47, '2026-11-18', 'day', 8)], [[W47, 24]]),
+      dayAllocation(COBALT, [daySegment('2026-11-18', '2026-11-19', 'day', 8)], [[W47, 16]]),
+    ],
+  );
+  return {
+    from: W47,
+    to: '2026-11-29',
+    days: DAYS,
+    weeks: [W47, W48],
+    rows: [olena, taras, iryna],
+  };
+}

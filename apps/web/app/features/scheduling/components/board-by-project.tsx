@@ -26,7 +26,7 @@ import {
   weekWhen,
 } from './board-grid';
 
-function Swatch({ group }: { group: ProjectGroup }) {
+export function Swatch({ group }: { group: Pick<ProjectGroup, 'key' | 'leave'> }) {
   return group.leave ? (
     <span
       aria-hidden="true"
