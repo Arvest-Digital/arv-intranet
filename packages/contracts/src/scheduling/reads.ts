@@ -46,13 +46,18 @@ export const CellState = Schema.Literal(
 );
 export type CellState = typeof CellState.Type;
 
-/** OpenAPI `BoardCell`; `capacityMinutes` is null for an incomplete record (AC-06). */
+/**
+ * OpenAPI `BoardCell`; `capacityMinutes` is null for an incomplete record (AC-06). From the day view
+ * (schedule-daily-view S1) a week is overbooked when its hours exceed capacity or it contains an
+ * overbooked day, and `overbookedDays` names those days. Optional until every read sends it.
+ */
 export const BoardCell = Schema.Struct({
   weekStart: IsoDate,
   state: CellState,
   allocatedMinutes: Minutes,
   capacityMinutes: Schema.NullOr(Minutes),
   leaveDays: Schema.Int.pipe(Schema.between(0, 7)),
+  overbookedDays: Schema.optional(Schema.Array(IsoDate)),
 });
 export type BoardCell = typeof BoardCell.Type;
 
@@ -166,6 +171,61 @@ export const AllocationHistoryPage = Schema.Struct({
 export type AllocationHistoryPage = typeof AllocationHistoryPage.Type;
 export type AllocationHistoryPageEncoded = typeof AllocationHistoryPage.Encoded;
 
+/**
+ * OpenAPI `DayCell`: one resource-day (schedule-daily-view S1). `capacityMinutes` is null for an
+ * incomplete record and 0 on a weekend, public holiday or non-working day. `away` (a leave day) and
+ * `overbooked` can hold together. `timeOverlap` stays false until time of day ships (S3).
+ */
+export const DayCell = Schema.Struct({
+  date: IsoDate,
+  state: CellState,
+  allocatedMinutes: Minutes,
+  capacityMinutes: Schema.NullOr(Minutes),
+  away: Schema.Boolean,
+  timeOverlap: Schema.Boolean,
+});
+export type DayCell = typeof DayCell.Type;
+
+/**
+ * OpenAPI `DayViewRow`: a resource's days, the same week figures as the board (never sums of
+ * rounded days), and its allocation bars. Bars keep the rate segment until S3.
+ */
+export const DayViewRow = Schema.Struct({
+  employee: EmployeeRef,
+  employmentEnd: Schema.NullOr(IsoDate),
+  incomplete: Schema.Boolean,
+  days: Schema.Array(DayCell),
+  weeks: Schema.Array(BoardCell),
+  allocations: Schema.Array(BoardAllocation),
+});
+export type DayViewRow = typeof DayViewRow.Type;
+
+/** The window's dates: 7 to 28 days, 1 to 4 ISO weeks. */
+const DayViewDays = Schema.Array(IsoDate).pipe(Schema.minItems(7), Schema.maxItems(28));
+const DayViewWeeks = Schema.Array(IsoDate).pipe(Schema.minItems(1), Schema.maxItems(4));
+
+/** `getDayView` 200 (schedule-daily-view AC-01). */
+export const DayView = Schema.Struct({
+  from: IsoDate,
+  to: IsoDate,
+  days: DayViewDays,
+  weeks: DayViewWeeks,
+  rows: Schema.Array(DayViewRow),
+});
+export type DayView = typeof DayView.Type;
+export type DayViewEncoded = typeof DayView.Encoded;
+
+/** `getMyDayView` 200 (schedule-daily-view AC-04, AC-12): the own row, own leave type always shown. */
+export const MyDayView = Schema.Struct({
+  from: IsoDate,
+  to: IsoDate,
+  days: DayViewDays,
+  weeks: DayViewWeeks,
+  row: DayViewRow,
+});
+export type MyDayView = typeof MyDayView.Type;
+export type MyDayViewEncoded = typeof MyDayView.Encoded;
+
 /** Number of week columns, 1 to 12, as a query string (OpenAPI `WindowWeeks`). */
 const WindowWeeks = Schema.NumberFromString.pipe(Schema.int(), Schema.between(1, 12));
 
@@ -187,6 +247,31 @@ export const BoardQuery = Schema.Struct({
   projectId: Schema.optional(Schema.UUID),
 });
 export type BoardQuery = typeof BoardQuery.Type;
+
+/**
+ * The day view's number of weeks, 1 to 4 (OpenAPI `DayWindowWeeks`). Not checked by the query: a
+ * `weeks` outside it answers `scheduling.window_out_of_range` (schedule-daily-view AC-03), not
+ * `platform.validation_failed`, so the server tests it against this schema.
+ */
+export const DayWindowWeeks = Schema.Int.pipe(Schema.between(1, 4));
+
+/**
+ * The day view's window as query strings (OpenAPI `WindowFrom`, `DayWindowWeeks`): a malformed date
+ * or a `weeks` that is not a whole number is a validation failure; the range is the server's rule.
+ */
+export const MyDayViewQuery = Schema.Struct({
+  from: Schema.optional(IsoDate),
+  weeks: Schema.optional(Schema.NumberFromString.pipe(Schema.int())),
+});
+export type MyDayViewQuery = typeof MyDayViewQuery.Type;
+
+/** `getDayView` query: the day window plus a team and / or project filter. */
+export const DayViewQuery = Schema.Struct({
+  ...MyDayViewQuery.fields,
+  teamId: Schema.optional(Schema.UUID),
+  projectId: Schema.optional(Schema.UUID),
+});
+export type DayViewQuery = typeof DayViewQuery.Type;
 
 /**
  * `getFreeList` query (AC-04). Both arrive as raw strings: the server checks the ranges and that

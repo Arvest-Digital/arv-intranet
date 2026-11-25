@@ -94,12 +94,26 @@ export const AllocationRuleViolations = Schema.Struct({
 });
 export type AllocationRuleViolations = typeof AllocationRuleViolations.Type;
 
-/** OpenAPI `WeekOver`: a week the save would overbook, in exact minutes (AC-10). */
+/** OpenAPI `DayOver`: a day the save would overbook, in exact minutes (schedule-daily-view AC-06). */
+export const DayOver = Schema.Struct({
+  date: IsoDate,
+  capacityMinutes: Minutes,
+  allocatedMinutes: Minutes,
+  overMinutes: Minutes,
+});
+export type DayOver = typeof DayOver.Type;
+
+/**
+ * OpenAPI `WeekOver`: a week the save would overbook, in exact minutes (AC-10). From the day view
+ * (S1) it also names its overbooked days, and `overMinutes` is 0 when the week is named only for a
+ * newly overbooked day («40/40»). `overbookedDays` is optional until every save sends it.
+ */
 export const WeekOver = Schema.Struct({
   weekStart: IsoDate,
   capacityMinutes: Minutes,
   allocatedMinutes: Minutes,
   overMinutes: Minutes,
+  overbookedDays: Schema.optional(Schema.Array(IsoDate)),
 });
 export type WeekOver = typeof WeekOver.Type;
 
@@ -114,8 +128,12 @@ export const WorkOnLeaveDays = Schema.Struct({
 });
 export type WorkOnLeaveDays = typeof WorkOnLeaveDays.Type;
 
-/** `details` of `scheduling.overbooking_confirmation_required` (OpenAPI `AllocationImpact`, AC-10, AC-15). */
+/**
+ * `details` of `scheduling.overbooking_confirmation_required` (OpenAPI `AllocationImpact`, AC-10,
+ * AC-15). `overbookedDays` (schedule-daily-view S1, AC-06) is optional until every save sends it.
+ */
 export const AllocationImpact = Schema.Struct({
+  overbookedDays: Schema.optional(Schema.Array(DayOver)),
   overbookedWeeks: Schema.Array(WeekOver),
   workOnLeaveDays: Schema.Array(WorkOnLeaveDays),
 });
