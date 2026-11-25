@@ -8,7 +8,7 @@ files_hint: ["packages/contracts/src/scheduling/reads.ts", "packages/contracts/s
 owner: "TBD lead"
 estimate: "S"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T03 — Add the stage 1 contract shapes (day view, per-day impact) to @arv/contracts/scheduling and the base contract

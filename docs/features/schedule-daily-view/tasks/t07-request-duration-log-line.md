@@ -8,7 +8,7 @@ files_hint: ["apps/api/src/index.ts", "apps/api/src/middleware/request-log.ts", 
 owner: "TBD lead"
 estimate: "S"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T07 — Replace hono/logger with a one-line structured request log (route id, status, ms) in the api host

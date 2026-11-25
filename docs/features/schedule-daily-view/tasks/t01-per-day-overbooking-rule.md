@@ -8,7 +8,7 @@ files_hint: ["modules/scheduling/src/domain/overbooking.ts", "modules/scheduling
 owner: "TBD lead"
 estimate: "M"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T01 — Judge overbooking per day and per week, with per-day «made worse», in scheduling/domain
