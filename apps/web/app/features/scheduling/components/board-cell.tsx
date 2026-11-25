@@ -14,17 +14,17 @@ import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
 import {
   allocationName,
-  type CellKind,
   type CellView,
   hours,
   minutesIn,
+  type StateKind,
   TYPE_LABEL,
   weekName,
 } from '../board';
 import { AllocationPopover } from './allocation-popover';
 
 /** One icon per state, so states differ by shape as well as by text (QS-7). */
-export const STATE_ICON: Record<CellKind, LucideIcon> = {
+export const STATE_ICON: Record<StateKind, LucideIcon> = {
   free: CircleIcon,
   'partly-booked': ContrastIcon,
   'fully-booked': CircleCheckIcon,
@@ -32,9 +32,10 @@ export const STATE_ICON: Record<CellKind, LucideIcon> = {
   'non-working': BanIcon,
   'incomplete-record': CircleQuestionMarkIcon,
   'needs-attention': CalendarXIcon,
+  away: PlaneIcon,
 };
 
-export function StateIcon({ kind, className }: { kind: CellKind; className?: string }) {
+export function StateIcon({ kind, className }: { kind: StateKind; className?: string }) {
   const Icon = STATE_ICON[kind];
   return (
     <Icon
@@ -45,7 +46,7 @@ export function StateIcon({ kind, className }: { kind: CellKind; className?: str
 }
 
 /** Cell surface per state: overbooked tinted, non-working quiet, capacity unknown hatched. */
-export const cellTone = (kind: CellKind) =>
+export const cellTone = (kind: StateKind) =>
   cn(
     kind === 'overbooked' && 'bg-overload/[0.07]',
     kind === 'non-working' && 'bg-muted/50',
@@ -53,7 +54,7 @@ export const cellTone = (kind: CellKind) =>
       'bg-[repeating-linear-gradient(135deg,var(--border)_0_1px,transparent_1px_6px)]',
   );
 
-const quietText = (kind: CellKind) =>
+const quietText = (kind: StateKind) =>
   kind === 'free' || kind === 'non-working' || kind === 'incomplete-record';
 
 /** The thin booked-share bar along the bottom of a cell. */

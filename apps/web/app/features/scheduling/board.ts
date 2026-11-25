@@ -208,8 +208,11 @@ export type CellKind =
   | 'incomplete-record'
   | 'needs-attention';
 
+/** A cell's kind, plus «away»: a leave day on the day view (schedule-daily-view AC-01). */
+export type StateKind = CellKind | 'away';
+
 /** The text label of each state: never colour alone (sad §8 Accessibility, QS-7). */
-export const STATE_LABEL: Record<CellKind, string> = {
+export const STATE_LABEL: Record<StateKind, string> = {
   free: 'Free',
   'partly-booked': 'Partly booked',
   'fully-booked': 'Fully booked',
@@ -217,6 +220,7 @@ export const STATE_LABEL: Record<CellKind, string> = {
   'non-working': 'Non-working',
   'incomplete-record': 'Incomplete record',
   'needs-attention': 'Needs attention',
+  away: 'Away',
 };
 
 /** What one week cell shows: the state, «allocated/capacity» and the notes under it. */
@@ -339,7 +343,13 @@ export function groupByTeam(board: Board): ReadonlyArray<TeamGroup> {
 
 // ---------- by project (AC-02b) ----------
 
-const TYPE_ORDER: ReadonlyArray<ProjectType> = ['client', 'internal', 'bench', 'training', 'leave'];
+export const TYPE_ORDER: ReadonlyArray<ProjectType> = [
+  'client',
+  'internal',
+  'bench',
+  'training',
+  'leave',
+];
 
 export const TYPE_LABEL: Record<ProjectType, string> = {
   client: 'Client',
@@ -476,5 +486,5 @@ const emptyCell = (weekStart: string): BoardCell => ({
 });
 
 /** «16 Nov» chip on a row whose employment ends in or before the window's end (AC-21). */
-export const endsWithin = (row: BoardRow, board: Board) =>
+export const endsWithin = (row: Pick<BoardRow, 'employmentEnd'>, board: Pick<Board, 'to'>) =>
   row.employmentEnd !== null && row.employmentEnd <= board.to ? row.employmentEnd : null;

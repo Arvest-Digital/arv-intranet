@@ -62,7 +62,7 @@ import type { WeekFigures } from '../domain/weekly-figures';
 const FORMER_USER = 'Former user';
 
 /** Exact ticks → exact minutes, possibly fractional (ADR-0009); rounding is the web's, for display. */
-const minutes = (ticks: Ticks) => ticks / TICKS_PER_MINUTE;
+export const minutes = (ticks: Ticks) => ticks / TICKS_PER_MINUTE;
 
 const userRef = ({ id, name }: ChangerRef) => ({ id, name: name ?? FORMER_USER });
 
@@ -82,7 +82,7 @@ const segmentDto = (s: Segment) => ({
   ratePeriod: s.ratePeriod,
 });
 
-const cellDto = (week: WeekFigures) => ({
+export const cellDto = (week: WeekFigures) => ({
   weekStart: week.weekStart,
   state: week.state,
   allocatedMinutes: minutes(week.allocated),
@@ -90,7 +90,7 @@ const cellDto = (week: WeekFigures) => ({
   leaveDays: week.leaveDays,
 });
 
-const boardAllocationDto = (refs: Refs) => (a: BoardAllocation) => ({
+export const boardAllocationDto = (refs: Refs) => (a: BoardAllocation) => ({
   id: a.id,
   project: projectRef(a.project),
   away: a.away,
@@ -105,7 +105,10 @@ const boardAllocationDto = (refs: Refs) => (a: BoardAllocation) => ({
   lastChangedAt: a.lastChangedAt,
 });
 
-const employeeOfRow = (refs: Refs, row: BoardRow) => ({
+export const employeeOfRow = (
+  refs: Refs,
+  row: Pick<BoardRow, 'employeeId' | 'fullName' | 'teamId'>,
+) => ({
   id: row.employeeId,
   fullName: row.fullName,
   team: refs.team(row.teamId),

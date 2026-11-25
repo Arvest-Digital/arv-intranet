@@ -9,8 +9,10 @@ import {
   Allocation,
   AllocationHistoryPage,
   Board,
+  DayView,
   FreeList,
   ImportStatus,
+  MyDayView,
   MySchedule,
 } from '@arv/contracts/scheduling';
 import { ApiErrorBody } from '@arv/contracts/shared';
@@ -19,11 +21,15 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import openapi from '../../../../../docs/features/resource-scheduling/contracts/openapi.yaml?raw';
 import { api, resetDb } from '../../helpers';
 import {
+  addDays,
   COMBOS,
   day,
   END,
   type Fixture,
   type Flag,
+  LATE_START,
+  LEAVE_MONDAY,
+  mondayOf,
   type ResourceFixture,
   seedFixture,
   type Viewer,
@@ -178,6 +184,94 @@ const expectSchedule = (v: Viewer, r: ResourceFixture, row: ScheduleLike) => {
   }
 };
 
+/**
+ * The two four-week day-view windows (schedule-daily-view AC-02): the first holds the week of
+ * leave and the employment end, the second the end and the `late` allocation after it.
+ */
+const DAY_WINDOWS = () => [
+  { from: LEAVE_MONDAY, to: addDays(LEAVE_MONDAY, 27) },
+  { from: mondayOf(END), to: addDays(mondayOf(END), 27) },
+];
+
+interface DayRowLike extends Omit<ScheduleLike, 'cells'> {
+  readonly employmentEnd: string | null;
+  readonly days: ReadonlyArray<{
+    readonly date: string;
+    readonly state: string;
+    readonly allocatedMinutes: number;
+    readonly capacityMinutes: number | null;
+    readonly away: boolean;
+    readonly timeOverlap: boolean;
+  }>;
+  readonly weeks: ReadonlyArray<{
+    readonly weekStart: string;
+    readonly state: string;
+    readonly allocatedMinutes: number;
+    readonly overbookedDays?: ReadonlyArray<string> | undefined;
+  }>;
+}
+
+/**
+ * A day-view row of resource `r` over `window` as viewer `v` may see it (schedule-daily-view
+ * AC-05, QG-2): leave «away» without type or project unless entitled, and for viewers who may not
+ * see the end no end date, nothing allocated, no away, no overbooking and no mark after it.
+ */
+const expectDayRow = (
+  v: Viewer,
+  r: ResourceFixture,
+  row: DayRowLike,
+  window: { readonly from: string; readonly to: string },
+) => {
+  expect(row.employmentEnd).toBe(maySeeEnd(v) ? END : null);
+  const ids = row.allocations.map((a) => a.id);
+  expect(ids).toContain(r.work);
+  expect(ids.includes(r.leave)).toBe(
+    LEAVE_MONDAY <= window.to && addDays(LEAVE_MONDAY, 4) >= window.from,
+  );
+  // An allocation wholly after a hidden end is not shown at all (AC-22).
+  expect(ids.includes(r.late)).toBe(maySeeEnd(v) && LATE_START <= window.to);
+  expect(ids.every((id) => [r.work, r.late, r.leave].includes(id))).toBe(true);
+  for (const a of row.allocations) {
+    expectAllocation(v, r, a);
+    if (!maySeeEnd(v)) {
+      for (const week of a.minutesPerWeek.filter((w) => w.weekStart > END)) {
+        expect(week.minutes).toBe(0);
+      }
+    }
+  }
+
+  for (const d of row.days) {
+    // Stage 1: no time of day, so never an overlap.
+    expect(d.timeOverlap).toBe(false);
+    const onLeave = d.date >= LEAVE_MONDAY && d.date <= addDays(LEAVE_MONDAY, 4);
+    if (onLeave) expect(d.away, d.date).toBe(true);
+  }
+  const daysAfter = row.days.filter((d) => d.date > END);
+  expect(daysAfter.length).toBeGreaterThan(0);
+  const weeksAfter = row.weeks.filter((w) => w.weekStart > END);
+  if (maySeeEnd(v)) {
+    // Work runs past the end on working days: those days need attention (AC-21b), when any.
+    const worked = daysAfter.filter((d) => d.allocatedMinutes > 0);
+    for (const d of worked) expect(d.state, d.date).toBe('needs-attention');
+  } else {
+    for (const d of daysAfter) {
+      expect(d, d.date).toMatchObject({
+        allocatedMinutes: 0,
+        capacityMinutes: 0,
+        away: false,
+        state: 'non-working',
+      });
+    }
+    for (const w of weeksAfter) {
+      expect(w.allocatedMinutes).toBe(0);
+      expect(['overbooked', 'needs-attention']).not.toContain(w.state);
+    }
+    for (const w of row.weeks) {
+      for (const date of w.overbookedDays ?? []) expect(date <= END, date).toBe(true);
+    }
+  }
+};
+
 // ── the matrix: one check per read operation of openapi.yaml ────────────────────────────────
 
 type ReadCheck = (v: Viewer) => Promise<void>;
@@ -237,6 +331,51 @@ const MATRIX: Record<string, ReadCheck> = {
     expect(mine.employee.id).toBe(v.own.id);
     // The resource always sees their own leave type (AC-29); the end only with M or E (AC-22).
     expectSchedule(v, v.own, mine);
+  },
+
+  // schedule-daily-view AC-01–AC-05: the board's audience, the board's redaction, by day.
+  async getDayView(v) {
+    for (const window of DAY_WINDOWS()) {
+      const res = await get(`/scheduling/day-view?from=${window.from}&weeks=4`, v);
+      expectNoSickLeave(v, res.text);
+      if (!mayViewBoard(v)) return expectForbidden(res, 'scheduling');
+      expectStatus(res, 200);
+      const view = decode(DayView, res.text);
+      expect([view.from, view.to]).toEqual([window.from, window.to]);
+      const rowIds = view.rows.map((row) => row.employee.id);
+      expect(rowIds).toContain(v.own.id);
+      expect(rowIds).toContain(f.other.id);
+      for (const row of view.rows) {
+        const r = resourceById(row.employee.id);
+        expect(r, row.employee.fullName).toBeDefined();
+        expectDayRow(v, r!, row, window);
+      }
+    }
+
+    // Narrowing by a leave project only works with see-leave-reasons (AC-01b, AC-29).
+    const narrowed = await get(
+      `/scheduling/day-view?from=${LEAVE_MONDAY}&weeks=1&projectId=${f.sick.id}`,
+      v,
+    );
+    expectStatus(narrowed, 200);
+    expectNoSickLeave(v, narrowed.text);
+    expect(decode(DayView, narrowed.text).rows.map((row) => row.employee.id)).toEqual(
+      holds(v, 'L') ? [f.other.id] : [],
+    );
+  },
+
+  // schedule-daily-view AC-04, AC-12: any resource, own row only, own leave type always shown.
+  async getMyDayView(v) {
+    for (const window of DAY_WINDOWS()) {
+      const res = await get(`/scheduling/my-schedule/day-view?from=${window.from}&weeks=4`, v);
+      expectStatus(res, 200);
+      expect(res.text).not.toContain(f.other.id);
+      expectNoSickLeave(v, res.text);
+      const mine = decode(MyDayView, res.text);
+      expect([mine.from, mine.to]).toEqual([window.from, window.to]);
+      expect(mine.row.employee.id).toBe(v.own.id);
+      expectDayRow(v, v.own, mine.row, window);
+    }
   },
 
   async getAllocation(v) {

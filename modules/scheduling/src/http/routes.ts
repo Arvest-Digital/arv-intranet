@@ -5,9 +5,11 @@ import {
   AllocationIdPath,
   AllocationRemovalQuery,
   BoardQuery,
+  DayViewQuery,
   FreeListQuery,
   ImportUpload,
   LeaveBooking,
+  MyDayViewQuery,
   MyScheduleQuery,
 } from '@arv/contracts/scheduling';
 import { EmployeeId, ProjectId } from '@arv/kernel';
@@ -16,17 +18,19 @@ import { Effect, Option } from 'effect';
 import { Hono } from 'hono';
 import { changeAllocation, createAllocation, removeAllocation } from '../application/allocations';
 import { boardQueryFrom, getBoard } from '../application/board';
+import { getDayView } from '../application/day-view';
 import type { AllocationChangedMeanwhile } from '../application/errors';
 import { getFreeList } from '../application/free-list';
 import { type AllocationView, getAllocation, viewAllocation } from '../application/get-allocation';
 import { listAllocationHistory } from '../application/history';
 import { getImportStatus, importSpreadsheet } from '../application/import-commit';
 import { bookLeave } from '../application/leave';
-import { getMySchedule } from '../application/my-schedule';
+import { getMyDayView, getMySchedule } from '../application/my-schedule';
 import type { StoredAllocation } from '../application/ports';
 import { withRefs } from '../application/refs';
 import { AllocationId, type IsoDate } from '../domain/allocation';
 import type { OverbookingConfirmationRequired } from '../domain/errors';
+import { dayWindowOutOfRange, presentDayView, presentMyDayView } from './day-view-presenter';
 import {
   allocationVersionConflict,
   mapSchedulingErrors,
@@ -123,6 +127,39 @@ export const schedulingRoutes = new Hono<HttpEnv>()
           })),
         ),
         Effect.map(presentMySchedule),
+        mapSchedulingErrors,
+      ),
+    ),
+  )
+  // The day view (schedule-daily-view S1, ADR-0005): 1 to 4 weeks by day, redacted by the query.
+  .get('/scheduling/day-view', validate('query', DayViewQuery), (c) =>
+    runEffect(
+      c,
+      getDayView(boardQueryFrom(c.req.valid('query'))).pipe(
+        Effect.flatMap(
+          withRefs((view) => ({
+            teamIds: view.rows.map((row) => row.teamId),
+            userIds: view.rows.flatMap((row) => row.allocations.map((a) => a.lastChangedBy)),
+          })),
+        ),
+        Effect.map(presentDayView),
+        Effect.catchTag('DayWindowOutOfRange', (error) => Effect.fail(dayWindowOutOfRange(error))),
+        mapSchedulingErrors,
+      ),
+    ),
+  )
+  .get('/scheduling/my-schedule/day-view', validate('query', MyDayViewQuery), (c) =>
+    runEffect(
+      c,
+      getMyDayView(c.req.valid('query')).pipe(
+        Effect.flatMap(
+          withRefs((mine) => ({
+            teamIds: [mine.row.teamId],
+            userIds: mine.row.allocations.map((a) => a.lastChangedBy),
+          })),
+        ),
+        Effect.map(presentMyDayView),
+        Effect.catchTag('DayWindowOutOfRange', (error) => Effect.fail(dayWindowOutOfRange(error))),
         mapSchedulingErrors,
       ),
     ),

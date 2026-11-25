@@ -140,6 +140,20 @@ export class BoardWindowOutOfRange extends Schema.TaggedError<BoardWindowOutOfRa
   },
 ) {}
 
+/**
+ * `scheduling.window_out_of_range` for the day view (schedule-daily-view AC-03): it shows 1 to 4
+ * weeks within the board's limits, starting no earlier than `earliestFrom` and ending no later
+ * than `latestTo`.
+ */
+export class DayWindowOutOfRange extends Schema.TaggedError<DayWindowOutOfRange>()(
+  'DayWindowOutOfRange',
+  {
+    earliestFrom: Schema.String,
+    latestTo: Schema.String,
+    maxWeeks: Schema.Number,
+  },
+) {}
+
 /** Which free-list input is out of range (AC-05). */
 export const FreeListQueryIssue = Schema.Struct({
   path: Schema.Literal('weeks', 'minFreeHours'),

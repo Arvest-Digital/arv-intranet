@@ -247,33 +247,77 @@ export const getBoard = (query: BoardQuery = {}) =>
     const boardViewer = yield* requireBoardViewer;
     const today = yield* (yield* Today).date;
     const window = yield* boardWindow(today, query.from, query.weeks);
+    const viewer = yield* withOwnEmployee(boardViewer);
+    const scope = yield* boardScope(viewer, window, query);
+    const board: Board = {
+      ...window,
+      rows: scope.resources.map((resource) =>
+        buildRow(
+          viewer,
+          window,
+          resource,
+          scope.allocationsOf(resource.employeeId),
+          scope.projects,
+          scope.holidays,
+        ),
+      ),
+    };
+    return board;
+  });
+
+/** The resources a board-shaped read shows for a window and filters, with what their rows need. */
+export interface BoardScope {
+  /** By full name; empty when nothing matches the filters. */
+  readonly resources: ReadonlyArray<ResourceTerms>;
+  readonly allocationsOf: (employeeId: EmployeeId) => ReadonlyArray<AllocationInWindow>;
+  readonly projects: ReadonlyMap<ProjectId, ProjectInfo>;
+  readonly holidays: Holidays;
+}
+
+const EMPTY_SCOPE: BoardScope = {
+  resources: [],
+  allocationsOf: () => [],
+  projects: new Map(),
+  holidays: new Set(),
+};
+
+/**
+ * The rows of the board and the day view (AC-02, AC-06, AC-22, AC-29): every resource whose
+ * employment period overlaps `window`, narrowed to a team and / or to resources with an
+ * allocation the viewer may see to a project in the window. A leave project the viewer may not
+ * filter by, or an unknown project, narrows to nothing.
+ */
+export const boardScope = (
+  viewer: Viewer,
+  window: DateWindow,
+  filters: Pick<BoardQuery, 'teamId' | 'projectId'>,
+) =>
+  Effect.gen(function* () {
     const org = yield* OrgApi;
     const projectsApi = yield* ProjectsApi;
     const allocations = yield* AllocationRepository;
-    const viewer = yield* withOwnEmployee(boardViewer);
-    const empty: Board = { ...window, rows: [] };
 
     let resources: ReadonlyArray<ResourceTerms>;
     let holidayList: ReadonlyArray<{ readonly holidayDate: IsoDate }>;
-    if (query.projectId !== undefined) {
-      const projectId = query.projectId;
+    if (filters.projectId !== undefined) {
+      const projectId = filters.projectId;
       const project = yield* projectsApi.get(projectId);
       if (
         Option.isNone(project) ||
         (project.value.type === 'leave' && !canFilterByLeaveProjects(viewer))
       ) {
-        return empty;
+        return EMPTY_SCOPE;
       }
       const onProject = yield* allocations.listInWindow(window, { projectId });
       const ids = [...new Set(onProject.map((a) => a.employeeId))];
-      if (ids.length === 0) return empty;
+      if (ids.length === 0) return EMPTY_SCOPE;
       const terms = yield* org.employmentTerms(ids, window);
       // AC-22: an allocation the viewer may not see does not put its resource on the board.
       resources = terms.resources.filter((resource) => {
         const until = employmentEndView(viewer, resource.employmentEnd).allocationsUntil;
         return (
           overlaps(resource, window) &&
-          (query.teamId === undefined || resource.teamId === query.teamId) &&
+          (filters.teamId === undefined || resource.teamId === filters.teamId) &&
           onProject.some(
             (a) => a.employeeId === resource.employeeId && Option.isSome(visiblePart(a, until)),
           )
@@ -281,11 +325,11 @@ export const getBoard = (query: BoardQuery = {}) =>
       });
       holidayList = terms.holidays;
     } else {
-      const employed = yield* org.employedIn(window, query.teamId);
+      const employed = yield* org.employedIn(window, filters.teamId);
       resources = employed.resources;
       holidayList = employed.holidays;
     }
-    if (resources.length === 0) return empty;
+    if (resources.length === 0) return EMPTY_SCOPE;
 
     const inWindow = yield* allocations.listInWindow(window, {
       employeeIds: resources.map((r) => r.employeeId),
@@ -293,21 +337,11 @@ export const getBoard = (query: BoardQuery = {}) =>
     const projectList = yield* projectsApi.listByIds([
       ...new Set(inWindow.map((a) => a.projectId)),
     ]);
-    const projects = new Map(projectList.map((p) => [p.id, p]));
-    const holidays: Holidays = new Set(holidayList.map((h) => h.holidayDate));
-
-    const board: Board = {
-      ...window,
-      rows: resources.map((resource) =>
-        buildRow(
-          viewer,
-          window,
-          resource,
-          inWindow.filter((a) => a.employeeId === resource.employeeId),
-          projects,
-          holidays,
-        ),
-      ),
+    const scope: BoardScope = {
+      resources,
+      allocationsOf: (employeeId) => inWindow.filter((a) => a.employeeId === employeeId),
+      projects: new Map(projectList.map((p) => [p.id, p])),
+      holidays: new Set(holidayList.map((h) => h.holidayDate)),
     };
-    return board;
+    return scope;
   });
