@@ -7,46 +7,154 @@ import {
   type Holidays,
   type IsoDate,
   isoWeekStart,
+  isoWeeksInRange,
 } from './capacity';
 import { subtractTicks, type Ticks, ZERO_TICKS } from './ticks';
 import {
+  type DayFigures,
+  dailyFigures,
   isLeaveDayOf,
   type ResourceSchedule,
   type ScheduledAllocation,
+  summariseWeek,
   type WeekFigures,
-  weeklyFigures,
 } from './weekly-figures';
 
 /**
- * Overbooking impact (AC-10, AC-15, AC-19c): the overbooked weeks and the work allocations that fall
- * on leave days. Judged on exact ticks over whole ISO weeks (AC-10: overbooking is per week).
+ * Overbooking impact (resource-scheduling AC-10, AC-15, AC-19c; schedule-daily-view AC-06, AC-07,
+ * AC-08): one rule for every view and warning (SAD §8 «Overbooking and overlap rule»). A day is
+ * overbooked when its allocated ticks exceed its daily capacity; a week when its ticks exceed its
+ * capacity or it has an overbooked day. Exact ticks, no rounding (resource-scheduling ADR-0009).
  */
+
+/** An overbooked day with its exact figures (AC-06: «overbooked on Wednesday by 8 hours»). */
+export interface DayOver {
+  readonly date: IsoDate;
+  readonly capacity: Ticks;
+  readonly allocated: Ticks;
+  /** Always above zero. */
+  readonly over: Ticks;
+}
 
 /** An overbooked week with its exact figures (AC-10: «8 hours over in that week»). */
 export interface WeekOver {
   readonly weekStart: IsoDate;
   readonly capacity: Ticks;
   readonly allocated: Ticks;
+  /**
+   * The week's own hours over its capacity; zero when only its days are overbooked (AC-06: a
+   * «40/40» week overbooked on Wednesday has no hours over of its own).
+   */
   readonly over: Ticks;
+  /** Its overbooked days, in date order (AC-06: «naming Wednesday as the overbooked day»). */
+  readonly overbookedDays: ReadonlyArray<IsoDate>;
+}
+
+/** The overbooked days and weeks of a range. */
+export interface Overbooking {
+  readonly overbookedDays: ReadonlyArray<DayOver>;
+  readonly overbookedWeeks: ReadonlyArray<WeekOver>;
 }
 
 /**
- * The overbooked weeks among `weeks`. A week needing attention or of an incomplete record is never
- * overbooked (AC-06, AC-21b): its state says so.
+ * The overbooked days among `days`. A day of an incomplete record (capacity unknown, AC-06) or
+ * needing attention (hours outside the employment period, AC-21b) is never overbooked.
  */
-export const overbookedWeeks = (weeks: ReadonlyArray<WeekFigures>): ReadonlyArray<WeekOver> =>
-  weeks.flatMap((week) =>
-    week.state === 'overbooked' && Option.isSome(week.capacity)
+export const overbookedDays = (days: ReadonlyArray<DayFigures>): ReadonlyArray<DayOver> =>
+  days.flatMap((day) =>
+    Option.isSome(day.capacity) && !day.needsAttention && day.allocated > day.capacity.value
       ? [
           {
-            weekStart: week.weekStart,
-            capacity: week.capacity.value,
-            allocated: week.allocated,
-            over: subtractTicks(week.allocated, week.capacity.value),
+            date: day.date,
+            capacity: day.capacity.value,
+            allocated: day.allocated,
+            over: subtractTicks(day.allocated, day.capacity.value),
           },
         ]
       : [],
   );
+
+/**
+ * The overbooked weeks among `weeks`, each naming its overbooked days among `days`. A week needing
+ * attention or of an incomplete record is never overbooked (AC-06, AC-21b). Without `days` only the
+ * weekly total is judged (the rule before per-day judging, kept for callers not yet migrated).
+ */
+export const overbookedWeeks = (
+  weeks: ReadonlyArray<WeekFigures>,
+  days: ReadonlyArray<DayFigures> = [],
+): ReadonlyArray<WeekOver> => {
+  const daysOver = overbookedDays(days);
+  return weeks.flatMap((week) => {
+    if (Option.isNone(week.capacity) || week.needsAttention) return [];
+    const capacity = week.capacity.value;
+    const named = daysOver
+      .filter((day) => day.date >= week.from && day.date <= week.to)
+      .map((day) => day.date);
+    if (week.allocated <= capacity && named.length === 0) return [];
+    return [
+      {
+        weekStart: week.weekStart,
+        capacity,
+        allocated: week.allocated,
+        over: week.allocated > capacity ? subtractTicks(week.allocated, capacity) : ZERO_TICKS,
+        overbookedDays: named,
+      },
+    ];
+  });
+};
+
+/**
+ * Which rule judges: `per-day` is the rule of this feature (AC-06, AC-07); `weekly-only` judges
+ * week totals alone and names no day — the rule before it, kept as the default of
+ * `allocationImpact`/`changeImpact` only until their callers move to `per-day` (T04).
+ */
+export type OverbookingRule = 'per-day' | 'weekly-only';
+
+/**
+ * The overbooked days and weeks of `schedule` over `from`…`to`. Pass whole ISO weeks: edge weeks
+ * are clipped to the range.
+ */
+export const overbookingOf = (
+  schedule: ResourceSchedule,
+  holidays: Holidays,
+  from: IsoDate,
+  to: IsoDate,
+  rule: OverbookingRule = 'per-day',
+): Overbooking => {
+  const days = dailyFigures(schedule, holidays, from, to);
+  const weeks = isoWeeksInRange(from, to).map((week) =>
+    summariseWeek(
+      week,
+      days.filter((day) => day.date >= week.from && day.date <= week.to),
+    ),
+  );
+  if (rule === 'weekly-only')
+    return { overbookedDays: [], overbookedWeeks: overbookedWeeks(weeks) };
+  return { overbookedDays: overbookedDays(days), overbookedWeeks: overbookedWeeks(weeks, days) };
+};
+
+/**
+ * What `after` makes worse than `before` (AC-08): a day counts when its hours over its daily
+ * capacity grow; a week when its hours over its capacity grow or it gains an overbooked day. Only
+ * days from `today` on count (AC-09b), both for the days listed and for the days a week gains.
+ */
+export const madeWorse = (before: Overbooking, after: Overbooking, today: IsoDate): Overbooking => {
+  const dayOverBefore = new Map(before.overbookedDays.map((day) => [day.date, day.over]));
+  const weekBefore = new Map(before.overbookedWeeks.map((week) => [week.weekStart, week]));
+  return {
+    overbookedDays: after.overbookedDays.filter(
+      (day) => day.date >= today && day.over > (dayOverBefore.get(day.date) ?? ZERO_TICKS),
+    ),
+    overbookedWeeks: after.overbookedWeeks.filter((week) => {
+      const was = weekBefore.get(week.weekStart);
+      const daysBefore = new Set(was?.overbookedDays ?? []);
+      return (
+        week.over > (was?.over ?? ZERO_TICKS) ||
+        week.overbookedDays.some((day) => day >= today && !daysBefore.has(day))
+      );
+    }),
+  };
+};
 
 /** First and last day `segments` cover from `from` on; `None` when nothing is left by then. */
 const spanFrom = (
@@ -100,34 +208,82 @@ export const workOnLeaveDays = <A extends ScheduledAllocation>(
 const isLeave = (allocation: ScheduledAllocation): boolean =>
   allocation.segments.some((segment) => segment.ratePeriod === 'full-day');
 
-/** What saving `proposed` would cause, as the overbooking warning lists it (AC-10, AC-15). */
+/** What saving `proposed` would cause, as the overbooking warning lists it (AC-06, AC-10, AC-15). */
 export interface AllocationImpact<A extends ScheduledAllocation> {
+  /** The days the save makes worse (AC-06, AC-08). */
+  readonly overbookedDays: ReadonlyArray<DayOver>;
+  /** The weeks the save makes worse, each naming all of its overbooked days (AC-06, AC-08). */
   readonly overbookedWeeks: ReadonlyArray<WeekOver>;
   /** Leave proposed: the existing work on its days; work proposed: itself on existing leave days. */
   readonly workOnLeaveDays: ReadonlyArray<WorkOnLeave<A>>;
 }
 
 /**
+ * The overbooking `proposed` makes worse than `current` (or than nothing, for a new allocation)
+ * next to the other allocations, judged over the whole ISO weeks of `from`…`to`. Days and weeks
+ * only get worse where `proposed` has hours, so its weeks are the only ones to judge.
+ */
+const worseOverbooking = <A extends ScheduledAllocation>(
+  schedule: ResourceSchedule<A>,
+  current: Option.Option<A>,
+  proposed: A,
+  holidays: Holidays,
+  span: { readonly from: IsoDate; readonly to: IsoDate },
+  today: IsoDate,
+  rule: OverbookingRule,
+): Overbooking => {
+  const from = isoWeekStart(span.from);
+  const to = addDays(isoWeekStart(span.to), 6);
+  const others: ReadonlyArray<ScheduledAllocation> = schedule.allocations;
+  const withCurrent = Option.match(current, {
+    onNone: () => others,
+    onSome: (c) => [...others, c],
+  });
+  const before = overbookingOf(
+    { terms: schedule.terms, allocations: withCurrent },
+    holidays,
+    from,
+    to,
+    rule,
+  );
+  const after = overbookingOf(
+    { terms: schedule.terms, allocations: [...others, proposed] },
+    holidays,
+    from,
+    to,
+    rule,
+  );
+  return madeWorse(before, after, today);
+};
+
+/**
  * The impact of saving `proposed` (its segments after the change) next to the resource's other
  * allocations in `schedule` (without the one being changed). Only days from `today` on count: the
  * past is not rewritten (AC-09b). Every whole ISO week the proposal touches from today is judged,
- * so an allocation starting mid-week is judged on its week's total. Nothing is overbooked for an
- * incomplete record, whose capacity is unknown (AC-06). An empty impact means it fits.
+ * so an allocation starting mid-week is judged on its week's total. Only what the save makes worse
+ * is named (AC-08): hours that keep a day within its capacity, in a week that stays within its own,
+ * ask for nothing even next to an already overbooked day. Nothing is overbooked for an incomplete
+ * record, whose capacity is unknown (AC-06). An empty impact means it fits. `rule` defaults to
+ * `weekly-only` until the save use cases move to `per-day` (T04).
  */
 export const allocationImpact = <A extends ScheduledAllocation>(
   schedule: ResourceSchedule<A>,
   proposed: A,
   holidays: Holidays,
   today: IsoDate,
+  rule: OverbookingRule = 'weekly-only',
 ): AllocationImpact<A> => {
   const span = spanFrom(proposed.segments, today);
-  if (Option.isNone(span)) return { overbookedWeeks: [], workOnLeaveDays: [] };
+  if (Option.isNone(span)) return { overbookedDays: [], overbookedWeeks: [], workOnLeaveDays: [] };
   const { from, to } = span.value;
-  const weeks = weeklyFigures(
-    { terms: schedule.terms, allocations: [...schedule.allocations, proposed] },
+  const worse = worseOverbooking(
+    schedule,
+    Option.none(),
+    proposed,
     holidays,
-    isoWeekStart(from),
-    addDays(isoWeekStart(to), 6),
+    span.value,
+    today,
+    rule,
   );
   const conflicts = isLeave(proposed)
     ? workOnLeaveDays(
@@ -146,14 +302,15 @@ export const allocationImpact = <A extends ScheduledAllocation>(
         from,
         to,
       );
-  return { overbookedWeeks: overbookedWeeks(weeks), workOnLeaveDays: conflicts };
+  return { ...worse, workOnLeaveDays: conflicts };
 };
 
 /**
  * The impact of replacing `current` with `proposed` (flow 5): only what the change makes worse, so
- * shrinking or moving hours never asks for a confirmation (AC-10 «growing hours»). An overbooked
- * week counts when the resource's allocated hours in it grow; a work-on-leave day counts when it
- * was not one before. `schedule` holds the resource's other allocations, without `current`.
+ * shrinking or moving hours never asks for a confirmation (AC-08, AC-10 «growing hours»). A day
+ * counts when its hours over grow; a week when its hours over grow or it gains an overbooked day; a
+ * work-on-leave day when it was not one before. `schedule` holds the resource's other allocations,
+ * without `current`.
  */
 export const changeImpact = <A extends ScheduledAllocation>(
   schedule: ResourceSchedule<A>,
@@ -161,17 +318,15 @@ export const changeImpact = <A extends ScheduledAllocation>(
   proposed: A,
   holidays: Holidays,
   today: IsoDate,
+  rule: OverbookingRule = 'weekly-only',
 ): AllocationImpact<A> => {
-  const after = allocationImpact(schedule, proposed, holidays, today);
-  const before = allocationImpact(schedule, current, holidays, today);
-
-  const allocatedBefore = (weekStart: IsoDate): Ticks =>
-    weeklyFigures(
-      { terms: schedule.terms, allocations: [...schedule.allocations, current] },
-      holidays,
-      weekStart,
-      addDays(weekStart, 6),
-    )[0]?.allocated ?? ZERO_TICKS;
+  const after = allocationImpact(schedule, proposed, holidays, today, rule);
+  const before = allocationImpact(schedule, current, holidays, today, rule);
+  const worse = Option.match(spanFrom(proposed.segments, today), {
+    onNone: (): Overbooking => ({ overbookedDays: [], overbookedWeeks: [] }),
+    onSome: (span) =>
+      worseOverbooking(schedule, Option.some(current), proposed, holidays, span, today, rule),
+  });
 
   // `current` and `proposed` are the same allocation: match their conflicts with one key.
   const self = Symbol('self');
@@ -179,9 +334,7 @@ export const changeImpact = <A extends ScheduledAllocation>(
   const daysBefore = new Map(before.workOnLeaveDays.map((c) => [keyOf(c.allocation), c.days]));
 
   return {
-    overbookedWeeks: after.overbookedWeeks.filter(
-      (week) => week.allocated > allocatedBefore(week.weekStart),
-    ),
+    ...worse,
     workOnLeaveDays: after.workOnLeaveDays.flatMap((conflict) => {
       const known = new Set(daysBefore.get(keyOf(conflict.allocation)) ?? []);
       const days = conflict.days.filter((day) => !known.has(day));
