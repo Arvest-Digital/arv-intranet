@@ -2,11 +2,13 @@ import { Option } from 'effect';
 import { addDays, type Holidays, type IsoDate, isoWeekStart } from './capacity';
 import { subtractTicks, sumTicks, type Ticks, ZERO_TICKS } from './ticks';
 import {
+  type DayFigures,
+  dailyFigures,
   type EndVisibility,
   FULL_VISIBILITY,
   type ResourceSchedule,
   type WeekFigures,
-  weeklyFigures,
+  weeksOfDays,
 } from './weekly-figures';
 
 /**
@@ -25,21 +27,29 @@ export const freeListPeriod = (
   return { from: today, to: addDays(isoWeekStart(today), 7 * weeks - 1) };
 };
 
+/** A day's free hours: daily capacity minus allocated where that is above zero (AC-07). */
+export const freeOnDay = (day: DayFigures): Ticks =>
+  Option.match(day.capacity, {
+    onNone: () => ZERO_TICKS,
+    onSome: (capacity) =>
+      day.allocated < capacity ? subtractTicks(capacity, day.allocated) : ZERO_TICKS,
+  });
+
 /**
- * A week's availability: capacity minus allocated, where an overbooked week counts zero, never
- * negative (AC-04), and a week needing attention counts zero (AC-21b). Leave takes the full daily
- * capacity, so leave days are not free (AC-15). `None` for an incomplete record (AC-06).
+ * A week's availability (AC-04, AC-07): the sum of each day's free hours, so one overbooked day does
+ * not hide the free hours on the other days; zero only when the week's total exceeds its capacity
+ * (judged on totals, not on `state`, which also marks a week holding an overbooked day). A week
+ * needing attention counts zero (AC-21b). Leave takes the full daily capacity, so leave days are not
+ * free (AC-15). Non-working days have zero capacity and add nothing. `None` for an incomplete record
+ * (AC-06). `days` are the week's own days.
  */
-export const freeInWeek = (week: WeekFigures): Option.Option<Ticks> => {
-  switch (week.state) {
-    case 'incomplete-record':
-      return Option.none();
-    case 'needs-attention':
-    case 'overbooked':
-      return Option.some(ZERO_TICKS);
-    default:
-      return Option.map(week.capacity, (capacity) => subtractTicks(capacity, week.allocated));
-  }
+export const freeInWeek = (
+  week: WeekFigures,
+  days: ReadonlyArray<DayFigures>,
+): Option.Option<Ticks> => {
+  if (Option.isNone(week.capacity)) return Option.none();
+  if (week.needsAttention || week.allocated > week.capacity.value) return Option.some(ZERO_TICKS);
+  return Option.some(sumTicks(days.map(freeOnDay)));
 };
 
 /** One resource the free list considers, with how its employment end shows to the viewer (AC-22). */
@@ -86,14 +96,9 @@ export const freeList = <R>(
   const entries: FreeListEntry<R>[] = [];
   const incompleteRecords: R[] = [];
   for (const candidate of candidates) {
-    const figures = weeklyFigures(
-      candidate,
-      holidays,
-      from,
-      to,
-      candidate.visibility ?? FULL_VISIBILITY,
-    );
-    const free = Option.all(figures.map(freeInWeek));
+    const visibility = candidate.visibility ?? FULL_VISIBILITY;
+    const figures = weeksOfDays(dailyFigures(candidate, holidays, from, to, visibility), from, to);
+    const free = Option.all(figures.map(({ week, days }) => freeInWeek(week, days)));
     if (Option.isNone(free)) {
       incompleteRecords.push(candidate.resource);
       continue;
@@ -103,7 +108,7 @@ export const freeList = <R>(
     entries.push({
       resource: candidate.resource,
       freeTotal,
-      freePerWeek: figures.map((week, i) => ({
+      freePerWeek: figures.map(({ week }, i) => ({
         weekStart: week.weekStart,
         free: free.value[i] ?? ZERO_TICKS,
       })),

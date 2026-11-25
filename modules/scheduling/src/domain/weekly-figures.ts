@@ -186,13 +186,22 @@ export const weeklyFigures = (
   visibility: EndVisibility = FULL_VISIBILITY,
 ): ReadonlyArray<WeekFigures> => {
   const days = dailyFigures(schedule, holidays, from, to, visibility);
-  return isoWeeksInRange(from, to).map((week) =>
-    summariseWeek(
-      week,
-      days.filter((day) => day.date >= week.from && day.date <= week.to),
-    ),
-  );
+  return weeksOfDays(days, from, to).map(({ week }) => week);
 };
+
+/**
+ * The ISO weeks of `from`…`to` with their figures and their own days, from days already computed
+ * by `dailyFigures` over the same range: for callers that need both without computing twice.
+ */
+export const weeksOfDays = (
+  days: ReadonlyArray<DayFigures>,
+  from: IsoDate,
+  to: IsoDate,
+): ReadonlyArray<{ readonly week: WeekFigures; readonly days: ReadonlyArray<DayFigures> }> =>
+  isoWeeksInRange(from, to).map((slice) => {
+    const own = days.filter((day) => day.date >= slice.from && day.date <= slice.to);
+    return { week: summariseWeek(slice, own), days: own };
+  });
 
 /** An allocation runs past the employment end date: its needing-attention mark (AC-21). */
 export const runsPastEmploymentEnd = (

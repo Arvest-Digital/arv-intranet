@@ -143,3 +143,38 @@ describe('AC-21b / AC-22: weeks past the employment end', () => {
     expect(list.entries[0]?.freePerWeek.map((w) => w.free)).toEqual([h(12), h(12)]);
   });
 });
+
+describe('AC-07: free hours are summed day by day', () => {
+  const WED = TODAY;
+  const THU = '2026-11-19';
+  const FRI = '2026-11-20';
+  const SUN = '2026-11-22';
+
+  const freeThisWeek = (allocations: ReadonlyArray<{ segments: ReadonlyArray<RateSegment> }>) =>
+    freeList([candidate('r', allocations)], NO_HOLIDAYS, MON, 1, h(0)).entries[0]?.freePerWeek;
+
+  it.each([
+    {
+      name: '8, 8, 16, 8, 0 → Wednesday overbooked, Friday still 8 free',
+      allocations: [seg('day', 8, MON, THU), seg('day', 8, WED, WED)],
+      free: 8,
+    },
+    {
+      name: '0, 0, 16, 0, 0 → 32 free on the other days',
+      allocations: [seg('day', 16, WED, WED)],
+      free: 32,
+    },
+    {
+      name: 'week total over capacity (8, 8, 16, 8, 8) → 0',
+      allocations: [seg('day', 8, MON, FRI), seg('day', 8, WED, WED)],
+      free: 0,
+    },
+    {
+      name: 'an even 20 h week → 20 free',
+      allocations: [seg('week', 20, MON, SUN)],
+      free: 20,
+    },
+  ])('$name', ({ allocations, free }) => {
+    expect(freeThisWeek(allocations)).toEqual([{ weekStart: MON, free: h(free) }]);
+  });
+});

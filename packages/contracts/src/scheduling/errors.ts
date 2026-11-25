@@ -43,7 +43,7 @@ export const SchedulingErrorCodes = {
   importConfirmationRequired: 'scheduling.import_confirmation_required',
 } as const satisfies Record<string, SchedulingErrorCode>;
 
-/** `details` of `scheduling.window_out_of_range` (OpenAPI `RuleViolations`, AC-01). */
+/** `details` of `scheduling.window_out_of_range` (OpenAPI `RuleViolations`, AC-01; day view AC-03). */
 export const WindowRuleViolations = Schema.Struct({
   rules: Schema.NonEmptyArray(Schema.Literal('window_out_of_range')),
 });

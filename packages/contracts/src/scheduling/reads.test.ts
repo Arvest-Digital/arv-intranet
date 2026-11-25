@@ -8,12 +8,20 @@ import {
   AllocationHistoryQuery,
   AllocationIdPath,
   Board,
+  BoardCell,
   BoardQuery,
+  DayCell,
+  DayView,
+  DayViewQuery,
+  DayWindowWeeks,
   FreeList,
   FreeListQuery,
+  MyDayView,
+  MyDayViewQuery,
   MySchedule,
   MyScheduleQuery,
 } from './reads';
+import { AllocationImpact, WeekOver } from './writes';
 
 // Examples from docs/features/resource-scheduling/contracts/openapi.yaml (components.examples).
 const changer = { id: '01933b8e-0000-7000-8000-000000000102', name: 'Test User 2' };
@@ -305,5 +313,260 @@ describe('scheduling read queries', () => {
     });
     expect(decodes(AllocationIdPath, { allocationId: allocation.id })).toBe(true);
     expect(decodes(AllocationIdPath, { allocationId: '42' })).toBe(false);
+  });
+});
+
+// Stage 1 examples from docs/features/schedule-daily-view/contracts/openapi.yaml (components.examples).
+// That file is written at its S3 target; until S3 the bars keep the rate segment (api-sync-report
+// D-5), so the example's 09:00–13:00 interval travels here as 240 minutes a day, and the S3-only
+// `timeOverlaps` is left out of the impact. Date-times are written as they encode (`.000Z`).
+const testUser3 = { id: '01933b8e-0000-7000-8000-000000000101', name: 'Test User 3' };
+const dayViewDates = [
+  '2026-11-30',
+  '2026-12-01',
+  '2026-12-02',
+  '2026-12-03',
+  '2026-12-04',
+  '2026-12-05',
+  '2026-12-06',
+];
+const day = (date: string, state: string, allocatedMinutes: number, capacityMinutes: number) => ({
+  date,
+  state,
+  allocatedMinutes,
+  capacityMinutes,
+  away: false,
+  timeOverlap: false,
+});
+const dayView = {
+  from: '2026-11-30',
+  to: '2026-12-06',
+  days: dayViewDates,
+  weeks: ['2026-11-30'],
+  rows: [
+    {
+      employee,
+      employmentEnd: null,
+      incomplete: false,
+      days: [
+        day('2026-11-30', 'partly-booked', 240, 480),
+        day('2026-12-01', 'partly-booked', 240, 480),
+        day('2026-12-02', 'partly-booked', 240, 480),
+        { ...day('2026-12-03', 'partly-booked', 480, 480), away: true },
+        day('2026-12-04', 'non-working', 0, 0),
+        day('2026-12-05', 'non-working', 0, 0),
+        day('2026-12-06', 'non-working', 0, 0),
+      ],
+      weeks: [
+        {
+          weekStart: '2026-11-30',
+          state: 'partly-booked',
+          allocatedMinutes: 1200,
+          capacityMinutes: 1920,
+          leaveDays: 1,
+          overbookedDays: [],
+        },
+      ],
+      allocations: [
+        {
+          id: '01933b8e-0000-7000-8000-000000000601',
+          project: {
+            id: '01933b8e-0000-7000-8000-000000000501',
+            name: 'Test Project 1',
+            type: 'client',
+          },
+          away: false,
+          segments: [
+            { startsOn: '2026-11-30', endsOn: '2026-12-02', rateMinutes: 240, ratePeriod: 'day' },
+          ],
+          minutesPerWeek: [{ weekStart: '2026-11-30', minutes: 720 }],
+          needsAttention: false,
+          version: 2,
+          lastChangedBy: testUser3,
+          lastChangedAt: '2026-11-22T12:00:00.000Z',
+        },
+        {
+          id: '01933b8e-0000-7000-8000-000000000602',
+          project: null,
+          away: true,
+          segments: [{ ...leaveSegment, startsOn: '2026-12-03', endsOn: '2026-12-03' }],
+          minutesPerWeek: [{ weekStart: '2026-11-30', minutes: 480 }],
+          needsAttention: null,
+          version: 1,
+          lastChangedBy: testUser3,
+          lastChangedAt: '2026-11-22T12:00:00.000Z',
+        },
+      ],
+    },
+  ],
+};
+const myDayView = {
+  from: '2026-11-30',
+  to: '2026-12-06',
+  days: dayViewDates,
+  weeks: ['2026-11-30'],
+  row: {
+    employee,
+    employmentEnd: null,
+    incomplete: false,
+    days: [
+      ...dayViewDates.slice(0, 5).map((date) => day(date, 'free', 0, 480)),
+      ...dayViewDates.slice(5).map((date) => day(date, 'non-working', 0, 0)),
+    ],
+    weeks: [
+      {
+        weekStart: '2026-11-30',
+        state: 'free',
+        allocatedMinutes: 0,
+        capacityMinutes: 2400,
+        leaveDays: 0,
+        overbookedDays: [],
+      },
+    ],
+    allocations: [],
+  },
+};
+// The Board example: a «40/40» week overbooked by one day (AC-06).
+const overbookedWeekCell = {
+  weekStart: '2026-11-30',
+  state: 'overbooked',
+  allocatedMinutes: 2400,
+  capacityMinutes: 2400,
+  leaveDays: 0,
+  overbookedDays: ['2026-12-02'],
+};
+// DayOverbookingConfirmationRequired and LeaveConfirmationRequired details, without `timeOverlaps`.
+const dayImpact = {
+  overbookedDays: [
+    { date: '2026-12-02', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 },
+  ],
+  overbookedWeeks: [
+    {
+      weekStart: '2026-11-30',
+      capacityMinutes: 2400,
+      allocatedMinutes: 2400,
+      overMinutes: 0,
+      overbookedDays: ['2026-12-02'],
+    },
+  ],
+  workOnLeaveDays: [],
+};
+const leaveImpact = {
+  overbookedDays: [
+    { date: '2026-12-03', capacityMinutes: 480, allocatedMinutes: 720, overMinutes: 240 },
+  ],
+  overbookedWeeks: [
+    {
+      weekStart: '2026-11-30',
+      capacityMinutes: 2400,
+      allocatedMinutes: 2640,
+      overMinutes: 240,
+      overbookedDays: ['2026-12-03'],
+    },
+  ],
+  workOnLeaveDays: [
+    {
+      allocationId: '01933b8e-0000-7000-8000-000000000601',
+      project: {
+        id: '01933b8e-0000-7000-8000-000000000501',
+        name: 'Test Project 1',
+        type: 'client',
+      },
+      days: ['2026-12-03'],
+    },
+  ],
+};
+
+const roundTrips = <A, I>(schema: Schema.Schema<A, I>, value: unknown) =>
+  Schema.encodeSync(schema)(Schema.decodeUnknownSync(schema)(value));
+
+describe('schedule-daily-view stage 1 contracts round-trip the OpenAPI examples', () => {
+  it.each([
+    ['DayView', DayView, dayView],
+    ['MyDayView', MyDayView, myDayView],
+    ['DayCell (away and booked)', DayCell, dayView.rows[0]?.days[3]],
+    ['BoardCell.overbookedDays', BoardCell, overbookedWeekCell],
+    ['AllocationImpact.overbookedDays', AllocationImpact, dayImpact],
+    ['AllocationImpact on leave days', AllocationImpact, leaveImpact],
+    ['WeekOver.overbookedDays', WeekOver, dayImpact.overbookedWeeks[0]],
+  ] as const)('%s', (_, schema, example) => {
+    expect(roundTrips(schema as Schema.Schema<unknown, unknown>, example)).toEqual(example);
+  });
+
+  it('the day-view error examples', () => {
+    const outOfRange = {
+      _tag: 'ValidationError',
+      code: 'scheduling.window_out_of_range',
+      message: 'The day view shows one to four weeks within 12 months back and 52 weeks ahead',
+      details: { rules: ['window_out_of_range'] },
+    };
+    expect(decodes(ApiErrorBody, { error: outOfRange })).toBe(true);
+    expect(decodes(WindowRuleViolations, outOfRange.details)).toBe(true);
+  });
+});
+
+describe('schedule-daily-view stage 1 shapes are additive', () => {
+  it('week cells, weeks over and the impact still decode without overbookedDays', () => {
+    const { overbookedDays: _cellDays, ...weekCell } = overbookedWeekCell;
+    const { overbookedDays: _impactDays, ...weekImpact } = dayImpact;
+    expect(roundTrips(BoardCell, weekCell)).toEqual(weekCell);
+    expect(decodes(AllocationImpact, { ...weekImpact, overbookedWeeks: [] })).toBe(true);
+  });
+
+  it('day views keep the rate segment until stage 3 (D-5)', () => {
+    const row = dayView.rows[0];
+    const bar = {
+      ...row?.allocations[0],
+      segments: [
+        { startsOn: '2026-11-30', endsOn: '2026-12-02', startsAtMinute: 540, endsAtMinute: 780 },
+      ],
+    };
+    expect(decodes(DayView, { ...dayView, rows: [{ ...row, allocations: [bar] }] })).toBe(false);
+  });
+
+  it('a day view holds 7 to 28 days and 1 to 4 weeks', () => {
+    expect(decodes(DayView, { ...dayView, days: dayViewDates.slice(1) })).toBe(false);
+    expect(decodes(MyDayView, { ...myDayView, weeks: [] })).toBe(false);
+    const fiveWeeks = ['2026-11-30', '2026-12-07', '2026-12-14', '2026-12-21', '2026-12-28'];
+    expect(decodes(MyDayView, { ...myDayView, weeks: fiveWeeks })).toBe(false);
+  });
+
+  it('a day cell needs its away and overlap flags', () => {
+    const { timeOverlap: _overlap, ...cell } = day('2026-12-01', 'free', 0, 480);
+    expect(decodes(DayCell, cell)).toBe(false);
+    expect(decodes(DayCell, { ...cell, timeOverlap: false, capacityMinutes: null })).toBe(true);
+  });
+});
+
+describe('schedule-daily-view day window queries', () => {
+  it('the day view takes a window and filters; weeks is a whole number as a query string', () => {
+    expect(
+      Schema.decodeUnknownSync(DayViewQuery)({
+        from: '2026-11-30',
+        weeks: '2',
+        teamId: '01933b8e-0000-7000-8000-000000000201',
+        projectId: '01933b8e-0000-7000-8000-000000000501',
+      }),
+    ).toEqual({
+      from: '2026-11-30',
+      weeks: 2,
+      teamId: '01933b8e-0000-7000-8000-000000000201',
+      projectId: '01933b8e-0000-7000-8000-000000000501',
+    });
+    expect(Schema.decodeUnknownSync(DayViewQuery)({})).toEqual({});
+    expect(decodes(DayViewQuery, { from: '2026-02-30' })).toBe(false);
+    expect(decodes(DayViewQuery, { weeks: '1.5' })).toBe(false);
+    expect(decodes(DayViewQuery, { teamId: '42' })).toBe(false);
+  });
+
+  it('a weeks outside 1 to 4 passes the query, for the server to answer window_out_of_range (AC-03)', () => {
+    expect(Schema.decodeUnknownSync(MyDayViewQuery)({ weeks: '5' })).toEqual({ weeks: 5 });
+    expect(Schema.decodeUnknownSync(DayViewQuery)({ weeks: '0' })).toEqual({ weeks: 0 });
+    expect([0, 1, 4, 5].map((weeks) => Schema.is(DayWindowWeeks)(weeks))).toEqual([
+      false,
+      true,
+      true,
+      false,
+    ]);
   });
 });

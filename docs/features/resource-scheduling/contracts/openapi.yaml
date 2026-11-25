@@ -701,6 +701,91 @@ paths:
               examples:
                 notResource: { $ref: "#/components/examples/NotAResource" }
 
+  # ───────────── scheduling: day view (schedule-daily-view S1, folded from its delta contract) ─────────────
+  /scheduling/day-view:
+    get:
+      tags: [scheduling]
+      x-stage: S1 (schedule-daily-view; S3 adds `timeOverlap` on day cells and the interval on segments)
+      summary: Day view of the board for one to four weeks
+      description: |
+        schedule-daily-view US-01; AC-01 to AC-05. Requires `scheduling:view-whole-board` or
+        `scheduling:edit-allocations`. One row per resource whose employment period overlaps the
+        window, one cell per day and one figure per ISO week. Same window limits as the board. A
+        `weeks` outside 1–4 or a window outside the limits answers `scheduling.window_out_of_range`
+        (AC-03), not `platform.validation_failed`. Bars carry the rate segment until S3.
+      operationId: getDayView
+      parameters:
+        - $ref: "#/components/parameters/WindowFrom"
+        - $ref: "#/components/parameters/DayWindowWeeks"
+        - in: query
+          name: teamId
+          description: Narrow to resources in this team
+          schema: { type: string, format: uuid }
+        - in: query
+          name: projectId
+          description: Narrow to resources with an allocation to this project in the window
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The day-view window
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DayView" }
+              examples:
+                dayView: { $ref: "#/components/examples/DayView" }
+        "400":
+          description: "`scheduling.window_out_of_range` (AC-03) or `platform.validation_failed` (malformed date or id)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                outOfRange: { $ref: "#/components/examples/DayWindowOutOfRange" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: Neither view-whole-board nor edit-allocations; the web then offers the viewer's own day view
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                forbidden: { $ref: "#/components/examples/ForbiddenViewWholeBoard" }
+
+  /scheduling/my-schedule/day-view:
+    get:
+      tags: [scheduling]
+      x-stage: S1 (schedule-daily-view; S3 adds `timeOverlap` on day cells and the interval on segments)
+      summary: The signed-in resource's own schedule by day
+      description: |
+        schedule-daily-view US-04; AC-04, AC-07, AC-12. Any signed-in user whose login is linked to
+        an employee record. Read only; the resource always sees their own leave type and overbooked
+        days. Same window limits as the day view.
+      operationId: getMyDayView
+      parameters:
+        - $ref: "#/components/parameters/WindowFrom"
+        - $ref: "#/components/parameters/DayWindowWeeks"
+      responses:
+        "200":
+          description: Own days against daily capacity
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyDayView" }
+              examples:
+                mine: { $ref: "#/components/examples/MyDayView" }
+        "400":
+          description: "`scheduling.window_out_of_range` or `platform.validation_failed`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                outOfRange: { $ref: "#/components/examples/DayWindowOutOfRange" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404":
+          description: "`scheduling.not_a_resource` — the login is not linked to an employee record"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                notResource: { $ref: "#/components/examples/NotAResource" }
+
   # ───────────────────────────── scheduling: allocations (US-03, US-04, US-05) ─────────────────────────────
   /scheduling/allocations:
     post:
@@ -763,6 +848,7 @@ paths:
               examples:
                 closed: { $ref: "#/components/examples/SchedulingProjectClosed" }
                 confirm: { $ref: "#/components/examples/OverbookingConfirmationRequired" }
+                confirmDay: { $ref: "#/components/examples/DayOverbookingConfirmationRequired" }
 
   /scheduling/allocations/{allocationId}:
     parameters:
@@ -1104,6 +1190,11 @@ components:
       name: weeks
       description: Number of week columns (AC-01 default 12)
       schema: { type: integer, minimum: 1, maximum: 12, default: 12 }
+    DayWindowWeeks:
+      in: query
+      name: weeks
+      description: Number of weeks of day columns (schedule-daily-view AC-02). Outside 1–4 → `scheduling.window_out_of_range` (AC-03).
+      schema: { type: integer, minimum: 1, maximum: 4, default: 2 }
     EmployeeRecordId:
       in: path
       name: employeeRecordId
@@ -1324,11 +1415,16 @@ components:
           type: array
           items: { $ref: "#/components/schemas/ResourceWeekOver" }
     AllocationImpact:
-      description: "`scheduling.overbooking_confirmation_required` (AC-10, AC-15)"
+      x-stage: S1 (schedule-daily-view `overbookedDays`, `overbookedWeeks[].overbookedDays`; required once every save sends them)
+      description: "`scheduling.overbooking_confirmation_required` (AC-10, AC-15; schedule-daily-view AC-06)"
       type: object
       required: [overbookedWeeks, workOnLeaveDays]
       additionalProperties: false
       properties:
+        overbookedDays:
+          description: schedule-daily-view AC-06 — every day the change makes worse, with the minutes over its daily capacity
+          type: array
+          items: { $ref: "#/components/schemas/DayOver" }
         overbookedWeeks:
           description: Every affected week of the allocation with the minutes over capacity
           type: array
@@ -1465,7 +1561,22 @@ components:
       properties:
         weekStart: { type: string, format: date, description: Monday of the ISO week }
         minutes: { $ref: "#/components/schemas/Minutes" }
+    DayOver:
+      x-stage: S1 (schedule-daily-view)
+      description: A day over its daily capacity, exact minutes (schedule-daily-view AC-06)
+      type: object
+      required: [date, capacityMinutes, allocatedMinutes, overMinutes]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        capacityMinutes: { $ref: "#/components/schemas/Minutes" }
+        allocatedMinutes: { $ref: "#/components/schemas/Minutes" }
+        overMinutes: { $ref: "#/components/schemas/Minutes" }
     WeekOver:
+      x-stage: S1 (schedule-daily-view `overbookedDays`; required once every save sends it)
+      description: |
+        A week the change makes worse. From schedule-daily-view S1 it names its overbooked days, and
+        `overMinutes` is 0 when the week is named only for a newly overbooked day (e.g. «40/40»).
       type: object
       required: [weekStart, capacityMinutes, allocatedMinutes, overMinutes]
       additionalProperties: false
@@ -1474,6 +1585,9 @@ components:
         capacityMinutes: { $ref: "#/components/schemas/Minutes" }
         allocatedMinutes: { $ref: "#/components/schemas/Minutes" }
         overMinutes: { $ref: "#/components/schemas/Minutes" }
+        overbookedDays:
+          type: array
+          items: { type: string, format: date }
     ResourceWeekOver:
       type: object
       required: [employee, weekStart, overMinutes]
@@ -1833,6 +1947,10 @@ components:
       type: string
       enum: [free, partly-booked, overbooked, non-working, incomplete-record, needs-attention]
     BoardCell:
+      x-stage: S1 (schedule-daily-view `overbookedDays`; required once every read sends it)
+      description: |
+        One resource-week. From schedule-daily-view S1 a week is overbooked when its hours exceed
+        capacity or it contains an overbooked day; `overbookedDays` names those days (AC-06, AC-07).
       type: object
       required: [weekStart, state, allocatedMinutes, capacityMinutes, leaveDays]
       additionalProperties: false
@@ -1846,6 +1964,9 @@ components:
             - $ref: "#/components/schemas/Minutes"
             - type: "null"
         leaveDays: { type: integer, minimum: 0, maximum: 7, description: Days shown as «away» }
+        overbookedDays:
+          type: array
+          items: { type: string, format: date }
     BoardAllocation:
       type: object
       required: [id, project, away, segments, minutesPerWeek, needsAttention, version, lastChangedBy, lastChangedAt]
@@ -1916,6 +2037,91 @@ components:
           description: Own allocations and leave; own leave type always shown (AC-17, AC-29)
           type: array
           items: { $ref: "#/components/schemas/BoardAllocation" }
+    # ── Day view (schedule-daily-view S1) ──
+    DayCell:
+      x-stage: S1 (schedule-daily-view; `timeOverlap` always false until S3)
+      description: |
+        One resource-day. «away» and overbooked can hold together: a leave day that also carries work
+        shows away, the work hours and the overbooked state. After an employment end hidden from the
+        viewer: capacity 0, nothing allocated, `non-working`, no mark.
+      type: object
+      required: [date, state, allocatedMinutes, capacityMinutes, away, timeOverlap]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        state: { $ref: "#/components/schemas/CellState" }
+        allocatedMinutes: { $ref: "#/components/schemas/Minutes" }
+        capacityMinutes:
+          description: Daily capacity; null for an incomplete record; 0 on a weekend, public holiday or non-working day
+          oneOf:
+            - $ref: "#/components/schemas/Minutes"
+            - type: "null"
+        away: { type: boolean, description: A leave day, shown as «away» }
+        timeOverlap: { type: boolean, description: Always false until time of day ships (schedule-daily-view S3) }
+    DayViewRow:
+      x-stage: S1 (schedule-daily-view)
+      type: object
+      required: [employee, employmentEnd, incomplete, days, weeks, allocations]
+      additionalProperties: false
+      properties:
+        employee: { $ref: "#/components/schemas/EmployeeRef" }
+        employmentEnd:
+          type: [string, "null"]
+          format: date
+          description: null when there is none or the viewer may not see it
+        incomplete: { type: boolean }
+        days:
+          type: array
+          items: { $ref: "#/components/schemas/DayCell" }
+        weeks:
+          description: The same week figures as the board (never sums of rounded days)
+          type: array
+          items: { $ref: "#/components/schemas/BoardCell" }
+        allocations:
+          description: Bars across the days they cover; the rate segment until S3
+          type: array
+          items: { $ref: "#/components/schemas/BoardAllocation" }
+    DayView:
+      x-stage: S1 (schedule-daily-view)
+      type: object
+      required: [from, to, days, weeks, rows]
+      additionalProperties: false
+      properties:
+        from: { type: string, format: date, description: Monday of the first week }
+        to: { type: string, format: date, description: Sunday of the last week }
+        days:
+          type: array
+          minItems: 7
+          maxItems: 28
+          items: { type: string, format: date }
+        weeks:
+          type: array
+          minItems: 1
+          maxItems: 4
+          items: { type: string, format: date }
+        rows:
+          type: array
+          items: { $ref: "#/components/schemas/DayViewRow" }
+    MyDayView:
+      x-stage: S1 (schedule-daily-view)
+      description: Own day view; the row's own leave type is always shown
+      type: object
+      required: [from, to, days, weeks, row]
+      additionalProperties: false
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        days:
+          type: array
+          minItems: 7
+          maxItems: 28
+          items: { type: string, format: date }
+        weeks:
+          type: array
+          minItems: 1
+          maxItems: 4
+          items: { type: string, format: date }
+        row: { $ref: "#/components/schemas/DayViewRow" }
     FreeListEntry:
       type: object
       required: [employee, freeMinutesTotal, freeMinutesPerWeek]
@@ -2277,6 +2483,74 @@ components:
           code: scheduling.window_out_of_range
           message: The board shows at most 12 months back and 52 weeks ahead
           details: { rules: [window_out_of_range] }
+    DayWindowOutOfRange:
+      value:
+        error:
+          _tag: ValidationError
+          code: scheduling.window_out_of_range
+          message: The day view shows one to four weeks within 12 months back and 52 weeks ahead
+          details: { rules: [window_out_of_range] }
+    DayView:
+      summary: schedule-daily-view AC-01 — one week shown for brevity (the default is two); rate segments until S3
+      value:
+        from: "2026-11-30"
+        to: "2026-12-06"
+        days: ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06"]
+        weeks: ["2026-11-30"]
+        rows:
+          - employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
+            employmentEnd: null
+            incomplete: false
+            days:
+              - { date: "2026-11-30", state: partly-booked, allocatedMinutes: 240, capacityMinutes: 480, away: false, timeOverlap: false }
+              - { date: "2026-12-01", state: partly-booked, allocatedMinutes: 240, capacityMinutes: 480, away: false, timeOverlap: false }
+              - { date: "2026-12-02", state: partly-booked, allocatedMinutes: 240, capacityMinutes: 480, away: false, timeOverlap: false }
+              - { date: "2026-12-03", state: partly-booked, allocatedMinutes: 480, capacityMinutes: 480, away: true, timeOverlap: false }
+              - { date: "2026-12-04", state: non-working, allocatedMinutes: 0, capacityMinutes: 0, away: false, timeOverlap: false }
+              - { date: "2026-12-05", state: non-working, allocatedMinutes: 0, capacityMinutes: 0, away: false, timeOverlap: false }
+              - { date: "2026-12-06", state: non-working, allocatedMinutes: 0, capacityMinutes: 0, away: false, timeOverlap: false }
+            weeks:
+              - { weekStart: "2026-11-30", state: partly-booked, allocatedMinutes: 1200, capacityMinutes: 1920, leaveDays: 1, overbookedDays: [] }
+            allocations:
+              - id: 01933b8e-0000-7000-8000-000000000601
+                project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project 1, type: client }
+                away: false
+                segments: [{ startsOn: "2026-11-30", endsOn: "2026-12-02", rateMinutes: 240, ratePeriod: day }]
+                minutesPerWeek: [{ weekStart: "2026-11-30", minutes: 720 }]
+                needsAttention: false
+                version: 2
+                lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000101, name: Test User 3 }
+                lastChangedAt: "2026-11-22T12:00:00Z"
+              - id: 01933b8e-0000-7000-8000-000000000602
+                project: null
+                away: true
+                segments: [{ startsOn: "2026-12-03", endsOn: "2026-12-03", rateMinutes: null, ratePeriod: full-day }]
+                minutesPerWeek: [{ weekStart: "2026-11-30", minutes: 480 }]
+                needsAttention: null
+                version: 1
+                lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000101, name: Test User 3 }
+                lastChangedAt: "2026-11-22T12:00:00Z"
+    MyDayView:
+      value:
+        from: "2026-11-30"
+        to: "2026-12-06"
+        days: ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06"]
+        weeks: ["2026-11-30"]
+        row:
+          employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
+          employmentEnd: null
+          incomplete: false
+          days:
+            - { date: "2026-11-30", state: free, allocatedMinutes: 0, capacityMinutes: 480, away: false, timeOverlap: false }
+            - { date: "2026-12-01", state: free, allocatedMinutes: 0, capacityMinutes: 480, away: false, timeOverlap: false }
+            - { date: "2026-12-02", state: free, allocatedMinutes: 0, capacityMinutes: 480, away: false, timeOverlap: false }
+            - { date: "2026-12-03", state: free, allocatedMinutes: 0, capacityMinutes: 480, away: false, timeOverlap: false }
+            - { date: "2026-12-04", state: free, allocatedMinutes: 0, capacityMinutes: 480, away: false, timeOverlap: false }
+            - { date: "2026-12-05", state: non-working, allocatedMinutes: 0, capacityMinutes: 0, away: false, timeOverlap: false }
+            - { date: "2026-12-06", state: non-working, allocatedMinutes: 0, capacityMinutes: 0, away: false, timeOverlap: false }
+          weeks:
+            - { weekStart: "2026-11-30", state: free, allocatedMinutes: 0, capacityMinutes: 2400, leaveDays: 0, overbookedDays: [] }
+          allocations: []
     FreeList:
       value:
         from: "2026-11-02"
@@ -2409,6 +2683,19 @@ components:
           details:
             overbookedWeeks:
               - { weekStart: "2026-11-09", capacityMinutes: 1920, allocatedMinutes: 2400, overMinutes: 480 }
+            workOnLeaveDays: []
+    DayOverbookingConfirmationRequired:
+      summary: schedule-daily-view AC-06 — Wednesday over by 8 h while the week stays at 40/40
+      value:
+        error:
+          _tag: ConfirmationRequired
+          code: scheduling.overbooking_confirmation_required
+          message: The resource will be overbooked on 1 day
+          details:
+            overbookedDays:
+              - { date: "2026-12-02", capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 }
+            overbookedWeeks:
+              - { weekStart: "2026-11-30", capacityMinutes: 2400, allocatedMinutes: 2400, overMinutes: 0, overbookedDays: ["2026-12-02"] }
             workOnLeaveDays: []
     LeaveConfirmationRequired:
       value:
