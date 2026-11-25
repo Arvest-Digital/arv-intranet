@@ -59,7 +59,8 @@
         "modules/scheduling/src/application/leave.test.ts",
         "modules/scheduling/src/http/presenter.ts",
         "apps/api/test/integration/scheduling/"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "T05",
@@ -94,7 +95,8 @@
         "modules/scheduling/src/domain/visibility.ts",
         "apps/api/test/integration/scheduling/day-view.test.ts",
         "apps/api/test/integration/redaction/matrix.test.ts"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "T07",
@@ -125,7 +127,8 @@
         "apps/web/app/features/scheduling/components/day-grid.test.tsx",
         "apps/web/app/features/scheduling/components/board-legend.tsx",
         "apps/web/app/features/scheduling/test-data.ts"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "T09",

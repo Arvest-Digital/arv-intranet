@@ -8,11 +8,11 @@
 | [T01](./t01-per-day-overbooking-rule.md) | Judge overbooking per day and per week, with per-day «made worse», in scheduling/domain | S1 | domain | TBD lead | M | — | done |
 | [T02](./t02-day-figures-and-free-list.md) | Compute day cells, multi-day allocation bars and the per-day free list in scheduling/domain | S1 | domain | TBD lead | M | — | done |
 | [T03](./t03-s1-contract-shapes.md) | Add the stage 1 contract shapes (day view, per-day impact) to @arv/contracts/scheduling and the base contract | S1 | ports | TBD lead | S | — | done |
-| [T04](./t04-per-day-impact-on-saves.md) | Warn per day on allocation and leave saves (create, change, leave) and map overbookedDays in the presenter | S1 | app | TBD lead | M | T01, T03 | todo |
+| [T04](./t04-per-day-impact-on-saves.md) | Warn per day on allocation and leave saves (create, change, leave) and map overbookedDays in the presenter | S1 | app | TBD lead | M | T01, T03 | done |
 | [T05](./t05-per-day-rule-in-weekly-reads-and-ports.md) | Apply the per-day rule to the weekly board, own schedule, free list and the org/projects host-wired checks | S1 | app | TBD lead | M | T01, T02, T03 | todo |
-| [T06](./t06-day-view-reads.md) | Serve GET /scheduling/day-view and /scheduling/my-schedule/day-view with redaction applied before the DTO | S1 | ports | TBD lead | L | T02, T03 | todo |
+| [T06](./t06-day-view-reads.md) | Serve GET /scheduling/day-view and /scheduling/my-schedule/day-view with redaction applied before the DTO | S1 | ports | TBD lead | L | T02, T03 | done |
 | [T07](./t07-request-duration-log-line.md) | Replace hono/logger with a one-line structured request log (route id, status, ms) in the api host | S1 | wiring | TBD lead | S | — | done |
-| [T08](./t08-day-grid-components.md) | Build the day grid components: rows by resource and by project, day cells, multi-day bars, states with icons | S1 | ui | TBD lead | L | T03 | todo |
+| [T08](./t08-day-grid-components.md) | Build the day grid components: rows by resource and by project, day cells, multi-day bars, states with icons | S1 | ui | TBD lead | L | T03 | done |
 | [T09](./t09-board-day-zoom-route.md) | Add zoom=day to the board route: window toolbar (1–4 weeks, earlier/later), zoom switch keeping filters, out-of-range state | S1 | ui | TBD lead | M | T06, T08 | todo |
 | [T10](./t10-start-change-from-day-view.md) | Open the existing forms from the day view: select a day range to prefill, click a bar to edit, read-only details for viewers | S1 | ui | TBD lead | M | T09 | todo |
 | [T11](./t11-own-schedule-day-zoom.md) | Add the day zoom to the own schedule (1–4 weeks, two by default, one on a phone, own leave type, read-only) | S1 | ui | TBD lead | M | T06, T08 | todo |

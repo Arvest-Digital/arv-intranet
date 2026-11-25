@@ -8,7 +8,7 @@ files_hint: ["apps/web/app/features/scheduling/components/day-grid.tsx", "apps/w
 owner: "TBD lead"
 estimate: "L"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T08 — Build the day grid components: rows by resource and by project, day cells, multi-day bars, states with icons
