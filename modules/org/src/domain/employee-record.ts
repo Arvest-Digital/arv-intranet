@@ -13,6 +13,8 @@ import {
   EmploymentEndsBeforeStart,
   InvalidEmployeeRecord,
   NoWorkingDay,
+  WorkingDayEndsAfterMidnight,
+  WorkingDayStartOffQuarterHour,
 } from './errors';
 import { trimmedName } from './name';
 import { TeamId } from './team';
@@ -28,6 +30,24 @@ export const ContractMinutes = Schema.Int.pipe(
   Schema.lessThanOrEqualTo(MAX_CONTRACT_MINUTES),
 );
 
+/** Minutes in a day: 1440 = 24:00, the latest a working day may end (AC-27b). */
+export const MINUTES_PER_DAY = 24 * 60;
+
+/** The working-day start moves in 15-minute steps (AC-27b). */
+export const WORKING_DAY_START_STEP = 15;
+
+/** A new employee record starts its working day at 09:00 unless set otherwise (AC-27). */
+export const DEFAULT_WORKING_DAY_START = 9 * 60;
+
+/**
+ * The working-day start, in minutes from midnight in the company time zone (ADR-0002): a whole
+ * number on a 15-minute step from 0 (00:00) to 1440 (24:00), the contract's `MinuteOfDay`.
+ */
+export const WorkingDayStart = Schema.Int.pipe(
+  Schema.between(0, MINUTES_PER_DAY),
+  Schema.multipleOf(WORKING_DAY_START_STEP),
+);
+
 /** An employee's full name: trimmed, non-empty, at most 200 characters. Decoding trims. */
 export const EmployeeName = trimmedName(EMPLOYEE_NAME_MAX_LENGTH, 'EmployeeName');
 export type EmployeeName = typeof EmployeeName.Type;
@@ -38,20 +58,73 @@ export interface EmployeeTerms {
   readonly workingDays: ReadonlyArray<IsoWeekday>;
   readonly employmentStart: CalendarDate | null;
   readonly employmentEnd: CalendarDate | null;
+  /** Minutes from midnight; working hours are start + daily capacity (AC-27). */
+  readonly workingDayStart: number;
 }
 
-/** Terms as entered; working days left out default to Monday–Friday (AC-06). */
+/**
+ * Terms as entered; working days left out default to Monday–Friday (AC-06), a working-day start
+ * left out to 09:00 (AC-27).
+ */
 export interface EmployeeTermsInput {
   readonly contractMinutes: number | null;
   readonly workingDays?: ReadonlyArray<IsoWeekday> | undefined;
   readonly employmentStart: CalendarDate | null;
   readonly employmentEnd: CalendarDate | null;
+  readonly workingDayStart?: number | undefined;
 }
 
 /**
+ * Where the working day ends (AC-27): the start plus the daily capacity, contract minutes ÷
+ * working days. Computed, never stored (ADR-0002), and exact, so it may fall off a 15-minute step
+ * for part-timers (6 h 24 min from 09:00 ends at 15:24). `null` without contract hours or working
+ * days, when the daily capacity is unknown (AC-06).
+ */
+export const workingDayEnd = (
+  terms: Pick<EmployeeTerms, 'contractMinutes' | 'workingDays' | 'workingDayStart'>,
+): number | null => {
+  const days = new Set(terms.workingDays).size;
+  if (terms.contractMinutes === null || days === 0) return null;
+  return terms.workingDayStart + terms.contractMinutes / days;
+};
+
+/**
+ * The AC-27b rules on the working-day start: on a 15-minute step between 00:00 and 24:00, and
+ * start + daily capacity ending by 24:00. The end rule needs the daily capacity, so it is skipped
+ * when that is unknown (no contract hours, AC-06) or the contract hours or working days already
+ * break an AC-20 rule.
+ */
+const workingDayStartViolations = (
+  workingDayStart: number,
+  contractMinutes: number | null,
+  workingDays: ReadonlyArray<IsoWeekday>,
+): EmployeeRecordRuleViolation[] => {
+  if (!Schema.is(WorkingDayStart)(workingDayStart)) {
+    return [new WorkingDayStartOffQuarterHour({ workingDayStart })];
+  }
+  if (
+    contractMinutes === null ||
+    !Schema.is(ContractMinutes)(contractMinutes) ||
+    workingDays.length === 0
+  ) {
+    return [];
+  }
+  // start + contract ÷ days ≤ 1440, compared in whole minutes so no rounding decides the boundary.
+  if (
+    workingDayStart * workingDays.length + contractMinutes <=
+    MINUTES_PER_DAY * workingDays.length
+  ) {
+    return [];
+  }
+  const end = workingDayEnd({ contractMinutes, workingDays, workingDayStart }) ?? workingDayStart;
+  return [new WorkingDayEndsAfterMidnight({ workingDayStart, workingDayEnd: end })];
+};
+
+/**
  * Checks the AC-20 rules — contract hours above 0 and at most 60 a week (in whole minutes), at
- * least one working day, end not before start — and reports every rule broken at once. On success
- * the terms come back normalised: working days defaulted and sorted without repeats. Missing
+ * least one working day, end not before start — and the AC-27b rules on the working-day start, and
+ * reports every rule broken at once. On success the terms come back normalised: working days
+ * defaulted and sorted without repeats, the working-day start defaulted to 09:00. Missing
  * contract hours or start date are allowed; they make the record incomplete (AC-06), not invalid.
  */
 export const validateEmployeeTerms = (
@@ -59,6 +132,7 @@ export const validateEmployeeTerms = (
 ): Either.Either<EmployeeTerms, InvalidEmployeeRecord> => {
   const workingDays = normaliseWorkingDays(input.workingDays ?? DEFAULT_WORKING_DAYS);
   const { contractMinutes, employmentStart, employmentEnd } = input;
+  const workingDayStart = input.workingDayStart ?? DEFAULT_WORKING_DAY_START;
   const violations: EmployeeRecordRuleViolation[] = [];
   if (contractMinutes !== null && !Schema.is(ContractMinutes)(contractMinutes)) {
     violations.push(new ContractHoursOutOfRange({ contractMinutes }));
@@ -67,9 +141,16 @@ export const validateEmployeeTerms = (
   if (employmentStart !== null && employmentEnd !== null && employmentEnd < employmentStart) {
     violations.push(new EmploymentEndsBeforeStart({ employmentStart, employmentEnd }));
   }
+  violations.push(...workingDayStartViolations(workingDayStart, contractMinutes, workingDays));
   const [first, ...rest] = violations;
   return first === undefined
-    ? Either.right({ contractMinutes, workingDays, employmentStart, employmentEnd })
+    ? Either.right({
+        contractMinutes,
+        workingDays,
+        employmentStart,
+        employmentEnd,
+        workingDayStart,
+      })
     : Either.left(new InvalidEmployeeRecord({ violations: [first, ...rest] }));
 };
 
@@ -96,6 +177,11 @@ export class EmployeeRecord extends Schema.Class<EmployeeRecord>('EmployeeRecord
   workingDays: WorkingDays,
   employmentStart: Schema.NullOr(CalendarDate),
   employmentEnd: Schema.NullOr(CalendarDate),
+  /**
+   * Minutes from midnight, 09:00 on a new record (AC-27). The step is held here; «ends by 24:00»
+   * spans fields and is checked by `validateEmployeeTerms` (AC-27b).
+   */
+  workingDayStart: WorkingDayStart,
   /** Optimistic concurrency (sad §8); 1 on insert. */
   version: Schema.Int.pipe(Schema.positive()),
   lastChangedBy: UserId,
@@ -105,6 +191,11 @@ export class EmployeeRecord extends Schema.Class<EmployeeRecord>('EmployeeRecord
   /** AC-06: no contract hours or no start date yet. */
   get isIncomplete(): boolean {
     return isIncomplete(this);
+  }
+
+  /** Start + daily capacity (AC-27); `null` without contract hours. Computed, never stored. */
+  get workingDayEnd(): number | null {
+    return workingDayEnd(this);
   }
 }
 

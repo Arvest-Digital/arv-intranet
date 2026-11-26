@@ -22,15 +22,37 @@ export class EmploymentEndsBeforeStart extends Schema.TaggedError<EmploymentEnds
   { employmentStart: Schema.String, employmentEnd: Schema.String },
 ) {}
 
-/** One rule of AC-20 an employee record breaks. */
+// --- AC-27b: the working-day start (schedule-daily-view, stage 3) --------------------------------
+
+/**
+ * `working_day_start_off_quarter_hour`: the working-day start is not a whole number of minutes
+ * from midnight on a 15-minute step between 00:00 and 24:00.
+ */
+export class WorkingDayStartOffQuarterHour extends Schema.TaggedError<WorkingDayStartOffQuarterHour>()(
+  'WorkingDayStartOffQuarterHour',
+  { workingDayStart: Schema.Number },
+) {}
+
+/**
+ * `working_day_ends_after_midnight`: the working-day start plus the daily capacity ends after
+ * 24:00 (1440). `workingDayEnd` is the computed end in minutes, possibly off a 15-minute step.
+ */
+export class WorkingDayEndsAfterMidnight extends Schema.TaggedError<WorkingDayEndsAfterMidnight>()(
+  'WorkingDayEndsAfterMidnight',
+  { workingDayStart: Schema.Number, workingDayEnd: Schema.Number },
+) {}
+
+/** One rule of AC-20 or AC-27b an employee record breaks. */
 export const EmployeeRecordRuleViolation = Schema.Union(
   ContractHoursOutOfRange,
   NoWorkingDay,
   EmploymentEndsBeforeStart,
+  WorkingDayStartOffQuarterHour,
+  WorkingDayEndsAfterMidnight,
 );
 export type EmployeeRecordRuleViolation = typeof EmployeeRecordRuleViolation.Type;
 
-/** `org.invalid_employee_record`: every AC-20 rule the input breaks, so the user sees them all. */
+/** `org.invalid_employee_record`: every AC-20 / AC-27b rule the input breaks, so the user sees them all. */
 export class InvalidEmployeeRecord extends Schema.TaggedError<InvalidEmployeeRecord>()(
   'InvalidEmployeeRecord',
   { violations: Schema.NonEmptyArray(EmployeeRecordRuleViolation) },

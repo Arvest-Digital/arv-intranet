@@ -47,6 +47,7 @@ const record = new EmployeeRecord({
   workingDays: [1, 2, 3, 4, 5],
   employmentStart: '2026-11-02',
   employmentEnd: '2027-03-31',
+  workingDayStart: 540,
   version: 1,
   lastChangedBy: ids.changer,
   lastChangedAt: new Date('2026-10-31T09:00:00Z'),

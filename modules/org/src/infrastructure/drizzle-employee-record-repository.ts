@@ -4,7 +4,7 @@ import { and, asc, eq, inArray, not, type SQL, sql } from 'drizzle-orm';
 import { Effect, Layer, Option } from 'effect';
 import { type EmployeeRecordInput, EmployeeRecordRepository } from '../application/ports';
 import type { IsoWeekday } from '../domain/calendar';
-import { EmployeeRecord } from '../domain/employee-record';
+import { DEFAULT_WORKING_DAY_START, EmployeeRecord } from '../domain/employee-record';
 import { LoginAlreadyLinked } from '../domain/errors';
 import { TeamId } from '../domain/team';
 import { employeeRecords } from './schema';
@@ -20,6 +20,8 @@ const toEmployeeRecord = (row: Row) =>
     teamId: row.teamId === null ? null : TeamId.make(row.teamId),
     workingDays: row.workingDays as ReadonlyArray<IsoWeekday>,
     lastChangedBy: UserId.make(row.lastChangedBy),
+    // No column yet (T17 adds `working_day_start_minute`); every stored record reads as 09:00.
+    workingDayStart: DEFAULT_WORKING_DAY_START,
   });
 
 const selectRecords = (db: Executor, where?: SQL) =>

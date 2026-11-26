@@ -4,13 +4,25 @@ import { describe, expect, it } from 'vitest';
 import type { IsoWeekday } from './calendar';
 import {
   checkVersion,
+  DEFAULT_WORKING_DAY_START,
   EmployeeRecord,
   EmployeeRecordVersionConflict,
   type EmployeeTermsInput,
   isIncomplete,
   validateEmployeeTerms,
+  workingDayEnd,
 } from './employee-record';
-import { InvalidEmployeeRecord } from './errors';
+import {
+  InvalidEmployeeRecord,
+  WorkingDayEndsAfterMidnight,
+  WorkingDayStartOffQuarterHour,
+} from './errors';
+
+/** `hh:mm` → minutes from midnight. */
+const at = (time: string): number => {
+  const [h, m] = time.split(':').map(Number);
+  return (h ?? 0) * 60 + (m ?? 0);
+};
 
 const valid: EmployeeTermsInput = {
   contractMinutes: 40 * 60,
@@ -52,7 +64,7 @@ describe('validateEmployeeTerms (AC-20)', () => {
       { contractMinutes: 24 * 60, workingDays: [1, 2, 3] },
       [],
     ],
-    ['a single working day', { workingDays: [7] }, []],
+    ['a single working day', { contractMinutes: 8 * 60, workingDays: [7] }, []],
     ['end on the start day', { employmentEnd: '2026-11-02' }, []],
     ['end after start', { employmentEnd: '2027-03-31' }, []],
     ['no contract hours yet (incomplete, not invalid)', { contractMinutes: null }, []],
@@ -64,13 +76,148 @@ describe('validateEmployeeTerms (AC-20)', () => {
   it('defaults missing working days to Monday–Friday (AC-06)', () => {
     const { workingDays: _, ...withoutDays } = valid;
     expect(validateEmployeeTerms(withoutDays)).toEqual(
-      Either.right({ ...withoutDays, workingDays: [1, 2, 3, 4, 5] }),
+      Either.right({ ...withoutDays, workingDays: [1, 2, 3, 4, 5], workingDayStart: 540 }),
     );
   });
 
   it('returns working days sorted, each once', () => {
     const result = validateEmployeeTerms({ ...valid, workingDays: [5, 1, 3, 1] });
     expect(Either.map(result, (t) => t.workingDays)).toEqual(Either.right([1, 3, 5]));
+  });
+});
+
+describe('validateEmployeeTerms — working-day start (AC-27, AC-27b)', () => {
+  const startOf = (input: EmployeeTermsInput) =>
+    Either.map(validateEmployeeTerms(input), (t) => t.workingDayStart);
+
+  it('starts a new record at 09:00 (540) when no start is given (AC-27)', () => {
+    expect(DEFAULT_WORKING_DAY_START).toBe(540);
+    expect(startOf(valid)).toEqual(Either.right(540));
+    expect(startOf({ ...valid, workingDayStart: undefined })).toEqual(Either.right(540));
+  });
+
+  it('keeps a start set otherwise: 08:00 with 40 h over 5 days works 08:00–16:00 (AC-27)', () => {
+    const result = validateEmployeeTerms({ ...valid, workingDayStart: at('08:00') });
+    expect(Either.map(result, workingDayEnd)).toEqual(Either.right(at('16:00')));
+    expect(Either.map(result, (t) => t.contractMinutes)).toEqual(Either.right(2400));
+  });
+
+  // Rule table: [case, change to the 40 h / Monday–Friday record (8 h a day), broken rules].
+  it.each<[string, Partial<EmployeeTermsInput>, ReadonlyArray<string>]>([
+    ['00:00', { workingDayStart: 0 }, []],
+    ['08:00 (AC-27)', { workingDayStart: at('08:00') }, []],
+    ['09:15, on a step', { workingDayStart: at('09:15') }, []],
+    [
+      '09:05, off a step (AC-27b)',
+      { workingDayStart: at('09:05') },
+      ['WorkingDayStartOffQuarterHour'],
+    ],
+    ['09:00 and a half minute', { workingDayStart: 540.5 }, ['WorkingDayStartOffQuarterHour']],
+    ['before 00:00', { workingDayStart: -15 }, ['WorkingDayStartOffQuarterHour']],
+    ['after 24:00', { workingDayStart: 1455 }, ['WorkingDayStartOffQuarterHour']],
+    ['16:00 + 8 h ends exactly at 24:00', { workingDayStart: at('16:00') }, []],
+    [
+      '16:15 + 8 h ends at 24:15',
+      { workingDayStart: at('16:15') },
+      ['WorkingDayEndsAfterMidnight'],
+    ],
+    [
+      '17:00 + 8 h ends at 25:00 (AC-27b)',
+      { workingDayStart: at('17:00') },
+      ['WorkingDayEndsAfterMidnight'],
+    ],
+    [
+      '09:00 + 6 h 24 min (32 h over 5 days) ends at 15:24, off a step (AC-27b)',
+      { contractMinutes: 32 * 60 },
+      [],
+    ],
+    [
+      '17:36 + 6 h 24 min: start off a step, though it would end at 24:00',
+      { contractMinutes: 32 * 60, workingDayStart: at('17:36') },
+      ['WorkingDayStartOffQuarterHour'],
+    ],
+    [
+      '17:30 + 6 h 24 min ends at 23:54',
+      { contractMinutes: 32 * 60, workingDayStart: at('17:30') },
+      [],
+    ],
+    [
+      '17:45 + 6 h 24 min ends at 24:09',
+      { contractMinutes: 32 * 60, workingDayStart: at('17:45') },
+      ['WorkingDayEndsAfterMidnight'],
+    ],
+    [
+      '09:00 + 40 h on one day can never end by 24:00',
+      { workingDays: [1] },
+      ['WorkingDayEndsAfterMidnight'],
+    ],
+    [
+      'no contract hours yet: only the step rule (23:45 accepted)',
+      { contractMinutes: null, workingDayStart: at('23:45') },
+      [],
+    ],
+    [
+      'no contract hours yet: off a step still refused',
+      { contractMinutes: null, workingDayStart: at('09:10') },
+      ['WorkingDayStartOffQuarterHour'],
+    ],
+    [
+      'broken contract hours: the end rule waits for valid hours',
+      { contractMinutes: 61 * 60, workingDayStart: at('23:00') },
+      ['ContractHoursOutOfRange'],
+    ],
+    [
+      'no working day: the end rule waits for a working day',
+      { workingDays: [], workingDayStart: at('23:00') },
+      ['NoWorkingDay'],
+    ],
+    [
+      'reported with the AC-20 rules at once',
+      { employmentEnd: '2026-01-01', workingDayStart: at('09:05') },
+      ['EmploymentEndsBeforeStart', 'WorkingDayStartOffQuarterHour'],
+    ],
+  ])('%s', (_, change, rules) => {
+    expect(brokenRules({ ...valid, ...change })).toEqual(rules);
+  });
+
+  it('names the start and the computed end it refuses (AC-27b)', () => {
+    const result = validateEmployeeTerms({ ...valid, workingDayStart: at('17:00') });
+    expect(result).toEqual(
+      Either.left(
+        new InvalidEmployeeRecord({
+          violations: [
+            new WorkingDayEndsAfterMidnight({
+              workingDayStart: at('17:00'),
+              workingDayEnd: at('25:00'),
+            }),
+          ],
+        }),
+      ),
+    );
+  });
+
+  it('names the off-step start it refuses (AC-27b)', () => {
+    const result = validateEmployeeTerms({ ...valid, workingDayStart: 545 });
+    expect(result).toEqual(
+      Either.left(
+        new InvalidEmployeeRecord({
+          violations: [new WorkingDayStartOffQuarterHour({ workingDayStart: 545 })],
+        }),
+      ),
+    );
+  });
+});
+
+describe('workingDayEnd (AC-27)', () => {
+  it.each<[string, number | null, ReadonlyArray<IsoWeekday>, number, number | null]>([
+    ['40 h over 5 days from 09:00', 2400, [1, 2, 3, 4, 5], 540, at('17:00')],
+    ['20 h over 5 days from 09:00', 1200, [1, 2, 3, 4, 5], 540, at('13:00')],
+    ['32 h over 5 days from 09:00, off a step', 1920, [1, 2, 3, 4, 5], 540, at('15:24')],
+    ['25 h over 3 days from 09:00, exact', 1500, [1, 2, 3], 540, 540 + 500],
+    ['no contract hours', null, [1, 2, 3, 4, 5], 540, null],
+    ['no working day', 2400, [], 540, null],
+  ])('%s', (_, contractMinutes, workingDays, workingDayStart, expected) => {
+    expect(workingDayEnd({ contractMinutes, workingDays, workingDayStart })).toBe(expected);
   });
 });
 
@@ -95,6 +242,7 @@ const record = (overrides: Partial<ConstructorParameters<typeof EmployeeRecord>[
     workingDays: [1, 2, 3, 4, 5],
     employmentStart: '2026-11-02',
     employmentEnd: null,
+    workingDayStart: 540,
     version: 1,
     lastChangedBy: UserId.make('6f1c1f0e-4d6a-4b8e-9b3a-2f0a3c5d7e91'),
     lastChangedAt: new Date('2026-11-01T10:00:00Z'),
@@ -110,6 +258,12 @@ describe('EmployeeRecord', () => {
     expect(record({ teamId: null }).isIncomplete).toBe(false);
   });
 
+  it('works from its start to start + daily capacity, computed (AC-27)', () => {
+    expect(record().workingDayEnd).toBe(at('17:00'));
+    expect(record({ workingDayStart: at('08:00') }).workingDayEnd).toBe(at('16:00'));
+    expect(record({ contractMinutes: null }).workingDayEnd).toBeNull();
+  });
+
   it.each<[string, Partial<ConstructorParameters<typeof EmployeeRecord>[0]>]>([
     ['zero contract minutes', { contractMinutes: 0 }],
     ['over 60 hours', { contractMinutes: 3601 }],
@@ -118,6 +272,8 @@ describe('EmployeeRecord', () => {
     ['a weekday outside 1–7', { workingDays: [8 as IsoWeekday] }],
     ['an impossible date', { employmentStart: '2026-02-30' }],
     ['version 0', { version: 0 }],
+    ['a working-day start off a 15-minute step', { workingDayStart: 545 }],
+    ['a working-day start after 24:00', { workingDayStart: 1455 }],
   ])('refuses to hold %s', (_, overrides) => {
     expect(() => record(overrides)).toThrow();
   });

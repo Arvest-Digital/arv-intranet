@@ -66,6 +66,7 @@ const input = (overrides: Partial<EmployeeRecordInput> = {}): EmployeeRecordInpu
   workingDays: [1, 2, 3, 4, 5],
   employmentStart: '2026-11-02',
   employmentEnd: null,
+  workingDayStart: 540,
   ...overrides,
 });
 

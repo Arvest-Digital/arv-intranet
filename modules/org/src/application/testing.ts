@@ -2,7 +2,7 @@ import { IdentityApi } from '@arv/identity';
 import { EmployeeId, UnitOfWork, UserId } from '@arv/kernel';
 import { Effect, Exit, Layer, Option } from 'effect';
 import type { CalendarDate } from '../domain/calendar';
-import { EmployeeRecord } from '../domain/employee-record';
+import { DEFAULT_WORKING_DAY_START, EmployeeRecord } from '../domain/employee-record';
 import {
   DuplicateHolidayDate,
   DuplicateTeamName,
@@ -284,6 +284,7 @@ export const makeOrgFakes = () => {
           workingDays: [1, 2, 3, 4, 5],
           employmentStart: '2026-01-05',
           employmentEnd: null,
+          workingDayStart: DEFAULT_WORKING_DAY_START,
           ...input,
         } as EmployeeRecordInput,
         changedBy,

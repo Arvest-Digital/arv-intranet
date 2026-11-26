@@ -79,6 +79,8 @@ export const changeEmployeeRecord = (id: EmployeeId, change: EmployeeRecordChang
           workingDays: pick(change, current, 'workingDays'),
           employmentStart: pick(change, current, 'employmentStart'),
           employmentEnd: pick(change, current, 'employmentEnd'),
+          // Not editable yet (the contract field arrives with T18): keep the record's own start.
+          workingDayStart: current.workingDayStart,
         });
         const userId = pick(change, current, 'userId');
         const teamId = pick(change, current, 'teamId');

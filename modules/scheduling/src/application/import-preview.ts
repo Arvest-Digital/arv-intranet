@@ -124,6 +124,19 @@ const recordProblems = (
             `Employment end ${violation.employmentEnd} of «${resource.fullName}» is before its start ${violation.employmentStart}`,
           );
           break;
+        case 'WorkingDayStartOffQuarterHour':
+          // The import format has no working-day start yet, so every row gets the 09:00 default.
+          at(
+            'invalid_employee_record',
+            `Working-day start of «${resource.fullName}» is off a 15-minute step`,
+          );
+          break;
+        case 'WorkingDayEndsAfterMidnight':
+          at(
+            'invalid_employee_record',
+            `Working hours of «${resource.fullName}» would end after 24:00`,
+          );
+          break;
       }
     }
   }

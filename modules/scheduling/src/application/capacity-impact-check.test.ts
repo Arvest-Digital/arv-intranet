@@ -39,6 +39,7 @@ describe('CapacityImpactCheck.termsChange', () => {
       workingDays,
       employmentStart: '2025-01-06',
       employmentEnd: null,
+      workingDayStart: 540,
     }) satisfies EmployeeTerms;
 
   it('lists every coming week 24 contract hours would overbook, and writes nothing (AC-19c)', async () => {
@@ -134,6 +135,7 @@ describe('CapacityImpactCheck.termsChange', () => {
         workingDays: [1, 2, 3, 4, 5],
         employmentStart: '2025-01-06',
         employmentEnd: null,
+        workingDayStart: 540,
       }),
     );
 
@@ -159,6 +161,7 @@ describe('CapacityImpactCheck.termsChange — per day (schedule-daily-view AC-07
         workingDays: [1, 2, 3, 4, 5],
         employmentStart: '2025-01-06',
         employmentEnd: null,
+        workingDayStart: 540,
       }),
     );
 
@@ -189,6 +192,7 @@ describe('CapacityImpactCheck.termsChange — per day (schedule-daily-view AC-07
         workingDays: [1, 2, 3, 4, 5],
         employmentStart: '2025-01-06',
         employmentEnd: null,
+        workingDayStart: 540,
       }),
     );
 
