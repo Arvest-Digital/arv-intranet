@@ -62,14 +62,19 @@ describe('HolidayAddDialog', () => {
 
     const impact = await screen.findByRole('alertdialog');
     expect(
-      within(impact).getByRole('heading', {
-        name: 'Adding 25 Dec makes 3 weeks overbooked or worse',
-      }),
+      within(impact).getByRole('heading', { name: 'These days and weeks would become overbooked' }),
     ).toBeTruthy();
-    expect(within(impact).getByText('Olena Kovalenko')).toBeTruthy();
-    expect(within(impact).getByText('+8h')).toBeTruthy();
-    expect(within(impact).getByText('Thu 24 Dec')).toBeTruthy();
-    expect(within(impact).queryByText('+0h')).toBeNull();
+    const rows = within(impact)
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) => row.textContent);
+    // Each week's own hours over, «—» when within capacity, and the days named (schedule-daily-view AC-07).
+    expect(rows).toEqual([
+      'Olena KovalenkoW52 · 21 Dec+8h—',
+      'Marko IvanovW52 · 21 Dec+4h—',
+      'Iryna BondarW52 · 21 Dec—Thu 24 Dec',
+    ]);
+    expect(impact.textContent).not.toContain('+0h');
     expect(within(impact).getByText('Allocations are not changed.')).toBeTruthy();
     expect(onAdded).not.toHaveBeenCalled();
     expect(forms[0]!.get('confirm')).toBeNull();

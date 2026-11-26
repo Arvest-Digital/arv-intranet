@@ -13,9 +13,9 @@ import {
   DialogTitle,
 } from '~/shared/ui/dialog';
 import { Input } from '~/shared/ui/input';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
-import { type OverbookedWeek, weekLabel, weekOverText } from '../employee-record';
+import type { OverbookedWeek } from '../employee-record';
 import { type HolidayActionResult, isIsoDate, longDateText } from '../holiday';
+import { CapacityImpactTable } from './capacity-impact-table';
 
 /**
  * «Add holiday»: date and name, then — when the holiday would overbook weeks — the list to confirm
@@ -178,39 +178,16 @@ function ConfirmHolidayImpact({
   onConfirm: () => void;
 }) {
   const day = isIsoDate(holidayDate) ? longDateText(holidayDate) : holidayDate;
-  const short = day.split(' ').slice(1, 3).join(' ');
   return (
     <div role="alertdialog" aria-label="Confirm the holiday" className="flex flex-col gap-4">
       <DialogHeader>
-        <DialogTitle>
-          Adding {short} makes {weeks.length} {weeks.length === 1 ? 'week' : 'weeks'} overbooked or
-          worse
-        </DialogTitle>
+        <DialogTitle>These days and weeks would become overbooked</DialogTitle>
         <DialogDescription>
           {holidayName} · {day} lowers capacity for everyone who works that day.
         </DialogDescription>
       </DialogHeader>
       <div className="max-h-80 overflow-auto rounded-lg border border-border">
-        <Table>
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead>Resource</TableHead>
-              <TableHead>Week</TableHead>
-              <TableHead className="text-right">Over</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {weeks.map((week) => (
-              <TableRow key={`${week.employeeName}-${week.weekStart}`}>
-                <TableCell>{week.employeeName}</TableCell>
-                <TableCell className="num">{weekLabel(week.weekStart)}</TableCell>
-                <TableCell className="num text-right font-medium text-overload">
-                  {weekOverText(week)}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <CapacityImpactTable weeks={weeks} />
       </div>
       <Alert role="note" className="bg-muted">
         <InfoIcon aria-hidden="true" />

@@ -117,21 +117,19 @@ export function weekLabel(monday: string): string {
 }
 
 /**
- * How far over a listed week is: its own hours over («+8h»), or — when only its days are over — the
- * days («Fri 27 Nov», «Thu 24 Dec, Fri 25 Dec», «3 days»), never «+0h».
+ * A listed week's own hours over («+8h»), or null when only its days are over — a week within its
+ * capacity never reads «+0h» (schedule-daily-view AC-07).
  */
-export function weekOverText(week: OverbookedWeek): string {
-  const days = week.overbookedDays ?? [];
-  if (week.overMinutes > 0 || days.length === 0) return `+${hoursOf(week.overMinutes)}h`;
-  if (days.length > 2) return `${days.length} days`;
-  return days
-    .map((iso) => {
-      const date = new Date(`${iso}T00:00:00Z`);
-      const weekday = WEEKDAYS[(date.getUTCDay() + 6) % 7]?.short ?? '';
-      return `${weekday} ${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}`;
-    })
-    .join(', ');
-}
+export const weekOverHours = (week: OverbookedWeek): string | null =>
+  week.overMinutes > 0 ? `+${hoursOf(week.overMinutes)}h` : null;
+
+/** A listed week's days that would become overbooked: «Fri 27 Nov», «Thu 24 Dec». */
+export const weekOverDays = (week: OverbookedWeek): ReadonlyArray<string> =>
+  (week.overbookedDays ?? []).map((iso) => {
+    const date = new Date(`${iso}T00:00:00Z`);
+    const weekday = WEEKDAYS[(date.getUTCDay() + 6) % 7]?.short ?? '';
+    return `${weekday} ${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}`;
+  });
 
 /** A business date for reading: «2026-12-15» → «15 Dec 2026». */
 export function dateText(iso: string): string {
