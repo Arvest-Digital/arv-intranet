@@ -2,6 +2,7 @@ import type { WorkRatePeriod } from '@arv/contracts/scheduling';
 import {
   CalendarIcon,
   CircleAlertIcon,
+  HistoryIcon,
   InfoIcon,
   LockIcon,
   SquareCheckIcon,
@@ -101,6 +102,8 @@ export function AllocationDialog({
   today,
   onOpenChange,
   onDone,
+  onHistory,
+  onRemove,
 }: {
   state: AllocationDialogState | null;
   resources: ReadonlyArray<Resource>;
@@ -110,6 +113,13 @@ export function AllocationDialog({
   onOpenChange: (open: boolean) => void;
   /** After a save: what to tell the user. */
   onDone: (message: string) => void;
+  /**
+   * «History» in the edit form: the day view opens a work bar's edit form straight away
+   * (schedule-daily-view AC-10), so the form offers what the details popover does (US-05).
+   */
+  onHistory?: (target: AllocationTarget) => void;
+  /** «Remove» in the edit form, as in the details popover. */
+  onRemove?: (target: AllocationTarget) => void;
 }) {
   const done = (message: string) => {
     onDone(message);
@@ -127,6 +137,8 @@ export function AllocationDialog({
             projects={projects}
             today={today}
             onDone={done}
+            onHistory={onHistory}
+            onRemove={onRemove}
           />
         ) : null}
       </DialogContent>
@@ -188,12 +200,16 @@ function FormBody({
   projects,
   today,
   onDone,
+  onHistory,
+  onRemove,
 }: {
   state: Exclude<AllocationDialogState, { mode: 'remove' }>;
   resources: ReadonlyArray<Resource>;
   projects: ReadonlyArray<FilterOption>;
   today: string;
   onDone: (message: string) => void;
+  onHistory?: ((target: AllocationTarget) => void) | undefined;
+  onRemove?: ((target: AllocationTarget) => void) | undefined;
 }) {
   const fetcher = useFetcher<AllocationActionResult>();
   const editing = state.mode === 'edit' ? state.target : null;
@@ -573,6 +589,32 @@ function FormBody({
       ) : null}
 
       <DialogFooter>
+        {editing && (onHistory || onRemove) ? (
+          <div className="flex gap-1 sm:mr-auto">
+            {onHistory ? (
+              <Button
+                type="button"
+                variant="ghost"
+                aria-haspopup="dialog"
+                onClick={() => onHistory(editing)}
+              >
+                <HistoryIcon aria-hidden="true" />
+                History
+              </Button>
+            ) : null}
+            {onRemove ? (
+              <Button
+                type="button"
+                variant="ghost"
+                className="text-destructive hover:text-destructive"
+                onClick={() => onRemove(editing)}
+              >
+                <Trash2Icon aria-hidden="true" />
+                Remove
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
         <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
         <Button type="submit" disabled={submitting || closed !== null}>
           {submitting ? 'Saving…' : editing ? 'Save changes' : 'Create allocation'}

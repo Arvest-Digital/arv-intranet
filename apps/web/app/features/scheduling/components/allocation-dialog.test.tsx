@@ -25,6 +25,7 @@ function renderDialog(
   state: AllocationDialogState,
   answers: AllocationActionResult[],
   projects: ReadonlyArray<FilterOption> = OPEN,
+  actions: Pick<React.ComponentProps<typeof AllocationDialog>, 'onHistory' | 'onRemove'> = {},
 ) {
   const forms: FormData[] = [];
   const onDone = vi.fn();
@@ -39,6 +40,7 @@ function renderDialog(
           today={TODAY}
           onOpenChange={() => {}}
           onDone={onDone}
+          {...actions}
         />
       ),
     },
@@ -377,5 +379,30 @@ describe('AllocationDialog: overbooked days (schedule-daily-view AC-06)', () => 
     await user.click(within(confirm).getByRole('button', { name: 'Save anyway' }));
     await waitFor(() => expect(onDone).toHaveBeenCalled());
     expect(forms[1]!.get('confirm')).toBe('true');
+  });
+});
+
+describe('History and Remove in the edit form (schedule-daily-view AC-10)', () => {
+  it('offers both for an allocation being edited and hands over its target', async () => {
+    const onHistory = vi.fn();
+    const onRemove = vi.fn();
+    const target = atlasForOlena();
+    renderDialog({ mode: 'edit', target }, [], OPEN, { onHistory, onRemove });
+    const dialog = await screen.findByRole('dialog', { name: 'Edit allocation' });
+    const user = userEvent.setup();
+    await user.click(within(dialog).getByRole('button', { name: 'History' }));
+    expect(onHistory).toHaveBeenCalledWith(target);
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    expect(onRemove).toHaveBeenCalledWith(target);
+  });
+
+  it('offers neither when creating', async () => {
+    renderDialog({ mode: 'create', employeeId: null, startsOn: null, endsOn: null }, [], OPEN, {
+      onHistory: vi.fn(),
+      onRemove: vi.fn(),
+    });
+    const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
+    expect(within(dialog).queryByRole('button', { name: 'History' })).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: 'Remove' })).toBeNull();
   });
 });

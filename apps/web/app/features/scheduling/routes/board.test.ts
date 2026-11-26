@@ -1,5 +1,5 @@
 import { Board, DayView, FreeList, MySchedule } from '@arv/contracts/scheduling';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Schema } from 'effect';
 import { createElement } from 'react';
@@ -422,7 +422,11 @@ async function renderDayAs(permissions: string[], query: string) {
       path: '/',
       Component: Outlet,
       loader: () => ({ me }),
-      children: [{ path: 'schedule', Component: BoardRoute as never, loader: () => loaded }],
+      children: [
+        { path: 'schedule', Component: BoardRoute as never, loader: () => loaded },
+        // The history panel's resource route.
+        { path: 'schedule/allocations/:id/history', loader: () => ({ kind: 'list', entries: [] }) },
+      ],
     },
   ]);
   render(createElement(Stub, { initialEntries: [`/schedule${query}`] }));
@@ -489,6 +493,28 @@ describe('day view, starting a change (AC-09, AC-10, AC-11)', () => {
     const form = await screen.findByRole('dialog', { name: 'Edit allocation' });
     expect(form.textContent).toContain('Olena Kovalenko · Atlas CRM');
     expect(inputValue(form, 'End')).toBe('2026-11-25');
+  });
+
+  it("reaches Remove and History from a clicked bar's edit form (AC-10)", async () => {
+    setToday(W47);
+    const user = await renderDayAs(EDITOR, '?zoom=day');
+    const bar = screen.getByRole('button', {
+      name: 'Atlas CRM, 20h/wk, Mon 16 Nov – Wed 25 Nov. Edit allocation',
+    });
+    await user.click(bar);
+    let form = await screen.findByRole('dialog', { name: 'Edit allocation' });
+    await user.click(within(form).getByRole('button', { name: 'Remove' }));
+    expect(await screen.findByRole('dialog', { name: 'Remove allocation?' })).toBeTruthy();
+    await user.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Remove allocation?' })).toBeNull(),
+    );
+
+    await user.click(bar);
+    form = await screen.findByRole('dialog', { name: 'Edit allocation' });
+    await user.click(within(form).getByRole('button', { name: 'History' }));
+    expect(await screen.findByRole('dialog', { name: 'History' })).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Edit allocation' })).toBeNull();
   });
 
   it('gives a viewer read-only details and no selection (AC-11)', async () => {

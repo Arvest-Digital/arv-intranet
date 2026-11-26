@@ -435,6 +435,11 @@ function BoardScreen({
               if (!open) closeDialog();
             }}
             onDone={setDone}
+            onHistory={({ allocation, employeeName }) => {
+              closeDialog();
+              setHistory({ allocation, employeeName });
+            }}
+            onRemove={(target) => setDialog({ mode: 'remove', target })}
           />
         ) : null}
         {canEdit ? (
