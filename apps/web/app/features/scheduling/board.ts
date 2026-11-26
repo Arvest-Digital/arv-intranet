@@ -25,6 +25,22 @@ export const WEEKS_AHEAD = 52;
 export type BoardView = 'people' | 'project';
 
 /**
+ * The board's zoom (schedule-daily-view ADR-0001): week columns, or day columns over 1 to 4 weeks
+ * (`zoom=day`). Both read the same `from`, `weeks`, `team`, `project` and `view`.
+ */
+export type BoardZoom = 'week' | 'day';
+/** The day view's window: 2 weeks by default, 1 to 4 (schedule-daily-view AC-02). */
+export const DAY_WEEKS = 2;
+export const DAY_ZOOMS: ReadonlyArray<readonly [number, string]> = [
+  [1, '1 week'],
+  [2, '2 weeks'],
+  [3, '3 weeks'],
+  [4, '4 weeks'],
+];
+/** The number of weeks a zoom opens on. */
+export const defaultWeeks = (zoom: BoardZoom) => (zoom === 'day' ? DAY_WEEKS : MAX_WEEKS);
+
+/**
  * The «who's free» drawer's query (`freeWeeks`, `minFreeHours`). Kept as the raw strings from the
  * URL: the api checks them and answers every bad value with the one AC-05 message.
  */
@@ -41,6 +57,8 @@ export type BoardParams = {
   readonly team: string | null;
   readonly project: string | null;
   readonly view: BoardView;
+  /** Week or day columns; `weeks` counts weeks either way. */
+  readonly zoom: BoardZoom;
   /** The «who's free» drawer, open when set (`free=1`); it ignores the window and filters. */
   readonly free: FreeParams | null;
 };
@@ -63,18 +81,30 @@ export const isIsoDate = (value: string) =>
 /**
  * Reads the board's search params. A value that can't be right (a malformed date, a weeks count
  * outside 1–12, a filter that is not an id) is dropped, so the board falls back to its default.
+ * On the day zoom any whole number of weeks is kept: one outside 1–4 is a link the api refuses
+ * with the allowed range (schedule-daily-view AC-03), not one to quietly correct.
  */
 export function parseBoardParams(search: URLSearchParams): BoardParams {
   const from = search.get('from') ?? '';
-  const weeks = Number(search.get('weeks'));
+  const rawWeeks = search.get('weeks')?.trim() ?? '';
+  const weeks = rawWeeks === '' ? Number.NaN : Number(rawWeeks);
   const team = search.get('team') ?? '';
   const project = search.get('project') ?? '';
+  const zoom: BoardZoom = search.get('zoom') === 'day' ? 'day' : 'week';
   return {
     from: isIsoDate(from) ? mondayOf(from) : null,
-    weeks: Number.isInteger(weeks) && weeks >= 1 && weeks <= MAX_WEEKS ? weeks : MAX_WEEKS,
+    weeks:
+      zoom === 'day'
+        ? Number.isInteger(weeks)
+          ? weeks
+          : DAY_WEEKS
+        : Number.isInteger(weeks) && weeks >= 1 && weeks <= MAX_WEEKS
+          ? weeks
+          : MAX_WEEKS,
     team: UUID.test(team) ? team : null,
     project: UUID.test(project) ? project : null,
     view: search.get('view') === 'project' ? 'project' : 'people',
+    zoom,
     free: search.has('free')
       ? {
           weeks: search.get('freeWeeks') ?? FREE_DEFAULTS.weeks,
@@ -88,8 +118,9 @@ export function parseBoardParams(search: URLSearchParams): BoardParams {
 export function boardHref(params: BoardParams, patch: Partial<BoardParams> = {}): string {
   const next = { ...params, ...patch };
   const search = new URLSearchParams();
+  if (next.zoom === 'day') search.set('zoom', 'day');
   if (next.from) search.set('from', next.from);
-  if (next.weeks !== MAX_WEEKS) search.set('weeks', String(next.weeks));
+  if (next.weeks !== defaultWeeks(next.zoom)) search.set('weeks', String(next.weeks));
   if (next.team) search.set('team', next.team);
   if (next.project) search.set('project', next.project);
   if (next.view !== 'people') search.set('view', next.view);
@@ -189,6 +220,24 @@ export function windowLabel(weeks: ReadonlyArray<string>): string {
     return `W${isoWeek(first)} · ${weekRange(first)} ${addDays(first, 6).slice(0, 4)}`;
   }
   return `${weekName(first)} – ${weekName(last)}`;
+}
+
+/**
+ * The day view's window: «W47–W48 · 16–29 Nov 2026», one week «W48 · 23–29 Nov 2026», across a
+ * month «W49–W1 · 30 Nov – 10 Jan 2027» (the year of the last day).
+ */
+export function dayWindowLabel(weeks: ReadonlyArray<string>): string {
+  const first = weeks[0];
+  const last = weeks[weeks.length - 1];
+  if (!first || !last) return '';
+  const end = addDays(last, 6);
+  const range =
+    first.slice(0, 7) === end.slice(0, 7)
+      ? `${Number(first.slice(8, 10))}–${dayMonth(end)}`
+      : `${dayMonth(first)} – ${dayMonth(end)}`;
+  const w0 = isoWeek(first);
+  const w1 = isoWeek(last);
+  return `${w0 === w1 ? `W${w0}` : `W${w0}–W${w1}`} · ${range} ${end.slice(0, 4)}`;
 }
 
 // ---------- figures ----------

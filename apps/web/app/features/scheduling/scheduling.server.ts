@@ -9,6 +9,7 @@ import {
   AllocationHistoryPage,
   AllocationRemoval,
   Board,
+  DayView,
   FreeList,
   ImportResult,
   ImportStatus,
@@ -22,6 +23,7 @@ import { API_BASE_URL, type ApiResult, bindingFetch, failure } from '../../share
 import type { BoardParams, FilterOption, FreeParams } from './board';
 
 const decodeBoard = Schema.decodeUnknownSync(Board);
+const decodeDayView = Schema.decodeUnknownSync(DayView);
 const decodeFreeList = Schema.decodeUnknownSync(FreeList);
 const decodeMySchedule = Schema.decodeUnknownSync(MySchedule);
 const decodeAllocation = Schema.decodeUnknownSync(Allocation);
@@ -85,6 +87,26 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
       });
       if (!res.ok) return failure(res, 'Could not load the schedule');
       return { ok: true, value: decodeBoard(await res.json()) };
+    },
+
+    /**
+     * The board by day (schedule-daily-view AC-01, ADR-0001): 1 to 4 weeks of day columns from the
+     * week of `from`, narrowed by team and / or project, redacted for the viewer (AC-05). Another
+     * number of weeks or a window past 12 months back or 52 weeks ahead answers 400
+     * `scheduling.window_out_of_range` (AC-03); without view-whole-board or edit-allocations 403
+     * (AC-04).
+     */
+    async getDayView(params: BoardParams): Promise<ApiResult<DayView>> {
+      const res = await scheduling.scheduling['day-view'].$get({
+        query: {
+          ...(params.from ? { from: params.from } : {}),
+          weeks: params.weeks,
+          ...(params.team ? { teamId: params.team } : {}),
+          ...(params.project ? { projectId: params.project } : {}),
+        },
+      });
+      if (!res.ok) return failure(res, 'Could not load the day view');
+      return { ok: true, value: decodeDayView(await res.json()) };
     },
 
     /**
