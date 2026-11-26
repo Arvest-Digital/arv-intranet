@@ -106,6 +106,7 @@ export function holidayFailure(failed: ApiFailure, holidayDate: string): Holiday
             employeeName: week.employee.fullName,
             weekStart: week.weekStart,
             overMinutes: week.overMinutes,
+            overbookedDays: week.overbookedDays,
           })),
         }),
       });

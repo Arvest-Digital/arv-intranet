@@ -27,6 +27,7 @@ import {
   type OverbookedWeek,
   WEEKDAYS,
   weekLabel,
+  weekOverText,
   workingDaysText,
 } from '../employee-record';
 
@@ -503,7 +504,7 @@ function ConfirmOverbooking({
   return (
     <div className="flex flex-col gap-4">
       <DialogHeader>
-        <DialogTitle>These weeks will become overbooked</DialogTitle>
+        <DialogTitle>These weeks will become overbooked or worse</DialogTitle>
         {description ? <DialogDescription>{description}</DialogDescription> : null}
       </DialogHeader>
       <div className="overflow-hidden rounded-lg border border-border">
@@ -521,7 +522,7 @@ function ConfirmOverbooking({
                 <TableCell>{week.employeeName}</TableCell>
                 <TableCell className="num">{weekLabel(week.weekStart)}</TableCell>
                 <TableCell className="num text-right font-medium text-overload">
-                  +{hoursOf(week.overMinutes)}h
+                  {weekOverText(week)}
                 </TableCell>
               </TableRow>
             ))}

@@ -139,6 +139,7 @@ export function recordFailure(failed: ApiFailure): EmployeeRecordActionResult {
             employeeName: week.employee.fullName,
             weekStart: week.weekStart,
             overMinutes: week.overMinutes,
+            overbookedDays: week.overbookedDays,
           })),
         }),
       });

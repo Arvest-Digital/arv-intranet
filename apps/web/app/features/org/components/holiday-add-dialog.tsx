@@ -14,7 +14,7 @@ import {
 } from '~/shared/ui/dialog';
 import { Input } from '~/shared/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
-import { hoursOf, type OverbookedWeek, weekLabel } from '../employee-record';
+import { type OverbookedWeek, weekLabel, weekOverText } from '../employee-record';
 import { type HolidayActionResult, isIsoDate, longDateText } from '../holiday';
 
 /**
@@ -183,7 +183,8 @@ function ConfirmHolidayImpact({
     <div role="alertdialog" aria-label="Confirm the holiday" className="flex flex-col gap-4">
       <DialogHeader>
         <DialogTitle>
-          Adding {short} makes {weeks.length} {weeks.length === 1 ? 'week' : 'weeks'} overbooked
+          Adding {short} makes {weeks.length} {weeks.length === 1 ? 'week' : 'weeks'} overbooked or
+          worse
         </DialogTitle>
         <DialogDescription>
           {holidayName} · {day} lowers capacity for everyone who works that day.
@@ -204,7 +205,7 @@ function ConfirmHolidayImpact({
                 <TableCell>{week.employeeName}</TableCell>
                 <TableCell className="num">{weekLabel(week.weekStart)}</TableCell>
                 <TableCell className="num text-right font-medium text-overload">
-                  +{hoursOf(week.overMinutes)}h
+                  {weekOverText(week)}
                 </TableCell>
               </TableRow>
             ))}

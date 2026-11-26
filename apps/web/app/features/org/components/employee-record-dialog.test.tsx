@@ -122,6 +122,13 @@ describe('EmployeeRecordDialog', () => {
         weeks: [
           { employeeName: olena.fullName, weekStart: '2026-11-23', overMinutes: 480 },
           { employeeName: olena.fullName, weekStart: '2026-11-30', overMinutes: 120 },
+          // Only its Friday over, the week within capacity (schedule-daily-view AC-07).
+          {
+            employeeName: olena.fullName,
+            weekStart: '2026-12-07',
+            overMinutes: 0,
+            overbookedDays: ['2026-12-11'],
+          },
         ],
       },
       saved,
@@ -133,13 +140,17 @@ describe('EmployeeRecordDialog', () => {
     await user.type(hours, '24');
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
 
-    expect(await within(dialog).findByText('These weeks will become overbooked')).toBeTruthy();
+    expect(
+      await within(dialog).findByText('These weeks will become overbooked or worse'),
+    ).toBeTruthy();
     expect(
       within(dialog).getByText('Olena Kovalenko · contract hours 40h → 24h per week'),
     ).toBeTruthy();
     expect(within(dialog).getByText('W48 · 23 Nov')).toBeTruthy();
     expect(within(dialog).getByText('+8h')).toBeTruthy();
     expect(within(dialog).getByText('+2h')).toBeTruthy();
+    expect(within(dialog).getByText('Fri 11 Dec')).toBeTruthy();
+    expect(within(dialog).queryByText('+0h')).toBeNull();
     expect(within(dialog).getByText('Allocations are not changed.')).toBeTruthy();
     expect(forms[0]!.get('confirm')).toBeNull();
 

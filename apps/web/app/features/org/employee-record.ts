@@ -21,11 +21,15 @@ export type RecordField =
 
 export type FieldErrors = Partial<Record<RecordField, string>>;
 
-/** A resource-week the change would overbook (AC-19c), ready to list. */
+/**
+ * A resource-week the change would overbook or make worse (AC-19c; schedule-daily-view AC-07), ready
+ * to list. `overMinutes` is 0 when only its days are over; `overbookedDays` names them.
+ */
 export type OverbookedWeek = {
   readonly employeeName: string;
   readonly weekStart: string;
   readonly overMinutes: number;
+  readonly overbookedDays?: ReadonlyArray<string>;
 };
 
 /** What the employee-record action answers the dialog. */
@@ -110,6 +114,23 @@ export function weekLabel(monday: string): string {
   const yearStart = Date.UTC(thursday.getUTCFullYear(), 0, 1);
   const week = Math.ceil(((thursday.getTime() - yearStart) / 86_400_000 + 1) / 7);
   return `W${week} · ${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}`;
+}
+
+/**
+ * How far over a listed week is: its own hours over («+8h»), or — when only its days are over — the
+ * days («Fri 27 Nov», «Thu 24 Dec, Fri 25 Dec», «3 days»), never «+0h».
+ */
+export function weekOverText(week: OverbookedWeek): string {
+  const days = week.overbookedDays ?? [];
+  if (week.overMinutes > 0 || days.length === 0) return `+${hoursOf(week.overMinutes)}h`;
+  if (days.length > 2) return `${days.length} days`;
+  return days
+    .map((iso) => {
+      const date = new Date(`${iso}T00:00:00Z`);
+      const weekday = WEEKDAYS[(date.getUTCDay() + 6) % 7]?.short ?? '';
+      return `${weekday} ${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}`;
+    })
+    .join(', ');
 }
 
 /** A business date for reading: «2026-12-15» → «15 Dec 2026». */

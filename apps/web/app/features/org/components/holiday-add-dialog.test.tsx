@@ -30,6 +30,13 @@ const confirm: HolidayActionResult = {
   weeks: [
     { employeeName: 'Olena Kovalenko', weekStart: '2026-12-21', overMinutes: 480 },
     { employeeName: 'Marko Ivanov', weekStart: '2026-12-21', overMinutes: 240 },
+    // Already at 32/32, only Thursday over: 0 hours over of its own (schedule-daily-view AC-07).
+    {
+      employeeName: 'Iryna Bondar',
+      weekStart: '2026-12-21',
+      overMinutes: 0,
+      overbookedDays: ['2026-12-24'],
+    },
   ],
 };
 
@@ -55,10 +62,14 @@ describe('HolidayAddDialog', () => {
 
     const impact = await screen.findByRole('alertdialog');
     expect(
-      within(impact).getByRole('heading', { name: 'Adding 25 Dec makes 2 weeks overbooked' }),
+      within(impact).getByRole('heading', {
+        name: 'Adding 25 Dec makes 3 weeks overbooked or worse',
+      }),
     ).toBeTruthy();
     expect(within(impact).getByText('Olena Kovalenko')).toBeTruthy();
     expect(within(impact).getByText('+8h')).toBeTruthy();
+    expect(within(impact).getByText('Thu 24 Dec')).toBeTruthy();
+    expect(within(impact).queryByText('+0h')).toBeNull();
     expect(within(impact).getByText('Allocations are not changed.')).toBeTruthy();
     expect(onAdded).not.toHaveBeenCalled();
     expect(forms[0]!.get('confirm')).toBeNull();

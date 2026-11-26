@@ -68,6 +68,7 @@ describe('holidays action', () => {
             employee: { id: olena.id, fullName: olena.fullName, team: null },
             weekStart: '2026-12-21',
             overMinutes: 480,
+            overbookedDays: ['2026-12-24'],
           },
         ],
       }),
@@ -76,7 +77,14 @@ describe('holidays action', () => {
       data: {
         ok: false,
         kind: 'confirm',
-        weeks: [{ employeeName: 'Olena Kovalenko', weekStart: '2026-12-21', overMinutes: 480 }],
+        weeks: [
+          {
+            employeeName: 'Olena Kovalenko',
+            weekStart: '2026-12-21',
+            overMinutes: 480,
+            overbookedDays: ['2026-12-24'],
+          },
+        ],
       },
     });
 
