@@ -29,7 +29,7 @@ const END_OF_TIME: IsoDate = '9999-12-31';
  * the board and every save warning (schedule-daily-view AC-07, flow 5; amends AC-19c): a week whose
  * hours over its capacity grow or that gains an overbooked day. Each names all of its overbooked
  * days; `overMinutes` is the week's own hours over, 0 when only its days are. Exact ticks
- * (ADR-0005).
+ * (ADR-0005). Only days from `today` on can be newly overbooked (AC-09b); `from` is just the range.
  */
 const madeOverbooked = (
   employeeId: EmployeeId,
@@ -38,10 +38,12 @@ const madeOverbooked = (
   after: { readonly terms: EmploymentTerms; readonly holidays: Holidays },
   from: IsoDate,
   to: IsoDate,
+  today: IsoDate,
 ): ReadonlyArray<OverbookedWeek> => {
   const judge = (side: typeof before) =>
     overbookingOf({ terms: side.terms, allocations }, side.holidays, from, to);
-  return madeWorse(judge(before), judge(after), from).overbookedWeeks.map((week) => ({
+  // Days before today never count as newly overbooked: the past is not rewritten (AC-09b).
+  return madeWorse(judge(before), judge(after), today).overbookedWeeks.map((week) => ({
     employeeId,
     weekStart: week.weekStart,
     // Whole minutes for the warning; rounded up so a sliver over never reads as 0.
@@ -62,7 +64,8 @@ const holidaySet = (holidays: ReadonlyArray<{ readonly holidayDate: CalendarDate
  */
 export const termsChangeImpact = (employeeId: EmployeeId, terms: EmployeeTerms) =>
   Effect.gen(function* () {
-    const from = isoWeekStart(yield* (yield* Today).date);
+    const today = yield* (yield* Today).date;
+    const from = isoWeekStart(today);
     const allocations = yield* AllocationRepository;
     const org = yield* OrgApi;
 
@@ -88,6 +91,7 @@ export const termsChangeImpact = (employeeId: EmployeeId, terms: EmployeeTerms) 
       { terms, holidays: holidayDates },
       from,
       to,
+      today,
     );
   });
 
@@ -99,7 +103,8 @@ export const termsChangeImpact = (employeeId: EmployeeId, terms: EmployeeTerms) 
  */
 export const holidayAddedImpact = (holidayDate: CalendarDate) =>
   Effect.gen(function* () {
-    const thisWeek = isoWeekStart(yield* (yield* Today).date);
+    const today = yield* (yield* Today).date;
+    const thisWeek = isoWeekStart(today);
     const from = isoWeekStart(holidayDate);
     if (from < thisWeek) return [];
     const to = addDays(from, 6);
@@ -126,6 +131,7 @@ export const holidayAddedImpact = (holidayDate: CalendarDate) =>
         { terms, holidays: after },
         from,
         to,
+        today,
       );
     });
   });

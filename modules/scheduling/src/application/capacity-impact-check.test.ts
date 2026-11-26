@@ -171,6 +171,29 @@ describe('CapacityImpactCheck.termsChange — per day (schedule-daily-view AC-07
       },
     ]);
   });
+  it('never names a day before today in the current week as newly overbooked (AC-09b)', async () => {
+    // Today is Wednesday 2026-10-28. Monday 2026-10-26 (already past) holds 8 hours.
+    const resource = fakes.seedResource({ contractMinutes: 40 * H });
+    fakes.seedAllocation(
+      resource.employeeId,
+      fakes.seedProject().id,
+      [day('2026-10-26', '2026-10-26', 8)],
+      planner(),
+    );
+
+    // 20 contract hours leave Monday 8 of 4 hours, but that day is behind us; the week (8 of 20)
+    // stays within capacity, so nothing from today on gets worse.
+    const weeks = await check((port) =>
+      port.termsChange(resource.employeeId, {
+        contractMinutes: 20 * H,
+        workingDays: [1, 2, 3, 4, 5],
+        employmentStart: '2025-01-06',
+        employmentEnd: null,
+      }),
+    );
+
+    expect(weeks).toEqual([]);
+  });
 });
 
 describe('CapacityImpactCheck.holidayAdded', () => {
