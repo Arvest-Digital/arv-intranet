@@ -99,6 +99,42 @@ describe('selecting days (AC-09)', () => {
     );
   });
 
+  it('leaves away days out of the working-day count', async () => {
+    const user = renderGrid(editing(), people());
+    // Thu 26 Nov is Olena's annual leave.
+    await user.click(dayButton('Wed 25 Nov'));
+    await user.keyboard('{Shift>}');
+    await user.click(dayButton('Fri 27 Nov'));
+    await user.keyboard('{/Shift}');
+    expect(screen.getByRole('dialog', { name: 'Selected days' }).textContent).toContain(
+      'Wed 25 Nov – Fri 27 Nov · 2 working days',
+    );
+  });
+
+  it('leaves days past the employment end out of the working-day count', async () => {
+    const data = dayViewFixture();
+    const [olena, ...rest] = data.rows;
+    if (!olena) throw new Error('no Olena');
+    const ended = {
+      ...olena,
+      employmentEnd: '2026-11-24',
+      days: olena.days.map((d) =>
+        d.date === '2026-11-25' ? { ...d, state: 'needs-attention' as const } : d,
+      ),
+    };
+    const user = renderGrid(
+      editing(),
+      <PeopleDayGrid data={{ ...data, rows: [ended, ...rest] }} today={TODAY} />,
+    );
+    await user.click(dayButton('Tue 24 Nov'));
+    await user.keyboard('{Shift>}');
+    await user.click(dayButton('Wed 25 Nov'));
+    await user.keyboard('{/Shift}');
+    expect(screen.getByRole('dialog', { name: 'Selected days' }).textContent).toContain(
+      'Tue 24 Nov – Wed 25 Nov · 1 working day',
+    );
+  });
+
   it('never selects across rows', async () => {
     const user = renderGrid(editing(), people());
     await user.pointer([

@@ -152,9 +152,20 @@ export function DaySelectionScope({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Days in the range that are not non-working (weekends, public holidays, days off). */
+/**
+ * Days in the range the resource is there to work: not non-working (weekends, public holidays,
+ * days off, and days outside employment with nothing booked), not past the employment end with
+ * work still booked (`needs-attention`), and not away on leave.
+ */
 const workingDays = (days: ReadonlyArray<DayCell>, from: string, to: string) =>
-  days.filter((d) => d.date >= from && d.date <= to && d.state !== 'non-working').length;
+  days.filter(
+    (d) =>
+      d.date >= from &&
+      d.date <= to &&
+      d.state !== 'non-working' &&
+      d.state !== 'needs-attention' &&
+      !d.away,
+  ).length;
 
 const ringEdges = (first: boolean, last: boolean) =>
   [
