@@ -495,6 +495,31 @@
         "e2e/tests/scheduling/gestures.spec.ts",
         "e2e/tests/scheduling/gestures-perf.spec.ts"
       ]
+    },
+    {
+      "id": "T34",
+      "title": "Carry the hours behind overbooked days into the API and show them as in design V3 (availability chart, allocated/capacity, per-day hours over)",
+      "layer": "ports",
+      "deps": [
+        "T12"
+      ],
+      "acs": [
+        "AC-06",
+        "AC-07"
+      ],
+      "dod": "Contract and presenter tests cover per-week existing vs this-change hours, org allocated/capacity per week and per-day notes, and per-day minutes over on board cells; component tests show the availability chart, the org allocated/capacity column with day notes, and a board cell reading «Wed +8h».",
+      "files_hint": [
+        "packages/contracts/src/scheduling/writes.ts",
+        "packages/contracts/src/scheduling/reads.ts",
+        "packages/contracts/src/org/errors.ts",
+        "modules/scheduling/src/http/presenter.ts",
+        "modules/scheduling/src/application/board.ts",
+        "modules/org/src/http/presenter.ts",
+        "apps/web/app/features/scheduling/components/overbooking-tables.tsx",
+        "apps/web/app/features/scheduling/board.ts",
+        "apps/web/app/features/org/components/capacity-impact-table.tsx",
+        "apps/web/app/features/org/components/holiday-add-dialog.tsx"
+      ]
     }
   ]
 }

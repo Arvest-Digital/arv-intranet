@@ -38,8 +38,9 @@
 | [T31](./t31-pointer-gesture-island.md) | Build the pointer gesture island over the day grid: move and edge drags with a live preview, drop to save, confirm or revert | S2 | ui | TBD lead | L | T28, T30, T10 | todo |
 | [T32](./t32-keyboard-gestures.md) | Add keyboard move and stretch to the gesture island (arrow keys, confirm, Escape to cancel) | S2 | ui | TBD lead | M | T31 | todo |
 | [T33](./t33-s2-e2e-and-perf.md) | Add stage 2 e2e: drag and keyboard specs, a keyboard-only axe run, and the 300 ms preview performance test | S2 | tests | TBD lead | M | T32 | todo |
+| [T34](./t34-overbooking-details-in-confirms-and-cells.md) | Carry the hours behind overbooked days into the API and show them as in design V3 (availability chart, allocated/capacity, per-day hours over) | S1 | ports | TBD lead | L | T12 | todo |
 
-**Total:** 33 tasks, ~18.25 person-days (stage 1: ~7 · stage 3: ~7.5 · stage 2: ~3.75).
+**Total:** 34 tasks, ~19.25 person-days (stage 1: ~8 · stage 3: ~7.5 · stage 2: ~3.75).
 
 **Gates outside the DAG:**
 - **T21** waits for the PRD §8 import decision (PM + Tech Lead, before stage 3).
