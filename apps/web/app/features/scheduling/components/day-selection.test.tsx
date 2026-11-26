@@ -71,6 +71,15 @@ describe('selecting days (AC-09)', () => {
     expect(screen.queryByRole('dialog', { name: 'Selected days' })).toBeNull();
   });
 
+  it('opens the menu outside the scrolling grid, keeping the focus on the days', async () => {
+    const user = renderGrid(editing(), people());
+    await user.click(dayButton('Tue 17 Nov'));
+    const menu = screen.getByRole('dialog', { name: 'Selected days' });
+    // In a portal: the grid's overflow cannot clip it, nor its sticky header cover it.
+    expect(screen.getByRole('table').contains(menu)).toBe(false);
+    expect(document.activeElement).toBe(dayButton('Tue 17 Nov'));
+  });
+
   it('stretches a selection with shift-click and books leave for it', async () => {
     const value = editing();
     const user = renderGrid(value, people());

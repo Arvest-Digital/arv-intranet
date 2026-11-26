@@ -13,6 +13,7 @@ import {
 } from 'react';
 import { cn } from '~/shared/lib/utils';
 import { Button } from '~/shared/ui/button';
+import { Popover, PopoverContent } from '~/shared/ui/popover';
 import { dayName, dayRangeName } from '../day-view';
 import { AllocationEditingContext, useAllocationEditing } from './allocation-popover';
 
@@ -69,6 +70,8 @@ type DaySelection = {
   readonly focus: (row: string, date: string) => void;
   readonly clear: () => void;
   readonly start: (kind: 'allocation' | 'leave') => void;
+  /** The open menu (rendered in a portal, outside the row). */
+  readonly menu: React.RefObject<HTMLDivElement | null>;
 };
 
 const DaySelectionContext = createContext<DaySelection | null>(null);
@@ -83,6 +86,7 @@ export function DaySelectionScope({ children }: { children: React.ReactNode }) {
   const phone = useIsPhone();
   const [selection, setSelection] = useState<Selection | null>(null);
   const [focused, setFocused] = useState<DaySelection['focused']>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const enabled = Boolean(editing?.canEdit && editing.startFromDays) && !phone;
 
   const dragging = selection?.dragging ?? false;
@@ -138,7 +142,7 @@ export function DaySelectionScope({ children }: { children: React.ReactNode }) {
   const value = useMemo<DaySelection | null>(
     () =>
       enabled && editing
-        ? { today: editing.today, selection, focused, select, focus, clear, start }
+        ? { today: editing.today, selection, focused, select, focus, clear, start, menu }
         : null,
     [enabled, editing, selection, focused, select, focus, clear, start],
   );
@@ -201,6 +205,7 @@ export function DaySelectCell({
 }) {
   const ctx = useContext(DaySelectionContext);
   const descriptionId = useId();
+  const buttonRef = useRef<HTMLButtonElement>(null);
   if (!ctx || date < ctx.today) return null;
   const { selection, focused } = ctx;
   const mine = selection?.target.key === target.key ? selection : null;
@@ -208,15 +213,15 @@ export function DaySelectCell({
   const tabStop = focused?.row === target.key ? focused.date === date : date === firstDate;
 
   // Enter or Space: select the day, or — inside the range — move to the menu.
-  const activate = (button: HTMLButtonElement, shift: boolean) => {
+  const activate = (shift: boolean) => {
     if (inRange && !mine.dragging) {
-      button.closest('tr')?.querySelector<HTMLButtonElement>('[data-day-menu] button')?.focus();
+      ctx.menu.current?.querySelector<HTMLButtonElement>('button')?.focus();
     } else ctx.select(target, date, shift, false);
   };
   const onKeyUp = (event: React.KeyboardEvent<HTMLButtonElement>) => {
     if (event.key !== ' ') return;
     event.preventDefault();
-    activate(event.currentTarget, event.shiftKey);
+    activate(event.shiftKey);
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
@@ -236,7 +241,7 @@ export function DaySelectCell({
       }
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      activate(button, event.shiftKey);
+      activate(event.shiftKey);
     } else if (event.key === ' ') {
       // Space acts on keyup: moving the focus on keydown would let the keyup press the menu's
       // «New allocation». Cancelling keydown keeps the browser from clicking the day itself.
@@ -251,6 +256,7 @@ export function DaySelectCell({
   return (
     <>
       <button
+        ref={buttonRef}
         type="button"
         data-day-select=""
         data-date={date}
@@ -282,9 +288,16 @@ export function DaySelectCell({
       {first && !mine.dragging ? (
         <DaySelectionMenu
           heading={`${target.employeeName} · ${dayRangeName(mine.from, mine.to)} · ${workingDaysText(workingDays(days, mine.from, mine.to))}`}
-          to={mine.to}
+          menuRef={ctx.menu}
+          anchor={buttonRef}
           onStart={ctx.start}
-          onCancel={ctx.clear}
+          onCancel={() => {
+            const row = buttonRef.current?.closest('tr');
+            ctx.clear();
+            row
+              ?.querySelector<HTMLButtonElement>(`[data-day-select][data-date="${mine.to}"]`)
+              ?.focus();
+          }}
         />
       ) : null}
     </>
@@ -293,51 +306,69 @@ export function DaySelectCell({
 
 const workingDaysText = (n: number) => `${n} working day${n === 1 ? '' : 's'}`;
 
-/** The menu anchored under the selection: «New allocation», «Book leave», Esc to cancel. */
+/**
+ * The menu anchored under the selection's first day: «New allocation», «Book leave», Esc to cancel.
+ * It is rendered in a portal so the grid's horizontal scroll cannot clip it and the sticky header
+ * cannot cover it. It opens without taking the focus (the keyboard stays on the days until Enter
+ * or Space on a selected day moves it here); the selection, not the popover, decides when it
+ * closes, so the popover's own dismissals are ignored.
+ */
 function DaySelectionMenu({
+  menuRef,
+  anchor,
   heading,
-  to,
   onStart,
   onCancel,
 }: {
+  menuRef: React.RefObject<HTMLDivElement | null>;
+  anchor: React.RefObject<HTMLButtonElement | null>;
   heading: string;
-  /** The range's last day, which gets the focus back on Esc. */
-  to: string;
   onStart: (kind: 'allocation' | 'leave') => void;
+  /** Cancels the selection and returns the focus to its last day. */
   onCancel: () => void;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
   return (
-    <div
-      ref={ref}
-      role="dialog"
-      aria-label="Selected days"
-      data-day-menu=""
-      onKeyDown={(event) => {
-        if (event.key !== 'Escape') return;
-        event.preventDefault();
-        const row = ref.current?.closest('tr');
-        onCancel();
-        row?.querySelector<HTMLButtonElement>(`[data-day-select][data-date="${to}"]`)?.focus();
-      }}
-      className="absolute top-[calc(100%+8px)] left-0 z-[8] flex w-max max-w-80 flex-col gap-2.5 rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-lg"
-    >
-      <p className="num text-[13px] leading-[18px] font-semibold">{heading}</p>
-      <div className="flex gap-2">
-        <Button size="sm" aria-haspopup="dialog" onClick={() => onStart('allocation')}>
-          <PlusIcon aria-hidden="true" />
-          New allocation
-        </Button>
-        <Button size="sm" variant="outline" aria-haspopup="dialog" onClick={() => onStart('leave')}>
-          Book leave
-        </Button>
-      </div>
-      <p className="text-xs text-muted-foreground">
-        <kbd className="rounded border border-border px-1 font-mono text-[11px] text-foreground">
-          Esc
-        </kbd>{' '}
-        to cancel
-      </p>
-    </div>
+    <Popover open onOpenChange={() => {}}>
+      <PopoverContent
+        ref={menuRef}
+        anchor={anchor}
+        side="bottom"
+        align="start"
+        sideOffset={8}
+        initialFocus={false}
+        finalFocus={false}
+        role="dialog"
+        aria-label="Selected days"
+        data-day-menu=""
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape') return;
+          event.preventDefault();
+          onCancel();
+        }}
+        className="w-max max-w-80 gap-2.5 p-3"
+      >
+        <p className="num text-[13px] leading-[18px] font-semibold">{heading}</p>
+        <div className="flex gap-2">
+          <Button size="sm" aria-haspopup="dialog" onClick={() => onStart('allocation')}>
+            <PlusIcon aria-hidden="true" />
+            New allocation
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            aria-haspopup="dialog"
+            onClick={() => onStart('leave')}
+          >
+            Book leave
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          <kbd className="rounded border border-border px-1 font-mono text-[11px] text-foreground">
+            Esc
+          </kbd>{' '}
+          to cancel
+        </p>
+      </PopoverContent>
+    </Popover>
   );
 }
