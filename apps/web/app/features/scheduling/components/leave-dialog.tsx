@@ -37,14 +37,24 @@ import {
   ALLOCATION_ACTION,
   DateInput,
   FieldShell,
+  FilledFromSelection,
   ProjectSwatch,
   type Resource,
 } from './allocation-dialog';
 import { Avatar } from './board-grid';
 import { OverbookedDaysTable, OverbookedWeeksTable } from './overbooking-tables';
 
-/** «Book leave» is open, for this person when one is chosen already. */
-export type LeaveDialogState = { readonly employeeId: string | null };
+/**
+ * «Book leave» is open, for this person when one is chosen already; a day-view selection also
+ * brings its dates and, in a leave type's row, that type (schedule-daily-view AC-09).
+ */
+export type LeaveDialogState = {
+  readonly employeeId: string | null;
+  readonly startsOn?: string | null;
+  readonly endsOn?: string | null;
+  readonly projectId?: string | null;
+  readonly fromSelection?: boolean;
+};
 
 /**
  * Book leave (US-04, critical flow 6): a person, a leave type — an open leave-type project — and
@@ -111,9 +121,9 @@ function LeaveBody({
   const leaveTypes = projects.filter((p) => p.type === 'leave' && p.status !== 'closed');
   const [values, setValues] = useState<LeaveValues>(() => ({
     employeeId: state.employeeId ?? '',
-    projectId: leaveTypes[0]?.id ?? '',
-    startsOn: today,
-    endsOn: '',
+    projectId: leaveTypes.find((p) => p.id === state.projectId)?.id ?? leaveTypes[0]?.id ?? '',
+    startsOn: state.startsOn ?? today,
+    endsOn: state.endsOn ?? '',
   }));
   const [view, setView] = useState<'form' | 'confirm'>('form');
   const [checked, setChecked] = useState<FieldErrors | null>(null);
@@ -217,6 +227,7 @@ function LeaveBody({
           Leave is booked in whole working days and takes the full daily capacity.
         </DialogDescription>
       </DialogHeader>
+      {state.fromSelection ? <FilledFromSelection /> : null}
       {alertError ? (
         <Alert variant="destructive">
           <CircleAlertIcon aria-hidden="true" />

@@ -34,6 +34,19 @@ export type AllocationEditing = {
   readonly today: string;
   readonly open: (state: AllocationDialogState) => void;
   readonly openHistory: (target: HistoryTarget) => void;
+  /**
+   * Opens «New allocation» or «Book leave» for days selected on the day view (schedule-daily-view
+   * AC-09). Absent where the grid offers no selection.
+   */
+  readonly startFromDays?: (kind: 'allocation' | 'leave', days: DayRange) => void;
+};
+
+/** One continuous range of days in one resource's row; the project of a by-project row. */
+export type DayRange = {
+  readonly employeeId: string;
+  readonly projectId: string | null;
+  readonly from: string;
+  readonly to: string;
 };
 
 export const AllocationEditingContext = createContext<AllocationEditing | null>(null);

@@ -1,0 +1,247 @@
+import { cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createRoutesStub } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ATLAS, dayViewFixture } from '../test-data';
+import { type AllocationEditing, AllocationEditingContext } from './allocation-popover';
+import { PeopleDayGrid, ProjectDayGrid } from './day-grid';
+
+// schedule-daily-view T10: starting a change from the day view (AC-09, AC-10, AC-11).
+
+afterEach(cleanup);
+
+const TODAY = '2026-11-16';
+const OLENA = '01933b8e-0000-7000-8000-000000000301';
+
+function editing(overrides: Partial<AllocationEditing> = {}): AllocationEditing {
+  return {
+    canEdit: true,
+    today: TODAY,
+    open: vi.fn(),
+    openHistory: vi.fn(),
+    startFromDays: vi.fn(),
+    ...overrides,
+  };
+}
+
+function renderGrid(value: AllocationEditing, grid: React.ReactNode) {
+  const Stub = createRoutesStub([
+    {
+      path: '/schedule',
+      Component: () => (
+        <AllocationEditingContext.Provider value={value}>{grid}</AllocationEditingContext.Provider>
+      ),
+    },
+  ]);
+  render(<Stub initialEntries={['/schedule']} />);
+  return userEvent.setup();
+}
+
+const people = (today = TODAY) => <PeopleDayGrid data={dayViewFixture()} today={today} />;
+const dayButton = (day: string, name = 'Olena Kovalenko') =>
+  screen.getByRole('button', { name: `Select ${day} for ${name}` });
+
+describe('selecting days (AC-09)', () => {
+  it('drags Tuesday to Thursday in one row and opens «New allocation» with them', async () => {
+    const value = editing();
+    const user = renderGrid(value, people());
+    await user.pointer([
+      { keys: '[MouseLeft>]', target: dayButton('Tue 17 Nov') },
+      { target: dayButton('Wed 18 Nov') },
+      { target: dayButton('Thu 19 Nov') },
+      { keys: '[/MouseLeft]', target: dayButton('Thu 19 Nov') },
+    ]);
+    const menu = screen.getByRole('dialog', { name: 'Selected days' });
+    expect(menu.textContent).toContain(
+      'Olena Kovalenko · Tue 17 Nov – Thu 19 Nov · 3 working days',
+    );
+    for (const day of ['Tue 17 Nov', 'Wed 18 Nov', 'Thu 19 Nov']) {
+      expect(dayButton(day).getAttribute('aria-pressed')).toBe('true');
+    }
+    expect(dayButton('Mon 16 Nov').getAttribute('aria-pressed')).toBe('false');
+
+    await user.click(within(menu).getByRole('button', { name: 'New allocation' }));
+    expect(value.startFromDays).toHaveBeenCalledWith('allocation', {
+      employeeId: OLENA,
+      projectId: null,
+      from: '2026-11-17',
+      to: '2026-11-19',
+    });
+    // The selection is gone once the form opens.
+    expect(screen.queryByRole('dialog', { name: 'Selected days' })).toBeNull();
+  });
+
+  it('stretches a selection with shift-click and books leave for it', async () => {
+    const value = editing();
+    const user = renderGrid(value, people());
+    await user.click(dayButton('Thu 19 Nov'));
+    await user.keyboard('{Shift>}');
+    await user.click(dayButton('Tue 17 Nov'));
+    await user.keyboard('{/Shift}');
+    const menu = screen.getByRole('dialog', { name: 'Selected days' });
+    await user.click(within(menu).getByRole('button', { name: 'Book leave' }));
+    expect(value.startFromDays).toHaveBeenCalledWith('leave', {
+      employeeId: OLENA,
+      projectId: null,
+      from: '2026-11-17',
+      to: '2026-11-19',
+    });
+  });
+
+  it('counts only working days in the menu (weekend and holiday left out)', async () => {
+    const user = renderGrid(editing(), people());
+    await user.click(dayButton('Fri 20 Nov'));
+    await user.keyboard('{Shift>}');
+    await user.click(dayButton('Tue 24 Nov'));
+    await user.keyboard('{/Shift}');
+    expect(screen.getByRole('dialog', { name: 'Selected days' }).textContent).toContain(
+      'Fri 20 Nov – Tue 24 Nov · 2 working days',
+    );
+  });
+
+  it('never selects across rows', async () => {
+    const user = renderGrid(editing(), people());
+    await user.pointer([
+      { keys: '[MouseLeft>]', target: dayButton('Tue 17 Nov') },
+      { target: dayButton('Thu 19 Nov', 'Taras Melnyk') },
+      { keys: '[/MouseLeft]', target: dayButton('Thu 19 Nov', 'Taras Melnyk') },
+    ]);
+    expect(dayButton('Tue 17 Nov').getAttribute('aria-pressed')).toBe('true');
+    expect(dayButton('Thu 19 Nov', 'Taras Melnyk').getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('dialog', { name: 'Selected days' }).textContent).toContain(
+      'Olena Kovalenko · Tue 17 Nov · 1 working day',
+    );
+  });
+
+  it('selects by keyboard: arrows move, Shift+arrows stretch, Enter opens the menu, Esc cancels', async () => {
+    const value = editing();
+    const user = renderGrid(value, people());
+    // One tab stop per row: its first selectable day.
+    expect(dayButton('Mon 16 Nov').tabIndex).toBe(0);
+    expect(dayButton('Tue 17 Nov').tabIndex).toBe(-1);
+    dayButton('Mon 16 Nov').focus();
+    await user.keyboard('{ArrowRight}');
+    expect(document.activeElement).toBe(dayButton('Tue 17 Nov'));
+    await user.keyboard('{Shift>}{ArrowRight}{ArrowRight}{/Shift}');
+    expect(document.activeElement).toBe(dayButton('Thu 19 Nov'));
+    expect(dayButton('Tue 17 Nov').getAttribute('aria-pressed')).toBe('true');
+    expect(dayButton('Thu 19 Nov').getAttribute('aria-pressed')).toBe('true');
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Selected days' })).toBeNull();
+
+    await user.keyboard('{Shift>}{ArrowLeft}{ArrowLeft}{/Shift}');
+    const menu = screen.getByRole('dialog', { name: 'Selected days' });
+    expect(menu.textContent).toContain('Tue 17 Nov – Thu 19 Nov');
+    await user.keyboard('{Enter}');
+    const create = within(menu).getByRole('button', { name: 'New allocation' });
+    expect(document.activeElement).toBe(create);
+    // Esc from the menu cancels and returns to the days.
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Selected days' })).toBeNull();
+    expect(document.activeElement).toBe(dayButton('Thu 19 Nov'));
+
+    await user.keyboard('{Enter}');
+    await user.keyboard('{Enter}');
+    await user.keyboard('{Enter}');
+    expect(value.startFromDays).toHaveBeenCalledWith('allocation', {
+      employeeId: OLENA,
+      projectId: null,
+      from: '2026-11-19',
+      to: '2026-11-19',
+    });
+  });
+
+  it('prefills the project of a by-project row', async () => {
+    const value = editing();
+    const user = renderGrid(value, <ProjectDayGrid data={dayViewFixture()} today={TODAY} />);
+    // Olena sits under Atlas CRM and under Annual leave: her Atlas row comes first.
+    const [atlasRow] = screen.getAllByRole('button', {
+      name: 'Select Tue 17 Nov for Olena Kovalenko',
+    });
+    if (!atlasRow) throw new Error('no Atlas row');
+    await user.click(atlasRow);
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'Selected days' })).getByRole('button', {
+        name: 'New allocation',
+      }),
+    );
+    expect(value.startFromDays).toHaveBeenCalledWith('allocation', {
+      employeeId: OLENA,
+      projectId: ATLAS.id,
+      from: '2026-11-17',
+      to: '2026-11-17',
+    });
+  });
+
+  it('offers no selection on days before today', () => {
+    renderGrid(editing({ today: '2026-11-18' }), people('2026-11-18'));
+    expect(
+      screen.queryByRole('button', { name: 'Select Tue 17 Nov for Olena Kovalenko' }),
+    ).toBeNull();
+    expect(dayButton('Wed 18 Nov').tabIndex).toBe(0);
+  });
+});
+
+describe('clicking a bar (AC-10)', () => {
+  it('opens the edit form of that allocation for an editor', async () => {
+    const value = editing();
+    const user = renderGrid(value, people());
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Atlas CRM, 20h/wk, Mon 16 Nov – Wed 25 Nov. Edit allocation',
+      }),
+    );
+    expect(value.open).toHaveBeenCalledWith({
+      mode: 'edit',
+      target: expect.objectContaining({
+        employeeName: 'Olena Kovalenko',
+        allocation: expect.objectContaining({ project: ATLAS }),
+      }),
+    });
+  });
+
+  it('keeps the details popover for leave, which is changed with «Book leave»', () => {
+    renderGrid(editing(), people());
+    expect(
+      screen.getAllByRole('button', { name: /^Annual leave.*Open details$/ }).length,
+    ).toBeGreaterThan(0);
+  });
+});
+
+describe('a viewer without edit-allocations (AC-11)', () => {
+  it('selects nothing and gets read-only details with leave redacted', async () => {
+    const value = editing({ canEdit: false });
+    const user = renderGrid(
+      value,
+      <PeopleDayGrid data={dayViewFixture({ leaveReasons: false })} today={TODAY} />,
+    );
+    expect(screen.queryByRole('button', { name: /^Select / })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Edit allocation$/ })).toBeNull();
+    // Pressing a day does nothing.
+    await user.click(screen.getByRole('cell', { name: /^Olena Kovalenko, Tue 17 Nov:/ }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Atlas CRM, 20h/wk, Mon 16 Nov – Wed 25 Nov. Open details',
+      }),
+    );
+    const details = await screen.findByRole('dialog', { name: 'Atlas CRM' });
+    expect(within(details).queryByRole('button', { name: 'Edit' })).toBeNull();
+    expect(within(details).queryByRole('button', { name: 'Remove' })).toBeNull();
+    expect(within(details).getByText('Dates')).toBeTruthy();
+    expect(within(details).getByText('Rate')).toBeTruthy();
+    await user.keyboard('{Escape}');
+
+    const away = screen.getAllByRole('button', { name: /^Away.*Open details$/ })[0];
+    if (!away) throw new Error('no leave bar');
+    expect(away.textContent).not.toContain('Annual leave');
+    await user.click(away);
+    const leave = await screen.findByRole('dialog', { name: 'Away' });
+    expect(leave.textContent).not.toContain('Annual leave');
+    expect(within(leave).queryByRole('button', { name: 'Edit' })).toBeNull();
+    expect(value.open).not.toHaveBeenCalled();
+    expect(value.startFromDays).not.toHaveBeenCalled();
+  });
+});

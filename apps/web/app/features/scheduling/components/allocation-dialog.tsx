@@ -4,6 +4,7 @@ import {
   CircleAlertIcon,
   InfoIcon,
   LockIcon,
+  SquareCheckIcon,
   Trash2Icon,
   TriangleAlertIcon,
 } from 'lucide-react';
@@ -74,6 +75,10 @@ export type AllocationDialogState =
       readonly employeeId: string | null;
       readonly startsOn: string | null;
       readonly endsOn: string | null;
+      /** A project to start with (a day-view selection in a project's row). */
+      readonly projectId?: string | null;
+      /** Opened from days selected on the day view (schedule-daily-view AC-09). */
+      readonly fromSelection?: boolean;
     }
   | { readonly mode: 'edit'; readonly target: AllocationTarget }
   | { readonly mode: 'remove'; readonly target: AllocationTarget };
@@ -128,6 +133,16 @@ export function AllocationDialog({
   );
 }
 
+/** The quiet note on a form prefilled from a day-view selection (schedule-daily-view AC-09). */
+export function FilledFromSelection() {
+  return (
+    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+      <SquareCheckIcon aria-hidden="true" className="size-3.5" />
+      Filled from your selection
+    </p>
+  );
+}
+
 /** The closed project an allocation belongs to, if it is closed (AC-11). */
 const closedProject = (target: AllocationTarget, projects: ReadonlyArray<FilterOption>) => {
   const id = target.allocation.project?.id;
@@ -149,7 +164,7 @@ function initialValues(state: Exclude<AllocationDialogState, { mode: 'remove' }>
     const start = state.startsOn && state.startsOn > today ? state.startsOn : today;
     return {
       employeeId: state.employeeId ?? '',
-      projectId: '',
+      projectId: state.projectId ?? '',
       startsOn: start,
       endsOn: state.endsOn && state.endsOn >= start ? state.endsOn : '',
       rate: '',
@@ -376,6 +391,7 @@ function FormBody({
             : 'Book hours for one person on one open project.'}
         </DialogDescription>
       </DialogHeader>
+      {state.mode === 'create' && state.fromSelection ? <FilledFromSelection /> : null}
       {banners.map((banner) => (
         <Alert
           key={banner.text}

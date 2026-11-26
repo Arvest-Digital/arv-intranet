@@ -286,8 +286,33 @@ function BoardScreen({
         setDialog(state);
       },
       openHistory: setHistory,
+      // Days selected on the day view (schedule-daily-view AC-09): the row's project is kept when
+      // the form offers it — an open work project for an allocation, an open leave type for leave.
+      startFromDays: (kind, { employeeId, projectId, from, to }) => {
+        setDone(null);
+        const project = projects.find((p) => p.id === projectId && p.status !== 'closed');
+        const leaveType = project?.type === 'leave';
+        if (kind === 'leave') {
+          setLeave({
+            employeeId,
+            startsOn: from,
+            endsOn: to,
+            projectId: leaveType ? (project?.id ?? null) : null,
+            fromSelection: true,
+          });
+        } else {
+          setDialog({
+            mode: 'create',
+            employeeId,
+            startsOn: from,
+            endsOn: to,
+            projectId: project && !leaveType ? project.id : null,
+            fromSelection: true,
+          });
+        }
+      },
     }),
-    [canEdit, today],
+    [canEdit, today, projects],
   );
   const resources = useMemo<ReadonlyArray<Resource>>(
     () =>

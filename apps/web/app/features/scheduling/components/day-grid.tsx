@@ -33,6 +33,7 @@ import {
 } from './board-grid';
 import { DayBar } from './day-bar';
 import { DayCellContent, DayFigure } from './day-cell';
+import { DaySelectCell, DaySelectionScope } from './day-selection';
 
 /** A day column's frame: the board's week cell, today tinted. */
 const dayClass = (date: string, today: string) => cn(weekCellClass, date === today && currentTint);
@@ -113,7 +114,7 @@ export function DayTable({
           })}
         </TableRow>
       </TableHeader>
-      {children}
+      <DaySelectionScope>{children}</DaySelectionScope>
     </table>
   );
 }
@@ -133,6 +134,13 @@ export function DayPersonRows({
 }) {
   const name = row.employee.fullName;
   const lanes = lanesOf(barsOf(row, data));
+  const target = {
+    key: row.employee.id,
+    employeeId: row.employee.id,
+    employeeName: name,
+    projectId: null,
+  };
+  const firstDate = data.days.find((d) => d >= today);
   return (
     <>
       <TableRow className={rowClass}>
@@ -154,6 +162,7 @@ export function DayPersonRows({
               className={cn(dayClass(date, today), cellTone(view.kind))}
             >
               <DayCellContent view={view} />
+              <DaySelectCell target={target} date={date} firstDate={firstDate} days={row.days} />
             </TableCell>
           );
         })}
@@ -311,48 +320,80 @@ function DayProjectRows({
       </TableRow>
       {open
         ? group.rows.map(({ row, cells }) => (
-            <TableRow key={row.employee.id} className={rowClass}>
-              <TableHead scope="row" className={cn(nameCellClass, 'font-normal')}>
-                <PersonName row={row} board={data} />
-              </TableHead>
-              {cells.map((cell, i) => {
-                const date = data.days[i] ?? '';
-                const has = cell.hours !== null || cell.away;
-                const what = cell.away ? 'away' : `${cell.hours}h`;
-                return (
-                  <TableCell
-                    key={date}
-                    data-state={has ? cell.day.kind : undefined}
-                    aria-label={
-                      has
-                        ? `${row.employee.fullName}, ${dayName(date)}: ${group.name} ${what}, whole day ${cell.day.description}`
-                        : undefined
-                    }
-                    className={cn(dayClass(date, today), 'p-1')}
-                  >
-                    {cell.away ? (
-                      <span className="inline-flex h-6 max-w-full items-center gap-1 rounded-sm border border-dashed border-ring bg-muted/50 px-1.5 text-xs font-medium">
-                        <PlaneIcon aria-hidden="true" className="size-3 shrink-0" />
-                        <span className="truncate">Away</span>
-                      </span>
-                    ) : cell.hours !== null ? (
-                      <span className="flex min-w-0 flex-col gap-0.5">
-                        <span
-                          className="project-block num flex h-6 items-center pr-1.5 pl-1 text-[13px] font-medium"
-                          style={projectColorStyle(group.key)}
-                        >
-                          {cell.hours}
-                        </span>
-                        <DayFigure view={cell.day} />
-                      </span>
-                    ) : null}
-                  </TableCell>
-                );
-              })}
-            </TableRow>
+            <DayProjectPersonRow
+              key={row.employee.id}
+              group={group}
+              row={row}
+              cells={cells}
+              data={data}
+              today={today}
+            />
           ))
         : null}
     </TableBody>
+  );
+}
+
+/** A resource under a project: their hours on it per day; selecting days prefills the project. */
+function DayProjectPersonRow({
+  group,
+  row,
+  cells,
+  data,
+  today,
+}: DayProjectGroup['rows'][number] & {
+  group: DayProjectGroup;
+  data: DayGridData;
+  today: string;
+}) {
+  const target = {
+    key: `${group.key}:${row.employee.id}`,
+    employeeId: row.employee.id,
+    employeeName: row.employee.fullName,
+    projectId: group.type === null ? null : group.key,
+  };
+  const firstDate = data.days.find((d) => d >= today);
+  return (
+    <TableRow className={rowClass}>
+      <TableHead scope="row" className={cn(nameCellClass, 'font-normal')}>
+        <PersonName row={row} board={data} />
+      </TableHead>
+      {cells.map((cell, i) => {
+        const date = data.days[i] ?? '';
+        const has = cell.hours !== null || cell.away;
+        const what = cell.away ? 'away' : `${cell.hours}h`;
+        return (
+          <TableCell
+            key={date}
+            data-state={has ? cell.day.kind : undefined}
+            aria-label={
+              has
+                ? `${row.employee.fullName}, ${dayName(date)}: ${group.name} ${what}, whole day ${cell.day.description}`
+                : undefined
+            }
+            className={cn(dayClass(date, today), 'p-1')}
+          >
+            {cell.away ? (
+              <span className="inline-flex h-6 max-w-full items-center gap-1 rounded-sm border border-dashed border-ring bg-muted/50 px-1.5 text-xs font-medium">
+                <PlaneIcon aria-hidden="true" className="size-3 shrink-0" />
+                <span className="truncate">Away</span>
+              </span>
+            ) : cell.hours !== null ? (
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span
+                  className="project-block num flex h-6 items-center pr-1.5 pl-1 text-[13px] font-medium"
+                  style={projectColorStyle(group.key)}
+                >
+                  {cell.hours}
+                </span>
+                <DayFigure view={cell.day} />
+              </span>
+            ) : null}
+            <DaySelectCell target={target} date={date} firstDate={firstDate} days={row.days} />
+          </TableCell>
+        );
+      })}
+    </TableRow>
   );
 }
 

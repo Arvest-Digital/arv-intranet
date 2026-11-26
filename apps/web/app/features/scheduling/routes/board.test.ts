@@ -1,8 +1,9 @@
 import { Board, DayView, FreeList, MySchedule } from '@arv/contracts/scheduling';
 import { cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { Schema } from 'effect';
 import { createElement } from 'react';
-import { createRoutesStub } from 'react-router';
+import { createRoutesStub, Outlet } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PATHS } from '~/shared/paths';
 import { fakeApi, json } from '../../../test/fake-api';
@@ -398,5 +399,110 @@ describe('board loader, zoom=day (schedule-daily-view ADR-0001)', () => {
     expect((thrown as Response).headers.get('Location')).toBe(
       `/sign-in?${new URLSearchParams({ returnTo: '/schedule?zoom=day' })}`,
     );
+  });
+});
+
+// ---------- starting a change from the day view (schedule-daily-view T10) ----------
+
+const EDITOR = ['scheduling:view-whole-board', 'scheduling:edit-allocations'];
+const VIEWER = ['scheduling:view-whole-board'];
+
+/** The route under a root that answers `me` with `permissions`, as the app's root loader does. */
+async function renderDayAs(permissions: string[], query: string) {
+  const loaded = body(await load(dayApi(), query));
+  const me = {
+    id: '6f1c1f0e-4d6a-4b8e-9b3a-2f0a3c5d7e91',
+    email: 'a@b.c',
+    name: 'Ann',
+    permissions,
+  };
+  const Stub = createRoutesStub([
+    {
+      id: 'root',
+      path: '/',
+      Component: Outlet,
+      loader: () => ({ me }),
+      children: [{ path: 'schedule', Component: BoardRoute as never, loader: () => loaded }],
+    },
+  ]);
+  render(createElement(Stub, { initialEntries: [`/schedule${query}`] }));
+  await screen.findByRole('table');
+  return userEvent.setup();
+}
+
+const select = (day: string, name = 'Olena Kovalenko') =>
+  screen.getAllByRole('button', { name: `Select ${day} for ${name}` })[0] as HTMLElement;
+
+const menuButton = (name: string) =>
+  within(screen.getByRole('dialog', { name: 'Selected days' })).getByRole('button', { name });
+
+const inputValue = (form: HTMLElement, label: string) =>
+  (within(form).getByLabelText(label) as HTMLInputElement).value;
+
+describe('day view, starting a change (AC-09, AC-10, AC-11)', () => {
+  it('opens «New allocation» with the selected resource and days (AC-09)', async () => {
+    setToday(W47);
+    const user = await renderDayAs(EDITOR, '?zoom=day');
+    await user.pointer([
+      { keys: '[MouseLeft>]', target: select('Tue 17 Nov') },
+      { target: select('Thu 19 Nov') },
+      { keys: '[/MouseLeft]', target: select('Thu 19 Nov') },
+    ]);
+    await user.click(menuButton('New allocation'));
+    const form = await screen.findByRole('dialog', { name: 'New allocation' });
+    expect(within(form).getByText('Filled from your selection')).toBeTruthy();
+    expect(within(form).getByLabelText('Resource').textContent).toContain('Olena Kovalenko');
+    expect(inputValue(form, 'Start')).toBe('2026-11-17');
+    expect(inputValue(form, 'End')).toBe('2026-11-19');
+  });
+
+  it('opens «Book leave» with the selected resource and days (AC-09)', async () => {
+    setToday(W47);
+    const user = await renderDayAs(EDITOR, '?zoom=day');
+    await user.click(select('Wed 18 Nov'));
+    await user.click(menuButton('Book leave'));
+    const form = await screen.findByRole('dialog', { name: 'Book leave' });
+    expect(within(form).getByText('Filled from your selection')).toBeTruthy();
+    expect(within(form).getByLabelText('Resource').textContent).toContain('Olena Kovalenko');
+    expect(inputValue(form, 'Start')).toBe('2026-11-18');
+    expect(inputValue(form, 'End')).toBe('2026-11-18');
+  });
+
+  it('prefills the project too in a by-project row (AC-09)', async () => {
+    setToday(W47);
+    const user = await renderDayAs(EDITOR, '?zoom=day&view=project');
+    await user.click(select('Tue 17 Nov'));
+    await user.click(menuButton('New allocation'));
+    const form = await screen.findByRole('dialog', { name: 'New allocation' });
+    expect(within(form).getByLabelText('Project').textContent).toContain('Atlas CRM');
+    expect(within(form).getByLabelText('Resource').textContent).toContain('Olena Kovalenko');
+  });
+
+  it('opens the edit form of a clicked bar with its current values (AC-10)', async () => {
+    setToday(W47);
+    const user = await renderDayAs(EDITOR, '?zoom=day');
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Atlas CRM, 20h/wk, Mon 16 Nov – Wed 25 Nov. Edit allocation',
+      }),
+    );
+    const form = await screen.findByRole('dialog', { name: 'Edit allocation' });
+    expect(form.textContent).toContain('Olena Kovalenko · Atlas CRM');
+    expect(inputValue(form, 'End')).toBe('2026-11-25');
+  });
+
+  it('gives a viewer read-only details and no selection (AC-11)', async () => {
+    setToday(W47);
+    const user = await renderDayAs(VIEWER, '?zoom=day');
+    expect(screen.queryByRole('button', { name: /^Select / })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New allocation' })).toBeNull();
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Atlas CRM, 20h/wk, Mon 16 Nov – Wed 25 Nov. Open details',
+      }),
+    );
+    const details = await screen.findByRole('dialog', { name: 'Atlas CRM' });
+    expect(within(details).queryByRole('button', { name: 'Edit' })).toBeNull();
+    expect(within(details).queryByRole('button', { name: 'Remove' })).toBeNull();
   });
 });
