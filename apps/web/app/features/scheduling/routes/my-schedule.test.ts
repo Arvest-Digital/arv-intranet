@@ -1,8 +1,8 @@
-import { MySchedule } from '@arv/contracts/scheduling';
+import { MyDayView, MySchedule } from '@arv/contracts/scheduling';
 import { Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { fakeApi, json } from '../../../test/fake-api';
-import { mySchedule } from '../test-data';
+import { dayViewFixture, mySchedule } from '../test-data';
 import { loader } from './my-schedule';
 
 const WEB = 'http://web.test';
@@ -10,12 +10,48 @@ const args = (extra: { context: unknown; request: Request }) => ({ params: {}, .
 const body = (result: unknown) =>
   (result as { data?: unknown }).data ?? (result as Record<string, unknown>);
 
-const load = (answer: () => Response, query = '') => {
+const DESKTOP_UA =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+const IPHONE_UA =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+
+const load = (answer: () => Response, query = '', headers: Record<string, string> = {}) => {
   const fake = fakeApi(() => answer());
   const result = loader(
-    args({ context: fake.context, request: new Request(`${WEB}/my-schedule${query}`) }),
+    args({
+      context: fake.context,
+      request: new Request(`${WEB}/my-schedule${query}`, { headers }),
+    }),
   );
   return { fake, result };
+};
+
+const notAResource = () =>
+  json(
+    {
+      error: {
+        _tag: 'NotFound',
+        code: 'scheduling.not_a_resource',
+        message: 'You are not set up as a resource yet',
+      },
+    },
+    404,
+  );
+
+/** The own day view: Taras's row of the AC-01 fixture (sick leave with work on Fri 20 Nov). */
+const myDayView = (): MyDayView => {
+  const view = dayViewFixture();
+  const row = view.rows[1];
+  if (!row) throw new Error('fixture row missing');
+  return { from: view.from, to: view.to, days: view.days, weeks: view.weeks, row };
+};
+
+const dayViewAnswer = () => json(Schema.encodeSync(MyDayView)(myDayView()));
+
+/** The day-view call the loader made: its path and query. */
+const dayCall = (fake: ReturnType<typeof fakeApi>) => {
+  const call = new URL(fake.requests[0]?.url ?? '');
+  return { path: call.pathname, query: Object.fromEntries(call.searchParams) };
 };
 
 describe('my schedule loader', () => {
@@ -35,18 +71,101 @@ describe('my schedule loader', () => {
   });
 
   it('tells a login with no employee record it is not set up (AC-18)', async () => {
-    const { result } = load(() =>
-      json(
-        {
-          error: {
-            _tag: 'NotFound',
-            code: 'scheduling.not_a_resource',
-            message: 'You are not set up as a resource yet',
-          },
-        },
-        404,
-      ),
-    );
+    const { result } = load(notAResource);
     expect(body(await result)).toEqual({ kind: 'not-set-up' });
+  });
+});
+
+describe('my schedule loader, day zoom (schedule-daily-view AC-12)', () => {
+  it('reads the own day view for the URL window and returns it read only', async () => {
+    const { fake, result } = load(dayViewAnswer, '?zoom=day&from=2026-11-18&weeks=2', {
+      'user-agent': DESKTOP_UA,
+    });
+    expect(body(await result)).toMatchObject({
+      kind: 'days',
+      weeks: 2,
+      params: { from: '2026-11-16', weeks: 2 },
+      view: { from: '2026-11-16', row: { employee: { fullName: 'Taras Melnyk' } } },
+    });
+    expect(dayCall(fake)).toEqual({
+      path: '/scheduling/my-schedule/day-view',
+      query: { from: '2026-11-16', weeks: '2' },
+    });
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('opens on two weeks by default on a desktop', async () => {
+    const { fake, result } = load(dayViewAnswer, '?zoom=day', { 'user-agent': DESKTOP_UA });
+    expect(body(await result)).toMatchObject({ kind: 'days', weeks: 2, params: { weeks: null } });
+    expect(dayCall(fake).query).toEqual({ weeks: '2' });
+  });
+
+  it('opens on one week by default on a phone (390 px), told by the user agent', async () => {
+    const { fake, result } = load(dayViewAnswer, '?zoom=day', { 'user-agent': IPHONE_UA });
+    expect(body(await result)).toMatchObject({ kind: 'days', weeks: 1, params: { weeks: null } });
+    expect(dayCall(fake).query).toEqual({ weeks: '1' });
+  });
+
+  it('trusts the Sec-CH-UA-Mobile client hint over the user agent', async () => {
+    const phone = load(dayViewAnswer, '?zoom=day', {
+      'sec-ch-ua-mobile': '?1',
+      'user-agent': DESKTOP_UA,
+    });
+    await phone.result;
+    expect(dayCall(phone.fake).query.weeks).toBe('1');
+
+    const desktop = load(dayViewAnswer, '?zoom=day', {
+      'sec-ch-ua-mobile': '?0',
+      'user-agent': IPHONE_UA,
+    });
+    await desktop.result;
+    expect(dayCall(desktop.fake).query.weeks).toBe('2');
+  });
+
+  it('keeps a weeks count from the URL on a phone (1 to 4 weeks)', async () => {
+    for (const weeks of [1, 2, 3, 4]) {
+      const { fake, result } = load(dayViewAnswer, `?zoom=day&weeks=${weeks}`, {
+        'user-agent': IPHONE_UA,
+      });
+      expect(body(await result)).toMatchObject({ kind: 'days', weeks, params: { weeks } });
+      expect(dayCall(fake).query.weeks).toBe(String(weeks));
+    }
+  });
+
+  it('falls back to the default for a weeks value that is not a number', async () => {
+    const { fake, result } = load(dayViewAnswer, '?zoom=day&weeks=abc&from=not-a-date', {
+      'user-agent': DESKTOP_UA,
+    });
+    await result;
+    expect(dayCall(fake).query).toEqual({ weeks: '2' });
+  });
+
+  it('passes a window longer than four weeks to the api and shows its refusal', async () => {
+    const { fake, result } = load(
+      () =>
+        json(
+          {
+            error: {
+              _tag: 'ValidationError',
+              code: 'scheduling.window_out_of_range',
+              message:
+                'The day view shows one to four weeks within 12 months back and 52 weeks ahead',
+            },
+          },
+          400,
+        ),
+      '?zoom=day&weeks=6',
+    );
+    expect(body(await result)).toEqual({
+      kind: 'out-of-range',
+      message: 'The day view shows one to four weeks within 12 months back and 52 weeks ahead',
+    });
+    expect(dayCall(fake).query).toEqual({ weeks: '6' });
+  });
+
+  it('tells a login with no employee record it has no schedule (AC-04)', async () => {
+    const { fake, result } = load(notAResource, '?zoom=day');
+    expect(body(await result)).toEqual({ kind: 'not-set-up' });
+    expect(dayCall(fake).path).toBe('/scheduling/my-schedule/day-view');
   });
 });
