@@ -115,6 +115,11 @@ describe('validateEmployeeTerms — working-day start (AC-27, AC-27b)', () => {
     ['09:00 and a half minute', { workingDayStart: 540.5 }, ['WorkingDayStartOffQuarterHour']],
     ['before 00:00', { workingDayStart: -15 }, ['WorkingDayStartOffQuarterHour']],
     ['after 24:00', { workingDayStart: 1455 }, ['WorkingDayStartOffQuarterHour']],
+    [
+      'no contract hours yet: 24:00 is not a start',
+      { contractMinutes: null, workingDayStart: 1440 },
+      ['WorkingDayStartOffQuarterHour'],
+    ],
     ['16:00 + 8 h ends exactly at 24:00', { workingDayStart: at('16:00') }, []],
     [
       '16:15 + 8 h ends at 24:15',
@@ -274,6 +279,7 @@ describe('EmployeeRecord', () => {
     ['version 0', { version: 0 }],
     ['a working-day start off a 15-minute step', { workingDayStart: 545 }],
     ['a working-day start after 24:00', { workingDayStart: 1455 }],
+    ['a working-day start at 24:00', { workingDayStart: 1440 }],
   ])('refuses to hold %s', (_, overrides) => {
     expect(() => record(overrides)).toThrow();
   });

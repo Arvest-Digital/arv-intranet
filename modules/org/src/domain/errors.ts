@@ -26,7 +26,7 @@ export class EmploymentEndsBeforeStart extends Schema.TaggedError<EmploymentEnds
 
 /**
  * `working_day_start_off_quarter_hour`: the working-day start is not a whole number of minutes
- * from midnight on a 15-minute step between 00:00 and 24:00.
+ * from midnight on a 15-minute step between 00:00 and 23:45.
  */
 export class WorkingDayStartOffQuarterHour extends Schema.TaggedError<WorkingDayStartOffQuarterHour>()(
   'WorkingDayStartOffQuarterHour',

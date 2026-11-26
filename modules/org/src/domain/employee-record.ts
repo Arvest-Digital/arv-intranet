@@ -36,15 +36,23 @@ export const MINUTES_PER_DAY = 24 * 60;
 /** The working-day start moves in 15-minute steps (AC-27b). */
 export const WORKING_DAY_START_STEP = 15;
 
+/**
+ * The latest working-day start: 23:45, the last 15-minute step before midnight. A start at 24:00
+ * would put the whole working day on the next calendar day.
+ */
+export const MAX_WORKING_DAY_START = MINUTES_PER_DAY - WORKING_DAY_START_STEP;
+
 /** A new employee record starts its working day at 09:00 unless set otherwise (AC-27). */
 export const DEFAULT_WORKING_DAY_START = 9 * 60;
 
 /**
  * The working-day start, in minutes from midnight in the company time zone (ADR-0002): a whole
- * number on a 15-minute step from 0 (00:00) to 1440 (24:00), the contract's `MinuteOfDay`.
+ * number on a 15-minute step from 0 (00:00) to 1425 (23:45). Narrower than the contract's
+ * `MinuteOfDay` (0–1440), which is shared with allocation ends that may be 24:00; the cap is a
+ * domain rule.
  */
 export const WorkingDayStart = Schema.Int.pipe(
-  Schema.between(0, MINUTES_PER_DAY),
+  Schema.between(0, MAX_WORKING_DAY_START),
   Schema.multipleOf(WORKING_DAY_START_STEP),
 );
 
@@ -89,7 +97,7 @@ export const workingDayEnd = (
 };
 
 /**
- * The AC-27b rules on the working-day start: on a 15-minute step between 00:00 and 24:00, and
+ * The AC-27b rules on the working-day start: on a 15-minute step between 00:00 and 23:45, and
  * start + daily capacity ending by 24:00. The end rule needs the daily capacity, so it is skipped
  * when that is unknown (no contract hours, AC-06) or the contract hours or working days already
  * break an AC-20 rule.

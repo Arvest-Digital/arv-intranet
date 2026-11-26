@@ -149,7 +149,8 @@ const VIOLATION_MESSAGE: Record<EmployeeRecordRuleViolation['_tag'], string> = {
   ContractHoursOutOfRange: 'Contract hours must be above 0 and at most 60 a week, in whole minutes',
   NoWorkingDay: 'Choose at least one working day',
   EmploymentEndsBeforeStart: 'The end date is before the start date',
-  WorkingDayStartOffQuarterHour: 'The working-day start must be on a 15-minute step',
+  WorkingDayStartOffQuarterHour:
+    'The working-day start must be on a 15-minute step from 00:00 to 23:45',
   WorkingDayEndsAfterMidnight: 'The working day must end by 24:00',
 };
 
