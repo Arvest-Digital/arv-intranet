@@ -169,6 +169,14 @@ export function isoWeek(iso: string): number {
 export const dayMonth = (iso: string) =>
   `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]}`;
 
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/** 0 = Monday … 6 = Sunday. */
+export const weekdayIndex = (iso: string) => (new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7;
+
+/** «Mon». */
+export const weekdayShort = (iso: string) => WEEKDAYS[weekdayIndex(iso)] ?? '';
+
 /** «16–22 Nov», or «30 Nov – 6 Dec» across a month. */
 export function weekRange(monday: string): string {
   const sunday = addDays(monday, 6);
@@ -278,7 +286,7 @@ export type CellView = {
   readonly label: string;
   /** «24/40», «0/40», «—» (non-working) or «?» (capacity unknown). */
   readonly figure: string;
-  /** «+8h over», «Capacity unknown», «Past end date». */
+  /** «+8h over», «Over on Wed», «Capacity unknown», «Past end date». */
   readonly note: string | null;
   /** «Away · 3d». */
   readonly away: string | null;
@@ -286,6 +294,17 @@ export type CellView = {
   readonly fill: number;
   /** The whole cell in words, for the accessible name and tooltip. */
   readonly description: string;
+};
+
+/**
+ * The note of a week overbooked only by its days (schedule-daily-view AC-06): its own hours are
+ * within capacity, so it names the days instead of hours over. «Over on Wed», «Over on Wed, Fri»,
+ * «Over on 3 days».
+ */
+const overOnDays = (days: ReadonlyArray<string>): string | null => {
+  if (days.length === 0) return null;
+  if (days.length > 2) return `Over on ${days.length} days`;
+  return `Over on ${days.map(weekdayShort).join(', ')}`;
 };
 
 export function cellView(cell: BoardCell): CellView {
@@ -307,7 +326,10 @@ export function cellView(cell: BoardCell): CellView {
     note = 'Capacity unknown';
   }
   if (kind === 'overbooked' && cell.capacityMinutes !== null) {
-    note = `+${hours(cell.allocatedMinutes - cell.capacityMinutes)}h over`;
+    note =
+      cell.allocatedMinutes > cell.capacityMinutes
+        ? `+${hours(cell.allocatedMinutes - cell.capacityMinutes)}h over`
+        : overOnDays(cell.overbookedDays ?? []);
   }
   if (kind === 'needs-attention') note = 'Past end date';
   const fill =

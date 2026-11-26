@@ -17,6 +17,8 @@ import {
   STATE_LABEL,
   type StateKind,
   TYPE_ORDER,
+  weekdayIndex,
+  weekdayShort,
 } from './board';
 
 // The day view (schedule-daily-view AC-01, AC-01b, AC-05): the server sends one cell per
@@ -28,13 +30,7 @@ export type DayGridData = Pick<DayView, 'from' | 'to' | 'days' | 'rows'>;
 
 // ---------- dates ----------
 
-const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-
-/** 0 = Monday … 6 = Sunday. */
-export const weekdayIndex = (iso: string) => (new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7;
-
-/** «Mon». */
-export const weekdayShort = (iso: string) => WEEKDAYS[weekdayIndex(iso)] ?? '';
+export { weekdayIndex, weekdayShort };
 
 /** «Mon 16 Nov». */
 export const dayName = (iso: string) => `${weekdayShort(iso)} ${dayMonth(iso)}`;

@@ -138,6 +138,26 @@ describe('cell view', () => {
     expect(view.description).toBe('Partly booked · 16h of 40h · away 2 days');
   });
 
+  it('names the overbooked days of a week within its own capacity, never «+0h» or negative hours (AC-06)', () => {
+    const over = (allocated: number, days: ReadonlyArray<string>) =>
+      cellView({ ...cell(W47, 'overbooked', allocated, 40), overbookedDays: days });
+    // 40/40 with a 16 h Wednesday; 28/40 with an overbooked Friday; three days over.
+    const wed = over(40, ['2026-11-18']);
+    const fri = over(28, ['2026-11-20']);
+    const two = over(40, ['2026-11-18', '2026-11-20']);
+    const three = over(36, ['2026-11-16', '2026-11-18', '2026-11-20']);
+    expect([wed, fri, two, three].map((v) => [v.label, v.figure, v.note])).toEqual([
+      ['Overbooked', '40/40', 'Over on Wed'],
+      ['Overbooked', '28/40', 'Over on Fri'],
+      ['Overbooked', '40/40', 'Over on Wed, Fri'],
+      ['Overbooked', '36/40', 'Over on 3 days'],
+    ]);
+    expect(wed.description).toBe('Overbooked · 40h of 40h · Over on Wed');
+    expect(fri.description).toBe('Overbooked · 28h of 40h · Over on Fri');
+    // A week over its own capacity keeps its hours over, whatever its days.
+    expect(over(48, ['2026-11-18']).note).toBe('+8h over');
+  });
+
   it('shows hours to one decimal from exact minutes', () => {
     expect(cellView({ ...cell(W47, 'partly-booked', 0, 40), allocatedMinutes: 450 }).figure).toBe(
       '7.5/40',
