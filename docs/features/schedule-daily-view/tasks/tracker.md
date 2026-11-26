@@ -14,12 +14,12 @@
 | [T07](./t07-request-duration-log-line.md) | Replace hono/logger with a one-line structured request log (route id, status, ms) in the api host | S1 | wiring | TBD lead | S | — | done |
 | [T08](./t08-day-grid-components.md) | Build the day grid components: rows by resource and by project, day cells, multi-day bars, states with icons | S1 | ui | TBD lead | L | T03 | done |
 | [T09](./t09-board-day-zoom-route.md) | Add zoom=day to the board route: window toolbar (1–4 weeks, earlier/later), zoom switch keeping filters, out-of-range state | S1 | ui | TBD lead | M | T06, T08 | done |
-| [T10](./t10-start-change-from-day-view.md) | Open the existing forms from the day view: select a day range to prefill, click a bar to edit, read-only details for viewers | S1 | ui | TBD lead | M | T09 | todo |
+| [T10](./t10-start-change-from-day-view.md) | Open the existing forms from the day view: select a day range to prefill, click a bar to edit, read-only details for viewers | S1 | ui | TBD lead | M | T09 | done |
 | [T11](./t11-own-schedule-day-zoom.md) | Add the day zoom to the own schedule (1–4 weeks, two by default, one on a phone, own leave type, read-only) | S1 | ui | TBD lead | M | T06, T08 | done |
-| [T12](./t12-overbooked-days-in-warnings-and-board.md) | Name overbooked days in every confirmation dialog and on the weekly board cells | S1 | ui | TBD lead | M | T04, T05 | todo |
+| [T12](./t12-overbooked-days-in-warnings-and-board.md) | Name overbooked days in every confirmation dialog and on the weekly board cells | S1 | ui | TBD lead | M | T04, T05 | done |
 | [T13](./t13-s1-e2e.md) | Add stage 1 e2e: day-view spec with an axe audit, and update the weekly board spec for per-day overbooking | S1 | tests | TBD lead | M | T09, T10, T11, T12 | todo |
-| [T14](./t14-org-working-day-start-domain.md) | Add the working-day start to EmployeeRecord in org/domain (09:00 default, 15-minute step, ends by 24:00) | S3 | domain | TBD lead | S | — | todo |
-| [T15](./t15-working-hours-and-time-overlap-domain.md) | Add working-hours.ts and time-overlap.ts (per-day overlaps, «made worse») to scheduling/domain | S3 | domain | TBD lead | M | — | todo |
+| [T14](./t14-org-working-day-start-domain.md) | Add the working-day start to EmployeeRecord in org/domain (09:00 default, 15-minute step, ends by 24:00) | S3 | domain | TBD lead | S | — | done |
+| [T15](./t15-working-hours-and-time-overlap-domain.md) | Add working-hours.ts and time-overlap.ts (per-day overlaps, «made worse») to scheduling/domain | S3 | domain | TBD lead | M | — | done |
 | [T16](./t16-migration-scheduling-time-interval.md) | Promote staged migration 120000: replace the rate with the daily time interval in scheduling storage, domain and contract | S3 | migration | TBD lead | L | T04, T05, T06, T12 | todo |
 | [T17](./t17-migration-org-working-day-start.md) | Promote staged migration 120001: add org.employee_records.working_day_start_minute (one-shot DEFAULT 540, dropped) | S3 | migration | TBD lead | S | T14, T16 | todo |
 | [T18](./t18-org-working-day-start-ports.md) | Expose the working-day start through @arv/contracts/org, the employee-record routes and OrgApi employment terms | S3 | ports | TBD lead | M | T17 | todo |

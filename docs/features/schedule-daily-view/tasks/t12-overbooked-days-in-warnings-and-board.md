@@ -8,7 +8,7 @@ files_hint: ["apps/web/app/features/scheduling/components/board-cell.tsx", "apps
 owner: "TBD lead"
 estimate: "M"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T12 — Name overbooked days in every confirmation dialog and on the weekly board cells

@@ -8,7 +8,7 @@ files_hint: ["modules/scheduling/src/domain/working-hours.ts", "modules/scheduli
 owner: "TBD lead"
 estimate: "M"
 stage: "S3"
-status: "todo"
+status: "done"
 ---
 
 # T15 — Add working-hours.ts and time-overlap.ts (per-day overlaps, «made worse») to scheduling/domain

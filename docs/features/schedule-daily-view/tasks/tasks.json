@@ -162,7 +162,8 @@
         "apps/web/app/features/scheduling/components/leave-dialog.tsx",
         "apps/web/app/features/scheduling/routes/board.tsx",
         "apps/web/app/features/scheduling/routes/board-actions.ts"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "T11",
@@ -192,7 +193,8 @@
         "apps/web/app/features/scheduling/allocation-action.server.ts",
         "apps/web/app/features/org/components/employee-record-dialog.tsx",
         "apps/web/app/features/org/components/holiday-add-dialog.tsx"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "T13",
@@ -214,7 +216,8 @@
         "modules/org/src/domain/employee-record.ts",
         "modules/org/src/domain/employee-record.test.ts",
         "modules/org/src/domain/errors.ts"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "T15",
@@ -228,7 +231,8 @@
         "modules/scheduling/src/domain/working-hours.test.ts",
         "modules/scheduling/src/domain/time-overlap.ts",
         "modules/scheduling/src/domain/time-overlap.test.ts"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "T16",
@@ -500,13 +504,8 @@
       "id": "T34",
       "title": "Carry the hours behind overbooked days into the API and show them as in design V3 (availability chart, allocated/capacity, per-day hours over)",
       "layer": "ports",
-      "deps": [
-        "T12"
-      ],
-      "acs": [
-        "AC-06",
-        "AC-07"
-      ],
+      "deps": ["T12"],
+      "acs": ["AC-06", "AC-07"],
       "dod": "Contract and presenter tests cover per-week existing vs this-change hours, org allocated/capacity per week and per-day notes, and per-day minutes over on board cells; component tests show the availability chart, the org allocated/capacity column with day notes, and a board cell reading «Wed +8h».",
       "files_hint": [
         "packages/contracts/src/scheduling/writes.ts",
