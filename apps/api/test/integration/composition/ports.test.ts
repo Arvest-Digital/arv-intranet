@@ -339,6 +339,203 @@ describe('project close through scheduling’s ProjectClosingHook (AC-25, AC-16)
   });
 });
 
+// --- schedule-daily-view AC-07: one per-day rule on the weekly reads and the host-wired ports ----
+
+/** Ann's week of MONDAY booked 8, 8, 16, 8 and 0 hours: 40 of 40, Wednesday 8 hours over. */
+const WEDNESDAY = addDays(MONDAY, 2);
+
+const seedDailyOverload = async (s: Setup) => {
+  const [beacon] = await withDb((db) => seedProjects(db, [makeProject({ name: 'Beacon' })]));
+  const base = await withDb(async (db) => {
+    const [allocation] = await seedAllocations(db, [
+      makeAllocation({
+        employeeId: s.ann.id,
+        projectId: beacon!.id,
+        segments: [
+          { startsOn: MONDAY, endsOn: addDays(MONDAY, 3), rateMinutes: 8 * H, ratePeriod: 'day' },
+        ],
+        lastChangedBy: s.planner.id,
+      }),
+    ]);
+    return allocation!;
+  });
+  const extra = await seedOn(s, s.ann.id, [
+    { startsOn: WEDNESDAY, endsOn: WEDNESDAY, rateMinutes: 8 * H, ratePeriod: 'day' },
+  ]);
+  return { base, extra };
+};
+
+/** A board viewer whose login is Ann's, so the same user reads the board and their own schedule. */
+const annAsViewer = (s: Setup) =>
+  withDb(async (db) => {
+    const [user] = await seedUsers(db, [makeUser({ name: 'Test Viewer' })]);
+    const [role] = await seedAccessRoles(db, [
+      makeAccessRole({ name: 'Viewers', permissionKeys: ['scheduling:view-whole-board'] }),
+    ]);
+    await seedUserAccessRoles(db, [{ userId: user!.id, accessRoleId: role!.id }]);
+    const [session] = await seedSessions(db, [makeSession({ userId: user!.id })]);
+    await db.execute(
+      `UPDATE org.employee_records SET user_id = '${user!.id}' WHERE id = '${s.ann.id}'`,
+    );
+    return session!.token;
+  });
+
+type Cell = {
+  weekStart: string;
+  state: string;
+  allocatedMinutes: number;
+  capacityMinutes: number | null;
+  overbookedDays?: string[];
+};
+
+describe('a pre-existing daily overload on the weekly reads (schedule-daily-view AC-07)', () => {
+  it('getBoard and getMySchedule show the «40/40» week overbooked, naming Wednesday', async () => {
+    const s = await setup();
+    await seedDailyOverload(s);
+    const token = await annAsViewer(s);
+    const overbooked = {
+      weekStart: MONDAY,
+      state: 'overbooked',
+      allocatedMinutes: 40 * H,
+      capacityMinutes: 40 * H,
+      leaveDays: 0,
+      overbookedDays: [WEDNESDAY],
+    };
+
+    const board = await send('GET', `/scheduling/board?from=${MONDAY}&weeks=2`, token);
+    expect(board.status).toBe(200);
+    const { rows } = (await board.json()) as {
+      rows: { employee: { id: string }; cells: Cell[] }[];
+    };
+    const annRow = rows.find((r) => r.employee.id === s.ann.id);
+    expect(annRow?.cells).toEqual([
+      overbooked,
+      {
+        weekStart: addDays(MONDAY, 7),
+        state: 'free',
+        allocatedMinutes: 0,
+        capacityMinutes: 40 * H,
+        leaveDays: 0,
+        overbookedDays: [],
+      },
+    ]);
+
+    const mine = await send('GET', `/scheduling/my-schedule?from=${MONDAY}&weeks=1`, token);
+    expect(mine.status).toBe(200);
+    expect(((await mine.json()) as { cells: Cell[] }).cells).toEqual([overbooked]);
+  });
+
+  it('the free list counts 8 free hours for the 8-8-16-8-0 week', async () => {
+    const s = await setup();
+    await seedDailyOverload(s);
+    const token = await annAsViewer(s);
+
+    const res = await send('GET', '/scheduling/free-list?weeks=3&minFreeHours=0', token);
+    expect(res.status).toBe(200);
+    const { items } = (await res.json()) as {
+      items: {
+        employee: { id: string };
+        freeMinutesPerWeek: { weekStart: string; minutes: number }[];
+      }[];
+    };
+    const ann = items.find((i) => i.employee.id === s.ann.id);
+    expect(ann?.freeMinutesPerWeek.find((w) => w.weekStart === MONDAY)).toEqual({
+      weekStart: MONDAY,
+      minutes: 8 * H,
+    });
+  });
+});
+
+describe('employee-record, holiday and project-close checks per day (schedule-daily-view AC-07)', () => {
+  it('a contract-hours change that keeps the week within capacity still warns, naming the days', async () => {
+    const s = await setup();
+    // 8 h a day Monday to Thursday: 32 of 40, every day within its 8 hours.
+    await seedOn(s, s.ann.id, [
+      { startsOn: MONDAY, endsOn: addDays(MONDAY, 3), rateMinutes: 8 * H, ratePeriod: 'day' },
+    ]);
+    // 32 h over five days: 6.4 h a day, so the week fits (32 of 32) but four days are over.
+    const change = { version: 1, contractMinutes: 32 * H, workingDays: [1, 2, 3, 4, 5] };
+
+    const warned = await send(
+      'PATCH',
+      `/org/employee-records/${s.ann.id}`,
+      s.tokens.manager,
+      change,
+    );
+    expect(warned.status).toBe(409);
+    expect(await errorOf(warned)).toMatchObject({
+      _tag: 'ConfirmationRequired',
+      code: 'org.capacity_confirmation_required',
+      details: {
+        overbookedWeeks: [
+          {
+            employee: { id: s.ann.id, fullName: 'Ann Resource' },
+            weekStart: MONDAY,
+            overMinutes: 0,
+            overbookedDays: [0, 1, 2, 3].map((n) => addDays(MONDAY, n)),
+          },
+        ],
+      },
+    });
+
+    const confirmed = await send('PATCH', `/org/employee-records/${s.ann.id}`, s.tokens.manager, {
+      ...change,
+      confirm: true,
+    });
+    expect(confirmed.status).toBe(200);
+  });
+
+  it('a holiday that puts the week over names the week’s overbooked Wednesday', async () => {
+    const s = await setup();
+    await seedDailyOverload(s);
+    // Friday (nothing booked) off: 40 of 32, and Wednesday is still over.
+    const holiday = { holidayDate: addDays(MONDAY, 4), name: 'Test holiday' };
+
+    const warned = await send('POST', '/org/public-holidays', s.tokens.keeper, holiday);
+    expect(warned.status).toBe(409);
+    expect(await errorOf(warned)).toMatchObject({
+      code: 'org.capacity_confirmation_required',
+      details: {
+        overbookedWeeks: [
+          {
+            employee: { id: s.ann.id },
+            weekStart: MONDAY,
+            overMinutes: 8 * H,
+            overbookedDays: [WEDNESDAY],
+          },
+        ],
+      },
+    });
+  });
+
+  it('closing a project that caused the overload clears the overbooked day on the board', async () => {
+    const s = await setup();
+    const { extra } = await seedDailyOverload(s);
+    const token = await annAsViewer(s);
+    const path = `/projects/${s.atlas.id}/close`;
+    // Closing Atlas on Tuesday removes its Wednesday hours.
+    const closeDate = addDays(MONDAY, 1);
+
+    const warned = await send('POST', path, s.tokens.closer, { closeDate });
+    expect(warned.status).toBe(409);
+    const details = (await errorOf(warned)).details as { removed: { allocationId: string }[] };
+    expect(details.removed.map((a) => a.allocationId)).toEqual([extra.id]);
+    expect((await send('POST', path, s.tokens.closer, { closeDate, confirm: true })).status).toBe(
+      200,
+    );
+
+    const board = await send('GET', `/scheduling/board?from=${MONDAY}&weeks=1`, token);
+    const { rows } = (await board.json()) as {
+      rows: { employee: { id: string }; cells: Cell[] }[];
+    };
+    expect(rows.find((r) => r.employee.id === s.ann.id)?.cells[0]).toMatchObject({
+      state: 'partly-booked',
+      allocatedMinutes: 32 * H,
+      overbookedDays: [],
+    });
+  });
+});
+
 describe('permissions read on every request (AC-14)', () => {
   it('changing the grants between two requests changes the outcome', async () => {
     const s = await setup();

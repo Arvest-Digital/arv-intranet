@@ -71,13 +71,28 @@ describe('CapacityImpactCheck.termsChange', () => {
       port.termsChange(resource.employeeId, termsOf(24 * H, [1, 2, 3])),
     );
 
-    expect(weeks).toEqual(
-      ['2026-11-02', '2026-11-09', '2026-11-16', '2026-11-23'].map((weekStart) => ({
+    // 32 h over three 8-hour days overbooks each of them; the already overbooked week of
+    // 2026-11-30 gets worse (8 → 24 h over) and gains overbooked days, so it is named too (AC-07).
+    const days = (monday: string, n: number) =>
+      Array.from({ length: n }, (_, i) => {
+        const d = new Date(`${monday}T00:00:00Z`);
+        d.setUTCDate(d.getUTCDate() + i);
+        return d.toISOString().slice(0, 10);
+      });
+    expect(weeks).toEqual([
+      ...['2026-11-02', '2026-11-09', '2026-11-16', '2026-11-23'].map((weekStart) => ({
         employeeId: resource.employeeId,
         weekStart,
         overMinutes: 8 * H,
+        overbookedDays: days(weekStart, 3),
       })),
-    );
+      {
+        employeeId: resource.employeeId,
+        weekStart: '2026-11-30',
+        overMinutes: 24 * H,
+        overbookedDays: days('2026-11-30', 3),
+      },
+    ]);
     expect(fakes.history()).toEqual([]);
     expect(fakes.allocations()).toEqual(before);
     expect(fakes.allocation(fits.allocation.id)?.allocation.version).toBe(1);
@@ -126,6 +141,38 @@ describe('CapacityImpactCheck.termsChange', () => {
   });
 });
 
+describe('CapacityImpactCheck.termsChange — per day (schedule-daily-view AC-07)', () => {
+  it('names a week that only gains overbooked days, with 0 minutes over of its own', async () => {
+    // Four 10-hour days, Monday to Thursday, fully booked: 40 of 40, every day within capacity.
+    const resource = fakes.seedResource({ contractMinutes: 40 * H, workingDays: [1, 2, 3, 4] });
+    fakes.seedAllocation(
+      resource.employeeId,
+      fakes.seedProject().id,
+      [day('2026-11-02', '2026-11-05', 10)],
+      planner(),
+    );
+
+    // Five 8-hour days: the week stays 40 of 40, but Monday to Thursday are each 2 hours over.
+    const weeks = await check((port) =>
+      port.termsChange(resource.employeeId, {
+        contractMinutes: 40 * H,
+        workingDays: [1, 2, 3, 4, 5],
+        employmentStart: '2025-01-06',
+        employmentEnd: null,
+      }),
+    );
+
+    expect(weeks).toEqual([
+      {
+        employeeId: resource.employeeId,
+        weekStart: '2026-11-02',
+        overMinutes: 0,
+        overbookedDays: ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05'],
+      },
+    ]);
+  });
+});
+
 describe('CapacityImpactCheck.holidayAdded', () => {
   it('a Monday holiday overbooks only the full-timer, and writes nothing (AC-27, AC-19c)', async () => {
     const fullTimer = fakes.seedResource({
@@ -153,8 +200,15 @@ describe('CapacityImpactCheck.holidayAdded', () => {
 
     const weeks = await check((port) => port.holidayAdded('2026-11-09'));
 
+    // Already overbooked by day (10 of 8 hours Tuesday to Friday) at 40 of 40; the holiday puts the
+    // week 8 hours over its 32, so it gets worse and is named with its days (AC-07).
     expect(weeks).toEqual([
-      { employeeId: fullTimer.employeeId, weekStart: '2026-11-09', overMinutes: 8 * H },
+      {
+        employeeId: fullTimer.employeeId,
+        weekStart: '2026-11-09',
+        overMinutes: 8 * H,
+        overbookedDays: ['2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13'],
+      },
     ]);
     expect(fakes.history()).toEqual([]);
     expect(fakes.allocations()).toEqual(before);

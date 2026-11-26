@@ -24,7 +24,7 @@ import { ConfirmationRequired, Conflict, Invalid, NotFound, Refused } from '@arv
 import type { ProjectId } from '@arv/kernel';
 import { Effect, Option, Schema } from 'effect';
 import type { AllocationRemoved } from '../application/allocations';
-import type { Board, BoardAllocation, BoardRow } from '../application/board';
+import type { Board, BoardAllocation, BoardCell, BoardRow } from '../application/board';
 import type { FreeListResource } from '../application/free-list';
 import type { AllocationView } from '../application/get-allocation';
 import type { AllocationHistoryItem } from '../application/history';
@@ -52,7 +52,6 @@ import type {
 } from '../domain/errors';
 import type { FreeList } from '../domain/free-list';
 import { TICKS_PER_MINUTE, type Ticks } from '../domain/ticks';
-import type { WeekFigures } from '../domain/weekly-figures';
 
 // Domain → contract DTO (`Schema.encodeSync`) and domain error → shared contract error. Messages
 // are the contract's (openapi.yaml `components.examples`). Every result arrives already redacted
@@ -82,12 +81,14 @@ const segmentDto = (s: Segment) => ({
   ratePeriod: s.ratePeriod,
 });
 
-export const cellDto = (week: WeekFigures) => ({
+/** OpenAPI `BoardCell`, naming the week's overbooked days (schedule-daily-view AC-07). */
+export const cellDto = (week: BoardCell) => ({
   weekStart: week.weekStart,
   state: week.state,
   allocatedMinutes: minutes(week.allocated),
   capacityMinutes: Option.match(week.capacity, { onNone: () => null, onSome: minutes }),
   leaveDays: week.leaveDays,
+  overbookedDays: week.overbookedDays,
 });
 
 export const boardAllocationDto = (refs: Refs) => (a: BoardAllocation) => ({

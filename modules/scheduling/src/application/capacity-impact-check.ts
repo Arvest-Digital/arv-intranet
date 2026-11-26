@@ -15,9 +15,9 @@ import {
   isoWeekday,
   isoWeekStart,
 } from '../domain/capacity';
-import { overbookedWeeks, type WeekOver } from '../domain/overbooking';
+import { madeWorse, overbookingOf } from '../domain/overbooking';
 import { TICKS_PER_MINUTE } from '../domain/ticks';
-import { type ScheduledAllocation, weeklyFigures } from '../domain/weekly-figures';
+import type { ScheduledAllocation } from '../domain/weekly-figures';
 import { termsOf } from './allocations/context';
 import { AllocationRepository } from './ports';
 
@@ -25,10 +25,13 @@ import { AllocationRepository } from './ports';
 const END_OF_TIME: IsoDate = '9999-12-31';
 
 /**
- * The weeks of `from`…`to` that are overbooked with `after` but were not with `before` (AC-19c:
- * «would become overbooked»). Judged on whole ISO weeks and exact ticks, like the board (ADR-0005).
+ * The weeks of `from`…`to` that `after` makes worse than `before`, judged per day and per week like
+ * the board and every save warning (schedule-daily-view AC-07, flow 5; amends AC-19c): a week whose
+ * hours over its capacity grow or that gains an overbooked day. Each names all of its overbooked
+ * days; `overMinutes` is the week's own hours over, 0 when only its days are. Exact ticks
+ * (ADR-0005).
  */
-const newlyOverbooked = (
+const madeOverbooked = (
   employeeId: EmployeeId,
   allocations: ReadonlyArray<ScheduledAllocation>,
   before: { readonly terms: EmploymentTerms; readonly holidays: Holidays },
@@ -36,25 +39,24 @@ const newlyOverbooked = (
   from: IsoDate,
   to: IsoDate,
 ): ReadonlyArray<OverbookedWeek> => {
-  const weeksOver = (side: typeof before): ReadonlyArray<WeekOver> =>
-    overbookedWeeks(weeklyFigures({ terms: side.terms, allocations }, side.holidays, from, to));
-  const already = new Set(weeksOver(before).map((week) => week.weekStart));
-  return weeksOver(after)
-    .filter((week) => !already.has(week.weekStart))
-    .map((week) => ({
-      employeeId,
-      weekStart: week.weekStart,
-      // Whole minutes for the warning; rounded up so a sliver over never reads as 0.
-      overMinutes: Math.ceil(week.over / TICKS_PER_MINUTE),
-    }));
+  const judge = (side: typeof before) =>
+    overbookingOf({ terms: side.terms, allocations }, side.holidays, from, to);
+  return madeWorse(judge(before), judge(after), from).overbookedWeeks.map((week) => ({
+    employeeId,
+    weekStart: week.weekStart,
+    // Whole minutes for the warning; rounded up so a sliver over never reads as 0.
+    overMinutes: Math.ceil(week.over / TICKS_PER_MINUTE),
+    overbookedDays: week.overbookedDays,
+  }));
 };
 
 const holidaySet = (holidays: ReadonlyArray<{ readonly holidayDate: CalendarDate }>): Holidays =>
   new Set(holidays.map((h) => h.holidayDate));
 
 /**
- * Flow 9, AC-19c: the resource-weeks, from this week on, that `terms` would push over capacity
- * and that are not overbooked with the resource's current terms. Read-only: nothing is written and
+ * Flow 9, AC-19c: the resource-weeks, from this week on, that `terms` would make overbooked or
+ * worse than with the resource's current terms: more hours over, or a newly overbooked day. Each
+ * names its overbooked days (schedule-daily-view AC-07, flow 5). Read-only: nothing is written and
  * no allocation history is recorded. Weeks needing attention or of an incomplete record are never
  * overbooked (AC-06, AC-21b).
  */
@@ -79,7 +81,7 @@ export const termsChangeImpact = (employeeId: EmployeeId, terms: EmployeeTerms) 
     const resource = resources.find((r) => r.employeeId === employeeId);
     if (resource === undefined) return [];
     const holidayDates = holidaySet(holidays);
-    return newlyOverbooked(
+    return madeOverbooked(
       employeeId,
       ahead,
       { terms: termsOf(resource), holidays: holidayDates },
@@ -90,9 +92,10 @@ export const termsChangeImpact = (employeeId: EmployeeId, terms: EmployeeTerms) 
   });
 
 /**
- * Flow 12, AC-27, AC-19c: the resource-weeks a public holiday on `holidayDate` would push over
- * capacity. Only its own week loses capacity, and only for resources who work that weekday; a
- * holiday before this week changes nothing ahead. Read-only, like `termsChangeImpact`.
+ * Flow 12, AC-27, AC-19c: the resource-weeks a public holiday on `holidayDate` would make
+ * overbooked or worse, each naming its overbooked days (schedule-daily-view AC-07). Only its own
+ * week loses capacity, and only for resources who work that weekday; a holiday before this week
+ * changes nothing ahead. Read-only, like `termsChangeImpact`.
  */
 export const holidayAddedImpact = (holidayDate: CalendarDate) =>
   Effect.gen(function* () {
@@ -116,7 +119,7 @@ export const holidayAddedImpact = (holidayDate: CalendarDate) =>
     const after = new Set([...before, holidayDate]);
     return affected.flatMap((resource) => {
       const terms = termsOf(resource);
-      return newlyOverbooked(
+      return madeOverbooked(
         resource.employeeId,
         inWeek.filter((a) => a.employeeId === resource.employeeId),
         { terms, holidays: before },

@@ -17,6 +17,8 @@ const week = (startsOn: string, endsOn: string, perWeek: number) =>
   new Segment({ startsOn, endsOn, rateMinutes: perWeek * H, ratePeriod: 'week' });
 const leave = (startsOn: string, endsOn: string) =>
   new Segment({ startsOn, endsOn, rateMinutes: null, ratePeriod: 'full-day' });
+const daily = (startsOn: string, endsOn: string, perDay: number) =>
+  new Segment({ startsOn, endsOn, rateMinutes: perDay * H, ratePeriod: 'day' });
 
 let fakes: SchedulingFakes;
 let viewer: Actor;
@@ -110,6 +112,34 @@ describe('getFreeList (AC-04)', () => {
     fakes.seedResource({ fullName: 'Later', employmentStart: '2026-11-09' });
     const list = right(await run(getFreeList({ weeks: 2, minFreeHours: 0 })));
     expect(list.entries).toEqual([]);
+  });
+});
+
+describe('getFreeList — free hours by day (schedule-daily-view AC-07)', () => {
+  it('counts 8 free hours in a 40-hour week booked 8, 8, 16, 8 and 0 hours', async () => {
+    const by = authorId();
+    const r = fakes.seedResource({ fullName: 'Ada' });
+    fakes.seedAllocation(
+      r.employeeId,
+      fakes.seedProject().id,
+      [daily('2026-11-02', '2026-11-05', 8)],
+      by,
+    );
+    fakes.seedAllocation(
+      r.employeeId,
+      fakes.seedProject().id,
+      [daily('2026-11-04', '2026-11-04', 8)],
+      by,
+    );
+
+    const list = right(await run(getFreeList({ weeks: 2, minFreeHours: 0 })));
+
+    // Wednesday's 8 hours over hide nothing: Friday's 8 hours are free.
+    expect(list.entries[0]?.freePerWeek).toEqual([
+      { weekStart: '2026-10-26', free: hours(24) },
+      { weekStart: '2026-11-02', free: hours(8) },
+    ]);
+    expect(list.entries[0]?.freeTotal).toBe(hours(32));
   });
 });
 

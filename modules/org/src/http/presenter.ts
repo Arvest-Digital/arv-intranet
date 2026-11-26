@@ -258,6 +258,7 @@ export const capacityConfirmationRequired = (
       employee: employees.get(week.employeeId) ?? { id: week.employeeId, fullName: '', team: null },
       weekStart: week.weekStart,
       overMinutes: week.overMinutes,
+      ...(week.overbookedDays === undefined ? {} : { overbookedDays: week.overbookedDays }),
     })),
   };
   const count = weeks.length;
