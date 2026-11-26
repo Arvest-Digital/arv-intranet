@@ -27,6 +27,8 @@ export interface TimedSegment {
 }
 
 export interface TimedAllocation {
+  /** The allocation's identity, the same before and after a change (pairs are matched by it). */
+  readonly id: string;
   readonly segments: ReadonlyArray<TimedSegment>;
 }
 
@@ -114,13 +116,22 @@ const overlapMinutesByDate = (
   return byDate;
 };
 
+/** An overlap's day and pair of allocations, whichever order the pair is in. */
+const pairKey = (overlap: TimeOverlap<TimedAllocation>): string => {
+  const [a, b] = overlap.allocations;
+  const ids = a.id < b.id ? [a.id, b.id] : [b.id, a.id];
+  return JSON.stringify([overlap.date, ...ids]);
+};
+
 /**
  * The overlaps of `after` on the days it makes worse than `before` (AC-25, like `madeWorse` for
- * overbooking, AC-08): a day counts when it gains an overlap it did not have or its overlapping
- * time grows, which includes extending an overlapping allocation onto new days. A day's
- * overlapping time sums its pairs, so a third allocation booked at an already double-booked time
- * makes the day worse. Only days from `today` on count (AC-09b). Every overlap of a worse day is
- * named, as the warning lists the day.
+ * overbooking, AC-08): a day counts when it gains an overlap it did not have — a pair of
+ * allocations (by id, in either order) that did not overlap on that day before — or its
+ * overlapping time grows, which includes extending an overlapping allocation onto new days. A
+ * day's overlapping time sums its pairs, so a third allocation booked at an already double-booked
+ * time makes the day worse; a new pair replacing an old one of the same length makes it worse too,
+ * while the same pair moved within the day at the same length does not. Only days from `today` on
+ * count (AC-09b). Every overlap of a worse day is named, as the warning lists the day.
  */
 export const overlapImpact = <A extends TimedAllocation>(
   before: ReadonlyArray<TimeOverlap<TimedAllocation>>,
@@ -129,8 +140,16 @@ export const overlapImpact = <A extends TimedAllocation>(
 ): ReadonlyArray<TimeOverlap<A>> => {
   const was = overlapMinutesByDate(before);
   const now = overlapMinutesByDate(after);
-  return after.filter(
-    (overlap) =>
-      overlap.date >= today && (now.get(overlap.date) ?? 0) > (was.get(overlap.date) ?? 0),
-  );
+  const hadPair = new Set(before.map(pairKey));
+  const worse = new Set<IsoDate>();
+  for (const overlap of after) {
+    if (overlap.date < today) continue;
+    if (
+      !hadPair.has(pairKey(overlap)) ||
+      (now.get(overlap.date) ?? 0) > (was.get(overlap.date) ?? 0)
+    ) {
+      worse.add(overlap.date);
+    }
+  }
+  return after.filter((overlap) => worse.has(overlap.date));
 };

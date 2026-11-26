@@ -27,7 +27,7 @@ const at = (start: string, end: string): TimeSpan => ({
   endMinute: minute(end),
 });
 
-type Alloc = TimedAllocation & { readonly id: string };
+type Alloc = TimedAllocation;
 
 const work = (id: string, startsOn: string, endsOn: string, start: string, end: string): Alloc => ({
   id,
@@ -228,6 +228,29 @@ describe('overlapImpact («made worse», AC-25)', () => {
     const before = overlapsWith(week, work('b', TUE, TUE, '11:00', '12:00'));
     const after = overlapsWith(week, work('b', TUE, TUE, '12:00', '13:00'));
     expect(overlapImpact(before, after, MON)).toEqual([]);
+  });
+
+  it('AC-25: a new pair replacing an old one of the same length is named', () => {
+    const a = work('a', TUE, TUE, '09:00', '10:00');
+    const c = work('c', TUE, TUE, '14:00', '15:00');
+    const before = overlapsWith(a, work('b', TUE, TUE, '09:00', '10:00'), c);
+    const after = overlapsWith(a, work('b', TUE, TUE, '14:00', '15:00'), c);
+    expect(show(overlapImpact(before, after, MON))).toEqual([`${TUE} 14:00–15:00 b+c`]);
+  });
+
+  it('a pair is the same in either order', () => {
+    const b = work('b', TUE, TUE, '11:00', '12:00');
+    const before = overlapsWith(week, b);
+    const after = overlapsWith(b, week);
+    expect(overlapImpact(before, after, MON)).toEqual([]);
+  });
+
+  it('a new pair before today is not named', () => {
+    const a = work('a', MON, MON, '09:00', '10:00');
+    const c = work('c', MON, MON, '14:00', '15:00');
+    const before = overlapsWith(a, work('b', MON, MON, '09:00', '10:00'), c);
+    const after = overlapsWith(a, work('b', MON, MON, '14:00', '15:00'), c);
+    expect(overlapImpact(before, after, TUE)).toEqual([]);
   });
 
   it('a shrinking or removed overlap is not named', () => {
