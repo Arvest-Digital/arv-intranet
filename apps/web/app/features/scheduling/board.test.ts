@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   boardHref,
   cellView,
+  dayWindowLabel,
   groupByProject,
   groupByTeam,
   isoWeek,
@@ -36,17 +37,19 @@ describe('board params', () => {
       team: '01933b8e-0000-7000-8000-000000000101',
       project: '01933b8e-0000-7000-8000-000000000501',
       view: 'project',
+      zoom: 'week',
       free: null,
     });
   });
 
   it('drops values that cannot be right and falls back to the default window', () => {
-    expect(params('from=2026-02-30&weeks=13&team=nope&view=grid')).toEqual({
+    expect(params('from=2026-02-30&weeks=13&team=nope&view=grid&zoom=hours')).toEqual({
       from: null,
       weeks: 12,
       team: null,
       project: null,
       view: 'people',
+      zoom: 'week',
       free: null,
     });
   });
@@ -58,6 +61,32 @@ describe('board params', () => {
     expect(
       boardHref(params('weeks=4&team=01933b8e-0000-7000-8000-000000000101'), { team: null }),
     ).toBe('?weeks=4');
+  });
+});
+
+describe('day zoom params (schedule-daily-view ADR-0001)', () => {
+  it('opens on two weeks and keeps that default out of the URL', () => {
+    const p = params('zoom=day&from=2026-11-18');
+    expect(p).toMatchObject({ zoom: 'day', from: W47, weeks: 2 });
+    expect(boardHref(p)).toBe(`?zoom=day&from=${W47}`);
+    expect(boardHref(p, { weeks: 4 })).toBe(`?zoom=day&from=${W47}&weeks=4`);
+    expect(boardHref(p, { zoom: 'week', weeks: 12 })).toBe(`?from=${W47}`);
+  });
+
+  it('keeps a whole number of weeks outside 1–4 for the api to refuse (AC-03)', () => {
+    expect(params('zoom=day&weeks=6').weeks).toBe(6);
+    expect(params('zoom=day&weeks=0').weeks).toBe(0);
+    expect(params('zoom=day&weeks=two').weeks).toBe(2);
+    expect(params('zoom=day&weeks=').weeks).toBe(2);
+  });
+
+  it('labels the day window by ISO weeks and dates', () => {
+    expect(dayWindowLabel([W47, W48])).toBe('W47–W48 · 16–29 Nov 2026');
+    expect(dayWindowLabel([W48])).toBe('W48 · 23–29 Nov 2026');
+    expect(dayWindowLabel(['2026-11-30', '2026-12-07', '2026-12-14', '2026-12-21'])).toBe(
+      'W49–W52 · 30 Nov – 27 Dec 2026',
+    );
+    expect(dayWindowLabel(['2026-12-28', '2027-01-04'])).toBe('W53–W1 · 28 Dec – 10 Jan 2027');
   });
 });
 

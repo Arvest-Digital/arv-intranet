@@ -1,9 +1,21 @@
-import { Board, FreeList } from '@arv/contracts/scheduling';
+import { Board, DayView, FreeList, MySchedule } from '@arv/contracts/scheduling';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import { Schema } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { createRoutesStub } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PATHS } from '~/shared/paths';
 import { fakeApi, json } from '../../../test/fake-api';
-import { ATLAS, everyStateBoard, TEAM_DELIVERY, W47, W48 } from '../test-data';
-import { loader } from './board';
+import {
+  ATLAS,
+  dayViewFixture,
+  everyStateBoard,
+  mySchedule,
+  TEAM_DELIVERY,
+  W47,
+  W48,
+} from '../test-data';
+import BoardRoute, { loader } from './board';
 
 const WEB = 'http://web.test';
 const args = (extra: { context: unknown; request: Request }) => ({ params: {}, ...extra }) as never;
@@ -171,5 +183,220 @@ describe('board loader', () => {
       kind: 'board',
       free: { kind: 'invalid', message, fields: ['weeks'] },
     });
+  });
+});
+
+// ---------- the day zoom (schedule-daily-view T09) ----------
+
+const encodedDayView = Schema.encodeSync(DayView)(dayViewFixture());
+const encodedMine = Schema.encodeSync(MySchedule)(mySchedule());
+
+/** The board's answers plus the day view and the own schedule; `day` / `mine` override those. */
+function dayApi(
+  day: () => Response = () => json(encodedDayView),
+  mine: () => Response = () => json(encodedMine),
+) {
+  const board = api();
+  return fakeApi((request) => {
+    const path = new URL(request.url).pathname;
+    if (path === '/scheduling/day-view') return day();
+    if (path === '/scheduling/my-schedule') return mine();
+    return board.context.cloudflare.env.API.fetch(request);
+  });
+}
+
+const pathOf = (r: Request) => new URL(r.url).pathname;
+const queryOf = (fake: ReturnType<typeof fakeApi>, path: string) =>
+  Object.fromEntries(
+    new URL(fake.requests.find((r) => pathOf(r) === path)?.url ?? '').searchParams,
+  );
+
+/** Runs the real loader against `fake`, then renders the route with its answer at `query`. */
+async function renderRoute(fake: ReturnType<typeof fakeApi>, query: string) {
+  const loaded = body(await load(fake, query));
+  const Stub = createRoutesStub([
+    { path: '/schedule', Component: BoardRoute as never, loader: () => loaded },
+  ]);
+  render(createElement(Stub, { initialEntries: [`/schedule${query}`] }));
+  return loaded;
+}
+
+/** Freezes the loader's «today» (only `Date`: rendering still runs on real timers). */
+function setToday(iso: string) {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(`${iso}T12:00:00Z`));
+}
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe('board loader, zoom=day (schedule-daily-view ADR-0001)', () => {
+  it('calls getDayView for the window and filters in the URL, not getBoard (AC-01)', async () => {
+    const fake = dayApi();
+    const result = await load(
+      fake,
+      `?zoom=day&from=2026-11-18&weeks=3&team=${TEAM_DELIVERY.id}&project=${ATLAS.id}&view=project`,
+    );
+    expect(queryOf(fake, '/scheduling/day-view')).toEqual({
+      from: W47,
+      weeks: '3',
+      teamId: TEAM_DELIVERY.id,
+      projectId: ATLAS.id,
+    });
+    expect(fake.requests.map(pathOf)).not.toContain('/scheduling/board');
+    expect(body(result)).toMatchObject({
+      kind: 'day',
+      params: { zoom: 'day', view: 'project', weeks: 3 },
+      view: { from: W47, weeks: [W47, W48] },
+      teams: [{ id: TEAM_DELIVERY.id, name: 'Delivery' }],
+      projects: [{ id: ATLAS.id, name: 'Atlas CRM' }],
+    });
+  });
+
+  it('asks for two weeks from the current week without a window', async () => {
+    const fake = dayApi();
+    await load(fake, '?zoom=day');
+    expect(queryOf(fake, '/scheduling/day-view')).toEqual({ weeks: '2' });
+  });
+
+  it('switches back to weeks at the same first week with the same filters (AC-01)', async () => {
+    setToday('2026-11-18');
+    const filters = `team=${TEAM_DELIVERY.id}&project=${ATLAS.id}&view=project`;
+    await renderRoute(dayApi(), `?zoom=day&from=${W47}&${filters}`);
+    const zoom = await screen.findByRole('navigation', { name: 'Zoom level' });
+    expect(within(zoom).getByRole('link', { name: 'Days' }).getAttribute('aria-current')).toBe(
+      'true',
+    );
+    expect(within(zoom).getByRole('link', { name: 'Weeks' }).getAttribute('href')).toBe(
+      `/schedule?from=${W47}&${filters}`,
+    );
+    // Grouped by project, one column per day (AC-01b), under the day legend.
+    expect(
+      screen.getByRole('table', { name: 'Schedule by project, one column per day' }),
+    ).toBeTruthy();
+    expect(screen.getByText('Work on a leave day')).toBeTruthy();
+    expect(screen.getByText('W47–W48 · 16–29 Nov 2026')).toBeTruthy();
+  });
+
+  it('opens the day view from the weekly board at its first week, with its filters', async () => {
+    setToday('2026-11-18');
+    await renderRoute(dayApi(), `?from=${W48}&weeks=4&team=${TEAM_DELIVERY.id}`);
+    const zoom = await screen.findByRole('navigation', { name: 'Zoom level' });
+    expect(within(zoom).getByRole('link', { name: 'Days' }).getAttribute('href')).toBe(
+      `/schedule?zoom=day&from=${W48}&team=${TEAM_DELIVERY.id}`,
+    );
+  });
+
+  it('offers 1 to 4 weeks and steps a week at a time (AC-02)', async () => {
+    setToday('2026-11-18');
+    await renderRoute(dayApi(), `?zoom=day&from=${W47}`);
+    const weeks = await screen.findByRole('navigation', { name: 'Number of weeks' });
+    expect(
+      within(weeks)
+        .getAllByRole('link')
+        .map((a) => [a.textContent, a.getAttribute('href')]),
+    ).toEqual([
+      ['1 week', `/schedule?zoom=day&from=${W47}&weeks=1`],
+      ['2 weeks', `/schedule?zoom=day&from=${W47}`],
+      ['3 weeks', `/schedule?zoom=day&from=${W47}&weeks=3`],
+      ['4 weeks', `/schedule?zoom=day&from=${W47}&weeks=4`],
+    ]);
+    expect(screen.getByRole('link', { name: 'Previous week' }).getAttribute('href')).toBe(
+      '/schedule?zoom=day&from=2026-11-09',
+    );
+    expect(screen.getByRole('link', { name: 'Next week' }).getAttribute('href')).toBe(
+      `/schedule?zoom=day&from=${W48}`,
+    );
+    expect(
+      screen.getByText('Days before today (Wed 18 Nov) are in the past and view only.'),
+    ).toBeTruthy();
+  });
+
+  it('offers no step back at 12 months back (AC-02)', async () => {
+    // 12 months before Wed 17 Nov 2027 is Tue 17 Nov 2026, in W47: the earliest window starts there.
+    setToday('2027-11-17');
+    await renderRoute(dayApi(), `?zoom=day&from=${W47}`);
+    const prev = await screen.findByRole('button', { name: 'Previous week' });
+    expect(prev).toHaveProperty('disabled', true);
+    expect(screen.queryByRole('link', { name: 'Previous week' })).toBeNull();
+    expect(prev.closest('[title]')?.getAttribute('title')).toBe(
+      'The day view goes back up to 12 months',
+    );
+    expect(screen.getByRole('link', { name: 'Next week' })).toBeTruthy();
+  });
+
+  it('offers no step forward at 52 weeks ahead and keeps longer windows inside it (AC-02)', async () => {
+    // From the week of Mon 24 Nov 2025 a two-week window starts at most 51 weeks later, in W47 2026.
+    setToday('2025-11-24');
+    await renderRoute(dayApi(), `?zoom=day&from=${W47}`);
+    const next = await screen.findByRole('button', { name: 'Next week' });
+    expect(next).toHaveProperty('disabled', true);
+    expect(screen.queryByRole('link', { name: 'Next week' })).toBeNull();
+    expect(next.closest('[title]')?.getAttribute('title')).toBe(
+      'The day view goes up to 52 weeks ahead',
+    );
+    // Four weeks from W47 would end past the limit: the window starts two weeks earlier instead.
+    const weeks = screen.getByRole('navigation', { name: 'Number of weeks' });
+    expect(within(weeks).getByRole('link', { name: '4 weeks' }).getAttribute('href')).toBe(
+      '/schedule?zoom=day&from=2026-11-02&weeks=4',
+    );
+  });
+
+  it('shows the explanation instead of a view for an out-of-range link (AC-03)', async () => {
+    const message = 'The day view shows one to four weeks within 12 months back and 52 weeks ahead';
+    const fake = dayApi(() =>
+      apiError('ValidationError', 'scheduling.window_out_of_range', message, 400),
+    );
+    const loaded = await renderRoute(fake, `?zoom=day&weeks=6&team=${TEAM_DELIVERY.id}`);
+    expect(queryOf(fake, '/scheduling/day-view')).toMatchObject({ weeks: '6' });
+    expect(loaded).toMatchObject({ kind: 'day-out-of-range', message });
+    expect(await screen.findByText('This view can’t be shown')).toBeTruthy();
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(
+      screen.getByRole('link', { name: 'Open the day view from today' }).getAttribute('href'),
+    ).toBe(`/schedule?zoom=day&team=${TEAM_DELIVERY.id}`);
+    expect(screen.getByRole('link', { name: 'Back to weeks' }).getAttribute('href')).toBe(
+      `/schedule?team=${TEAM_DELIVERY.id}`,
+    );
+  });
+
+  it('offers the own day view to a viewer without view-whole-board (AC-04)', async () => {
+    const fake = dayApi(() =>
+      apiError('Forbidden', 'platform.permission_denied', 'Missing permission', 403),
+    );
+    const loaded = await renderRoute(fake, `?zoom=day&from=${W48}&weeks=3`);
+    const own = `${PATHS.mySchedule}?zoom=day&from=${W48}&weeks=3`;
+    expect(loaded).toEqual({ kind: 'day-forbidden', own });
+    // No other resource's days, and nothing read for the board's filters.
+    expect(fake.requests.map(pathOf)).toEqual(['/scheduling/day-view', '/scheduling/my-schedule']);
+    expect(
+      (await screen.findByRole('link', { name: 'Open my day view' })).getAttribute('href'),
+    ).toBe(own);
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('tells a viewer who is not a resource they have no schedule to show (AC-04)', async () => {
+    const fake = dayApi(
+      () => apiError('Forbidden', 'platform.permission_denied', 'Missing permission', 403),
+      () => apiError('NotFound', 'scheduling.not_a_resource', 'Not linked to a resource', 404),
+    );
+    const loaded = await renderRoute(fake, '?zoom=day');
+    expect(loaded).toEqual({ kind: 'not-a-resource' });
+    expect(await screen.findByText('You have no schedule to show')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Open my day view' })).toBeNull();
+  });
+
+  it('sends an expired session to sign-in', async () => {
+    const fake = dayApi(() =>
+      apiError('Unauthenticated', 'identity.unauthenticated', 'Sign in', 401),
+    );
+    const thrown = await load(fake, '?zoom=day').catch((e: unknown) => e);
+    expect(thrown).toBeInstanceOf(Response);
+    expect((thrown as Response).headers.get('Location')).toBe(
+      `/sign-in?${new URLSearchParams({ returnTo: '/schedule?zoom=day' })}`,
+    );
   });
 });
