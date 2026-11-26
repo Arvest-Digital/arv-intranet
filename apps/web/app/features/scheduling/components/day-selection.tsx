@@ -202,6 +202,18 @@ export function DaySelectCell({
   const inRange = mine !== null && mine.from <= date && date <= mine.to;
   const tabStop = focused?.row === target.key ? focused.date === date : date === firstDate;
 
+  // Enter or Space: select the day, or — inside the range — move to the menu.
+  const activate = (button: HTMLButtonElement, shift: boolean) => {
+    if (inRange && !mine.dragging) {
+      button.closest('tr')?.querySelector<HTMLButtonElement>('[data-day-menu] button')?.focus();
+    } else ctx.select(target, date, shift, false);
+  };
+  const onKeyUp = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== ' ') return;
+    event.preventDefault();
+    activate(event.currentTarget, event.shiftKey);
+  };
+
   const onKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
     const button = event.currentTarget;
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
@@ -217,11 +229,13 @@ export function DaySelectCell({
         if (!mine) ctx.select(target, date, false, false);
         ctx.select(target, nextDate, true, false);
       }
-    } else if (event.key === 'Enter' || event.key === ' ') {
+    } else if (event.key === 'Enter') {
       event.preventDefault();
-      if (inRange && !mine.dragging) {
-        button.closest('tr')?.querySelector<HTMLButtonElement>('[data-day-menu] button')?.focus();
-      } else ctx.select(target, date, event.shiftKey, false);
+      activate(button, event.shiftKey);
+    } else if (event.key === ' ') {
+      // Space acts on keyup: moving the focus on keydown would let the keyup press the menu's
+      // «New allocation». Cancelling keydown keeps the browser from clicking the day itself.
+      event.preventDefault();
     } else if (event.key === 'Escape' && selection) {
       event.preventDefault();
       ctx.clear();
@@ -249,6 +263,7 @@ export function DaySelectCell({
         // A mouse press already selected; this covers clicks from assistive tech and touch.
         onClick={(event) => ctx.select(target, date, event.shiftKey, false)}
         onKeyDown={onKeyDown}
+        onKeyUp={onKeyUp}
         className={cn(
           'absolute inset-0 z-[1] cursor-cell outline-none select-none hover:bg-ring/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
           inRange && 'bg-ring/10 hover:bg-ring/10',

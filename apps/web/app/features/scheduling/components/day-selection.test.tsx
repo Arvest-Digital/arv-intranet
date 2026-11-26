@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRoutesStub } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -186,6 +186,36 @@ describe('selecting days (AC-09)', () => {
       from: '2026-11-19',
       to: '2026-11-19',
     });
+  });
+
+  it('Space on a selected day moves to the menu without pressing «New allocation»', async () => {
+    const value = editing();
+    const user = renderGrid(value, people());
+    dayButton('Mon 16 Nov').focus();
+    await user.keyboard('{ArrowRight}{Shift>}{ArrowRight}{/Shift}');
+    // As a browser does: keydown on the focused day, keyup on whatever has the focus then, which a
+    // button turns into a click unless the keyup is cancelled.
+    fireEvent.keyDown(dayButton('Wed 18 Nov'), { key: ' ' });
+    const focused = document.activeElement;
+    if (!(focused instanceof HTMLButtonElement)) throw new Error('no button focused');
+    if (fireEvent.keyUp(focused, { key: ' ' })) focused.click();
+    const menu = screen.getByRole('dialog', { name: 'Selected days' });
+    expect(document.activeElement).toBe(
+      within(menu).getByRole('button', { name: 'New allocation' }),
+    );
+    expect(value.startFromDays).not.toHaveBeenCalled();
+    expect(dayButton('Tue 17 Nov').getAttribute('aria-pressed')).toBe('true');
+    expect(dayButton('Wed 18 Nov').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('Space selects a day', async () => {
+    const value = editing();
+    const user = renderGrid(value, people());
+    dayButton('Mon 16 Nov').focus();
+    await user.keyboard('{ArrowRight} ');
+    expect(dayButton('Tue 17 Nov').getAttribute('aria-pressed')).toBe('true');
+    expect(document.activeElement).toBe(dayButton('Tue 17 Nov'));
+    expect(value.startFromDays).not.toHaveBeenCalled();
   });
 
   it('prefills the project of a by-project row', async () => {
