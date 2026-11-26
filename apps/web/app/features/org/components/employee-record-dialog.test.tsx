@@ -152,7 +152,7 @@ describe('EmployeeRecordDialog', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
 
     expect(
-      await within(dialog).findByText('These days and weeks would become overbooked'),
+      await within(dialog).findByText('These days and weeks would become overbooked or worse'),
     ).toBeTruthy();
     expect(
       within(dialog).getByText('Olena Kovalenko · contract hours 40h → 24h per week'),

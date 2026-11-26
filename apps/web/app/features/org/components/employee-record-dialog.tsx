@@ -485,7 +485,7 @@ function CapacityPreview({ hours, days }: { hours: string; days: ReadonlyArray<n
   );
 }
 
-/** «These days and weeks would become overbooked»: nothing is saved until the user confirms (AC-19c; schedule-daily-view AC-07). */
+/** «These days and weeks would become overbooked or worse»: nothing is saved until the user confirms (AC-19c; schedule-daily-view AC-07). */
 function ConfirmOverbooking({
   weeks,
   description,
@@ -502,7 +502,7 @@ function ConfirmOverbooking({
   return (
     <div className="flex flex-col gap-4">
       <DialogHeader>
-        <DialogTitle>These days and weeks would become overbooked</DialogTitle>
+        <DialogTitle>These days and weeks would become overbooked or worse</DialogTitle>
         {description ? <DialogDescription>{description}</DialogDescription> : null}
       </DialogHeader>
       <div className="overflow-hidden rounded-lg border border-border">

@@ -68,7 +68,9 @@ describe('HolidayAddDialog', () => {
 
     const impact = await screen.findByRole('alertdialog');
     expect(
-      within(impact).getByRole('heading', { name: 'These days and weeks would become overbooked' }),
+      within(impact).getByRole('heading', {
+        name: 'Adding 25 Dec makes these days and weeks overbooked or worse',
+      }),
     ).toBeTruthy();
     const rows = within(impact)
       .getAllByRole('row')

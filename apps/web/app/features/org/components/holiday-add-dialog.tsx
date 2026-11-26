@@ -178,10 +178,12 @@ function ConfirmHolidayImpact({
   onConfirm: () => void;
 }) {
   const day = isIsoDate(holidayDate) ? longDateText(holidayDate) : holidayDate;
+  // «Fri 25 Dec 2026» → «25 Dec».
+  const short = day.split(' ').slice(1, 3).join(' ');
   return (
     <div role="alertdialog" aria-label="Confirm the holiday" className="flex flex-col gap-4">
       <DialogHeader>
-        <DialogTitle>These days and weeks would become overbooked</DialogTitle>
+        <DialogTitle>Adding {short} makes these days and weeks overbooked or worse</DialogTitle>
         <DialogDescription>
           {holidayName} · {day} lowers capacity for everyone who works that day.
         </DialogDescription>
