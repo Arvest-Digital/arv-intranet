@@ -54,6 +54,27 @@ describe('board by people', () => {
     expect(cells[7]?.textContent).toContain('Capacity unknown');
   });
 
+  it('shows a week overbooked only by its days as «40/40», naming the day (schedule-daily-view AC-07)', () => {
+    const b = board(
+      [
+        row(1, 'Olena Kovalenko', [
+          // Wednesday 18 Nov booked 16h of 8h; the week totals 40 of 40.
+          { ...cell(W47, 'overbooked', 40, 40), overbookedDays: ['2026-11-18'] },
+          cell(W48, 'free', 0, 40),
+        ]),
+      ],
+      [W47, W48],
+    );
+    renderAt(<PeopleGrid board={b} currentMonday={W47} />);
+    const over = screen
+      .getByRole('table', { name: 'Team schedule, one column per week' })
+      .querySelector('[data-state="overbooked"]');
+    expect(over?.textContent).toContain('Overbooked');
+    expect(over?.textContent).toContain('40/40');
+    expect(over?.textContent).toContain('Over on Wed');
+    expect(over?.textContent).not.toContain('+0h');
+  });
+
   it('groups by team with weekly totals, «No team» last', () => {
     renderAt(<PeopleGrid board={everyStateBoard()} currentMonday={W47} />);
     const groupHeaders = screen

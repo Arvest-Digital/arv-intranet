@@ -21,7 +21,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '~/shared/ui/select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import {
   ALLOCATION_MESSAGE,
   type AllocationActionResult,
@@ -30,9 +29,10 @@ import {
   type FieldErrors,
   firstName,
   type OnLeave,
+  type OverDay,
   type OverWeek,
 } from '../allocation';
-import { addDays, dayMonth, type FilterOption, hours, isIsoDate, isoWeek } from '../board';
+import { addDays, dayMonth, type FilterOption, isIsoDate } from '../board';
 import {
   ALLOCATION_ACTION,
   DateInput,
@@ -41,6 +41,7 @@ import {
   type Resource,
 } from './allocation-dialog';
 import { Avatar } from './board-grid';
+import { OverbookedDaysTable, OverbookedWeeksTable } from './overbooking-tables';
 
 /** «Book leave» is open, for this person when one is chosen already. */
 export type LeaveDialogState = { readonly employeeId: string | null };
@@ -176,6 +177,7 @@ function LeaveBody({
         leaveName={leaveName}
         startsOn={values.startsOn}
         endsOn={values.endsOn}
+        days={failure.days}
         weeks={failure.weeks}
         onLeave={failure.onLeave}
         submitting={submitting}
@@ -404,14 +406,16 @@ function LeaveDays({ startsOn, endsOn }: { startsOn: string; endsOn: string }) {
 }
 
 /**
- * AC-15: the leave days carry work. Names each work allocation and its days, and the weeks it
- * overbooks; booked only once confirmed.
+ * AC-15: the leave days carry work. Names each work allocation and its days, and the days and weeks
+ * it makes overbooked or worse (schedule-daily-view AC-06) — a week within its capacity names its
+ * overbooked days, never «+0h»; booked only once confirmed.
  */
 function LeaveConflictView({
   personName,
   leaveName,
   startsOn,
   endsOn,
+  days: overDays,
   weeks,
   onLeave,
   submitting,
@@ -422,6 +426,7 @@ function LeaveConflictView({
   leaveName: string;
   startsOn: string;
   endsOn: string;
+  days: ReadonlyArray<OverDay>;
   weeks: ReadonlyArray<OverWeek>;
   onLeave: ReadonlyArray<OnLeave>;
   submitting: boolean;
@@ -432,7 +437,7 @@ function LeaveConflictView({
   const title =
     onLeave.length > 0
       ? `${first} has work planned on the leave days`
-      : `${first} will be overbooked in ${weeks.length} ${weeks.length === 1 ? 'week' : 'weeks'}`;
+      : `${first} will be overbooked`;
   const descId = useId();
   const days = leaveDays(startsOn, endsOn);
   return (
@@ -473,39 +478,8 @@ function LeaveConflictView({
           </ul>
         </div>
       ) : null}
-      {weeks.length > 0 ? (
-        <div className="flex flex-col gap-2">
-          <span className="font-medium">Overbooked weeks</span>
-          <div className="overflow-auto rounded-lg border border-border">
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead>Week</TableHead>
-                  <TableHead className="text-right">Capacity</TableHead>
-                  <TableHead className="text-right">Allocated</TableHead>
-                  <TableHead className="text-right">Over</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {weeks.map((week) => (
-                  <TableRow key={week.weekStart}>
-                    <TableCell className="num">
-                      W{isoWeek(week.weekStart)} · {dayMonth(week.weekStart)}
-                    </TableCell>
-                    <TableCell className="num text-right">{hours(week.capacityMinutes)}h</TableCell>
-                    <TableCell className="num text-right">
-                      {hours(week.allocatedMinutes)}h
-                    </TableCell>
-                    <TableCell className="num text-right font-medium text-overload">
-                      +{hours(week.overMinutes)}h
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        </div>
-      ) : null}
+      <OverbookedDaysTable days={overDays} />
+      <OverbookedWeeksTable weeks={weeks} />
       <Alert role="note" className="bg-muted/50">
         <InfoIcon aria-hidden="true" />
         <p>Shorten or move these allocations, or confirm to book anyway.</p>

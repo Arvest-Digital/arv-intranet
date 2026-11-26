@@ -31,7 +31,7 @@ const ISSUE_FIELD: Record<string, AllocationField> = {
 
 /**
  * A refused allocation write as the dialog shows it: rule errors under their fields (AC-09, AC-13),
- * the overbooked weeks to confirm (AC-10), the other user's values (AC-07b), a closed project
+ * the overbooked days and weeks to confirm (AC-10; schedule-daily-view AC-06), the other user's values (AC-07b), a closed project
  * (AC-11) and the missing permission (AC-12). A 401 is the route's to turn into sign-in.
  */
 export function allocationFailure(
@@ -47,11 +47,18 @@ export function allocationFailure(
         onSome: (impact) => ({
           ok: false,
           kind: 'confirm',
+          days: impact.overbookedDays.map((d) => ({
+            date: d.date,
+            capacityMinutes: d.capacityMinutes,
+            allocatedMinutes: d.allocatedMinutes,
+            overMinutes: d.overMinutes,
+          })),
           weeks: impact.overbookedWeeks.map((w) => ({
             weekStart: w.weekStart,
             capacityMinutes: w.capacityMinutes,
             allocatedMinutes: w.allocatedMinutes,
             overMinutes: w.overMinutes,
+            overbookedDays: [...w.overbookedDays],
           })),
           onLeave: impact.workOnLeaveDays.map((w) => ({
             projectId: w.project.id,

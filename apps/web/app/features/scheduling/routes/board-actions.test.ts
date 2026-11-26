@@ -98,7 +98,7 @@ describe('allocation action: create', () => {
     });
   });
 
-  it('lists the overbooked weeks, then saves only with confirm (AC-10)', async () => {
+  it('lists the overbooked days and weeks, then saves only with confirm (AC-10, schedule-daily-view AC-06)', async () => {
     let calls = 0;
     const api = fakeApi(() => {
       calls += 1;
@@ -109,12 +109,14 @@ describe('allocation action: create', () => {
     expect(body(first)).toEqual({
       ok: false,
       kind: 'confirm',
+      days: [{ date: '2026-11-25', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 }],
       weeks: [
         {
           weekStart: '2026-11-23',
           capacityMinutes: 1920,
           allocatedMinutes: 2400,
           overMinutes: 480,
+          overbookedDays: ['2026-11-25'],
         },
       ],
       onLeave: [],
@@ -376,6 +378,7 @@ describe('allocation action: leave (AC-15)', () => {
     expect(body(result)).toEqual({
       ok: false,
       kind: 'confirm',
+      days: [],
       weeks: [],
       onLeave: [
         { projectId: ATLAS.id, projectName: ATLAS.name, days: ['2026-11-30', '2026-12-01'] },

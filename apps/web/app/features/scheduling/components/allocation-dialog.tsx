@@ -48,14 +48,18 @@ import {
   firstName,
   longDate,
   type OnLeave,
+  type OverDay,
   type OverWeek,
   parseRate,
   rateHours,
   rateText,
+  weekdayDate,
+  worseText,
 } from '../allocation';
-import { allocationName, dayMonth, type FilterOption, hours, isoWeek, TYPE_LABEL } from '../board';
+import { allocationName, dayMonth, type FilterOption, isIsoDate, TYPE_LABEL } from '../board';
 import { Avatar } from './board-grid';
 import { segClass, segItemClass } from './board-toolbar';
+import { OverbookedDaysTable, OverbookedWeeksTable } from './overbooking-tables';
 
 /** Where the dialog's fetcher posts (ADR-0002: edits are route actions). */
 export const ALLOCATION_ACTION = PATHS.allocations;
@@ -280,9 +284,12 @@ function FormBody({
     return (
       <OverbookingView
         personName={resource?.fullName ?? ''}
+        projectId={project?.id}
         projectName={projectName}
+        rate={`${values.rate.trim()}h / ${values.ratePeriod}`}
         startsOn={startLocked ? today : values.startsOn}
         endsOn={values.endsOn}
+        days={failure.days}
         weeks={failure.weeks}
         onLeave={failure.onLeave}
         submitting={submitting}
@@ -560,12 +567,18 @@ function FormBody({
   );
 }
 
-/** AC-10: every week the save overbooks, with the hours over; saved only once confirmed. */
+/**
+ * AC-10, schedule-daily-view AC-06: every day and week the save makes overbooked or worse — a week
+ * within its capacity names its overbooked days, never «+0h»; saved only once confirmed.
+ */
 function OverbookingView({
   personName,
+  projectId,
   projectName,
+  rate,
   startsOn,
   endsOn,
+  days,
   weeks,
   onLeave,
   submitting,
@@ -573,9 +586,12 @@ function OverbookingView({
   onConfirm,
 }: {
   personName: string;
+  projectId: string | undefined;
   projectName: string;
+  rate: string;
   startsOn: string;
   endsOn: string;
+  days: ReadonlyArray<OverDay>;
   weeks: ReadonlyArray<OverWeek>;
   onLeave: ReadonlyArray<OnLeave>;
   submitting: boolean;
@@ -583,47 +599,34 @@ function OverbookingView({
   onConfirm: () => void;
 }) {
   const first = firstName(personName);
-  const title =
-    weeks.length > 0
-      ? `${first} will be overbooked in ${weeks.length} ${weeks.length === 1 ? 'week' : 'weeks'}`
-      : `${first} has leave in this range`;
+  const over = days.length > 0 || weeks.length > 0;
+  const title = over ? `${first} will be overbooked` : `${first} has leave in this range`;
+  const worse = worseText(days.length, weeks.length);
+  const descId = useId();
+  const range = (iso: string) => (isIsoDate(iso) ? weekdayDate(iso) : iso);
   return (
-    <div role="alertdialog" aria-label={title} className="flex flex-col gap-4">
+    <div
+      role="alertdialog"
+      aria-label={title}
+      aria-describedby={descId}
+      className="flex flex-col gap-4"
+    >
       <DialogHeader>
         <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>
-          {projectName} · {startsOn} – {endsOn} puts {personName} over capacity. Go back to change
-          the rate or dates, or save anyway.
+        <DialogDescription id={descId}>
+          {worse
+            ? `${worse} Only what this change makes worse is listed.`
+            : 'Go back to change the rate or dates, or save anyway.'}
         </DialogDescription>
       </DialogHeader>
-      {weeks.length > 0 ? (
-        <div className="overflow-auto rounded-lg border border-border">
-          <Table>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead>Week</TableHead>
-                <TableHead className="text-right">Capacity</TableHead>
-                <TableHead className="text-right">Allocated</TableHead>
-                <TableHead className="text-right">Over</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {weeks.map((week) => (
-                <TableRow key={week.weekStart}>
-                  <TableCell className="num">
-                    W{isoWeek(week.weekStart)} · {dayMonth(week.weekStart)}
-                  </TableCell>
-                  <TableCell className="num text-right">{hours(week.capacityMinutes)}h</TableCell>
-                  <TableCell className="num text-right">{hours(week.allocatedMinutes)}h</TableCell>
-                  <TableCell className="num text-right font-medium text-overload">
-                    +{hours(week.overMinutes)}h
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      ) : null}
+      <p className="flex items-center gap-2 text-[13px] leading-5 text-muted-foreground">
+        <ProjectSwatch projectId={projectId} />
+        <span className="min-w-0">
+          {projectName} · {rate} · {range(startsOn)} – {range(endsOn)} · {personName}
+        </span>
+      </p>
+      <OverbookedDaysTable days={days} />
+      <OverbookedWeeksTable weeks={weeks} />
       {onLeave.length > 0 ? (
         <ul className="flex flex-col gap-1 text-[13px]">
           {onLeave.map((item) => (
@@ -634,10 +637,12 @@ function OverbookingView({
           ))}
         </ul>
       ) : null}
-      <Alert role="note" className="border-overload/35 bg-overload/5">
-        <TriangleAlertIcon aria-hidden="true" className="text-overload" />
-        <p>Overbooked weeks show in red on the board until hours are moved.</p>
-      </Alert>
+      {over ? (
+        <Alert role="note" className="border-overload/35 bg-overload/5">
+          <TriangleAlertIcon aria-hidden="true" className="text-overload" />
+          <p>Overbooked days and weeks show in red on the board until hours are moved.</p>
+        </Alert>
+      ) : null}
       <DialogFooter>
         <Button variant="outline" onClick={onBack}>
           Back to edit

@@ -76,8 +76,15 @@ async function book(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElemen
 const workOnLeave: AllocationActionResult = {
   ok: false,
   kind: 'confirm',
+  days: [],
   weeks: [
-    { weekStart: '2026-11-30', capacityMinutes: 2400, allocatedMinutes: 3360, overMinutes: 960 },
+    {
+      weekStart: '2026-11-30',
+      capacityMinutes: 2400,
+      allocatedMinutes: 3360,
+      overMinutes: 960,
+      overbookedDays: [],
+    },
   ],
   onLeave: [
     { projectId: ATLAS.id, projectName: 'Atlas CRM', days: ['2026-11-30', '2026-12-01'] },
@@ -140,6 +147,41 @@ describe('LeaveDialog (AC-15)', () => {
     await waitFor(() => expect(onDone).toHaveBeenCalled());
     expect(forms[1]!.get('confirm')).toBe('true');
     expect(forms[1]!.get('projectId')).toBe(ANNUAL.id);
+  });
+
+  it('names the overbooked days of a week within its capacity, never «+0h» (schedule-daily-view AC-06)', async () => {
+    renderDialog({ employeeId: SOFIA.id }, [
+      {
+        ok: false,
+        kind: 'confirm',
+        days: [
+          { date: '2026-12-02', capacityMinutes: 480, allocatedMinutes: 720, overMinutes: 240 },
+        ],
+        weeks: [
+          {
+            weekStart: '2026-11-30',
+            capacityMinutes: 2400,
+            allocatedMinutes: 2400,
+            overMinutes: 0,
+            overbookedDays: ['2026-12-02'],
+          },
+        ],
+        onLeave: [],
+      },
+    ]);
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'Book leave' });
+    await book(user, dialog);
+    const confirm = await screen.findByRole('alertdialog', { name: 'Sofia will be overbooked' });
+    const days = within(confirm).getByRole('table', { name: 'Overbooked days' });
+    expect(within(days).getByRole('row', { name: /Wed 2 Dec/ }).textContent).toBe(
+      'Wed 2 Dec8h12h+4h',
+    );
+    const weeks = within(confirm).getByRole('table', { name: 'Weeks' });
+    expect(within(weeks).getByRole('row', { name: /W49/ }).textContent).toBe(
+      'W49 · 30 Nov40/40—Wed',
+    );
+    expect(confirm.textContent).not.toContain('+0h');
   });
 
   it('goes back to the form from the confirm, keeping the values', async () => {

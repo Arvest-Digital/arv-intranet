@@ -67,10 +67,40 @@ const atlasForOlena = () => ({
   employmentEnd: null,
 });
 
+/** W48 over its own capacity: 48/40, no day over. */
 const overbooked: AllocationActionResult = {
   ok: false,
   kind: 'confirm',
-  weeks: [{ weekStart: W48, capacityMinutes: 2400, allocatedMinutes: 2880, overMinutes: 480 }],
+  days: [],
+  weeks: [
+    {
+      weekStart: W48,
+      capacityMinutes: 2400,
+      allocatedMinutes: 2880,
+      overMinutes: 480,
+      overbookedDays: [],
+    },
+  ],
+  onLeave: [],
+};
+
+/**
+ * schedule-daily-view AC-06: Wednesday 25 Nov booked 16h of 8h while W48 totals 40/40 — the week is
+ * named for its day, with no hours over of its own.
+ */
+const overbookedOnWednesday: AllocationActionResult = {
+  ok: false,
+  kind: 'confirm',
+  days: [{ date: '2026-11-25', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 }],
+  weeks: [
+    {
+      weekStart: W48,
+      capacityMinutes: 2400,
+      allocatedMinutes: 2400,
+      overMinutes: 0,
+      overbookedDays: ['2026-11-25'],
+    },
+  ],
   onLeave: [],
 };
 
@@ -92,6 +122,8 @@ describe('AllocationDialog: create', () => {
     await waitFor(() =>
       expect(onDone).toHaveBeenCalledWith('Allocated Olena Kovalenko to Cobalt billing.'),
     );
+    // Saved: no confirm comes up (schedule-daily-view AC-08).
+    expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(Object.fromEntries(forms[0]!)).toMatchObject({
       intent: 'create',
       employeeId: OLENA.id,
@@ -157,11 +189,12 @@ describe('AllocationDialog: edit', () => {
     await user.type(rate, '10');
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
 
-    const confirm = await screen.findByRole('alertdialog', {
-      name: 'Olena will be overbooked in 1 week',
-    });
-    const row = within(confirm).getByRole('row', { name: /W48/ });
-    expect(row.textContent).toBe('W48 · 23 Nov40h48h+8h');
+    const confirm = await screen.findByRole('alertdialog', { name: 'Olena will be overbooked' });
+    expect(within(confirm).getByText(/This change makes 1 week worse\./)).toBeTruthy();
+    expect(within(confirm).queryByRole('table', { name: 'Overbooked days' })).toBeNull();
+    const weeks = within(confirm).getByRole('table', { name: 'Weeks' });
+    const row = within(weeks).getByRole('row', { name: /W48/ });
+    expect(row.textContent).toBe('W48 · 23 Nov48/40+8h—');
     expect(forms[0]!.get('confirm')).toBeNull();
     expect(forms[0]!.has('startsOn')).toBe(false);
     expect(forms[0]!.get('version')).toBe('3');
@@ -301,5 +334,48 @@ describe('AllocationDialog: remove', () => {
     const confirm = await screen.findByRole('alertdialog', { name: 'Remove allocation?' });
     await user.click(within(confirm).getByRole('button', { name: 'Remove' }));
     expect(await within(confirm).findByText(ALLOCATION_MESSAGE.forbidden)).toBeTruthy();
+  });
+});
+
+describe('AllocationDialog: overbooked days (schedule-daily-view AC-06)', () => {
+  it('names Wednesday +8h and the week 40/40 with its day, never «+0h», then saves once confirmed', async () => {
+    const { forms, onDone } = renderDialog(
+      { mode: 'create', employeeId: OLENA.id, startsOn: '2026-11-25', endsOn: '2026-11-26' },
+      [overbookedOnWednesday, { ok: true, intent: 'create', allocationId: 'a1' }],
+    );
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
+    await user.click(within(dialog).getByLabelText('Project'));
+    await user.click(await screen.findByRole('option', { name: 'Cobalt billing' }));
+    await user.click(within(dialog).getByRole('button', { name: 'per day' }));
+    await user.type(within(dialog).getByLabelText('Rate'), '8');
+    await user.click(within(dialog).getByRole('button', { name: 'Create allocation' }));
+
+    const confirm = await screen.findByRole('alertdialog', { name: 'Olena will be overbooked' });
+    expect(confirm.getAttribute('aria-describedby')).toBeTruthy();
+    expect(
+      within(confirm).getByText(
+        'This change makes 1 day and 1 week worse. Only what this change makes worse is listed.',
+      ),
+    ).toBeTruthy();
+    expect(
+      within(confirm).getByText(
+        'Cobalt billing · 8h / day · Wed 25 Nov – Thu 26 Nov · Olena Kovalenko',
+      ),
+    ).toBeTruthy();
+    const days = within(confirm).getByRole('table', { name: 'Overbooked days' });
+    expect(within(days).getByRole('row', { name: /Wed 25 Nov/ }).textContent).toBe(
+      'Wed 25 Nov8h16h+8h',
+    );
+    const weeks = within(confirm).getByRole('table', { name: 'Weeks' });
+    expect(within(weeks).getByRole('row', { name: /W48/ }).textContent).toBe(
+      'W48 · 23 Nov40/40—Wed',
+    );
+    expect(confirm.textContent).not.toContain('+0h');
+    expect(forms[0]!.has('confirm')).toBe(false);
+
+    await user.click(within(confirm).getByRole('button', { name: 'Save anyway' }));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(forms[1]!.get('confirm')).toBe('true');
   });
 });

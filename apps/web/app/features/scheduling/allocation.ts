@@ -1,5 +1,5 @@
 import type { AllocationRule, BoardAllocation, WorkRatePeriod } from '@arv/contracts/scheduling';
-import { dayMonth, isIsoDate } from './board';
+import { dayMonth, hours, isIsoDate, weekdayShort } from './board';
 
 // The allocation dialog's model (T41): what the board action answers, the field errors it maps the
 // api's rule violations to (AC-09, AC-09b, AC-13, AC-21b), and the values the form opens with.
@@ -8,12 +8,24 @@ import { dayMonth, isIsoDate } from './board';
 export type AllocationField = 'employeeId' | 'projectId' | 'startsOn' | 'endsOn' | 'rate';
 export type FieldErrors = Partial<Record<AllocationField, ReadonlyArray<string>>>;
 
-/** A week the save would overbook (AC-10), in exact minutes. */
+/** A day the save would overbook or make worse (schedule-daily-view AC-06), in exact minutes. */
+export type OverDay = {
+  readonly date: string;
+  readonly capacityMinutes: number;
+  readonly allocatedMinutes: number;
+  readonly overMinutes: number;
+};
+
+/**
+ * A week the save would overbook or make worse (AC-10; schedule-daily-view AC-06), in exact minutes.
+ * `overMinutes` is 0 when only its days are over («40/40»); `overbookedDays` names them.
+ */
 export type OverWeek = {
   readonly weekStart: string;
   readonly capacityMinutes: number;
   readonly allocatedMinutes: number;
   readonly overMinutes: number;
+  readonly overbookedDays: ReadonlyArray<string>;
 };
 
 /** A work allocation with hours on leave days (AC-15). */
@@ -53,10 +65,11 @@ export type AllocationActionResult =
       readonly fieldErrors: FieldErrors;
       readonly error?: string;
     }
-  /** Nothing saved: these weeks would be overbooked; resubmit with `confirm` (AC-10, ADR-0010). */
+  /** Nothing saved: these days and weeks would be overbooked; resubmit with `confirm` (AC-10, ADR-0010). */
   | {
       readonly ok: false;
       readonly kind: 'confirm';
+      readonly days: ReadonlyArray<OverDay>;
       readonly weeks: ReadonlyArray<OverWeek>;
       readonly onLeave: ReadonlyArray<OnLeave>;
     }
@@ -194,6 +207,34 @@ export function changedAtText(at: Date | string): string {
   const iso = (typeof at === 'string' ? new Date(at) : at).toISOString();
   return `${longDate(iso.slice(0, 10))}, ${iso.slice(11, 16)}`;
 }
+
+/** «Wed 25 Nov». */
+export const weekdayDate = (iso: string) => `${weekdayShort(iso)} ${dayMonth(iso)}`;
+
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/**
+ * What the overbooking confirm lists (schedule-daily-view AC-06, AC-08): «This change makes 1 day
+ * and 1 week worse.», or null when it lists neither.
+ */
+export function worseText(days: number, weeks: number): string | null {
+  const parts = [
+    ...(days > 0 ? [count(days, 'day')] : []),
+    ...(weeks > 0 ? [count(weeks, 'week')] : []),
+  ];
+  return parts.length > 0 ? `This change makes ${parts.join(' and ')} worse.` : null;
+}
+
+/**
+ * A listed week's own hours over («+8h»), or null when only its days are over — a week within its
+ * capacity never reads «+0h» (schedule-daily-view AC-06).
+ */
+export const weekOverHours = (week: OverWeek): string | null =>
+  week.overMinutes > 0 ? `+${hours(week.overMinutes)}h` : null;
+
+/** A listed week's overbooked days, «Wed» or «Wed, Fri», or null when it names none. */
+export const weekOverDays = (week: OverWeek): string | null =>
+  week.overbookedDays.length > 0 ? week.overbookedDays.map(weekdayShort).join(', ') : null;
 
 /** The first name, for sentences: «Olena». */
 export const firstName = (fullName: string) => fullName.split(/\s+/)[0] ?? fullName;
