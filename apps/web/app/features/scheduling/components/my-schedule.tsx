@@ -1,4 +1,4 @@
-import type { BoardAllocation, MySchedule } from '@arv/contracts/scheduling';
+import type { BoardAllocation, MyDayView, MySchedule } from '@arv/contracts/scheduling';
 import { ClockIcon, LockIcon, PlaneIcon, UserXIcon } from 'lucide-react';
 import { cn } from '~/shared/lib/utils';
 import { Badge } from '~/shared/ui/badge';
@@ -15,8 +15,13 @@ import {
   weekName,
   weekRange,
 } from '../board';
+import { type DayGridData, dayCellView, dayName, halfHours, minutesPerDay } from '../day-view';
 import { AllocationBlock, cellTone, StateIcon, TypeChip, WeekCell } from './board-cell';
 import { currentTint, weekWhen } from './board-grid';
+import { DayPersonRows, DayTable } from './day-grid';
+
+/** Shown under the own schedule: it cannot be changed from here (AC-17, AC-12). */
+const READ_ONLY_NOTE = 'Your schedule is read-only. Ask a planner to change an allocation.';
 
 /** «8h / day», «40h / week», «Full working days» (leave, AC-15); «Varies» across segments. */
 export function rateLabel(allocation: BoardAllocation): string {
@@ -234,7 +239,11 @@ export function MyWeekCards({
 }
 
 /** Every allocation in the window, own leave named with its type (AC-17). */
-export function MyAllocations({ schedule }: { schedule: MySchedule }) {
+export function MyAllocations({
+  schedule,
+}: {
+  schedule: Pick<MySchedule, 'allocations' | 'weeks'>;
+}) {
   return (
     <section aria-labelledby="my-allocations" className="flex flex-col gap-2">
       <h2 id="my-allocations" className="text-base font-semibold">
@@ -285,9 +294,153 @@ export function MyAllocations({ schedule }: { schedule: MySchedule }) {
           </Table>
         </div>
       )}
-      <p className="text-xs text-muted-foreground">
-        Your schedule is read-only. Ask a planner to change an allocation.
-      </p>
+      <p className="text-xs text-muted-foreground">{READ_ONLY_NOTE}</p>
+    </section>
+  );
+}
+
+/** The own day view as the day grid draws it: one row, the user's. */
+const gridOf = (view: MyDayView): DayGridData => ({
+  from: view.from,
+  to: view.to,
+  days: view.days,
+  rows: [view.row],
+});
+
+/**
+ * Desktop: the own schedule by day (schedule-daily-view AC-12), the board's day grid with the one
+ * row. Read only: no allocation editing context is provided, so bars are plain blocks, not buttons.
+ */
+export function MyDayGrid({ view, today }: { view: MyDayView; today: string }) {
+  const data = gridOf(view);
+  return (
+    <DayTable
+      data={data}
+      today={today}
+      label="My schedule, one column per day"
+      title="Days"
+      count={view.days.length}
+    >
+      <TableBody className="[&_tr:last-child]:border-b-0">
+        <DayPersonRows row={view.row} data={data} today={today} />
+      </TableBody>
+    </DayTable>
+  );
+}
+
+/** The own leave on `date`, named with its type (AC-12): a leave allocation covering the day. */
+function leaveOn(view: MyDayView, date: string): BoardAllocation | undefined {
+  return view.row.allocations.find(
+    (a) => a.away && a.segments.some((s) => s.startsOn <= date && date <= s.endsOn),
+  );
+}
+
+/**
+ * Phone (390 px): one card per day, top to bottom (PRD §6 Device support, AC-12): the day's state
+ * and figure against its capacity, the own leave type, «+4h over» on an overbooked day and the
+ * day's allocations with their hours. Read only.
+ */
+export function MyDayCards({ view, today }: { view: MyDayView; today: string }) {
+  const work = view.row.allocations
+    .filter((a) => !a.away)
+    .map((allocation) => ({ allocation, perDay: minutesPerDay(allocation, view.row, view.days) }));
+  return (
+    <section aria-label="My days" className="flex flex-col gap-2">
+      <ol
+        aria-label={view.days.length === 7 ? 'My days, Monday to Sunday' : 'My days, in date order'}
+        className="flex flex-col gap-2"
+      >
+        {view.days.map((date, i) => {
+          const cell = view.row.days[i];
+          if (!cell) return null;
+          const day = dayCellView(cell);
+          const leave = day.away ? leaveOn(view, date) : undefined;
+          const leaveName = day.away ? (leave ? allocationName(leave) : 'Away') : null;
+          const figure = day.away
+            ? day.figure.startsWith('Away · ')
+              ? day.figure.slice('Away · '.length)
+              : ''
+            : day.figure;
+          const state = day.kind === 'away' ? `Away · ${leaveName}` : day.label;
+          const onDay = work
+            .map(({ allocation, perDay }) => ({ allocation, minutes: perDay[i] ?? 0 }))
+            .filter(({ minutes }) => minutes > 0);
+          const quiet = day.kind === 'non-working' || day.kind === 'free';
+          return (
+            <li
+              key={date}
+              data-state={day.kind}
+              aria-label={`${dayName(date)}: ${day.description}${leaveName && leave ? `, ${leaveName}` : ''}`}
+              className={cn(
+                'rounded-lg border border-border bg-background p-3',
+                date === today && 'border-foreground shadow-[inset_3px_0_0_var(--primary)]',
+                date < today && 'bg-muted/50',
+                day.kind === 'overbooked' && 'bg-overload/[0.05]',
+              )}
+            >
+              <div className="flex items-center gap-2 text-[13px] leading-5">
+                <span className="num font-semibold">{dayName(date)}</span>
+                {date === today ? (
+                  <Badge>Today</Badge>
+                ) : date < today ? (
+                  <Badge variant="secondary">Past</Badge>
+                ) : null}
+                {figure ? (
+                  <span className="num ml-auto text-base font-semibold">{figure}</span>
+                ) : null}
+              </div>
+              <div
+                className={cn(
+                  'mt-1 flex items-center gap-2 text-[13px] leading-5',
+                  quiet && 'text-muted-foreground',
+                )}
+              >
+                <StateIcon kind={day.kind} className="size-4" />
+                <span className="font-medium">{state}</span>
+                {day.note ? (
+                  <span
+                    className={cn(
+                      'num ml-auto text-xs font-medium',
+                      day.kind === 'overbooked' && 'text-overload',
+                    )}
+                  >
+                    {day.note}
+                  </span>
+                ) : null}
+              </div>
+              {day.away && day.kind !== 'away' ? (
+                <div className="mt-1 flex items-center gap-1.5 text-[13px] leading-5">
+                  <PlaneIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                  <span>Away · {leaveName}</span>
+                </div>
+              ) : null}
+              {onDay.length > 0 ? (
+                <ul
+                  aria-label="Allocations this day"
+                  className="mt-2 flex flex-col gap-1 border-t border-border pt-2"
+                >
+                  {onDay.map(({ allocation, minutes }) => (
+                    <li
+                      key={allocation.id}
+                      className="flex items-center gap-2 text-[13px] leading-5"
+                    >
+                      <AllocationBlock allocation={allocation} className="size-3 rounded-[2px]">
+                        {null}
+                      </AllocationBlock>
+                      <span className="min-w-0 truncate">{allocationName(allocation)}</span>
+                      {allocation.project ? (
+                        <TypeChip>{TYPE_LABEL[allocation.project.type]}</TypeChip>
+                      ) : null}
+                      <span className="num ml-auto">{halfHours(minutes)}h</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </li>
+          );
+        })}
+      </ol>
+      <p className="text-xs text-muted-foreground">{READ_ONLY_NOTE}</p>
     </section>
   );
 }

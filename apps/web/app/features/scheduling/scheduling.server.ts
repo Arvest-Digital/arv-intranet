@@ -13,6 +13,7 @@ import {
   ImportResult,
   ImportStatus,
   type LeaveBooking,
+  MyDayView,
   MySchedule,
 } from '@arv/contracts/scheduling';
 import { PAGE_LIMIT_MAX } from '@arv/contracts/shared';
@@ -239,4 +240,27 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
       });
     },
   };
+}
+
+const decodeMyDayView = Schema.decodeUnknownSync(MyDayView);
+
+/**
+ * The signed-in user's own schedule by day for 1 to 4 weeks (schedule-daily-view AC-12, flow 8):
+ * their days, overbooked days and own leave type, read only. A login not linked to an employee
+ * record answers 404 `scheduling.not_a_resource` (AC-04); a window outside 1–4 weeks or the board's
+ * limits answers 400 `scheduling.window_out_of_range`.
+ */
+export async function getMyDayView(
+  api: Fetcher,
+  sessionToken: string | null,
+  window: { readonly from: string | null; readonly weeks: number },
+): Promise<ApiResult<MyDayView>> {
+  const scheduling = hc<SchedulingRoutes>(API_BASE_URL, {
+    fetch: bindingFetch(api, sessionToken),
+  });
+  const res = await scheduling.scheduling['my-schedule']['day-view'].$get({
+    query: { ...(window.from ? { from: window.from } : {}), weeks: window.weeks },
+  });
+  if (!res.ok) return failure(res, 'Could not load your schedule');
+  return { ok: true, value: decodeMyDayView(await res.json()) };
 }
