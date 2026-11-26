@@ -120,10 +120,21 @@ describe('EmployeeRecordDialog', () => {
         ok: false,
         kind: 'confirm',
         weeks: [
-          { employeeName: olena.fullName, weekStart: '2026-11-23', overMinutes: 480 },
-          { employeeName: olena.fullName, weekStart: '2026-11-30', overMinutes: 120 },
+          {
+            employeeId: olena.id,
+            employeeName: olena.fullName,
+            weekStart: '2026-11-23',
+            overMinutes: 480,
+          },
+          {
+            employeeId: olena.id,
+            employeeName: olena.fullName,
+            weekStart: '2026-11-30',
+            overMinutes: 120,
+          },
           // Only its Friday over, the week within capacity (schedule-daily-view AC-07).
           {
+            employeeId: olena.id,
             employeeName: olena.fullName,
             weekStart: '2026-12-07',
             overMinutes: 0,
@@ -173,7 +184,14 @@ describe('EmployeeRecordDialog', () => {
     const forms = renderWithAction(<EmployeeRecordDialog {...dialogProps} record={olena} />, {
       ok: false,
       kind: 'confirm',
-      weeks: [{ employeeName: olena.fullName, weekStart: '2026-11-23', overMinutes: 480 }],
+      weeks: [
+        {
+          employeeId: olena.id,
+          employeeName: olena.fullName,
+          weekStart: '2026-11-23',
+          overMinutes: 480,
+        },
+      ],
     });
     const user = userEvent.setup();
     const dialog = await screen.findByRole('dialog');

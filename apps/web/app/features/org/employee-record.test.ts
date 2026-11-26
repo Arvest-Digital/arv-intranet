@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { type OverbookedWeek, weekOverDays, weekOverHours } from './employee-record';
 
 const week = (overMinutes: number, overbookedDays?: ReadonlyArray<string>): OverbookedWeek => ({
+  employeeId: 'e1',
   employeeName: 'Olena Kovalenko',
   weekStart: '2026-11-23',
   overMinutes,

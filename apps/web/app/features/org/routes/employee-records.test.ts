@@ -267,7 +267,14 @@ describe('employee records action', () => {
     expect(await submit(api, createFields)).toMatchObject({
       data: {
         kind: 'confirm',
-        weeks: [{ employeeName: olena.fullName, weekStart: '2026-11-23', overMinutes: 480 }],
+        weeks: [
+          {
+            employeeId: olena.id,
+            employeeName: olena.fullName,
+            weekStart: '2026-11-23',
+            overMinutes: 480,
+          },
+        ],
       },
     });
   });

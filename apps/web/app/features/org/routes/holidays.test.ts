@@ -79,6 +79,7 @@ describe('holidays action', () => {
         kind: 'confirm',
         weeks: [
           {
+            employeeId: olena.id,
             employeeName: 'Olena Kovalenko',
             weekStart: '2026-12-21',
             overMinutes: 480,

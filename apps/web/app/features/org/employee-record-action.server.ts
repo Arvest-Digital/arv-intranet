@@ -136,6 +136,7 @@ export function recordFailure(failed: ApiFailure): EmployeeRecordActionResult {
           ok: false,
           kind: 'confirm',
           weeks: overbookedWeeks.map((week) => ({
+            employeeId: week.employee.id,
             employeeName: week.employee.fullName,
             weekStart: week.weekStart,
             overMinutes: week.overMinutes,

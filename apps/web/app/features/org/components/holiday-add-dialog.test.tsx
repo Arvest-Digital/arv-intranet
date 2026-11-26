@@ -28,10 +28,16 @@ const confirm: HolidayActionResult = {
   ok: false,
   kind: 'confirm',
   weeks: [
-    { employeeName: 'Olena Kovalenko', weekStart: '2026-12-21', overMinutes: 480 },
-    { employeeName: 'Marko Ivanov', weekStart: '2026-12-21', overMinutes: 240 },
+    {
+      employeeId: 'e1',
+      employeeName: 'Olena Kovalenko',
+      weekStart: '2026-12-21',
+      overMinutes: 480,
+    },
+    { employeeId: 'e2', employeeName: 'Marko Ivanov', weekStart: '2026-12-21', overMinutes: 240 },
     // Already at 32/32, only Thursday over: 0 hours over of its own (schedule-daily-view AC-07).
     {
+      employeeId: 'e3',
       employeeName: 'Iryna Bondar',
       weekStart: '2026-12-21',
       overMinutes: 0,

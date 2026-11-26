@@ -26,6 +26,8 @@ export type FieldErrors = Partial<Record<RecordField, string>>;
  * to list. `overMinutes` is 0 when only its days are over; `overbookedDays` names them.
  */
 export type OverbookedWeek = {
+  /** Two employees may share a name; the id tells their rows apart. */
+  readonly employeeId: string;
   readonly employeeName: string;
   readonly weekStart: string;
   readonly overMinutes: number;

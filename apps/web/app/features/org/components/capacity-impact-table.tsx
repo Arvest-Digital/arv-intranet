@@ -25,7 +25,7 @@ export function CapacityImpactTable({ weeks }: { weeks: ReadonlyArray<Overbooked
           const over = weekOverHours(week);
           const days = weekOverDays(week);
           return (
-            <TableRow key={`${week.employeeName}-${week.weekStart}`}>
+            <TableRow key={`${week.employeeId}-${week.weekStart}`}>
               <TableCell>{week.employeeName}</TableCell>
               <TableCell className="num whitespace-nowrap">{weekLabel(week.weekStart)}</TableCell>
               <TableCell className="num text-right">
