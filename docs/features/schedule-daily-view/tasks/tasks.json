@@ -77,7 +77,8 @@
         "modules/scheduling/src/application/project-closing-hook.ts",
         "modules/scheduling/src/http/presenter.ts",
         "apps/api/test/integration/composition/ports.test.ts"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "T06",
@@ -144,7 +145,8 @@
         "apps/web/app/features/scheduling/components/board-states.tsx",
         "apps/web/app/features/scheduling/board.ts",
         "apps/web/app/features/scheduling/scheduling.server.ts"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "T10",
@@ -173,7 +175,8 @@
         "apps/web/app/features/scheduling/routes/my-schedule.tsx",
         "apps/web/app/features/scheduling/routes/my-schedule.test.ts",
         "apps/web/app/features/scheduling/components/my-schedule.tsx"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "T12",

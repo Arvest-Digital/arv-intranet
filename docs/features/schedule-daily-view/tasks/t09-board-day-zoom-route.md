@@ -8,7 +8,7 @@ files_hint: ["apps/web/app/features/scheduling/routes/board.tsx", "apps/web/app/
 owner: "TBD lead"
 estimate: "M"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T09 — Add zoom=day to the board route: window toolbar (1–4 weeks, earlier/later), zoom switch keeping filters, out-of-range state

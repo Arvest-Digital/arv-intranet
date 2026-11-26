@@ -8,7 +8,7 @@ files_hint: ["modules/scheduling/src/application/board.ts", "modules/scheduling/
 owner: "TBD lead"
 estimate: "M"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T05 — Apply the per-day rule to the weekly board, own schedule, free list and the org/projects host-wired checks
