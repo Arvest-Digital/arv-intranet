@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -188,14 +189,18 @@ export function DaySelectCell({
   date,
   firstDate,
   days,
+  description,
 }: {
   target: DayRowTarget;
   date: string;
+  /** The day's state as the cell reads it («Free, 0 of 8 hours»…): the button's description. */
+  description: string;
   /** The row's first selectable day: its tab stop until another day is focused. */
   firstDate: string | undefined;
   days: ReadonlyArray<DayCell>;
 }) {
   const ctx = useContext(DaySelectionContext);
+  const descriptionId = useId();
   if (!ctx || date < ctx.today) return null;
   const { selection, focused } = ctx;
   const mine = selection?.target.key === target.key ? selection : null;
@@ -252,6 +257,7 @@ export function DaySelectCell({
         tabIndex={tabStop ? 0 : -1}
         aria-pressed={inRange}
         aria-label={`Select ${dayName(date)} for ${target.employeeName}`}
+        aria-describedby={descriptionId}
         onFocus={() => ctx.focus(target.key, date)}
         onPointerDown={(event) => {
           if (event.button !== 0 || event.pointerType === 'touch') return;
@@ -270,6 +276,9 @@ export function DaySelectCell({
         )}
         style={inRange ? { boxShadow: ringEdges(first, date === mine.to) } : undefined}
       />
+      <span id={descriptionId} className="sr-only">
+        {description}
+      </span>
       {first && !mine.dragging ? (
         <DaySelectionMenu
           heading={`${target.employeeName} · ${dayRangeName(mine.from, mine.to)} · ${workingDaysText(workingDays(days, mine.from, mine.to))}`}

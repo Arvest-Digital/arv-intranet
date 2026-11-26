@@ -162,7 +162,13 @@ export function DayPersonRows({
               className={cn(dayClass(date, today), cellTone(view.kind))}
             >
               <DayCellContent view={view} />
-              <DaySelectCell target={target} date={date} firstDate={firstDate} days={row.days} />
+              <DaySelectCell
+                target={target}
+                date={date}
+                firstDate={firstDate}
+                days={row.days}
+                description={view.description}
+              />
             </TableCell>
           );
         })}
@@ -362,14 +368,15 @@ function DayProjectPersonRow({
         const date = data.days[i] ?? '';
         const has = cell.hours !== null || cell.away;
         const what = cell.away ? 'away' : `${cell.hours}h`;
+        const description = has
+          ? `${group.name} ${what}, whole day ${cell.day.description}`
+          : cell.day.description;
         return (
           <TableCell
             key={date}
             data-state={has ? cell.day.kind : undefined}
             aria-label={
-              has
-                ? `${row.employee.fullName}, ${dayName(date)}: ${group.name} ${what}, whole day ${cell.day.description}`
-                : undefined
+              has ? `${row.employee.fullName}, ${dayName(date)}: ${description}` : undefined
             }
             className={cn(dayClass(date, today), 'p-1')}
           >
@@ -389,7 +396,13 @@ function DayProjectPersonRow({
                 <DayFigure view={cell.day} />
               </span>
             ) : null}
-            <DaySelectCell target={target} date={date} firstDate={firstDate} days={row.days} />
+            <DaySelectCell
+              target={target}
+              date={date}
+              firstDate={firstDate}
+              days={row.days}
+              description={description}
+            />
           </TableCell>
         );
       })}
