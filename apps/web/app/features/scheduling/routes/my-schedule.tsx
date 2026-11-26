@@ -6,6 +6,7 @@ import { refusalResponse } from '~/shared/lib/refusal.server';
 import { getSessionToken } from '~/shared/lib/session.server';
 import { Button, buttonVariants } from '~/shared/ui/button';
 import {
+  clampFrom,
   isIsoDate,
   MAX_WEEKS,
   mondayOf,
@@ -143,9 +144,16 @@ function Step({
   );
 }
 
-/** Weeks | Days: switching keeps the first week (AC-01); each zoom opens on its default size. */
+/**
+ * Weeks | Days: switching keeps the first week (AC-01); each zoom opens on its default size. Near
+ * the 52-weeks-ahead limit the first week moves back so the larger window still fits (AC-03), as on
+ * the board. The day zoom is clamped for its two-week desktop default, which also fits a phone's one.
+ */
 function ZoomSwitch({ zoom, from, today }: { zoom: 'week' | 'day'; from: string; today: string }) {
-  const first = from === mondayOf(today) ? null : from;
+  const first = (weeks: number) => {
+    const clamped = clampFrom(today, from, weeks);
+    return clamped === mondayOf(today) ? null : clamped;
+  };
   return (
     <Segmented
       label="Zoom level"
@@ -153,13 +161,13 @@ function ZoomSwitch({ zoom, from, today }: { zoom: 'week' | 'day'; from: string;
         {
           key: 'week',
           label: 'Weeks',
-          href: myScheduleHref({ from: first, weeks: MAX_WEEKS }),
+          href: myScheduleHref({ from: first(MAX_WEEKS), weeks: MAX_WEEKS }),
           active: zoom === 'week',
         },
         {
           key: 'day',
           label: 'Days',
-          href: myDayHref({ from: first, weeks: null }),
+          href: myDayHref({ from: first(DAY_WEEKS_DEFAULT), weeks: null }),
           active: zoom === 'day',
         },
       ]}
@@ -244,7 +252,10 @@ export default function MyScheduleRoute({ loaderData }: Route.ComponentProps) {
             options={Array.from({ length: MAX_DAY_WEEKS }, (_, i) => i + 1).map((n) => ({
               key: String(n),
               label: n === 1 ? '1 week' : `${n} weeks`,
-              href: myDayHref({ from: params.from, weeks: n }),
+              href: myDayHref({
+                from: params.from === null ? null : clampFrom(today, params.from, n),
+                weeks: n,
+              }),
               active: weeks === n,
             }))}
           />

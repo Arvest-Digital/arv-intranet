@@ -1,9 +1,12 @@
 import { MyDayView, MySchedule } from '@arv/contracts/scheduling';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import { Schema } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { createRoutesStub } from 'react-router';
+import { afterEach, describe, expect, it } from 'vitest';
 import { fakeApi, json } from '../../../test/fake-api';
 import { dayViewFixture, mySchedule } from '../test-data';
-import { loader } from './my-schedule';
+import MyScheduleRoute, { loader } from './my-schedule';
 
 const WEB = 'http://web.test';
 const args = (extra: { context: unknown; request: Request }) => ({ params: {}, ...extra }) as never;
@@ -167,5 +170,53 @@ describe('my schedule loader, day zoom (schedule-daily-view AC-12)', () => {
     const { fake, result } = load(notAResource, '?zoom=day');
     expect(body(await result)).toEqual({ kind: 'not-set-up' });
     expect(dayCall(fake).path).toBe('/scheduling/my-schedule/day-view');
+  });
+});
+
+describe('my schedule links near the 52-weeks-ahead limit (AC-03)', () => {
+  afterEach(cleanup);
+
+  // Today is Wednesday 18 Nov 2026: the last window of n weeks starts 52 − n + 1 weeks after 16 Nov.
+  const today = '2026-11-18';
+  const render_ = (loaderData: unknown, query: string) => {
+    const Stub = createRoutesStub([
+      { path: '/my-schedule', Component: MyScheduleRoute as never, loader: () => loaderData },
+    ]);
+    render(createElement(Stub, { initialEntries: [`/my-schedule${query}`] }));
+  };
+  const hrefs = async (name: string) =>
+    within(await screen.findByRole('navigation', { name }))
+      .getAllByRole('link')
+      .map((a) => [a.textContent, a.getAttribute('href')]);
+
+  it('moves the first week back so every zoom and size link stays inside the limit', async () => {
+    // A two-week day window starting 8 Nov 2027, the last one that fits.
+    const view = { ...myDayView(), from: '2027-11-08', to: '2027-11-21' };
+    render_(
+      { kind: 'days', params: { from: '2027-11-08', weeks: 2 }, weeks: 2, today, view },
+      '?zoom=day&from=2027-11-08&weeks=2',
+    );
+
+    expect(await hrefs('Zoom level')).toEqual([
+      // Twelve weeks must start by 30 Aug 2027.
+      ['Weeks', '/my-schedule?from=2027-08-30'],
+      ['Days', '/my-schedule?zoom=day&from=2027-11-08'],
+    ]);
+    expect(await hrefs('Zoom: number of week columns')).toEqual([
+      ['1 week', '/my-schedule?zoom=day&from=2027-11-08&weeks=1'],
+      ['2 weeks', '/my-schedule?zoom=day&from=2027-11-08&weeks=2'],
+      ['3 weeks', '/my-schedule?zoom=day&from=2027-11-01&weeks=3'],
+      ['4 weeks', '/my-schedule?zoom=day&from=2027-10-25&weeks=4'],
+    ]);
+  });
+
+  it('opens the day zoom from a late one-week window at the last two-week window', async () => {
+    const schedule = { ...mySchedule(), from: '2027-11-15', to: '2027-11-21' };
+    render_({ kind: 'schedule', weeks: 1, today, schedule }, '?from=2027-11-15&weeks=1');
+
+    expect(await hrefs('Zoom level')).toEqual([
+      ['Weeks', '/my-schedule?from=2027-08-30'],
+      ['Days', '/my-schedule?zoom=day&from=2027-11-08'],
+    ]);
   });
 });

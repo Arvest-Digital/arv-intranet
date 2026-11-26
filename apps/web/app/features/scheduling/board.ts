@@ -206,6 +206,15 @@ export function windowLimits(today: string, weeks: number) {
   };
 }
 
+/**
+ * `from` moved back to the latest first week a window of `weeks` may start on, so a link that
+ * changes the zoom or the window's size never points past 52 weeks ahead (AC-01, AC-03).
+ */
+export function clampFrom(today: string, from: string, weeks: number): string {
+  const { latest } = windowLimits(today, weeks);
+  return from > latest ? latest : from;
+}
+
 /** Prev / today / next targets: a week at a time, kept inside the limits; null when disabled. */
 export function windowNav(today: string, from: string, weeks: number) {
   const { earliest, latest } = windowLimits(today, weeks);

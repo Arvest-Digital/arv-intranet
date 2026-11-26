@@ -17,6 +17,7 @@ import {
   type BoardParams,
   type BoardZoom,
   boardHref,
+  clampFrom,
   DAY_ZOOMS,
   dayWindowLabel,
   defaultWeeks,
@@ -24,7 +25,6 @@ import {
   FREE_DEFAULTS,
   TYPE_LABEL,
   windowLabel,
-  windowLimits,
   windowNav,
   ZOOMS,
 } from '../board';
@@ -227,8 +227,8 @@ export function BoardToolbar({
   // A longer window or the other zoom keeps the first week, moved back just enough to stay
   // inside 52 weeks ahead, so the window stays at the limit (schedule-daily-view AC-02).
   const windowHref = (zoom: BoardZoom, weeks: number) => {
-    const { latest } = windowLimits(today, weeks);
-    return boardHref(params, { zoom, weeks, ...(from > latest ? { from: latest } : {}) });
+    const clamped = clampFrom(today, from, weeks);
+    return boardHref(params, { zoom, weeks, ...(clamped !== from ? { from: clamped } : {}) });
   };
   const go = (patch: Partial<BoardParams>) =>
     navigate(boardHref(params, patch), { preventScrollReset: true });
