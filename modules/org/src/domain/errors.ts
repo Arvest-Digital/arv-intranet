@@ -94,12 +94,18 @@ export class DuplicateHolidayDate extends Schema.TaggedError<DuplicateHolidayDat
   { holidayDate: Schema.String },
 ) {}
 
-/** A resource's week that a capacity change would overbook, by how many minutes (AC-19c). */
+/**
+ * A resource's week that a capacity change would overbook (AC-19c), judged per day and per week
+ * (schedule-daily-view AC-07): its own minutes over, 0 when only its days are, and the days that
+ * would become overbooked.
+ */
 export const OverbookedWeek = Schema.Struct({
   employeeId: Schema.String,
   /** The Monday of the week, `YYYY-MM-DD`. */
   weekStart: Schema.String,
-  overMinutes: Schema.Number.pipe(Schema.positive()),
+  overMinutes: Schema.Number.pipe(Schema.nonNegative()),
+  /** `YYYY-MM-DD`, in date order. Absent from a check that judges whole weeks only. */
+  overbookedDays: Schema.optional(Schema.Array(Schema.String)),
 });
 export type OverbookedWeek = typeof OverbookedWeek.Type;
 

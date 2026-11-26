@@ -16,6 +16,8 @@ const week = (startsOn: string, endsOn: string, perWeek: number) =>
   new Segment({ startsOn, endsOn, rateMinutes: perWeek * H, ratePeriod: 'week' });
 const leave = (startsOn: string, endsOn: string) =>
   new Segment({ startsOn, endsOn, rateMinutes: null, ratePeriod: 'full-day' });
+const daily = (startsOn: string, endsOn: string, perDay: number) =>
+  new Segment({ startsOn, endsOn, rateMinutes: perDay * H, ratePeriod: 'day' });
 
 let fakes: SchedulingFakes;
 
@@ -112,6 +114,35 @@ describe('getMySchedule — own schedule (AC-17, AC-29)', () => {
     expect(schedule.employmentEnd).toBeNull();
     expect(schedule.cells.map((c) => c.allocated)).toEqual([hours(40), hours(24), 0]);
     expect(schedule.allocations[0]?.needsAttention).toBeNull();
+  });
+});
+
+describe('getMySchedule — per-day overbooking (schedule-daily-view AC-07)', () => {
+  it('shows their own «40/40» week with a 16-hour Wednesday as overbooked, naming Wednesday', async () => {
+    const me = fakes.user([]);
+    const by = idOf(fakes.user([EDIT_ALLOCATIONS]));
+    const mine = fakes.seedResource({ fullName: 'Me', userId: idOf(me) });
+    fakes.seedAllocation(
+      mine.employeeId,
+      fakes.seedProject().id,
+      [daily('2026-11-02', '2026-11-05', 8)],
+      by,
+    );
+    fakes.seedAllocation(
+      mine.employeeId,
+      fakes.seedProject().id,
+      [daily('2026-11-04', '2026-11-04', 8)],
+      by,
+    );
+
+    const schedule = right(await run(getMySchedule({ weeks: 2 }), me));
+
+    expect(
+      schedule.cells.map((c) => [c.weekStart, c.state, c.allocated, c.overbookedDays]),
+    ).toEqual([
+      ['2026-10-26', 'free', 0, []],
+      ['2026-11-02', 'overbooked', hours(40), ['2026-11-04']],
+    ]);
   });
 });
 

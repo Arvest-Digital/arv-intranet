@@ -132,16 +132,18 @@ export class CapacityImpactCheck extends Context.Tag('org/CapacityImpactCheck')<
   CapacityImpactCheck,
   {
     /**
-     * The resource-weeks, from this week on, that `terms` would push over capacity and that are
-     * not overbooked today. Empty when nothing new overbooks.
+     * The resource-weeks, from this week on, that `terms` would make overbooked or worse, judged
+     * per day and per week, each naming its overbooked days (schedule-daily-view AC-07). Empty
+     * when nothing gets worse.
      */
     readonly termsChange: (
       employeeId: EmployeeId,
       terms: EmployeeTerms,
     ) => Effect.Effect<ReadonlyArray<OverbookedWeek>>;
     /**
-     * The resource-weeks, from this week on, that a public holiday on `holidayDate` would push
-     * over capacity (only resources who work that weekday lose hours, AC-27). Empty when none.
+     * The resource-weeks, from this week on, that a public holiday on `holidayDate` would make
+     * overbooked or worse, per day and per week (only resources who work that weekday lose hours,
+     * AC-27, AC-07). Empty when none.
      */
     readonly holidayAdded: (
       holidayDate: CalendarDate,

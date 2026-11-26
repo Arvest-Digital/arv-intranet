@@ -17,6 +17,10 @@ const week = (startsOn: string, endsOn: string, perWeek: number) =>
   new Segment({ startsOn, endsOn, rateMinutes: perWeek * H, ratePeriod: 'week' });
 const leave = (startsOn: string, endsOn: string) =>
   new Segment({ startsOn, endsOn, rateMinutes: null, ratePeriod: 'full-day' });
+const daily = (startsOn: string, endsOn: string, perDay: number) =>
+  new Segment({ startsOn, endsOn, rateMinutes: perDay * H, ratePeriod: 'day' });
+
+const idOf = (actor: Actor) => (actor._tag === 'User' ? actor.id : (undefined as never));
 
 let fakes: SchedulingFakes;
 let viewer: Actor;
@@ -140,13 +144,19 @@ describe('getBoard — rows and cells (AC-01, AC-06)', () => {
 
     expect(board.rows.map((r) => r.fullName)).toEqual(['Ada', 'Bea', 'Cy']);
     const adaRow = rowOf(board, 'Ada');
+    // 28 of 40, but Friday's 4 h of work on the leave day put it over: overbooked (AC-07).
     expect(cell(adaRow, '2026-10-26')).toMatchObject({
-      state: 'partly-booked',
+      state: 'overbooked',
       allocated: hours(20 + 8),
       capacity: Option.some(hours(40)),
       leaveDays: 1,
+      overbookedDays: ['2026-10-30'],
     });
-    expect(cell(adaRow, '2026-11-02')).toMatchObject({ state: 'partly-booked', leaveDays: 0 });
+    expect(cell(adaRow, '2026-11-02')).toMatchObject({
+      state: 'partly-booked',
+      leaveDays: 0,
+      overbookedDays: [],
+    });
     expect(cell(adaRow, '2026-11-09')).toMatchObject({ state: 'free', allocated: 0 });
 
     const beaRow = rowOf(board, 'Bea');
@@ -154,6 +164,7 @@ describe('getBoard — rows and cells (AC-01, AC-06)', () => {
     expect(cell(beaRow, '2026-11-02')).toMatchObject({
       state: 'overbooked',
       allocated: hours(80),
+      overbookedDays: ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06'],
     });
     expect(cell(beaRow, '2026-11-09')).toMatchObject({
       state: 'partly-booked',
@@ -194,6 +205,54 @@ describe('getBoard — rows and cells (AC-01, AC-06)', () => {
         ['incomplete-record', Option.none()],
       ]);
     }
+  });
+});
+
+describe('getBoard — per-day overbooking (schedule-daily-view AC-07)', () => {
+  it('shows a «40/40» week with a 16-hour Wednesday as overbooked, naming Wednesday', async () => {
+    const by = idOf(fakes.user([EDIT_ALLOCATIONS]));
+    const ada = fakes.seedResource({ fullName: 'Ada' });
+    const client = fakes.seedProject();
+    // 8, 8, 16, 8 and 0 hours from Monday to Friday: 40 of 40, over by 8 on Wednesday.
+    fakes.seedAllocation(ada.employeeId, client.id, [daily('2026-11-02', '2026-11-05', 8)], by);
+    fakes.seedAllocation(
+      ada.employeeId,
+      fakes.seedProject().id,
+      [daily('2026-11-04', '2026-11-04', 8)],
+      by,
+    );
+
+    const row = rowOf(right(await run(getBoard({ weeks: 3 }))), 'Ada');
+
+    expect(cell(row, '2026-11-02')).toMatchObject({
+      state: 'overbooked',
+      allocated: hours(40),
+      capacity: Option.some(hours(40)),
+      overbookedDays: ['2026-11-04'],
+    });
+    expect(cell(row, '2026-10-26')).toMatchObject({ state: 'free', overbookedDays: [] });
+  });
+
+  it('names no day in a week needing attention or of an incomplete record (AC-06, AC-21b)', async () => {
+    viewer = fakes.user([EDIT_ALLOCATIONS]);
+    const by = idOf(viewer);
+    const leaving = fakes.seedResource({ fullName: 'Leaving', employmentEnd: '2026-11-04' });
+    const unknown = fakes.seedResource({ fullName: 'Unknown', contractMinutes: null });
+    const client = fakes.seedProject();
+    for (const r of [leaving, unknown]) {
+      fakes.seedAllocation(r.employeeId, client.id, [daily('2026-11-02', '2026-11-06', 16)], by);
+    }
+
+    const board = right(await run(getBoard({ weeks: 2 })));
+
+    expect(cell(rowOf(board, 'Leaving'), '2026-11-02')).toMatchObject({
+      state: 'needs-attention',
+      overbookedDays: [],
+    });
+    expect(cell(rowOf(board, 'Unknown'), '2026-11-02')).toMatchObject({
+      state: 'incomplete-record',
+      overbookedDays: [],
+    });
   });
 });
 

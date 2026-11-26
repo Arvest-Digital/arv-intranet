@@ -6,6 +6,7 @@ import type { AllocationId, IsoDate } from '../domain/allocation';
 import { Segment } from '../domain/allocation';
 import { addDays, type Holidays, isIncompleteRecord, isoWeekStart } from '../domain/capacity';
 import { BoardWindowOutOfRange } from '../domain/errors';
+import { overbookedWeeks } from '../domain/overbooking';
 import type { Ticks } from '../domain/ticks';
 import {
   canFilterByLeaveProjects,
@@ -15,10 +16,13 @@ import {
   type Viewer,
 } from '../domain/visibility';
 import {
+  dailyFigures,
   type EndVisibility,
+  type ResourceSchedule,
   runsPastEmploymentEnd,
   type WeekFigures,
   weeklyFigures,
+  weeksOfDays,
 } from '../domain/weekly-figures';
 import { termsOf } from './allocations/context';
 import { type AllocationInWindow, AllocationRepository, type DateWindow } from './ports';
@@ -127,6 +131,39 @@ export interface BoardAllocation {
   readonly lastChangedAt: Date;
 }
 
+/** One week column of a row: the week's figures and the days overbooked in it. */
+export interface BoardCell extends WeekFigures {
+  /** Its overbooked days, in date order; empty when none (schedule-daily-view AC-07). */
+  readonly overbookedDays: ReadonlyArray<IsoDate>;
+}
+
+/**
+ * The week columns of one row under the per-day rule (schedule-daily-view AC-07, amending AC-01):
+ * a week is overbooked when its hours exceed its capacity or it has an overbooked day, so «40/40»
+ * with a 16-hour Wednesday is overbooked and names Wednesday. A week needing attention or of an
+ * incomplete record keeps that state and names no day (AC-06, AC-21b). Pass whole ISO weeks.
+ */
+export const boardCells = (
+  schedule: ResourceSchedule,
+  holidays: Holidays,
+  from: IsoDate,
+  to: IsoDate,
+  visibility: EndVisibility,
+): ReadonlyArray<BoardCell> => {
+  const days = dailyFigures(schedule, holidays, from, to, visibility);
+  const weeks = weeksOfDays(days, from, to).map(({ week }) => week);
+  const named = new Map(overbookedWeeks(weeks, days).map((w) => [w.weekStart, w.overbookedDays]));
+  return weeks.map((week): BoardCell => {
+    const overbookedDays = named.get(week.weekStart) ?? [];
+    return {
+      ...week,
+      state:
+        week.state === 'partly-booked' && overbookedDays.length > 0 ? 'overbooked' : week.state,
+      overbookedDays,
+    };
+  });
+};
+
 /** One resource row, already redacted for the viewer. */
 export interface BoardRow {
   readonly employeeId: EmployeeId;
@@ -136,8 +173,8 @@ export interface BoardRow {
   readonly employmentEnd: IsoDate | null;
   /** No contract hours or no start date: capacity unknown (AC-06). */
   readonly incomplete: boolean;
-  /** One per week column, in exact ticks, each in exactly one state (AC-01). */
-  readonly cells: ReadonlyArray<WeekFigures>;
+  /** One per week column, in exact ticks, each in exactly one state (AC-01, AC-07). */
+  readonly cells: ReadonlyArray<BoardCell>;
   readonly allocations: ReadonlyArray<BoardAllocation>;
 }
 
@@ -185,7 +222,7 @@ export const buildRow = (
   const visibility: EndVisibility = end;
   const terms = termsOf(resource);
   const visible = allocations.flatMap((a) => Option.toArray(visiblePart(a, end.allocationsUntil)));
-  const cells = weeklyFigures(
+  const cells = boardCells(
     { terms, allocations: visible },
     holidays,
     window.from,
@@ -238,6 +275,8 @@ export const buildRow = (
  *   included and marked, AC-06), narrowed to a team and / or to resources with an allocation to
  *   a project in the window (AC-02). A leave project the viewer may not filter by, or an unknown
  *   project, narrows to nothing (AC-29).
+ * - A week is overbooked when its hours exceed its capacity or it has an overbooked day, and its
+ *   cell names those days (schedule-daily-view AC-07).
  * - Leave shows as «away» without its project unless the viewer may see its type (AC-29);
  *   employment ends, allocations after them and needing-attention marks are hidden from viewers
  *   who may not see them, who see only zero capacity there (AC-22).

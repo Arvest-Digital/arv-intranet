@@ -6,7 +6,7 @@ import {
 } from '@arv/contracts/scheduling';
 import { Invalid } from '@arv/contracts/shared';
 import { Option, Schema } from 'effect';
-import type { DayView, DayViewRow, DayViewWeek } from '../application/day-view';
+import type { DayView, DayViewRow } from '../application/day-view';
 import type { MyDayView } from '../application/my-schedule';
 import type { Refs, WithRefs } from '../application/refs';
 import type { DayCell } from '../domain/daily-figures';
@@ -29,18 +29,12 @@ const dayCellDto = (day: DayCell) => ({
   timeOverlap: false,
 });
 
-/** OpenAPI `BoardCell` with the week's overbooked days. */
-const dayViewWeekDto = (week: DayViewWeek) => ({
-  ...cellDto(week),
-  overbookedDays: week.overbookedDays,
-});
-
 const dayViewRowDto = (refs: Refs) => (row: DayViewRow) => ({
   employee: employeeOfRow(refs, row),
   employmentEnd: row.employmentEnd,
   incomplete: row.incomplete,
   days: row.days.map(dayCellDto),
-  weeks: row.weeks.map(dayViewWeekDto),
+  weeks: row.weeks.map(cellDto),
   allocations: row.allocations.map(boardAllocationDto(refs)),
 });
 

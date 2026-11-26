@@ -52,12 +52,17 @@ export const EmployeeRecordConflictDetails = Schema.Struct({ current: EmployeeRe
 export type EmployeeRecordConflictDetails = typeof EmployeeRecordConflictDetails.Type;
 export type EmployeeRecordConflictDetailsEncoded = typeof EmployeeRecordConflictDetails.Encoded;
 
-/** OpenAPI `ResourceWeekOver`: a resource's week and how many minutes it would be over. */
+/**
+ * OpenAPI `ResourceWeekOver`: a resource's week, how many minutes it would be over (0 when only its
+ * days are) and the days that would become overbooked (schedule-daily-view AC-07). Optional until
+ * the web reads it (T12).
+ */
 export const ResourceWeekOver = Schema.Struct({
   employee: EmployeeRef,
   /** Monday of the ISO week. */
   weekStart: IsoDate,
   overMinutes: Schema.Number.pipe(Schema.nonNegative()),
+  overbookedDays: Schema.optional(Schema.Array(IsoDate)),
 });
 
 /** `details` of `org.capacity_confirmation_required` (OpenAPI `CapacityImpact`; AC-19c, AC-27). */

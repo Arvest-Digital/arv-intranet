@@ -156,6 +156,35 @@ describe('employee-record contract examples', () => {
   });
 });
 
+describe('capacity impact per day (schedule-daily-view AC-07)', () => {
+  const employee = {
+    id: '01933b8e-0000-7000-8000-000000000301',
+    fullName: 'Test User 1',
+    team: null,
+  };
+
+  it('decodes a week named only for its overbooked day, and one without days (additive)', () => {
+    expect(
+      decodes(CapacityImpact, {
+        overbookedWeeks: [
+          { employee, weekStart: '2026-12-07', overMinutes: 0, overbookedDays: ['2026-12-07'] },
+          { employee, weekStart: '2026-12-14', overMinutes: 480 },
+        ],
+      }),
+    ).toBe(true);
+  });
+
+  it('refuses a malformed overbooked day', () => {
+    expect(
+      decodes(CapacityImpact, {
+        overbookedWeeks: [
+          { employee, weekStart: '2026-12-07', overMinutes: 0, overbookedDays: ['Monday'] },
+        ],
+      }),
+    ).toBe(false);
+  });
+});
+
 describe('employee-record request rules (AC-20)', () => {
   it('needs only a name to create (incomplete record, AC-06)', () => {
     expect(decodes(EmployeeRecordCreate, { fullName: 'Test User 1' })).toBe(true);

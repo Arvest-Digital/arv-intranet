@@ -170,6 +170,33 @@ describe('employee-record errors', () => {
     });
   });
 
+  it('names the overbooked days of each resource-week (schedule-daily-view AC-07)', () => {
+    const ref = { id: ids.record, fullName: 'Test User 1', team: null };
+    const weeks = [
+      {
+        employeeId: ids.record,
+        weekStart: '2026-11-30',
+        overMinutes: 0,
+        overbookedDays: ['2026-12-02'],
+      },
+    ];
+    expect(body(capacityConfirmationRequired(weeks, new Map([[ids.record, ref]])))).toMatchObject({
+      status: 409,
+      error: {
+        details: {
+          overbookedWeeks: [
+            {
+              employee: ref,
+              weekStart: '2026-11-30',
+              overMinutes: 0,
+              overbookedDays: ['2026-12-02'],
+            },
+          ],
+        },
+      },
+    });
+  });
+
   it('new overbooked weeks → 409 ConfirmationRequired listing each resource-week (AC-19c)', () => {
     const ref = { id: ids.record, fullName: 'Test User 1', team: null };
     const weeks = [{ employeeId: ids.record, weekStart: '2026-11-09', overMinutes: 480 }];
