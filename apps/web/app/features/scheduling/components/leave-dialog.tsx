@@ -31,6 +31,7 @@ import {
   type OnLeave,
   type OverDay,
   type OverWeek,
+  prefilledDates,
 } from '../allocation';
 import { addDays, dayMonth, type FilterOption, isIsoDate } from '../board';
 import {
@@ -122,8 +123,7 @@ function LeaveBody({
   const [values, setValues] = useState<LeaveValues>(() => ({
     employeeId: state.employeeId ?? '',
     projectId: leaveTypes.find((p) => p.id === state.projectId)?.id ?? leaveTypes[0]?.id ?? '',
-    startsOn: state.startsOn ?? today,
-    endsOn: state.endsOn ?? '',
+    ...prefilledDates(state.startsOn, state.endsOn, today),
   }));
   const [view, setView] = useState<'form' | 'confirm'>('form');
   const [checked, setChecked] = useState<FieldErrors | null>(null);

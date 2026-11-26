@@ -267,3 +267,16 @@ export type AllocationTarget = {
   /** The person's employment end, when the viewer may see it (AC-21b). */
   readonly employmentEnd: string | null;
 };
+
+/**
+ * Dates a form opens with (a selection, a week cell): the start no earlier than `today`, as past
+ * days are view only, and an end before that start dropped.
+ */
+export const prefilledDates = (
+  startsOn: string | null | undefined,
+  endsOn: string | null | undefined,
+  today: string,
+): { readonly startsOn: string; readonly endsOn: string } => {
+  const start = startsOn && startsOn > today ? startsOn : today;
+  return { startsOn: start, endsOn: endsOn && endsOn >= start ? endsOn : '' };
+};

@@ -52,6 +52,7 @@ import {
   type OverDay,
   type OverWeek,
   parseRate,
+  prefilledDates,
   rateHours,
   rateText,
   weekdayDate,
@@ -161,12 +162,10 @@ type FormValues = {
 
 function initialValues(state: Exclude<AllocationDialogState, { mode: 'remove' }>, today: string) {
   if (state.mode === 'create') {
-    const start = state.startsOn && state.startsOn > today ? state.startsOn : today;
     return {
       employeeId: state.employeeId ?? '',
       projectId: state.projectId ?? '',
-      startsOn: start,
-      endsOn: state.endsOn && state.endsOn >= start ? state.endsOn : '',
+      ...prefilledDates(state.startsOn, state.endsOn, today),
       rate: '',
       ratePeriod: 'week',
     } satisfies FormValues;

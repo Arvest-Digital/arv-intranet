@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { type OverWeek, weekdayDate, weekOverDays, weekOverHours, worseText } from './allocation';
+import {
+  type OverWeek,
+  prefilledDates,
+  weekdayDate,
+  weekOverDays,
+  weekOverHours,
+  worseText,
+} from './allocation';
 
 const week = (overMinutes: number, overbookedDays: ReadonlyArray<string>): OverWeek => ({
   weekStart: '2026-11-23',
@@ -33,5 +40,30 @@ describe('overbooking confirm text (schedule-daily-view AC-06)', () => {
 
   it('reads a day as «Wed 25 Nov»', () => {
     expect(weekdayDate('2026-11-25')).toBe('Wed 25 Nov');
+  });
+});
+
+describe('prefilledDates', () => {
+  const today = '2026-11-18';
+  it('keeps dates from today on', () => {
+    expect(prefilledDates('2026-11-19', '2026-11-20', today)).toEqual({
+      startsOn: '2026-11-19',
+      endsOn: '2026-11-20',
+    });
+  });
+  it('moves a past start to today and keeps an end from today on', () => {
+    expect(prefilledDates('2026-11-16', '2026-11-18', today)).toEqual({
+      startsOn: today,
+      endsOn: '2026-11-18',
+    });
+  });
+  it('drops an end before the start', () => {
+    expect(prefilledDates('2026-11-16', '2026-11-17', today)).toEqual({
+      startsOn: today,
+      endsOn: '',
+    });
+  });
+  it('starts today without dates', () => {
+    expect(prefilledDates(null, undefined, today)).toEqual({ startsOn: today, endsOn: '' });
   });
 });

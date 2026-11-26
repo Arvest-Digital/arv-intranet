@@ -230,3 +230,19 @@ describe('LeaveDialog (AC-15)', () => {
     expect(leaveDays('2026-12-28', '2026-12-23')).toBeNull();
   });
 });
+
+describe('prefilled dates', () => {
+  it('opens with a past start moved to today and an end before it dropped', async () => {
+    renderDialog({ employeeId: SOFIA.id, startsOn: '2026-11-16', endsOn: '2026-11-17' }, []);
+    const dialog = await screen.findByRole('dialog');
+    expect((within(dialog).getByLabelText('Start') as HTMLInputElement).value).toBe(TODAY);
+    expect((within(dialog).getByLabelText('End') as HTMLInputElement).value).toBe('');
+  });
+
+  it('keeps a prefilled end from today on', async () => {
+    renderDialog({ employeeId: SOFIA.id, startsOn: '2026-11-16', endsOn: '2026-11-20' }, []);
+    const dialog = await screen.findByRole('dialog');
+    expect((within(dialog).getByLabelText('Start') as HTMLInputElement).value).toBe(TODAY);
+    expect((within(dialog).getByLabelText('End') as HTMLInputElement).value).toBe('2026-11-20');
+  });
+});
