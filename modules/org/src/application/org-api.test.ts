@@ -18,6 +18,7 @@ const setup = () => {
       employmentStart: '2026-01-05',
       employmentEnd: '2026-12-15',
       userId: fakes.seedLogin(),
+      workingDayStart: 7 * 60 + 30,
     },
     manager,
   );
@@ -63,6 +64,7 @@ describe('OrgApi', () => {
         workingDays: [1, 2, 3, 4, 5],
         employmentStart: '2026-01-05',
         employmentEnd: null,
+        workingDayStart: 540,
       },
       {
         employeeId: leaver.id,
@@ -73,6 +75,8 @@ describe('OrgApi', () => {
         workingDays: [1, 2, 3],
         employmentStart: '2026-01-05',
         employmentEnd: '2026-12-15',
+        // The stored start, not a 09:00 default (schedule-daily-view AC-27).
+        workingDayStart: 450,
       },
     ]);
     expect(terms.holidays).toEqual([

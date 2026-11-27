@@ -22,6 +22,11 @@ export interface ResourceTerms {
   readonly workingDays: ReadonlyArray<IsoWeekday>;
   readonly employmentStart: CalendarDate | null;
   readonly employmentEnd: CalendarDate | null;
+  /**
+   * The stored working-day start, minutes from midnight (540 = 09:00); working hours are this plus
+   * the daily capacity (schedule-daily-view AC-27).
+   */
+  readonly workingDayStart: number;
 }
 
 /** A company-wide non-working date (US-09). */
@@ -125,6 +130,7 @@ const toResourceTerms = (record: EmployeeRecord): ResourceTerms => ({
   workingDays: record.workingDays,
   employmentStart: record.employmentStart,
   employmentEnd: record.employmentEnd,
+  workingDayStart: record.workingDayStart,
 });
 
 export const OrgApiLive = Layer.effect(

@@ -23,6 +23,8 @@ const record = {
   team: { id: '01933b8e-0000-7000-8000-000000000201', name: 'Platform' },
   contractMinutes: 2400,
   workingDays: [1, 2, 3, 4, 5],
+  workingDayStartMinute: 540,
+  workingDayEndMinute: 1020,
   employmentStart: '2026-11-02',
   employmentEnd: null,
   incomplete: false,
@@ -38,6 +40,7 @@ const page = {
       userId: null,
       team: null,
       contractMinutes: null,
+      workingDayEndMinute: null,
       employmentStart: null,
       incomplete: true,
     },
@@ -271,5 +274,80 @@ describe('employee-record request rules (AC-20)', () => {
     expect(
       Schema.decodeUnknownSync(EmployeeRecordChange)({ version: 1, employmentEnd: null }),
     ).toEqual({ version: 1, employmentEnd: null });
+  });
+});
+
+// Examples from docs/features/schedule-daily-view/contracts/openapi.yaml (stage 3, AC-27, AC-27b).
+describe('working-day start (schedule-daily-view AC-27, AC-27b)', () => {
+  const s3Record = {
+    ...record,
+    userId: null,
+    team: null,
+    employmentStart: '2026-01-05',
+    workingDayStartMinute: 480,
+    workingDayEndMinute: 960,
+    version: 4,
+  };
+  const s3Create = {
+    fullName: 'Test User 1',
+    contractMinutes: 2400,
+    workingDays: [1, 2, 3, 4, 5],
+    employmentStart: '2026-01-05',
+    workingDayStartMinute: 480,
+  };
+  const badStart = {
+    error: {
+      _tag: 'ValidationError',
+      code: 'org.invalid_employee_record',
+      message: 'The working day starts on a 15-minute step and must end by 24:00',
+      details: { rules: ['working_day_ends_after_midnight'] },
+    },
+  };
+
+  it('decodes the stage 3 record, create, change and refusal examples', () => {
+    expect(decodes(EmployeeRecord, s3Record)).toBe(true);
+    expect(decodes(EmployeeRecordCreate, s3Create)).toBe(true);
+    expect(decodes(EmployeeRecordChange, { version: 3, workingDayStartMinute: 480 })).toBe(true);
+    expect(decodes(ApiErrorBody, badStart)).toBe(true);
+    expect(decodes(EmployeeRecordRuleViolations, badStart.error.details)).toBe(true);
+    expect(
+      decodes(EmployeeRecordRuleViolations, { rules: ['working_day_start_off_quarter_hour'] }),
+    ).toBe(true);
+  });
+
+  it('a record carries the start and the computed end, exact off a step or null', () => {
+    expect(decodes(EmployeeRecord, { ...record, workingDayEndMinute: 924 })).toBe(true);
+    expect(decodes(EmployeeRecord, { ...record, workingDayEndMinute: 909.5 })).toBe(true);
+    expect(decodes(EmployeeRecord, { ...record, workingDayEndMinute: null })).toBe(true);
+    const { workingDayStartMinute: _start, ...withoutStart } = record;
+    expect(decodes(EmployeeRecord, withoutStart)).toBe(false);
+    const { workingDayEndMinute: _end, ...withoutEnd } = record;
+    expect(decodes(EmployeeRecord, withoutEnd)).toBe(false);
+  });
+
+  it('the start is optional on create and change: left out = 09:00 / the stored start', () => {
+    expect(decodes(EmployeeRecordCreate, create)).toBe(true);
+    expect(decodes(EmployeeRecordChange, { version: 1 })).toBe(true);
+  });
+
+  it.each([
+    ['off a 15-minute step', 485],
+    ['a fraction', 480.5],
+    ['below 00:00', -15],
+    ['after 24:00', 1455],
+    ['null', null],
+  ])('refuses a start %s', (_, workingDayStartMinute) => {
+    expect(decodes(EmployeeRecordCreate, { ...create, workingDayStartMinute })).toBe(false);
+    expect(decodes(EmployeeRecordChange, { version: 1, workingDayStartMinute })).toBe(false);
+  });
+
+  it('names the AC-27b rule in the message', () => {
+    const result = Schema.decodeUnknownEither(EmployeeRecordChange)({
+      version: 1,
+      workingDayStartMinute: 485,
+    });
+    expect(Either.isLeft(result) && String(result.left)).toContain(
+      'The working day starts on a 15-minute step and must end by 24:00',
+    );
   });
 });

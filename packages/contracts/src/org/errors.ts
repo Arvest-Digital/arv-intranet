@@ -37,9 +37,20 @@ export const OrgErrorCodes = {
   holidayNotFound: 'org.holiday_not_found',
 } as const satisfies Record<string, OrgErrorCode>;
 
-/** `details` of `org.invalid_employee_record` (OpenAPI `RuleViolations`, AC-20). */
+/**
+ * A rule `org.invalid_employee_record` names: the employment end before its start (AC-20), or a
+ * working-day start off its 15-minute step / ending after 24:00 (schedule-daily-view AC-27b).
+ */
+export const EmployeeRecordRule = Schema.Literal(
+  'end_before_start',
+  'working_day_start_off_quarter_hour',
+  'working_day_ends_after_midnight',
+);
+export type EmployeeRecordRule = typeof EmployeeRecordRule.Type;
+
+/** `details` of `org.invalid_employee_record` (OpenAPI `RuleViolations`, AC-20, AC-27b). */
 export const EmployeeRecordRuleViolations = Schema.Struct({
-  rules: Schema.NonEmptyArray(Schema.Literal('end_before_start')),
+  rules: Schema.NonEmptyArray(EmployeeRecordRule),
 });
 export type EmployeeRecordRuleViolations = typeof EmployeeRecordRuleViolations.Type;
 

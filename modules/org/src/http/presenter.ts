@@ -3,6 +3,7 @@ import {
   EmployeeRecord,
   EmployeeRecordConflictDetails,
   EmployeeRecordPage,
+  type EmployeeRecordRule,
   type EmployeeRecordRuleViolations,
   type LoginAlreadyLinkedDetails,
   OrgErrorCodes,
@@ -11,6 +12,7 @@ import {
   Team as TeamDto,
   type TeamMembersDetails,
   TeamPage,
+  WORKING_DAY_START_RULE,
 } from '@arv/contracts/org';
 import { ConfirmationRequired, Conflict, Invalid, NotFound } from '@arv/contracts/shared';
 import { Schema } from 'effect';
@@ -47,6 +49,8 @@ const toEmployeeRecordDto = ({ record, team, lastChangedBy }: EmployeeRecordView
   team,
   contractMinutes: record.contractMinutes,
   workingDays: record.workingDays,
+  workingDayStartMinute: record.workingDayStart,
+  workingDayEndMinute: record.workingDayEnd,
   employmentStart: record.employmentStart,
   // Every employee-record endpoint requires `org:manage-employee-records`, which entitles the
   // caller to the end date, so it is never redacted here (AC-22, sad §8 Visibility).
@@ -149,22 +153,34 @@ const VIOLATION_MESSAGE: Record<EmployeeRecordRuleViolation['_tag'], string> = {
   ContractHoursOutOfRange: 'Contract hours must be above 0 and at most 60 a week, in whole minutes',
   NoWorkingDay: 'Choose at least one working day',
   EmploymentEndsBeforeStart: 'The end date is before the start date',
-  WorkingDayStartOffQuarterHour:
-    'The working-day start must be on a 15-minute step from 00:00 to 23:45',
-  WorkingDayEndsAfterMidnight: 'The working day must end by 24:00',
+  // One sentence for both working-day start rules, as AC-27b words it.
+  WorkingDayStartOffQuarterHour: WORKING_DAY_START_RULE,
+  WorkingDayEndsAfterMidnight: WORKING_DAY_START_RULE,
 };
 
+/** The violations that need more than the request body to judge, as `RuleViolations` names them. */
+const VIOLATION_RULE: Partial<Record<EmployeeRecordRuleViolation['_tag'], EmployeeRecordRule>> = {
+  EmploymentEndsBeforeStart: 'end_before_start',
+  WorkingDayStartOffQuarterHour: 'working_day_start_off_quarter_hour',
+  WorkingDayEndsAfterMidnight: 'working_day_ends_after_midnight',
+};
+
+const unique = <A>(items: ReadonlyArray<A>): A[] => [...new Set(items)];
+
 /**
- * AC-20. The request schema already refuses bad hours and an empty working-day set, so in
- * practice only «end before start» (which needs the stored start on an edit) reaches here, as
+ * AC-20, AC-27b. The request schema already refuses bad hours, an empty working-day set and a
+ * start off a 15-minute step, so in practice only the rules that need the stored record or the
+ * daily capacity reach here — «end before start», a start of 24:00, «ends after 24:00» — as
  * `org.invalid_employee_record` with `rules`. Should the others ever arrive, they answer the same
  * `platform.validation_failed` the schema would, so the client sees one shape per rule.
  */
 const invalidEmployeeRecord = ({ violations }: InvalidEmployeeRecord) => {
-  if (violations.every((v) => v._tag === 'EmploymentEndsBeforeStart')) {
-    const details: EmployeeRecordRuleViolations = { rules: ['end_before_start'] };
+  const rules = unique(violations.map((v) => VIOLATION_RULE[v._tag]));
+  const [first, ...rest] = rules;
+  if (first !== undefined && rest.every((rule): rule is EmployeeRecordRule => rule !== undefined)) {
+    const details: EmployeeRecordRuleViolations = { rules: [first, ...rest] };
     return new Invalid({
-      message: VIOLATION_MESSAGE.EmploymentEndsBeforeStart,
+      message: unique(violations.map((v) => VIOLATION_MESSAGE[v._tag])).join('\n'),
       code: OrgErrorCodes.invalidEmployeeRecord,
       details,
     });

@@ -175,6 +175,26 @@ describe('createEmployeeRecord', () => {
     expect(record.isIncomplete).toBe(true);
   });
 
+  it('AC-27: a new record starts at 09:00 unless set otherwise', async () => {
+    const { fakes, manager, platform } = setup();
+    const plain = right(
+      await run(
+        createEmployeeRecord(joiner(fakes, platform.id)),
+        fakes.layer,
+        managerActor(manager),
+      ),
+    );
+    const early = right(
+      await run(
+        createEmployeeRecord({ ...joiner(fakes, platform.id), workingDayStart: 8 * 60 }),
+        fakes.layer,
+        managerActor(manager),
+      ),
+    );
+    expect([plain.workingDayStart, plain.workingDayEnd]).toEqual([540, 1020]);
+    expect([early.workingDayStart, early.workingDayEnd]).toEqual([480, 960]);
+  });
+
   it('AC-19b: refuses a login already linked, naming the record that holds it', async () => {
     const { fakes, manager, platform } = setup();
     const input = joiner(fakes, platform.id);
@@ -384,6 +404,102 @@ describe('changeEmployeeRecord', () => {
       ),
     );
     expect(fakes.impact.calls).toBe(0);
+  });
+
+  it('AC-27: sets the working-day start to 08:00, capacity unchanged and no capacity check', async () => {
+    const { fakes, manager, record } = seeded();
+    fakes.impact.weeks = [
+      {
+        employeeId: record.id,
+        weekStart: '2026-11-23',
+        overMinutes: 60,
+        overbookedDays: [],
+      },
+    ];
+
+    const saved = right(
+      await run(
+        changeEmployeeRecord(record.id, { version: 1, workingDayStart: 8 * 60 }),
+        fakes.layer,
+        managerActor(manager),
+      ),
+    );
+
+    expect(saved).toMatchObject({
+      workingDayStart: 480,
+      workingDayEnd: 960,
+      contractMinutes: record.contractMinutes,
+      workingDays: record.workingDays,
+      version: 2,
+    });
+    expect(fakes.impact.calls).toBe(0);
+  });
+
+  it('AC-27: keeps the stored start when none is sent', async () => {
+    const { fakes, manager } = setup();
+    const record = fakes.seedRecord({ fullName: 'Test User 1', workingDayStart: 7 * 60 }, manager);
+    const saved = right(
+      await run(
+        changeEmployeeRecord(record.id, { version: 1, fullName: name('Test User 9') }),
+        fakes.layer,
+        managerActor(manager),
+      ),
+    );
+    expect(saved.workingDayStart).toBe(420);
+  });
+
+  it('AC-27b: refuses a start whose working day would end after 24:00, saving nothing', async () => {
+    const { fakes, manager, record } = seeded();
+    const before = fakes.snapshot();
+    const error = left(
+      await run(
+        changeEmployeeRecord(record.id, { version: 1, workingDayStart: 17 * 60 }),
+        fakes.layer,
+        managerActor(manager),
+      ),
+    );
+    expect(error._tag === 'InvalidEmployeeRecord' && error.violations.map((v) => v._tag)).toEqual([
+      'WorkingDayEndsAfterMidnight',
+    ]);
+    expect(fakes.snapshot()).toEqual(before);
+  });
+
+  it('T14 review: a record stored past 24:00 still takes a rename; changing its hours re-checks', async () => {
+    const { fakes, manager } = setup();
+    // 60 h over 3 days from 09:00 ends at 29:00: saved before the rule existed.
+    const record = fakes.seedRecord(
+      { fullName: 'Test User 1', contractMinutes: 3600, workingDays: [1, 2, 3] },
+      manager,
+    );
+
+    const renamed = right(
+      await run(
+        changeEmployeeRecord(record.id, { version: 1, fullName: name('Test User 9') }),
+        fakes.layer,
+        managerActor(manager),
+      ),
+    );
+    expect(renamed).toMatchObject({ fullName: 'Test User 9', version: 2 });
+
+    const error = left(
+      await run(
+        changeEmployeeRecord(record.id, { version: 2, contractMinutes: 3540 }),
+        fakes.layer,
+        managerActor(manager),
+      ),
+    );
+    expect(error._tag === 'InvalidEmployeeRecord' && error.violations.map((v) => v._tag)).toEqual([
+      'WorkingDayEndsAfterMidnight',
+    ]);
+
+    const fixed = right(
+      await run(
+        changeEmployeeRecord(record.id, { version: 2, workingDayStart: 4 * 60 }),
+        fakes.layer,
+        managerActor(manager),
+      ),
+    );
+    expect(fixed).toMatchObject({ workingDayStart: 240, workingDayEnd: 1440 });
   });
 
   it('AC-20: checks the rules on the merged record', async () => {

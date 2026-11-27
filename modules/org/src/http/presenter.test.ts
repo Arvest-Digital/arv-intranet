@@ -17,6 +17,8 @@ import {
   TeamLeadNotFound,
   TeamNotFound,
   UserNotFound,
+  WorkingDayEndsAfterMidnight,
+  WorkingDayStartOffQuarterHour,
 } from '../domain/errors';
 import { PublicHoliday, PublicHolidayId } from '../domain/public-holiday';
 import { Team, TeamId } from '../domain/team';
@@ -75,6 +77,8 @@ describe('presentEmployeeRecord', () => {
       team: { id: ids.team, name: 'Platform' },
       contractMinutes: 2400,
       workingDays: [1, 2, 3, 4, 5],
+      workingDayStartMinute: 540,
+      workingDayEndMinute: 1020,
       employmentStart: '2026-11-02',
       employmentEnd: '2027-03-31',
       incomplete: false,
@@ -93,7 +97,19 @@ describe('presentEmployeeRecord', () => {
         record: incomplete,
         lastChangedBy: { id: ids.changer, name: null },
       }),
-    ).toMatchObject({ incomplete: true, lastChangedBy: { name: 'Former user' } });
+    ).toMatchObject({
+      incomplete: true,
+      workingDayEndMinute: null,
+      lastChangedBy: { name: 'Former user' },
+    });
+  });
+
+  it('shows an end off a 15-minute step exactly: 09:00 + 6 h 24 min ends at 15:24 (AC-27b)', () => {
+    const partTimer = new EmployeeRecord({ ...record, contractMinutes: 1920 });
+    expect(presentEmployeeRecord({ ...view, record: partTimer })).toMatchObject({
+      workingDayStartMinute: 540,
+      workingDayEndMinute: 924,
+    });
   });
 });
 
@@ -115,6 +131,39 @@ describe('employee-record errors', () => {
         message: 'The end date is before the start date',
         details: { rules: ['end_before_start'] },
       },
+    });
+  });
+
+  it('a working day ending after 24:00 → 400 org.invalid_employee_record with the AC-27b sentence', () => {
+    const error = new InvalidEmployeeRecord({
+      violations: [new WorkingDayEndsAfterMidnight({ workingDayStart: 1020, workingDayEnd: 1500 })],
+    });
+    expect(body(toOrgContractError(error))).toEqual({
+      status: 400,
+      error: {
+        _tag: 'ValidationError',
+        code: 'org.invalid_employee_record',
+        message: 'The working day starts on a 15-minute step and must end by 24:00',
+        details: { rules: ['working_day_ends_after_midnight'] },
+      },
+    });
+  });
+
+  it('a start of 24:00 and an end before start name both rules, each sentence once', () => {
+    const error = new InvalidEmployeeRecord({
+      violations: [
+        new EmploymentEndsBeforeStart({
+          employmentStart: '2026-11-02',
+          employmentEnd: '2026-11-01',
+        }),
+        new WorkingDayStartOffQuarterHour({ workingDayStart: 1440 }),
+      ],
+    });
+    expect(body(toOrgContractError(error)).error).toMatchObject({
+      code: 'org.invalid_employee_record',
+      message:
+        'The end date is before the start date\nThe working day starts on a 15-minute step and must end by 24:00',
+      details: { rules: ['end_before_start', 'working_day_start_off_quarter_hour'] },
     });
   });
 

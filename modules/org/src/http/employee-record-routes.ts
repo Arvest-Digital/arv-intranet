@@ -59,6 +59,7 @@ export const employeeRecordRoutes = new Hono<HttpEnv>()
             teamId: toTeamId(body.teamId) ?? null,
             contractMinutes: body.contractMinutes ?? null,
             workingDays: body.workingDays,
+            workingDayStart: body.workingDayStartMinute,
             employmentStart: body.employmentStart ?? null,
             employmentEnd: body.employmentEnd ?? null,
           }),
@@ -86,7 +87,7 @@ export const employeeRecordRoutes = new Hono<HttpEnv>()
     validate('json', EmployeeRecordChange),
     (c) => {
       const id = EmployeeId.make(c.req.valid('param').employeeRecordId);
-      const { fullName, userId, teamId, ...rest } = c.req.valid('json');
+      const { fullName, userId, teamId, workingDayStartMinute, ...rest } = c.req.valid('json');
       return runEffect(
         c,
         Effect.gen(function* () {
@@ -96,6 +97,7 @@ export const employeeRecordRoutes = new Hono<HttpEnv>()
             fullName: name,
             userId: toUserId(userId),
             teamId: toTeamId(teamId),
+            workingDayStart: workingDayStartMinute,
           });
         }).pipe(
           Effect.flatMap(describeEmployeeRecord),

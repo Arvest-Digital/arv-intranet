@@ -115,7 +115,7 @@ erDiagram
 
 **Domain invariants (no `CHECK`)**, in `org/domain` (`EmployeeRecord.workingDayStart`):
 - a multiple of 15 (AC-27b);
-- `working_day_start_minute + daily capacity ≤ 1440` (AC-27b, «must end by 24:00»). Daily capacity comes from `contract_minutes` and `working_days`. For an incomplete record (`contract_minutes` NULL, AC-06), only the step rule applies.
+- `working_day_start_minute + daily capacity ≤ 1440` (AC-27b, «must end by 24:00»). Daily capacity comes from `contract_minutes` and `working_days`. For an incomplete record (`contract_minutes` NULL, AC-06), only the step rule applies. On an edit it is checked only when the start, `contract_minutes` or `working_days` changes (T18): a row backfilled to 540 with more than 15 h a day already ends after 24:00 and must still take unrelated edits. The release SQL below lists such rows.
 - The working-day end is **computed, never stored** (ADR-0002). It may fall off a 15-minute step for part-timers (AC-27b).
 
 **Access patterns:** read with the record through `OrgApi`'s employment terms (SAD §4 choice 3). No query filters on it, so no index.
@@ -160,6 +160,17 @@ These go with the SAD §7 release sequence. They are kept here because they depe
 SELECT a.id, a.employee_id, a.project_id, s.starts_on, s.ends_on, s.rate_minutes, s.rate_period
 FROM scheduling.allocations a JOIN scheduling.allocation_segments s ON s.allocation_id = a.id
 WHERE s.rate_period <> 'full-day';
+
+-- §7 step 0 (before migrating) — employee records whose working day would end after 24:00 once
+-- backfilled to 09:00 (more than 15 h a day, AC-27b). They keep saving unrelated edits, but any
+-- change to their hours or days is refused until they get an earlier start (T18). Fix their terms
+-- or note an earlier start to set after the release
+SELECT id, full_name, contract_minutes, working_days,
+       contract_minutes::numeric / cardinality(working_days) AS daily_minutes
+FROM org.employee_records
+WHERE contract_minutes IS NOT NULL
+  AND cardinality(working_days) > 0
+  AND contract_minutes::numeric / cardinality(working_days) > 900;
 
 -- §7 step 1 — delete work (non-leave) allocations; segments cascade. History is kept only for surviving
 -- leave allocations: this also clears entries of already-removed allocations (no FK, they outlive removal),

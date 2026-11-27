@@ -14,6 +14,7 @@ import { EmployeeId, UnitOfWork, UserId } from '@arv/kernel';
 import { Effect, Exit, Layer, Option, Schema } from 'effect';
 import { beforeEach, describe, expect, it } from 'vitest';
 // The adapters are not part of org's public API (wired in its Layer); tests reach them by path.
+import { OrgApi, OrgApiLive } from '../../../../../modules/org/src/application/org-api';
 import {
   type EmployeeRecordInput,
   EmployeeRecordRepository,
@@ -464,5 +465,41 @@ describe('DrizzlePublicHolidayRepository', () => {
     ).toBe(true);
     expect(await run(Effect.flatMap(holidays, (repo) => repo.delete(added.id)))).toBe(true);
     expect(await run(Effect.flatMap(holidays, (repo) => repo.delete(added.id)))).toBe(false);
+  });
+});
+
+describe('OrgApi over the Drizzle adapters (schedule-daily-view AC-27, T18)', () => {
+  const viaFacade = <A>(use: (org: OrgApi['Type']) => Effect.Effect<A>) =>
+    Effect.runPromise(
+      Effect.flatMap(OrgApi, use).pipe(Effect.provide(OrgApiLive.pipe(Layer.provide(TestLayer)))),
+    );
+
+  it('employment terms carry each record’s stored working-day start, not a default', async () => {
+    const [login] = await withDb((db) => seedUsers(db, [makeUser()]));
+    const [plain, early] = await withDb((db) =>
+      seedEmployeeRecords(db, [
+        makeEmployeeRecord({ fullName: 'Test User A', lastChangedBy: CHANGER }),
+        makeEmployeeRecord({
+          fullName: 'Test User B',
+          lastChangedBy: CHANGER,
+          userId: login!.id,
+          workingDayStartMinute: 480,
+        }),
+      ]),
+    );
+    const ids = [EmployeeId.make(plain!.id), EmployeeId.make(early!.id)];
+    const window = { from: '2026-01-05', to: '2026-01-11' };
+
+    const startOf = (resources: ReadonlyArray<{ employeeId: string; workingDayStart: number }>) =>
+      Object.fromEntries(resources.map((r) => [r.employeeId, r.workingDayStart]));
+
+    const terms = await viaFacade((org) => org.employmentTerms(ids, window));
+    expect(startOf(terms.resources)).toEqual({ [plain!.id]: 540, [early!.id]: 480 });
+
+    const employed = await viaFacade((org) => org.employedIn(window));
+    expect(startOf(employed.resources)).toEqual({ [plain!.id]: 540, [early!.id]: 480 });
+
+    const byLogin = await viaFacade((org) => org.employeeByLogin(UserId.make(login!.id)));
+    expect(Option.map(byLogin, (r) => r.workingDayStart)).toEqual(Option.some(480));
   });
 });
