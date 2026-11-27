@@ -59,9 +59,9 @@ Against the drivers:
 
 ## Rejected alternatives
 
-- **Option 2, `@dnd-kit/react` 0.5.3:** pre-1.0, with frequent releases and API changes between minors, so pinning it means planned upgrade work. It brings `@dnd-kit/dom`, `@dnd-kit/state` and `@dnd-kit/abstract`. Its sensors, modifiers and accessibility plugin would each be configured or overridden to get working-day steps, AC-20's mode and domain announcements. It would be the choice if the board later needed drop targets, such as dragging an allocation to another resource's row. That is a new ADR.
-- **Option 3, `@dnd-kit/core` 6.3.1:** stable but legacy. It has had no release since 2024-12, and dnd-kit's development has moved to the new line, so adopting it now means a later migration. It has the same mismatch as option 2.
-- **Option 4, react-aria `useMove`:** the closest fit, because it is a pointer-plus-arrow-keys delta hook with no drop-target machinery. It was still rejected. It adds a second headless UI system beside Base UI, and `@react-aria/interactions` now depends on the `react-aria` umbrella package, a large dependency for one hook. It gives pixel or key deltas, not working-day steps. Its arrow keys move immediately, without AC-20's explicit mode choice and confirm. What it saves (Pointer Events normalisation and text-selection suppression) is small, given that phones are out of scope.
+- **Option 2, `@dnd-kit/react` 0.5.3:** pre-1.0, with frequent releases and API changes between minors, so pinning it means planned upgrade work. It brings `@dnd-kit/dom`, `@dnd-kit/state` and `@dnd-kit/abstract`. It would be the choice if the board later needed drop targets, such as dragging an allocation to another resource's row. That is a new ADR.
+- **Option 3, `@dnd-kit/core` 6.3.1:** stable but legacy. It has had no release since 2024-12, and dnd-kit's development has moved to the new line, so adopting it now means a later migration. It has the same pixel-snap and generic-keyboard mismatch as option 2 (see Decision outcome).
+- **Option 4, react-aria `useMove`:** the closest fit, because it is a pointer-plus-arrow-keys delta hook with no drop-target machinery. It adds a second headless UI system beside Base UI, and `@react-aria/interactions` now depends on the `react-aria` umbrella package, a large dependency for one hook. It shares the pixel-delta and modeless-keys mismatch above, and what it saves (Pointer Events normalisation and text-selection suppression) is small, given that phones are out of scope.
 
 ## Consequences
 
