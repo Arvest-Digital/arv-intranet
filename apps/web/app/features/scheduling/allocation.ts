@@ -203,11 +203,24 @@ export function dateErrors(startsOn: string, endsOn: string): FieldErrors {
   };
 }
 
+/** A segment's daily interval length in minutes (its hours per day); null for leave (no interval). */
+export const intervalMinutes = (segment: {
+  readonly startsAtMinute: number | null;
+  readonly endsAtMinute: number | null;
+}): number | null =>
+  segment.startsAtMinute === null || segment.endsAtMinute === null
+    ? null
+    : segment.endsAtMinute - segment.startsAtMinute;
+
+/** «09:00–13:00». */
+export const intervalText = (startsAtMinute: number, endsAtMinute: number) =>
+  `${clockText(startsAtMinute)}–${clockText(endsAtMinute)}`;
+
 /** «09:00–13:00 (4h/day)»; «Full days» for leave. */
 export function timeText(startsAtMinute: number | null, endsAtMinute: number | null) {
   if (startsAtMinute === null || endsAtMinute === null) return 'Full days';
   const perDay = Number(((endsAtMinute - startsAtMinute) / 60).toFixed(2));
-  return `${clockText(startsAtMinute)}–${clockText(endsAtMinute)} (${perDay}h/day)`;
+  return `${intervalText(startsAtMinute, endsAtMinute)} (${perDay}h/day)`;
 }
 
 /** «15 Dec 2026». */

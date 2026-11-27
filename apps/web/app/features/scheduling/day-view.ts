@@ -6,6 +6,7 @@ import type {
   DayView,
   DayViewRow,
 } from '@arv/contracts/scheduling';
+import { intervalMinutes } from './allocation';
 import {
   allocationName,
   type CellKind,
@@ -154,7 +155,7 @@ export function minutesPerDay(
   return days.map((date) => {
     if (!working(date)) return 0;
     const segment = allocation.segments.find((s) => covers(s, date));
-    return segment ? intervalMinutes(segment) : 0;
+    return segment ? (intervalMinutes(segment) ?? 0) : 0;
   });
 }
 
@@ -171,18 +172,14 @@ export type DayBarModel = {
   /** The project, the leave type, or «Away» when the viewer may not see it (AC-05). */
   readonly name: string;
   /** «4h/day» (several intervals in the window joined), or null for leave. */
-  readonly rate: string | null;
+  readonly hoursPerDay: string | null;
   readonly leave: boolean;
 };
 
-/** Hours per day of a segment: its interval's length; 0 for leave (no interval). */
-const intervalMinutes = (segment: AllocationSegment) =>
-  segment.startsAtMinute === null || segment.endsAtMinute === null
-    ? 0
-    : segment.endsAtMinute - segment.startsAtMinute;
-
-const rateLabel = (segment: AllocationSegment) =>
-  segment.startsAtMinute === null ? null : `${halfHours(intervalMinutes(segment))}h/day`;
+const hoursPerDayLabel = (segment: AllocationSegment) => {
+  const minutes = intervalMinutes(segment);
+  return minutes === null ? null : `${halfHours(minutes)}h/day`;
+};
 
 /** The bars of a row, earliest first; allocations with no day in the window are left out. */
 export function barsOf(
@@ -202,7 +199,9 @@ export function barsOf(
     const start = data.days.indexOf(from);
     const end = data.days.indexOf(to);
     if (start < 0 || end < start) continue;
-    const rates = [...new Set(inWindow.map(rateLabel).filter((r): r is string => r !== null))];
+    const labels = [
+      ...new Set(inWindow.map(hoursPerDayLabel).filter((l): l is string => l !== null)),
+    ];
     bars.push({
       allocation,
       from,
@@ -210,7 +209,7 @@ export function barsOf(
       start,
       span: end - start + 1,
       name: allocationName(allocation),
-      rate: allocation.away || rates.length === 0 ? null : rates.join(' → '),
+      hoursPerDay: allocation.away || labels.length === 0 ? null : labels.join(' → '),
       leave: allocation.away,
     });
   }

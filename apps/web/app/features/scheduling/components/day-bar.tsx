@@ -22,7 +22,7 @@ export function DayBar({
   row: Pick<DayViewRow, 'employee' | 'employmentEnd' | 'weeks'>;
 }) {
   const range = dayRangeName(bar.from, bar.to);
-  const text = `${bar.name}${bar.rate ? `, ${bar.rate}` : ''}, ${range}`;
+  const text = `${bar.name}${bar.hoursPerDay ? `, ${bar.hoursPerDay}` : ''}, ${range}`;
   const week = mondayOf(bar.from);
   const cell: BoardCell | undefined = row.weeks.find((w) => w.weekStart === week);
   const editing = useAllocationEditing();
@@ -38,7 +38,7 @@ export function DayBar({
         {bar.allocation.project && bar.span > 2 ? (
           <TypeChip leave={bar.leave}>{TYPE_LABEL[bar.allocation.project.type]}</TypeChip>
         ) : null}
-        {bar.rate ? <span className="num shrink-0">{bar.rate}</span> : null}
+        {bar.hoursPerDay ? <span className="num shrink-0">{bar.hoursPerDay}</span> : null}
       </span>
     </AllocationBlock>
   );

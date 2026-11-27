@@ -85,7 +85,7 @@ export function NewAllocationCellButton({
 }
 
 /**
- * An allocation's block as a button that opens its details (US-03): dates, rate, last changed by
+ * An allocation's block as a button that opens its details (US-03): dates, time, last changed by
  * (AC-07), the week's overbooking, «History» for everyone (US-05) and — for editors — «Edit» and
  * «Remove». Leave is changed with «Book leave», so a leave allocation offers no «Edit».
  */

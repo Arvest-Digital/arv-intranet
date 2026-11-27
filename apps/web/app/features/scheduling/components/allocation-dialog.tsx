@@ -318,7 +318,7 @@ function FormBody({
         personName={resource?.fullName ?? ''}
         projectId={project?.id}
         projectName={projectName}
-        rate={timeText(parseClock(values.startsAt), parseClock(values.endsAt))}
+        time={timeText(parseClock(values.startsAt), parseClock(values.endsAt))}
         startsOn={startLocked ? today : values.startsOn}
         endsOn={values.endsOn}
         days={failure.days}
@@ -628,7 +628,7 @@ function OverbookingView({
   personName,
   projectId,
   projectName,
-  rate,
+  time,
   startsOn,
   endsOn,
   days,
@@ -641,7 +641,7 @@ function OverbookingView({
   personName: string;
   projectId: string | undefined;
   projectName: string;
-  rate: string;
+  time: string;
   startsOn: string;
   endsOn: string;
   days: ReadonlyArray<OverDay>;
@@ -675,7 +675,7 @@ function OverbookingView({
       <p className="flex items-center gap-2 text-[13px] leading-5 text-muted-foreground">
         <ProjectSwatch projectId={projectId} />
         <span className="min-w-0">
-          {projectName} · {rate} · {range(startsOn)} – {range(endsOn)} · {personName}
+          {projectName} · {time} · {range(startsOn)} – {range(endsOn)} · {personName}
         </span>
       </p>
       <OverbookedDaysTable days={days} />

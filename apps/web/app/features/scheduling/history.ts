@@ -3,7 +3,7 @@ import type {
   AllocationSegment,
   ChangeKind,
 } from '@arv/contracts/scheduling';
-import { changedAtText, clockText, firstName } from './allocation';
+import { changedAtText, firstName, intervalText } from './allocation';
 import { dayMonth } from './board';
 
 // The allocation history panel's model (T42, US-05, flow 7): what its loader answers and how each
@@ -58,16 +58,16 @@ export const isRedacted = (entry: Pick<HistoryEntry, 'away' | 'project'>) =>
   entry.away && entry.project === null;
 
 /** «09:00–13:00», «Full days» for visible leave, «Away» for hidden leave. */
-function rateLabel(segment: AllocationSegment, redacted: boolean): string {
+function timeLabel(segment: AllocationSegment, redacted: boolean): string {
   if (segment.startsAtMinute === null || segment.endsAtMinute === null) {
     return redacted ? 'Away' : 'Full days';
   }
-  return `${clockText(segment.startsAtMinute)}–${clockText(segment.endsAtMinute)}`;
+  return intervalText(segment.startsAtMinute, segment.endsAtMinute);
 }
 
 /** «1 Oct–30 Nov · 09:00–13:00». */
 export const segmentText = (segment: AllocationSegment, redacted: boolean) =>
-  `${dayMonth(segment.startsOn)}–${dayMonth(segment.endsOn)} · ${rateLabel(segment, redacted)}`;
+  `${dayMonth(segment.startsOn)}–${dayMonth(segment.endsOn)} · ${timeLabel(segment, redacted)}`;
 
 const sameSegment = (a: AllocationSegment, b: AllocationSegment) =>
   a.startsOn === b.startsOn &&
