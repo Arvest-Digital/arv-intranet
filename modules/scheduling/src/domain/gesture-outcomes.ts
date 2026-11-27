@@ -15,13 +15,20 @@ import {
   isWorkingDay,
 } from './capacity';
 import type { AllocationRulesBroken, ProjectClosed } from './errors';
-import { type AllocationImpact, changeImpact, overbookedWeeks } from './overbooking';
+import {
+  type AllocationImpact,
+  changeImpact,
+  type DayOver,
+  overbookedDays,
+  overbookedWeeks,
+} from './overbooking';
 import { sumTicks, type Ticks, ZERO_TICKS } from './ticks';
 import {
   dailyFigures,
   type ResourceSchedule,
   type ScheduledAllocation,
   summariseWeek,
+  type WeekFigures,
 } from './weekly-figures';
 
 /**
@@ -50,22 +57,17 @@ export interface GesturePosition {
 }
 
 /**
- * A week whose hours the gesture changes, with the resource's totals after letting go (AC-13: «the
- * resource's total hours against capacity for each affected week»).
+ * A week whose hours the gesture changes, with the resource's figures after letting go (AC-13: «the
+ * resource's total hours against capacity for each affected week»): the board's week figures,
+ * judged per day and per week like the day view (AC-06, AC-07).
  */
-export interface GestureWeek {
-  /** The Monday of the week. */
-  readonly weekStart: IsoDate;
-  /** `None` for an incomplete record (AC-06). */
-  readonly capacity: Option.Option<Ticks>;
-  /** Every allocation of the resource in the week, the moved one at its new position. */
-  readonly allocated: Ticks;
+export interface GestureWeek extends WeekFigures {
   /** The moved allocation's own hours in the week (AC-19: «the following week gets 8 hours»). */
   readonly change: Ticks;
-  /** Overbooked by the per-day and per-week rule (AC-06, AC-07). */
-  readonly overbooked: boolean;
   /** Its overbooked days, in date order. */
   readonly overbookedDays: ReadonlyArray<IsoDate>;
+  /** The same days with their figures. */
+  readonly daysOver: ReadonlyArray<DayOver>;
 }
 
 /** Letting go here saves: the stored segments, the affected weeks and what it makes worse. */
@@ -216,12 +218,12 @@ const affectedWeeks = <A extends ScheduledAllocation>(
     const week = summariseWeek(slice, days);
     const over = overbookedWeeks([week], days)[0];
     return {
-      weekStart,
-      capacity: week.capacity,
-      allocated: week.allocated,
+      ...week,
+      // A «40/40» week with an overbooked day is overbooked too (AC-07).
+      state: over !== undefined ? 'overbooked' : week.state,
       change: sumTicks(eachDay(slice.from, slice.to).map((date) => hoursOn(proposed, date))),
-      overbooked: over !== undefined,
       overbookedDays: over?.overbookedDays ?? [],
+      daysOver: overbookedDays(days),
     };
   });
 };

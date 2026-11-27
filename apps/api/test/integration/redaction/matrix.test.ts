@@ -11,6 +11,7 @@ import {
   Board,
   DayView,
   FreeList,
+  GestureOutcomeTable,
   ImportStatus,
   MyDayView,
   MySchedule,
@@ -22,8 +23,8 @@ import { Schema } from 'effect';
 import { beforeAll, describe, expect, it } from 'vitest';
 import openapi from '../../../../../docs/features/resource-scheduling/contracts/openapi.yaml?raw';
 // The schedule-daily-view delta still holds the stage 2 read `getGestureOutcomes` (T30), which the
-// base contract gets only once it ships (T27 folded stages 1 and 3). Reading both keeps that read
-// enumerated, so NOT_YET_MOUNTED flags it the day its route is mounted.
+// base contract gets only once stage 2 ships (T27 folded stages 1 and 3). Reading both keeps every
+// read enumerated.
 import dailyViewOpenapi from '../../../../../docs/features/schedule-daily-view/contracts/openapi.yaml?raw';
 import { api, resetDb } from '../../helpers';
 import {
@@ -545,6 +546,38 @@ const MATRIX: Record<string, ReadCheck> = {
     }
   },
 
+  // schedule-daily-view AC-13–AC-19 (ADR-0004): edit-allocations only, which sees employment ends;
+  // a leave type never shows, since only work allocations are named (AC-29).
+  async getGestureOutcomes(v) {
+    for (const r of [v.own, f.other]) {
+      for (const id of [r.work, r.late, r.leave]) {
+        for (const kind of ['move', 'end-edge']) {
+          const res = await get(
+            `/scheduling/allocations/${id}/gesture-outcomes?kind=${kind}&from=${LEAVE_MONDAY}&weeks=4`,
+            v,
+          );
+          expectNoSickLeave(v, res.text);
+          if (!holds(v, 'E')) {
+            expectForbidden(res, 'scheduling');
+            continue;
+          }
+          expectStatus(res, 200);
+          const outcomes = decode(GestureOutcomeTable, res.text);
+          expect(outcomes).toMatchObject({ allocationId: id, kind, from: LEAVE_MONDAY });
+          // Only work allocations are named, so no leave project ever appears.
+          for (const position of outcomes.positions) {
+            for (const conflict of position.impact?.workOnLeaveDays ?? []) {
+              expect(conflict.project.type).not.toBe('leave');
+            }
+            for (const overlap of position.impact?.timeOverlaps ?? []) {
+              for (const side of overlap.allocations) expect(side.project.type).not.toBe('leave');
+            }
+          }
+        }
+      }
+    }
+  },
+
   async listAllocationHistory(v) {
     for (const r of [v.own, f.other]) {
       for (const id of [r.work, r.late, r.leave]) {
@@ -643,12 +676,7 @@ const MATRIX: Record<string, ReadCheck> = {
  * Each must still answer 404 `platform.not_found`: once its route is mounted, that test fails
  * until the operation moves into `MATRIX`.
  */
-const NOT_YET_MOUNTED: Record<string, { readonly path: string; readonly task: string }> = {
-  getGestureOutcomes: {
-    path: '/scheduling/allocations/01933b8e-0000-7000-8000-000000000601/gesture-outcomes?kind=move',
-    task: 'T30',
-  },
-};
+const NOT_YET_MOUNTED: Record<string, { readonly path: string; readonly task: string }> = {};
 
 /** The `operationId` of every `get` operation in openapi.yaml. */
 const readOperations = (yaml: string): string[] => {
@@ -672,7 +700,7 @@ describe('the matrix covers every read operation of openapi.yaml', () => {
     expect([...Object.keys(MATRIX), ...Object.keys(NOT_YET_MOUNTED)].sort()).toEqual(inContract);
   });
 
-  it.each(Object.entries(NOT_YET_MOUNTED))(
+  it.skipIf(Object.keys(NOT_YET_MOUNTED).length === 0).each(Object.entries(NOT_YET_MOUNTED))(
     '%s is not mounted yet (%o) — move it into MATRIX once it is',
     async (_, { path }) => {
       const res = await get(path, f.viewers.at(-1)!);
