@@ -222,7 +222,8 @@ function WindowSteps({
   label: string;
 }) {
   return (
-    <>
+    // One group that never splits: previous, today, next and the window they step.
+    <div data-day-steps className="flex items-center gap-1">
       <Step to={nav.prev === null ? null : href(nav.prev)} label="Previous week">
         <ChevronLeftIcon aria-hidden="true" />
       </Step>
@@ -233,7 +234,7 @@ function WindowSteps({
       <span className="num mx-1 ml-2 text-[13px] whitespace-nowrap" aria-live="polite">
         {label}
       </span>
-    </>
+    </div>
   );
 }
 
@@ -304,7 +305,7 @@ export default function MyScheduleRoute({ loaderData }: Route.ComponentProps) {
             today={today}
             day={timelineDayOf(today, view.from, view.weeks.length)}
           />
-          <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />
+          <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />
           <WindowSteps
             nav={nav}
             href={(from) => myDayHref({ from, weeks: params.weeks })}
@@ -365,7 +366,7 @@ export default function MyScheduleRoute({ loaderData }: Route.ComponentProps) {
           today={today}
           day={timelineDayOf(today, schedule.from, schedule.weeks.length)}
         />
-        <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />
+        <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />
         <WindowSteps
           nav={nav}
           href={(from) => myScheduleHref({ from, weeks })}
@@ -408,17 +409,20 @@ function MyTimelineScreen({ today, timeline }: { today: string; timeline: MyTime
       </Heading>
       <div className="flex flex-wrap items-center gap-1">
         <ZoomSwitch zoom="timeline" from={mondayOf(date)} today={today} day={date} />
-        <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />
-        <Step to={nav.prev === null ? null : myTimelineHref(nav.prev)} label="Previous day">
-          <ChevronLeftIcon aria-hidden="true" />
-        </Step>
-        <Step to={nav.today === null ? null : myTimelineHref(null)}>Today</Step>
-        <Step to={nav.next === null ? null : myTimelineHref(nav.next)} label="Next day">
-          <ChevronRightIcon aria-hidden="true" />
-        </Step>
-        <span className="num mx-1 ml-2 text-[13px] whitespace-nowrap" aria-live="polite">
-          {dayLabel}
-        </span>
+        <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />
+        {/* One group that never splits: previous, today, next and the day they step. */}
+        <div data-day-steps className="flex items-center gap-1">
+          <Step to={nav.prev === null ? null : myTimelineHref(nav.prev)} label="Previous day">
+            <ChevronLeftIcon aria-hidden="true" />
+          </Step>
+          <Step to={nav.today === null ? null : myTimelineHref(null)}>Today</Step>
+          <Step to={nav.next === null ? null : myTimelineHref(nav.next)} label="Next day">
+            <ChevronRightIcon aria-hidden="true" />
+          </Step>
+          <span className="num mx-1 ml-2 text-[13px] whitespace-nowrap" aria-live="polite">
+            {dayLabel}
+          </span>
+        </div>
       </div>
       <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:hidden">
         {/* Read only: the region is the tab stop that lets the keyboard scroll it (WCAG 2.1.1). */}

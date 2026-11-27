@@ -10,6 +10,7 @@ import {
   PlaneIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
+import { Fragment } from 'react';
 import { cn } from '~/shared/lib/utils';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import { dayCellView } from '../day-view';
@@ -70,9 +71,13 @@ export function MarkIcon({ mark, className }: { mark: TimelineMark; className?: 
   );
 }
 
-/** An hour is 64px wide: 15-minute steps stay 16px, on the 4px grid. */
-const HOUR_WIDTH = 64;
-/** The day-figure column at the row end. */
+/**
+ * The narrowest an hour gets, in px: 15-minute steps stay 12px, on the 4px grid, and «08:00» still
+ * fits. The axis takes whatever width is left beside the name and day columns, so on a desktop the
+ * whole day fits without sideways scrolling; below this the table scrolls (a phone).
+ */
+const MIN_HOUR_WIDTH = 48;
+/** The day-figure column at the row end, sticky on the right from `sm` up like the name column. */
 const FIGURE_WIDTH = 96;
 
 const placeOf = (span: TimeSpan, axis: TimelineAxis) => placeIn(span, axis);
@@ -101,7 +106,7 @@ const gridLines = (axis: TimelineAxis, quarters: boolean): React.CSSProperties =
  */
 export function TimelineGrid({ data, label }: { data: Timeline; label?: string }) {
   const axis = timelineAxis(data.rows);
-  const trackWidth = ((axis.endMinute - axis.startMinute) / 60) * HOUR_WIDTH;
+  const trackWidth = ((axis.endMinute - axis.startMinute) / 60) * MIN_HOUR_WIDTH;
   const range = `${clockOf(axis.startMinute)}–${clockOf(axis.endMinute)}`;
   return (
     <table
@@ -141,7 +146,8 @@ export function TimelineGrid({ data, label }: { data: Timeline; label?: string }
           </TableHead>
           <TableHead
             scope="col"
-            className="sticky top-0 z-10 h-10 border-b border-l border-border bg-background px-1.5 text-xs font-normal text-muted-foreground"
+            data-day-figure
+            className="sticky top-0 z-10 h-10 border-b border-l border-border bg-background px-1.5 text-xs font-normal text-muted-foreground sm:right-0 sm:z-20"
           >
             Day
           </TableHead>
@@ -183,7 +189,10 @@ function TimelinePersonRow({
         <PersonName row={row} board={{ to: date }} />
         {row.workingHours ? (
           <div className="-mt-1 pr-3 pb-1.5 pl-16 text-xs">
-            <span data-mark="working-hours" className="inline-flex items-center gap-1">
+            <span
+              data-mark="working-hours"
+              className="inline-flex items-center gap-1 whitespace-nowrap"
+            >
               <MarkIcon mark="working-hours" className="size-3 text-muted-foreground" />
               <span className="sr-only">Working hours</span>
               <span className="num">{timeSpanText(row.workingHours)}</span>
@@ -194,7 +203,8 @@ function TimelinePersonRow({
       <TableCell
         className={cn(
           weekCellClass,
-          'p-0 align-top',
+          // Its own stacking context: blocks never rise over the sticky name and day columns.
+          'isolate p-0 align-top',
           dayMark === 'non-working' && 'bg-muted/50',
           dayMark === 'incomplete-record' &&
             'bg-[repeating-linear-gradient(135deg,var(--border)_0_1px,transparent_1px_6px)]',
@@ -234,6 +244,20 @@ function TimelinePersonRow({
               </span>
             );
           })}
+          {/* The overlap's hatch sits under the blocks (z-order), so it never strikes through a
+              label; it shows in the lane gaps, and the band under the track carries it in full. */}
+          {row.overlaps.map((overlap) => (
+            <span
+              key={`${overlap.startMinute}-${overlap.allocations[0].allocationId}-${overlap.allocations[1].allocationId}`}
+              aria-hidden="true"
+              data-overlap-hatch
+              className="pointer-events-none absolute inset-y-0 z-[1] border-x border-foreground/40 bg-[repeating-linear-gradient(135deg,color-mix(in_oklch,var(--foreground)_40%,transparent)_0_1px,transparent_1px_5px)]"
+              style={placeOf(
+                { startMinute: overlap.startMinute, endMinute: overlap.endMinute },
+                axis,
+              )}
+            />
+          ))}
           {row.blocks.map((block, i) => (
             <TimelineBlockView
               key={block.allocationId}
@@ -244,42 +268,38 @@ function TimelinePersonRow({
               lane={lanes[i] ?? 0}
             />
           ))}
-          {row.overlaps.map((overlap) => (
-            <span
-              key={`${overlap.startMinute}-${overlap.allocations[0].allocationId}-${overlap.allocations[1].allocationId}`}
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 z-10 border-x border-foreground bg-[repeating-linear-gradient(135deg,var(--foreground)_0_1px,transparent_1px_5px)] opacity-40"
-              style={placeOf(
-                { startMinute: overlap.startMinute, endMinute: overlap.endMinute },
-                axis,
-              )}
-            />
-          ))}
         </div>
         {row.overlaps.length > 0 ? (
-          <div className="relative h-6">
+          <div className="relative h-7">
             {row.overlaps.map((overlap) => {
               const time = timeSpanText({
                 startMinute: overlap.startMinute,
                 endMinute: overlap.endMinute,
               });
               const [a, b] = overlap.allocations;
+              const place = placeOf(
+                { startMinute: overlap.startMinute, endMinute: overlap.endMinute },
+                axis,
+              );
               return (
-                <span
-                  key={`${overlap.startMinute}-${a.allocationId}-${b.allocationId}`}
-                  data-mark="booked-twice"
-                  title={`Booked twice ${time}: ${a.project.name} and ${b.project.name}`}
-                  className="absolute top-0 inline-flex h-5 items-center gap-1 text-xs font-medium whitespace-nowrap"
-                  style={{
-                    left: placeOf(
-                      { startMinute: overlap.startMinute, endMinute: overlap.endMinute },
-                      axis,
-                    ).left,
-                  }}
-                >
-                  <MarkIcon mark="booked-twice" className="size-3" />
-                  Booked twice <span className="num">{time}</span>
-                </span>
+                <Fragment key={`${overlap.startMinute}-${a.allocationId}-${b.allocationId}`}>
+                  {/* The overlap's time as a hatched band in the gap under the blocks. */}
+                  <span
+                    aria-hidden="true"
+                    data-overlap-band
+                    className="absolute top-0 h-1.5 border border-foreground/60 bg-[repeating-linear-gradient(135deg,var(--foreground)_0_1px,transparent_1px_4px)]"
+                    style={place}
+                  />
+                  <span
+                    data-mark="booked-twice"
+                    title={`Booked twice ${time}: ${a.project.name} and ${b.project.name}`}
+                    className="absolute top-2 inline-flex h-5 items-center gap-1 text-xs font-medium whitespace-nowrap"
+                    style={{ left: place.left }}
+                  >
+                    <MarkIcon mark="booked-twice" className="size-3" />
+                    Booked twice <span className="num">{time}</span>
+                  </span>
+                </Fragment>
               );
             })}
           </div>
@@ -287,9 +307,15 @@ function TimelinePersonRow({
       </TableCell>
       <TableCell
         aria-label={`${row.employee.fullName}, ${timelineDayName(date)}: ${view.description}`}
-        className={cn(weekCellClass, 'align-top', cellTone(view.kind))}
+        data-day-figure
+        // Sticky on the right from `sm` up, so the day's figure is always in view; opaque, with
+        // its state's tone on a layer beneath the figure.
+        className={cn(weekCellClass, 'bg-background align-top sm:sticky sm:right-0 sm:z-[5]')}
       >
-        <DayCellContent view={view} />
+        <span aria-hidden="true" className={cn('absolute inset-0', cellTone(view.kind))} />
+        <div className="relative">
+          <DayCellContent view={view} />
+        </div>
       </TableCell>
     </TableRow>
   );
