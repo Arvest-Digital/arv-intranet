@@ -127,6 +127,42 @@ describe('DrizzleEmployeeRecordRepository', () => {
     });
   });
 
+  it('round-trips the working-day start through create, update and read (AC-27)', async () => {
+    const created = await run(
+      Effect.flatMap(records, (repo) => repo.create(input({ workingDayStart: 450 }), CHANGER)),
+    );
+    expect(created.workingDayStart).toBe(450);
+
+    const updated = await run(
+      Effect.flatMap(records, (repo) =>
+        repo.update(created.id, 1, input({ workingDayStart: 600 }), CHANGER),
+      ),
+    );
+    expect(Option.getOrThrow(updated).workingDayStart).toBe(600);
+
+    const found = await run(Effect.flatMap(records, (repo) => repo.findById(created.id)));
+    expect(Option.getOrThrow(found).workingDayStart).toBe(600);
+  });
+
+  it('reads a seeded record at 09:00 unless the seed sets a start (AC-27)', async () => {
+    const [plain, early] = await withDb((db) =>
+      seedEmployeeRecords(db, [
+        makeEmployeeRecord({ lastChangedBy: CHANGER }),
+        makeEmployeeRecord({ lastChangedBy: CHANGER, workingDayStartMinute: 420 }),
+      ]),
+    );
+    expect([plain!.workingDayStartMinute, early!.workingDayStartMinute]).toEqual([540, 420]);
+
+    const all = await run(
+      Effect.flatMap(records, (repo) =>
+        repo.listByIds([EmployeeId.make(plain!.id), EmployeeId.make(early!.id)]),
+      ),
+    );
+    const startById = new Map(all.map((r) => [r.id as string, r.workingDayStart]));
+    expect(startById.get(plain!.id)).toBe(540);
+    expect(startById.get(early!.id)).toBe(420);
+  });
+
   it('updates 0 rows on a version mismatch and leaves the record as it was (sad §8)', async () => {
     const [seeded] = await withDb((db) =>
       seedEmployeeRecords(db, [makeEmployeeRecord({ lastChangedBy: CHANGER, version: 2 })]),
