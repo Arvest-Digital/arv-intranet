@@ -300,7 +300,7 @@ Traceability:
 ## 8. Open questions
 
 - [ ] Is an undo action needed in stage 2, or is the change history enough? Default now: history only. — owner: PM, due: post-stage-1 checkpoint
-- [ ] Which drag-and-drop support does the web app adopt? A new package needs approval; this is a hard-to-reverse choice. Default now: decided in architecture, with the decision recorded only once stage 2 is funded. — owner: Tech Lead, due: before stage 2 starts
+- [x] Which drag-and-drop support does the web app adopt? A new package needs approval; this is a hard-to-reverse choice. Resolved: native Pointer Events plus own keyboard handling, no new package ([ADR-0006](./adr/0006-build-the-gesture-island-on-native-pointer-events-without-a-drag-and-drop-package.md)). — owner: Tech Lead, due: before stage 2 starts
 - [ ] How are planners told that some weeks will show as overbooked after stage 1 ships with no change to the plan (AC-07)? Default now: a release note to the ~5 planners plus a one-time list of the newly overbooked days. — owner: PM, due: before stage 1 ships
 - [ ] What evidence supports the time-of-day scope (stage 3)? The 2026-11 survey named day-by-day planning. Default now: author decision recorded in §1; source to be added. — owner: PM, due: before stage 3 starts
 - [ ] How is a converted weekly rate rounded when hours per day are not a multiple of 15 minutes (e.g. 10 hours per week over 3 days)? Default now: nearest 15 minutes, with the changed allocations listed to planners; an interval that would end after 24:00 is moved earlier to end at 24:00 and listed the same way. — owner: PM, due: before stage 3 starts

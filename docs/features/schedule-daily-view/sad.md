@@ -69,7 +69,7 @@ The feature serves the ~5 users with the edit-allocations permission, who plan, 
   - 0009 — integer minutes are stored and integer 1/420-minute ticks are computed.
   - 0010 — warn-then-confirm by re-sending with `confirm: true`.
 - **Override — stage 3 migration and contract (pre-production only):** the stage 3 migration drops the rate columns in one step instead of expand → contract, and adds `org.employee_records.working_day_start_minute` NOT NULL in one step (a one-shot `DEFAULT 540` backfill, dropped in the same migration) instead of nullable → backfill → NOT NULL (`.claude/rules/backend/db.md`; org part added by the author on 2026-11-22, [data-model](./data-model.md)), and the allocation contract loses the weekly rate non-additively (ARCHITECTURE.md «changes are additive only»). This is allowed only because scheduling holds no production data yet ([ADR-0003](./adr/0003-replace-the-rate-without-converting-pre-production-allocations.md), §11). If the precondition breaks, the normal rules apply. A rollback is a new forward migration, never a schema rollback.
-- **No new package without approval** (CLAUDE.md). `apps/web` has no drag-and-drop or gesture package today; choosing one is PRD §8's open question (§11).
+- **No new package without approval** (CLAUDE.md). `apps/web` has no drag-and-drop or gesture package, and stage 2 adds none: the gesture island uses native Pointer Events ([ADR-0006](./adr/0006-build-the-gesture-island-on-native-pointer-events-without-a-drag-and-drop-package.md)).
 
 **Organisational.**
 - No hard deadline (PRD §1). Effort budget and team composition are not quantified.
@@ -841,6 +841,7 @@ The feature **inherits every convention** of [resource-scheduling SAD §8](../re
 | [0003](./adr/0003-replace-the-rate-without-converting-pre-production-allocations.md) | Replace the rate with the time interval without converting allocations, because none exist in production yet | Accepted | §4 |
 | [0004](./adr/0004-precompute-gesture-outcomes-once-per-gesture-on-the-server.md) | Precompute a gesture's outcomes once per gesture on the server | Accepted | §4 |
 | [0005](./adr/0005-serve-day-view-and-timeline-through-dedicated-reads.md) | Serve the day view and the timeline through dedicated reads beside the board | Accepted | §5 |
+| [0006](./adr/0006-build-the-gesture-island-on-native-pointer-events-without-a-drag-and-drop-package.md) | Build the gesture island on native pointer events, without a drag-and-drop package | Accepted | §2, §8 |
 
 ADR files live under `docs/features/schedule-daily-view/adr/NNNN-<title>.md`.
 
@@ -848,7 +849,7 @@ Decisions this feature builds on and keeps in force:
 - [resource-scheduling ADRs](../resource-scheduling/adr/): 0001 surfaces, 0002 SSR board with the window in the URL, 0004 permissions on the actor, 0005 compute on read, 0007 host-wired ports, 0008 effective-dated segments, 0009 minutes and ticks, 0010 confirm by re-sending.
 - Repo [ADR 0001](../../adr/0001-modular-monolith.md).
 
-Five ADRs is below the 10–15 typical for an L feature. That is deliberate: the feature extends an existing architecture rather than founding one, and the per-day rule, the surfaces and the crosscutting conventions inherit existing ADRs instead of re-deciding them.
+Six ADRs is below the 10–15 typical for an L feature. That is deliberate: the feature extends an existing architecture rather than founding one, and the per-day rule, the surfaces and the crosscutting conventions inherit existing ADRs instead of re-deciding them.
 
 ## 10. Quality requirements
 
@@ -908,7 +909,7 @@ Each top goal from §1 is expanded into a full scenario. Numbers are quoted verb
 
 | Risk / debt | Severity | Mitigation | Owner |
 |---|---|---|---|
-| Open architectural decision (PRD §8): which drag-and-drop support does the web adopt for stage 2? A new package needs approval and is hard to reverse | Open question | Resolve before stage 2 starts; PRD default: decided in architecture, recorded only once stage 2 is funded. It only produces positions and steps; previews and rules come from the outcome table (ADR-0004). Pick a version that passes pnpm's minimum release age | Tech Lead |
+| Resolved (PRD §8): which drag-and-drop support does the web adopt for stage 2? Residual: the pointer edge cases (cancel, lost capture, a second pointer) are ours | Low | Decided in [ADR-0006](./adr/0006-build-the-gesture-island-on-native-pointer-events-without-a-drag-and-drop-package.md): native Pointer Events plus own keyboard handling, no new package. T31 component tests and T33 e2e cover cancel and revert on each edge case | Tech Lead |
 | Open question (PRD §8): is an undo action needed in stage 2, or is the change history enough? | Open question | Resolve at the post-stage-1 checkpoint; default: history only. An undo would be one more ordinary save of the previous dates with `version`, with no architecture change | PM |
 | Open question (PRD §8): how are planners told that some weeks show as overbooked after per-day overbooking ships with no change to the plan (AC-07)? | Open question | Resolve before stage 1 ships; default: release note plus a one-time list of newly overbooked days. Likely moot if scheduling's first production launch includes stages 1 and 3 together (ADR-0003), because no earlier plan would exist | PM |
 | Open question (PRD §8): what evidence supports the time-of-day scope (stage 3)? | Open question | Resolve before stage 3 starts; default: author decision recorded in PRD §1 | PM |
