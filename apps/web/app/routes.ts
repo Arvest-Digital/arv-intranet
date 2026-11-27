@@ -10,6 +10,8 @@ export default [
   layout('sections/schedule.tsx', [
     route(PATHS.board, 'features/scheduling/routes/board.tsx'),
     route(PATHS.mySchedule, 'features/scheduling/routes/my-schedule.tsx'),
+    // The one-day timeline, opened from the day view (schedule-daily-view AC-21, ADR-0001).
+    route(PATHS.timeline, 'features/scheduling/routes/timeline.tsx'),
     route(PATHS.people, 'features/org/routes/employee-records.tsx'),
     route(PATHS.teams, 'features/org/routes/teams.tsx'),
     route(PATHS.projects, 'features/projects/routes/projects.tsx'),

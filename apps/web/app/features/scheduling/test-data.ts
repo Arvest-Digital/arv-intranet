@@ -9,6 +9,10 @@ import type {
   DayView,
   DayViewRow,
   MySchedule,
+  Timeline,
+  TimelineBlock,
+  TimelineRow,
+  TimeSpan,
 } from '@arv/contracts/scheduling';
 import type { HistoryEntry } from './history';
 
@@ -464,5 +468,127 @@ export function dayViewFixture({ leaveReasons = true } = {}): DayView {
     days: DAYS,
     weeks: [W47, W48],
     rows: [olena, taras, iryna],
+  };
+}
+
+// ---------- the one-day timeline (schedule-daily-view AC-21, AC-22, AC-25, AC-26) ----------
+
+/** «Next Tuesday» of the timeline tests: Tue 24 Nov 2026, and a public holiday the day after. */
+export const TIMELINE_DAY = '2026-11-24';
+export const TIMELINE_HOLIDAY = '2026-11-25';
+
+const span = (startHour: number, endHour: number): TimeSpan => ({
+  startMinute: startHour * H,
+  endMinute: endHour * H,
+});
+
+let nextBlock = 0;
+export const timelineBlock = (
+  project: TimelineBlock['project'],
+  [startHour, endHour]: readonly [number, number],
+  extra: Partial<TimelineBlock> = {},
+): TimelineBlock => {
+  nextBlock += 1;
+  return {
+    allocationId: `01933b8e-0000-7000-8000-${String(900 + nextBlock).padStart(12, '0')}`,
+    project,
+    away: false,
+    span: span(startHour, endHour),
+    minutes: (endHour - startHour) * H,
+    outsideWorkingHours: false,
+    ...extra,
+  };
+};
+
+export const timelineRow = (
+  n: number,
+  fullName: string,
+  day: DayCell,
+  workingHours: readonly [number, number] | null,
+  blocks: ReadonlyArray<TimelineBlock>,
+  extra: Partial<TimelineRow> = {},
+): TimelineRow => ({
+  employee: { id: `01933b8e-0000-7000-8000-00000000030${n}`, fullName, team: TEAM_DELIVERY },
+  employmentEnd: null,
+  incomplete: false,
+  day,
+  workingHours: workingHours === null ? null : span(workingHours[0], workingHours[1]),
+  blocks,
+  freeTime: [],
+  overlaps: [],
+  ...extra,
+});
+
+/**
+ * Next Tuesday on the timeline. Olena (AC-21): 09:00–17:00, Atlas CRM 09:00–13:00 and Cobalt
+ * billing 14:00–16:00, «6/8», free 13:00–14:00 and 16:00–17:00. Taras (AC-22): on leave, the leave
+ * filling his working hours and Cobalt 10:00–12:00 drawn over it, overbooked. Iryna (AC-25): Atlas
+ * 09:00–13:00 and Cobalt 11:00–12:00, booked twice 11:00–12:00. Sofia (AC-26): Atlas 17:00–19:00,
+ * outside her working hours. Without `leaveReasons` the leave arrives as «away» (AC-29).
+ */
+export function timelineFixture({ leaveReasons = true } = {}): Timeline {
+  const date = TIMELINE_DAY;
+  const atlasMorning = timelineBlock(ATLAS, [9, 13]);
+  const cobaltMidday = timelineBlock(COBALT, [11, 12]);
+  return {
+    date,
+    rows: [
+      timelineRow(
+        1,
+        'Olena Kovalenko',
+        dayCell(date, 'partly-booked', 6, 8),
+        [9, 17],
+        [timelineBlock(ATLAS, [9, 13]), timelineBlock(COBALT, [14, 16])],
+        { freeTime: [span(13, 14), span(16, 17)] },
+      ),
+      timelineRow(
+        2,
+        'Taras Melnyk',
+        dayCell(date, 'overbooked', 10, 8, true),
+        [9, 17],
+        [
+          timelineBlock(leaveReasons ? SICK : null, [9, 17], { away: true }),
+          timelineBlock(COBALT, [10, 12]),
+        ],
+      ),
+      timelineRow(
+        3,
+        'Iryna Bondar',
+        { ...dayCell(date, 'partly-booked', 5, 8), timeOverlap: true },
+        [9, 17],
+        [atlasMorning, cobaltMidday],
+        {
+          freeTime: [span(13, 17)],
+          overlaps: [
+            {
+              date,
+              startMinute: 11 * H,
+              endMinute: 12 * H,
+              allocations: [
+                { allocationId: atlasMorning.allocationId, project: ATLAS },
+                { allocationId: cobaltMidday.allocationId, project: COBALT },
+              ],
+            },
+          ],
+        },
+      ),
+      timelineRow(
+        4,
+        'Sofia Lys',
+        dayCell(date, 'partly-booked', 2, 8),
+        [9, 17],
+        [timelineBlock(ATLAS, [17, 19], { outsideWorkingHours: true })],
+        { freeTime: [span(9, 17)] },
+      ),
+    ],
+  };
+}
+
+/** The public holiday on the timeline: Olena non-working all day, no blocks (AC-22). */
+export function timelineHolidayFixture(): Timeline {
+  const date = TIMELINE_HOLIDAY;
+  return {
+    date,
+    rows: [timelineRow(1, 'Olena Kovalenko', dayCell(date, 'non-working', 0, 0), null, [])],
   };
 }

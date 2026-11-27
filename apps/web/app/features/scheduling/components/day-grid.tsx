@@ -1,6 +1,7 @@
 import type { DayViewRow } from '@arv/contracts/scheduling';
 import { ClockIcon, PlaneIcon } from 'lucide-react';
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
@@ -51,6 +52,7 @@ export function DayTable({
   label,
   title,
   count,
+  dayHref,
   children,
 }: {
   data: DayGridData;
@@ -59,6 +61,8 @@ export function DayTable({
   label: string;
   title: string;
   count: number;
+  /** Each day header links to that day's timeline (schedule-daily-view AC-21), when given. */
+  dayHref?: (date: string) => string;
   children: React.ReactNode;
 }) {
   return (
@@ -99,9 +103,22 @@ export function DayTable({
               >
                 <span className="flex flex-col">
                   <span className="num font-medium text-muted-foreground">{mark ?? '\u00a0'}</span>
-                  <span className={cn('num', weekend ? 'text-muted-foreground' : 'font-medium')}>
-                    {dayName(date).split(' ').slice(0, 2).join(' ')}
-                  </span>
+                  {dayHref ? (
+                    <Link
+                      to={dayHref(date)}
+                      aria-label={`${dayName(date)}, open the timeline`}
+                      className={cn(
+                        'num w-max rounded-sm underline-offset-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/30',
+                        weekend ? 'text-muted-foreground' : 'font-medium',
+                      )}
+                    >
+                      {dayName(date).split(' ').slice(0, 2).join(' ')}
+                    </Link>
+                  ) : (
+                    <span className={cn('num', weekend ? 'text-muted-foreground' : 'font-medium')}>
+                      {dayName(date).split(' ').slice(0, 2).join(' ')}
+                    </span>
+                  )}
                   {date === today ? (
                     <span className="inline-flex items-center gap-1">
                       <ClockIcon aria-hidden="true" className="size-3" />
@@ -257,11 +274,20 @@ function DayTeamRows({
  * The day view by people (AC-01): resources grouped by team with each team's daily total; per
  * resource their day cells and their allocations as bars across the days they cover.
  */
-export function PeopleDayGrid({ data, today }: { data: DayGridData; today: string }) {
+export function PeopleDayGrid({
+  data,
+  today,
+  dayHref,
+}: {
+  data: DayGridData;
+  today: string;
+  dayHref?: (date: string) => string;
+}) {
   return (
     <DayTable
       data={data}
       today={today}
+      dayHref={dayHref}
       label="Team schedule, one column per day"
       title="People"
       count={data.rows.length}
@@ -410,12 +436,21 @@ function DayProjectPersonRow({
  * total (leave excluded), and per resource their hours on it next to their whole-day figure.
  * Rows come redacted, so leave a viewer may not name sits in one «Away» group (AC-05).
  */
-export function ProjectDayGrid({ data, today }: { data: DayGridData; today: string }) {
+export function ProjectDayGrid({
+  data,
+  today,
+  dayHref,
+}: {
+  data: DayGridData;
+  today: string;
+  dayHref?: (date: string) => string;
+}) {
   const groups = groupDaysByProject(data);
   return (
     <DayTable
       data={data}
       today={today}
+      dayHref={dayHref}
       label="Schedule by project, one column per day"
       title="Projects"
       count={groups.length}

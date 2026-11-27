@@ -16,15 +16,18 @@ import {
   type LeaveBooking,
   MyDayView,
   MySchedule,
+  Timeline,
 } from '@arv/contracts/scheduling';
 import { PAGE_LIMIT_MAX } from '@arv/contracts/shared';
 import { Schema } from 'effect';
 import { hc } from 'hono/client';
 import { API_BASE_URL, type ApiResult, bindingFetch, failure } from '../../shared/lib/api.server';
 import type { BoardParams, FilterOption, FreeParams } from './board';
+import type { TimelineParams } from './timeline';
 
 const decodeBoard = Schema.decodeUnknownSync(Board);
 const decodeDayView = Schema.decodeUnknownSync(DayView);
+const decodeTimeline = Schema.decodeUnknownSync(Timeline);
 const decodeFreeList = Schema.decodeUnknownSync(FreeList);
 const decodeMySchedule = Schema.decodeUnknownSync(MySchedule);
 const decodeAllocation = Schema.decodeUnknownSync(Allocation);
@@ -108,6 +111,26 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
       });
       if (!res.ok) return failure(res, 'Could not load the day view');
       return { ok: true, value: decodeDayView(await res.json()) };
+    },
+
+    /**
+     * One day on the timeline (schedule-daily-view AC-21, flow 10), one row per resource, narrowed
+     * by team and / or project, redacted for the viewer (AC-29). A date past 12 months back or 52
+     * weeks ahead answers 400 `scheduling.window_out_of_range` with the day view's explanation;
+     * without view-whole-board or edit-allocations 403.
+     */
+    async getTimeline(
+      params: TimelineParams & { readonly date: string },
+    ): Promise<ApiResult<Timeline>> {
+      const res = await scheduling.scheduling.timeline.$get({
+        query: {
+          date: params.date,
+          ...(params.team ? { teamId: params.team } : {}),
+          ...(params.project ? { projectId: params.project } : {}),
+        },
+      });
+      if (!res.ok) return failure(res, 'Could not load the timeline');
+      return { ok: true, value: decodeTimeline(await res.json()) };
     },
 
     /**

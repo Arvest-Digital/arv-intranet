@@ -7,6 +7,7 @@ export const PATHS = {
   // Schedule section
   board: '/schedule',
   mySchedule: '/schedule/mine',
+  timeline: '/schedule/timeline',
   people: '/schedule/people',
   teams: '/schedule/people/teams',
   projects: '/schedule/projects',
