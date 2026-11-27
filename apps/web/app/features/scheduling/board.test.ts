@@ -182,6 +182,9 @@ describe('cell view', () => {
     ).toBe('Over on 3 days');
     // A week over by its total still reads its own hours over.
     expect(over(48, [dayOver('2026-11-18', 8)]).note).toBe('+8h over');
+    // A sliver over rounds up, never «+0h»; an exact tenth stays as it is.
+    expect(over(40, [dayOver('2026-11-18', 2 / 60)]).note).toBe('Wed +0.1h');
+    expect(over(40, [dayOver('2026-11-18', 0.5)]).note).toBe('Wed +0.5h');
   });
 
   it('shows hours to one decimal from exact minutes', () => {

@@ -311,13 +311,18 @@ export type CellView = {
  * «Wed +8h, Fri +2h», «Over on 3 days». Without the days' hours (an older read) it names the days
  * alone: «Over on Wed».
  */
+/** A day's hours over, rounded up to the tenth so a sliver over never reads «+0h». */
+const hoursOverText = (minutes: number) => hours(Math.ceil(minutes / 6) * 6);
+
 const overOnDays = (cell: BoardCell): string | null => {
   const days = cell.overbookedDays ?? [];
   if (days.length === 0) return null;
   if (days.length > 2) return `Over on ${days.length} days`;
   const over = new Map((cell.daysOver ?? []).map((day) => [day.date, day.overMinutes]));
   if (days.every((day) => over.has(day))) {
-    return days.map((day) => `${weekdayShort(day)} +${hours(over.get(day) ?? 0)}h`).join(', ');
+    return days
+      .map((day) => `${weekdayShort(day)} +${hoursOverText(over.get(day) ?? 0)}h`)
+      .join(', ');
   }
   return `Over on ${days.map(weekdayShort).join(', ')}`;
 };
