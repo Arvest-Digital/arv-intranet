@@ -25,7 +25,7 @@
 | [T18](./t18-org-working-day-start-ports.md) | Expose the working-day start through @arv/contracts/org, the employee-record routes and OrgApi employment terms | S3 | ports | TBD lead | M | T17 | done |
 | [T19](./t19-interval-rules-on-saves.md) | Validate the time interval on allocation saves, apply interval changes from today, and add time overlaps to the impact | S3 | app | TBD lead | M | T15, T16 | done |
 | [T20](./t20-timeline-reads.md) | Serve GET /scheduling/timeline and /scheduling/my-schedule/timeline, and mark overlaps on day-view cells | S3 | ports | TBD lead | L | T15, T16, T18 | done |
-| [T21](./t21-import-time-per-row.md) | Accept a start and end time per import row and refuse rows with a weekly rate | S3 | app | TBD lead | M | T16 | todo |
+| [T21](./t21-import-time-per-row.md) | Accept a start and end time per import row and refuse rows with a weekly rate | S3 | app | TBD lead | M | T16 | done |
 | [T22](./t22-allocation-dialog-times.md) | Finish the allocation dialog for time of day: 15-minute start/end, hours per day and total, errors, overlaps in the warning | S3 | ui | TBD lead | M | T19 | done |
 | [T23](./t23-board-timeline-route.md) | Build the one-day timeline route and components: time axis, blocks, working hours, free time, away, out-of-hours and overlap marks | S3 | ui | TBD lead | L | T20 | done |
 | [T24](./t24-own-timeline-and-day-overlap-marks.md) | Add the own timeline (vertical list at 390 px) and overlap marks on the day view and own day view | S3 | ui | TBD lead | M | T20, T23 | done |
