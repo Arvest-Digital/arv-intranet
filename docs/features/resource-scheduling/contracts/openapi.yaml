@@ -4,6 +4,11 @@
 #   endpoint list + shape ← PRD.md §4 user stories / §5 acceptance criteria
 # Repo conventions (.claude/rules/openapi.md → "arv-intranet deviations"): module-prefixed
 # unversioned paths, camelCase keys, envelope {error: {_tag, code, message, details?}}.
+#
+# Folded in from ../../schedule-daily-view/contracts/openapi.yaml (its api-sync D-4): stage 1 (day
+# view, per-day impact) and stage 3 (daily time interval on segments, time overlaps, timeline reads,
+# working-day start), as shipped. Stage 2 (`getGestureOutcomes`, the gesture drop) is not built yet
+# and stays only in that delta. `x-stage` marks where a shape came from.
 openapi: 3.1.0
 
 info:
@@ -31,6 +36,12 @@ info:
     viewer holds `scheduling:see-leave-reasons` or is the resource. The employment end date,
     allocations after it and needing-attention marks are visible only to holders of
     `org:manage-employee-records` or `scheduling:edit-allocations`. Hidden fields are never sent.
+
+    **Day precision and time of day (schedule-daily-view).** Overbooking is judged per day and per
+    week, and the impact names the days. Every work allocation has a daily time interval
+    (`startsAtMinute`–`endsAtMinute`, minutes from midnight in the company time zone) instead of a
+    rate; leave has none and takes whole working days. The day view and the one-day timeline are
+    dedicated reads beside the weekly board (schedule-daily-view ADR-0005).
 
 servers:
   - url: https://api.internal
@@ -81,6 +92,9 @@ paths:
         AC-19a. Requires `org:manage-employee-records` (AC-22). A record without contract hours or a
         start date is saved as an incomplete record (AC-06). Working days default to Monday–Friday.
         A new record has no allocations, so there is no capacity check and no `confirm`.
+        `workingDayStartMinute` (schedule-daily-view S3, AC-27) defaults to 540 (09:00) in the org
+        domain; the column has no DB default. Working hours ending after 24:00 answer
+        `org.invalid_employee_record` with `working_day_ends_after_midnight` (AC-27b).
       operationId: createEmployeeRecord
       requestBody:
         required: true
@@ -99,13 +113,15 @@ paths:
                 created: { $ref: "#/components/examples/EmployeeRecord" }
         "400":
           description: |
-            `platform.validation_failed` (contract hours 0 or above 60 h, no working day — AC-20) or
-            `org.invalid_employee_record` (end date before start date — AC-20).
+            `platform.validation_failed` (contract hours 0 or above 60 h, no working day — AC-20; a
+            working-day start off its 15-minute step) or `org.invalid_employee_record` (end date
+            before start date — AC-20; working hours ending after 24:00 — schedule-daily-view AC-27b).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
               examples:
                 invalid: { $ref: "#/components/examples/InvalidEmployeeRecord" }
+                badStart: { $ref: "#/components/examples/InvalidWorkingDayStart" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403":
           description: Missing `org:manage-employee-records` (AC-22)
@@ -164,6 +180,11 @@ paths:
         coming week answers `org.capacity_confirmation_required` until re-sent with `confirm: true`
         (AC-19c); allocations do not change and no allocation history is written. Setting an end
         date before existing allocations keeps them and marks them needing attention (AC-21).
+        From schedule-daily-view: the warning names the overbooked days of each week (AC-07), and
+        `workingDayStartMinute` changes the working hours only — capacity is unchanged and no
+        allocation moves (AC-27). The working hours (start + daily capacity) must end by 24:00; this
+        is checked only when the start, contract hours or working days change, so a record already
+        ending after 24:00 still takes unrelated edits (AC-27b).
       operationId: updateEmployeeRecord
       requestBody:
         required: true
@@ -181,12 +202,13 @@ paths:
               examples:
                 saved: { $ref: "#/components/examples/EmployeeRecord" }
         "400":
-          description: "`platform.validation_failed` or `org.invalid_employee_record` (AC-20)"
+          description: "`platform.validation_failed` or `org.invalid_employee_record` (AC-20; schedule-daily-view AC-27b)"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
               examples:
                 invalid: { $ref: "#/components/examples/InvalidEmployeeRecord" }
+                badStart: { $ref: "#/components/examples/InvalidWorkingDayStart" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403":
           description: Missing `org:manage-employee-records` (AC-22)
@@ -707,14 +729,15 @@ paths:
   /scheduling/day-view:
     get:
       tags: [scheduling]
-      x-stage: S1 (schedule-daily-view; S3 adds `timeOverlap` on day cells and the interval on segments)
+      x-stage: S1 (schedule-daily-view) · S3 (`timeOverlap` on day cells, the interval on segments)
       summary: Day view of the board for one to four weeks
       description: |
         schedule-daily-view US-01; AC-01 to AC-05. Requires `scheduling:view-whole-board` or
         `scheduling:edit-allocations`. One row per resource whose employment period overlaps the
         window, one cell per day and one figure per ISO week. Same window limits as the board. A
         `weeks` outside 1–4 or a window outside the limits answers `scheduling.window_out_of_range`
-        (AC-03), not `platform.validation_failed`. Bars carry the rate segment until S3.
+        (AC-03), not `platform.validation_failed`. A day cell's `timeOverlap` marks a time overlap
+        between two non-leave allocations the viewer may see (AC-25).
       operationId: getDayView
       parameters:
         - $ref: "#/components/parameters/WindowFrom"
@@ -754,7 +777,7 @@ paths:
   /scheduling/my-schedule/day-view:
     get:
       tags: [scheduling]
-      x-stage: S1 (schedule-daily-view; S3 adds `timeOverlap` on day cells and the interval on segments)
+      x-stage: S1 (schedule-daily-view) · S3 (`timeOverlap` on day cells, the interval on segments)
       summary: The signed-in resource's own schedule by day
       description: |
         schedule-daily-view US-04; AC-04, AC-07, AC-12. Any signed-in user whose login is linked to
@@ -788,17 +811,111 @@ paths:
               examples:
                 notResource: { $ref: "#/components/examples/NotAResource" }
 
+  # ───────────── scheduling: timeline (schedule-daily-view S3, folded from its delta contract) ─────────────
+  /scheduling/timeline:
+    get:
+      tags: [scheduling]
+      x-stage: S3 (schedule-daily-view)
+      summary: One day of the board on a time-of-day axis
+      description: |
+        schedule-daily-view US-08; AC-21, AC-22, AC-25, AC-26, AC-29 (flow 10; ADR-0005). Requires
+        `scheduling:view-whole-board` or `scheduling:edit-allocations`. Always grouped by resource;
+        the same rows and filters as the day view. `date` must lie within 12 months back and 52 weeks
+        ahead, else `scheduling.window_out_of_range`. The axis (at least 08:00–18:00, widened to the
+        earliest start and latest end shown) is drawn by the web from the blocks and working hours;
+        the server sends no axis. After an employment end hidden from the viewer the row has no
+        blocks and no working hours (AC-29).
+      operationId: getTimeline
+      parameters:
+        - $ref: "#/components/parameters/TimelineDate"
+        - in: query
+          name: teamId
+          description: Narrow to resources in this team
+          schema: { type: string, format: uuid }
+        - in: query
+          name: projectId
+          description: Narrow to resources with an allocation to this project on the day
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The one-day timeline
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Timeline" }
+              examples:
+                timeline: { $ref: "#/components/examples/Timeline" }
+        "400":
+          description: "`scheduling.window_out_of_range` (date outside the limits) or `platform.validation_failed` (missing or malformed date or id)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                outOfRange: { $ref: "#/components/examples/DayWindowOutOfRange" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: Neither view-whole-board nor edit-allocations; the web then offers the own timeline
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                forbidden: { $ref: "#/components/examples/ForbiddenViewWholeBoard" }
+
+  /scheduling/my-schedule/timeline:
+    get:
+      tags: [scheduling]
+      x-stage: S3 (schedule-daily-view)
+      summary: One day of the signed-in resource's own schedule on a time-of-day axis
+      description: |
+        schedule-daily-view US-08; AC-29, AC-30 (flow 10, branch «the user lacks view-whole-board»).
+        Any signed-in user whose login is linked to an employee record. Read only; own leave type,
+        overlaps and overbooking are shown. The phone's vertical list is a rendering of the same row.
+        Same date limits as the timeline.
+      operationId: getMyTimeline
+      parameters:
+        - $ref: "#/components/parameters/TimelineDate"
+      responses:
+        "200":
+          description: Own day on the time axis
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyTimeline" }
+              examples:
+                mine: { $ref: "#/components/examples/MyTimeline" }
+        "400":
+          description: "`scheduling.window_out_of_range` or `platform.validation_failed`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                outOfRange: { $ref: "#/components/examples/DayWindowOutOfRange" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404":
+          description: "`scheduling.not_a_resource` — the login is not linked to an employee record"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                notResource: { $ref: "#/components/examples/NotAResource" }
+
   # ───────────────────────────── scheduling: allocations (US-03, US-04, US-05) ─────────────────────────────
   /scheduling/allocations:
     post:
       tags: [scheduling]
-      summary: Create a work allocation
+      x-stage: S3 (schedule-daily-view — the daily time interval replaces the rate)
+      summary: Create a work allocation with a daily time interval
       description: |
-        AC-07, AC-08, AC-09, AC-09b, AC-10, AC-11, AC-12, AC-13, AC-14 (critical flow 1). Requires
-        `scheduling:edit-allocations`, checked on this request (AC-14). Hours are a rate per day or
-        per week, spread over the resource's working days and skipping public holidays (AC-08). A
-        save that overbooks answers `scheduling.overbooking_confirmation_required` until re-sent with
-        `confirm: true` (AC-10).
+        AC-07, AC-08, AC-09, AC-09b, AC-10, AC-11, AC-12, AC-13, AC-14 (critical flow 1);
+        schedule-daily-view AC-06, AC-08, AC-23 to AC-26. Requires `scheduling:edit-allocations`,
+        checked on this request (AC-14). The body carries a daily `startsAtMinute`/`endsAtMinute` and
+        no rate (schedule-daily-view ADR-0002); hours per day are the interval's length on every
+        working day the allocation covers, skipping public holidays. An interval outside working
+        hours is accepted silently (AC-26). A save that makes a day or week overbooked or worse, or a
+        time overlap worse, answers `scheduling.overbooking_confirmation_required` with the impact
+        until re-sent with `confirm: true`; nothing made worse saves directly. An end not after the
+        start, or a time off the 15-minute step, answers `scheduling.invalid_allocation` with
+        `interval_end_not_after_start` or `interval_off_quarter_hour` (AC-24); an interval on a
+        leave-type project answers it with `interval_on_leave` (leave is booked through
+        `/scheduling/leave`, with no time).
       operationId: createAllocation
       requestBody:
         required: true
@@ -806,7 +923,7 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/AllocationCreate" }
             examples:
-              twentyPerWeek: { $ref: "#/components/examples/AllocationCreate" }
+              morning: { $ref: "#/components/examples/AllocationCreate" }
       responses:
         "201":
           description: Created
@@ -825,6 +942,7 @@ paths:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
               examples:
                 invalid: { $ref: "#/components/examples/InvalidAllocation" }
+                badInterval: { $ref: "#/components/examples/InvalidInterval" }
                 outside: { $ref: "#/components/examples/OutsideEmploymentPeriod" }
                 past: { $ref: "#/components/examples/PastNotRewritable" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
@@ -851,6 +969,7 @@ paths:
                 closed: { $ref: "#/components/examples/SchedulingProjectClosed" }
                 confirm: { $ref: "#/components/examples/OverbookingConfirmationRequired" }
                 confirmDay: { $ref: "#/components/examples/DayOverbookingConfirmationRequired" }
+                overlap: { $ref: "#/components/examples/OverlapConfirmationRequired" }
 
   /scheduling/allocations/{allocationId}:
     parameters:
@@ -895,6 +1014,12 @@ paths:
         from today: the current segment ends yesterday and a new one starts today (ADR-0008). A
         start date can change only while it is today or later. For a leave allocation only the
         dates change. Growing hours run the overbooking confirmation of AC-10.
+        From schedule-daily-view S3 the terms are dates and a daily interval: `startsAtMinute` and
+        `endsAtMinute` go together. A changed interval on a started allocation applies from today,
+        past days keeping the old one (AC-23); an interval sent for leave answers
+        `scheduling.invalid_allocation` with `interval_on_leave`. The confirmation also names time
+        overlaps the change creates or lengthens (AC-25). The stage 2 gesture drop (same body, dates
+        only) is not built yet; it stays in the schedule-daily-view delta contract.
       operationId: updateAllocation
       requestBody:
         required: true
@@ -902,7 +1027,7 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/AllocationChange" }
             examples:
-              tenPerWeek: { $ref: "#/components/examples/AllocationChange" }
+              interval: { $ref: "#/components/examples/AllocationChange" }
       responses:
         "200":
           description: Saved
@@ -922,6 +1047,7 @@ paths:
               examples:
                 past: { $ref: "#/components/examples/PastNotRewritable" }
                 outside: { $ref: "#/components/examples/OutsideEmploymentPeriod" }
+                badInterval: { $ref: "#/components/examples/InvalidInterval" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403":
           description: Missing `scheduling:edit-allocations` (AC-12, AC-14)
@@ -948,6 +1074,7 @@ paths:
                 closed: { $ref: "#/components/examples/SchedulingProjectClosed" }
                 versionConflict: { $ref: "#/components/examples/AllocationVersionConflict" }
                 confirm: { $ref: "#/components/examples/OverbookingConfirmationRequired" }
+                overlap: { $ref: "#/components/examples/OverlapConfirmationRequired" }
     delete:
       tags: [scheduling]
       summary: Remove an allocation from today
@@ -1006,7 +1133,10 @@ paths:
       description: |
         AC-07a, AC-12b, AC-16, AC-29 (flow 7). Requires `scheduling:view-whole-board` or
         `scheduling:edit-allocations`. Oldest first. Works after the allocation was deleted: the
-        `removed` entry outlives it. An unknown id returns an empty page.
+        `removed` entry outlives it. An unknown id returns an empty page. Snapshots carry the
+        interval-shaped `AllocationSegment`; a leave snapshot stored before schedule-daily-view S3
+        (`rateMinutes: null`, `ratePeriod: full-day`) is read as a segment with no interval. Work
+        snapshots in the old rate shape are cleared by the stage 3 release (runbook step 1).
       operationId: listAllocationHistory
       parameters:
         - $ref: "#/components/parameters/After"
@@ -1036,8 +1166,8 @@ paths:
       summary: Book leave in whole working days
       description: |
         AC-15, AC-09b, AC-13, AC-29 (flow 6). Requires `scheduling:edit-allocations`. Creates an
-        allocation to the chosen open leave-type project with `ratePeriod: full-day`: each working
-        day takes the full daily capacity. If work allocations fall on the leave days or a week
+        allocation to the chosen open leave-type project, with no time interval: each working day
+        takes the full daily capacity. If work allocations fall on the leave days or a week
         overbooks, answers `scheduling.overbooking_confirmation_required` naming them until re-sent
         with `confirm: true`. The response redacts the leave type unless the booker holds
         `scheduling:see-leave-reasons` (AC-29).
@@ -1116,7 +1246,9 @@ paths:
         `confirm=false`) the file is checked and answered with either
         `scheduling.import_problem_rows` or `scheduling.import_confirmation_required` (the preview).
         Confirming uploads the same file again; the preview is recomputed and everything is created
-        in one unit of work. The file is never stored.
+        in one unit of work. The file is never stored. How a row states its time of day once the
+        weekly rate is gone is an open PRD §8 question (schedule-daily-view api-sync D-3, task T21);
+        the request and response shapes here do not depend on it.
       operationId: importSpreadsheet
       requestBody:
         required: true
@@ -1197,6 +1329,13 @@ components:
       name: weeks
       description: Number of weeks of day columns (schedule-daily-view AC-02). Outside 1–4 → `scheduling.window_out_of_range` (AC-03).
       schema: { type: integer, minimum: 1, maximum: 4, default: 2 }
+    TimelineDate:
+      in: query
+      name: date
+      required: true
+      description: The one day shown (schedule-daily-view AC-21); within 12 months back and 52 weeks ahead
+      schema: { type: string, format: date }
+      example: "2026-12-01"
     EmployeeRecordId:
       in: path
       name: employeeRecordId
@@ -1341,13 +1480,15 @@ components:
             required: [path, message]
             additionalProperties: false
             properties:
-              path: { type: string, description: "Dotted path of the offending field, e.g. `rateMinutes`" }
+              path: { type: string, description: "Dotted path of the offending field, e.g. `contractMinutes`" }
               message: { type: string }
     RuleViolations:
       description: |
         Domain rules the input breaks (AC-09, AC-09b, AC-13, AC-20, AC-25, AC-01). From
         schedule-daily-view S3: `interval_end_not_after_start`, `interval_off_quarter_hour` (AC-24) and
-        `interval_on_leave` (a daily interval named for leave, which takes no time of day).
+        `interval_on_leave` (a daily interval named for leave, which takes no time of day) in
+        scheduling; `working_day_start_off_quarter_hour` and `working_day_ends_after_midnight` (AC-27b)
+        in org. `hours_over_24_per_day`: an interval beyond 00:00–24:00.
       type: object
       required: [rules]
       additionalProperties: false
@@ -1360,7 +1501,6 @@ components:
             enum:
               - end_before_start
               - hours_over_24_per_day
-              - hours_over_24_per_working_day
               - starts_before_today
               - ends_before_today
               - outside_employment_period
@@ -1371,6 +1511,8 @@ components:
               - interval_end_not_after_start
               - interval_off_quarter_hour
               - interval_on_leave
+              - working_day_start_off_quarter_hour
+              - working_day_ends_after_midnight
         lastBookableDate:
           type: [string, "null"]
           format: date
@@ -1528,6 +1670,17 @@ components:
       type: integer
       minimum: 0
       maximum: 1440
+    WorkingDayStartMinute:
+      x-stage: schedule-daily-view S3
+      description: |
+        When the working day starts, minutes from midnight (540 = 09:00, schedule-daily-view AC-27).
+        Off the 15-minute step is a schema failure (`platform.validation_failed`). Working hours
+        ending after 24:00 are the org domain's rule `working_day_ends_after_midnight`; 1440 itself
+        is refused as `working_day_start_off_quarter_hour` (AC-27b).
+      type: integer
+      minimum: 0
+      maximum: 1440
+      multipleOf: 15
     Minutes:
       description: Exact computed minutes (ADR-0009); may carry a fraction of a minute. Round to the nearest half hour only for display.
       type: number
@@ -1633,7 +1786,7 @@ components:
       description: |
         A booked day of a resource-week, from today on, that the change takes out of the working
         week, with what was booked on it before («Fri 27 Nov — no longer a working day, 8h booked»).
-        Its hours lapse, or spread over the remaining working days for a weekly rate.
+        Its hours lapse: an allocation's daily interval applies on working days only.
       type: object
       required: [date, reason, bookedMinutes]
       additionalProperties: false
@@ -1722,7 +1875,8 @@ components:
     # ── org ──
     EmployeeRecord:
       type: object
-      required: [id, fullName, userId, team, contractMinutes, workingDays, employmentStart, employmentEnd, incomplete, version, lastChangedBy, lastChangedAt, createdAt]
+      x-stage: schedule-daily-view S3 (`workingDayStartMinute`, `workingDayEndMinute`)
+      required: [id, fullName, userId, team, contractMinutes, workingDays, workingDayStartMinute, workingDayEndMinute, employmentStart, employmentEnd, incomplete, version, lastChangedBy, lastChangedAt, createdAt]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -1741,6 +1895,12 @@ components:
           maximum: 3600
           description: Weekly contract hours × 60; null = incomplete record
         workingDays: { $ref: "#/components/schemas/WorkingDays" }
+        workingDayStartMinute: { $ref: "#/components/schemas/WorkingDayStartMinute" }
+        workingDayEndMinute:
+          description: Computed, never stored — start + daily capacity, exact even off a 15-minute step (schedule-daily-view AC-27b); null for an incomplete record
+          oneOf:
+            - $ref: "#/components/schemas/Minutes"
+            - type: "null"
         employmentStart: { type: [string, "null"], format: date, description: null = incomplete record }
         employmentEnd: { type: [string, "null"], format: date }
         incomplete:
@@ -1762,6 +1922,9 @@ components:
         workingDays:
           $ref: "#/components/schemas/WorkingDays"
           description: Defaults to [1, 2, 3, 4, 5]
+        workingDayStartMinute:
+          $ref: "#/components/schemas/WorkingDayStartMinute"
+          description: Defaults to 540 (09:00) in the org domain (schedule-daily-view AC-27)
         employmentStart: { type: [string, "null"], format: date }
         employmentEnd: { type: [string, "null"], format: date }
     EmployeeRecordChange:
@@ -1776,6 +1939,7 @@ components:
         teamId: { type: [string, "null"], format: uuid }
         contractMinutes: { type: [integer, "null"], exclusiveMinimum: 0, maximum: 3600 }
         workingDays: { $ref: "#/components/schemas/WorkingDays" }
+        workingDayStartMinute: { $ref: "#/components/schemas/WorkingDayStartMinute" }
         employmentStart: { type: [string, "null"], format: date }
         employmentEnd: { type: [string, "null"], format: date }
         confirm: { type: boolean, default: false, description: Confirms the capacity warning (AC-19c) }
@@ -1904,27 +2068,26 @@ components:
         nextCursor: { type: [string, "null"], format: uuid }
 
     # ── scheduling ──
-    RatePeriod:
-      description: "`day` / `week` for work (AC-07); `full-day` for leave — each working day takes the full daily capacity (AC-15)"
-      type: string
-      enum: [day, week, full-day]
-    WorkRatePeriod:
-      type: string
-      enum: [day, week]
     AllocationSegment:
+      x-stage: schedule-daily-view S3 (replaces `rateMinutes`/`ratePeriod`; `RatePeriod` and `WorkRatePeriod` are gone)
+      description: |
+        Effective-dated segment (ADR-0008). Both minutes are null exactly for leave, which takes the
+        full daily capacity on each working day (AC-15); otherwise `startsAtMinute < endsAtMinute`
+        and hours per day = their difference (schedule-daily-view ADR-0002).
       type: object
-      required: [startsOn, endsOn, rateMinutes, ratePeriod]
+      required: [startsOn, endsOn, startsAtMinute, endsAtMinute]
       additionalProperties: false
       properties:
         startsOn: { type: string, format: date }
         endsOn: { type: string, format: date }
-        rateMinutes:
-          type: [integer, "null"]
-          multipleOf: 15
-          minimum: 15
-          maximum: 10080
-          description: null only when `ratePeriod` is `full-day`
-        ratePeriod: { $ref: "#/components/schemas/RatePeriod" }
+        startsAtMinute:
+          oneOf:
+            - $ref: "#/components/schemas/MinuteOfDay"
+            - type: "null"
+        endsAtMinute:
+          oneOf:
+            - $ref: "#/components/schemas/MinuteOfDay"
+            - type: "null"
     Allocation:
       type: object
       required: [id, employee, project, away, segments, needsAttention, version, lastChangedBy, lastChangedAt, createdAt]
@@ -1951,33 +2114,37 @@ components:
         lastChangedAt: { type: string, format: date-time }
         createdAt: { type: string, format: date-time }
     AllocationCreate:
+      x-stage: schedule-daily-view S3 (breaking — `rateMinutes`/`ratePeriod` removed)
       type: object
-      required: [employeeId, projectId, startsOn, endsOn, rateMinutes, ratePeriod]
+      required: [employeeId, projectId, startsOn, endsOn, startsAtMinute, endsAtMinute]
       additionalProperties: false
       properties:
         employeeId: { type: string, format: uuid }
         projectId: { type: string, format: uuid }
         startsOn: { type: string, format: date, description: Today or later (AC-09b) }
         endsOn: { type: string, format: date }
-        rateMinutes:
-          type: integer
-          multipleOf: 15
-          minimum: 15
-          maximum: 10080
-          description: "Quarter hours (AC-09); ≤ 1440 per day, or ≤ 1440 × the resource's working days per week (checked in the domain)"
-        ratePeriod: { $ref: "#/components/schemas/WorkRatePeriod" }
-        confirm: { type: boolean, default: false, description: Confirms the overbooking warning (AC-10) }
+        startsAtMinute:
+          $ref: "#/components/schemas/MinuteOfDay"
+          description: Daily start (schedule-daily-view AC-23)
+        endsAtMinute:
+          $ref: "#/components/schemas/MinuteOfDay"
+          description: Daily end, after the start (schedule-daily-view AC-24)
+        confirm: { type: boolean, default: false, description: Confirms the overbooking / overlap warning (AC-10) }
     AllocationChange:
-      description: The terms from today. Fields left out keep their current value.
+      x-stage: schedule-daily-view S3 (breaking — `rateMinutes`/`ratePeriod` removed)
+      description: The terms from today. Fields left out keep their current value. The two interval fields go together.
       type: object
       required: [version]
       additionalProperties: false
+      dependentRequired:
+        startsAtMinute: [endsAtMinute]
+        endsAtMinute: [startsAtMinute]
       properties:
         version: { type: integer, minimum: 1, description: The version the allocation was opened at (AC-07b) }
         startsOn: { type: string, format: date, description: Only while the allocation starts today or later (AC-09b) }
         endsOn: { type: string, format: date }
-        rateMinutes: { type: integer, multipleOf: 15, minimum: 15, maximum: 10080 }
-        ratePeriod: { $ref: "#/components/schemas/WorkRatePeriod" }
+        startsAtMinute: { $ref: "#/components/schemas/MinuteOfDay" }
+        endsAtMinute: { $ref: "#/components/schemas/MinuteOfDay" }
         confirm: { type: boolean, default: false }
     AllocationRemoval:
       type: object
@@ -1991,6 +2158,7 @@ components:
           description: "`ended` — started before today and now ends yesterday; `deleted` — started today or later"
         endsOn: { type: [string, "null"], format: date, description: New last day for `ended`, null for `deleted` }
     LeaveBooking:
+      description: Whole working days, no time interval
       type: object
       required: [employeeId, projectId, startsOn, endsOn]
       additionalProperties: false
@@ -2143,7 +2311,7 @@ components:
           items: { $ref: "#/components/schemas/BoardAllocation" }
     # ── Day view (schedule-daily-view S1) ──
     DayCell:
-      x-stage: S1 (schedule-daily-view; `timeOverlap` always false until S3)
+      x-stage: S1 (schedule-daily-view) · S3 (`timeOverlap`)
       description: |
         One resource-day. «away» and overbooked can hold together: a leave day that also carries work
         shows away, the work hours and the overbooked state. After an employment end hidden from the
@@ -2161,7 +2329,7 @@ components:
             - $ref: "#/components/schemas/Minutes"
             - type: "null"
         away: { type: boolean, description: A leave day, shown as «away» }
-        timeOverlap: { type: boolean, description: Always false until time of day ships (schedule-daily-view S3) }
+        timeOverlap: { type: boolean, description: The day has a time overlap between two non-leave allocations the viewer may see (schedule-daily-view AC-25) }
     DayViewRow:
       x-stage: S1 (schedule-daily-view)
       type: object
@@ -2182,7 +2350,7 @@ components:
           type: array
           items: { $ref: "#/components/schemas/BoardCell" }
         allocations:
-          description: Bars across the days they cover; the rate segment until S3
+          description: Bars across the days they cover, each segment with its daily interval
           type: array
           items: { $ref: "#/components/schemas/BoardAllocation" }
     DayView:
@@ -2226,6 +2394,92 @@ components:
           maxItems: 4
           items: { type: string, format: date }
         row: { $ref: "#/components/schemas/DayViewRow" }
+    # ── Timeline (schedule-daily-view S3) ──
+    TimeSpan:
+      x-stage: S3 (schedule-daily-view)
+      description: |
+        A span of the day in minutes from midnight. Computed spans (working hours, leave filling
+        them, free time) may end off a 15-minute step or a whole minute for part-timers and are sent
+        exactly (schedule-daily-view AC-27b).
+      type: object
+      required: [startMinute, endMinute]
+      additionalProperties: false
+      properties:
+        startMinute: { type: number, minimum: 0, maximum: 1440 }
+        endMinute: { type: number, minimum: 0, maximum: 1440 }
+    TimelineBlock:
+      x-stage: S3 (schedule-daily-view)
+      description: |
+        An allocation on that day at its time. Leave has no interval of its own and fills the
+        resource's working hours, `project: null` («away») unless the viewer may see the type.
+      type: object
+      required: [allocationId, project, away, span, minutes, outsideWorkingHours]
+      additionalProperties: false
+      properties:
+        allocationId: { type: string, format: uuid }
+        project:
+          oneOf:
+            - $ref: "#/components/schemas/ProjectRef"
+            - type: "null"
+        away: { type: boolean }
+        span: { $ref: "#/components/schemas/TimeSpan" }
+        minutes: { $ref: "#/components/schemas/Minutes" }
+        outsideWorkingHours:
+          description: Part of the block lies outside working hours (AC-26); the web draws that part from `workingHours`
+          type: boolean
+    TimelineRow:
+      x-stage: S3 (schedule-daily-view)
+      type: object
+      required: [employee, employmentEnd, incomplete, day, workingHours, blocks, freeTime, overlaps]
+      additionalProperties: false
+      properties:
+        employee: { $ref: "#/components/schemas/EmployeeRef" }
+        employmentEnd:
+          type: [string, "null"]
+          format: date
+          description: null when there is none or the viewer may not see it
+        incomplete: { type: boolean }
+        day:
+          description: The day's figure and state, e.g. «6/8» (AC-21)
+          $ref: "#/components/schemas/DayCell"
+        workingHours:
+          description: |
+            Working-day start + daily capacity (AC-27). null on a non-working day or public holiday,
+            for an incomplete record, and after an employment end hidden from the viewer, who then
+            gets no blocks either (AC-29).
+          oneOf:
+            - $ref: "#/components/schemas/TimeSpan"
+            - type: "null"
+        blocks:
+          type: array
+          items: { $ref: "#/components/schemas/TimelineBlock" }
+        freeTime:
+          description: Parts of the working hours with no block (AC-21)
+          type: array
+          items: { $ref: "#/components/schemas/TimeSpan" }
+        overlaps:
+          description: Time overlaps on that day; leave never takes part (AC-25)
+          type: array
+          items: { $ref: "#/components/schemas/TimeOverlap" }
+    Timeline:
+      x-stage: S3 (schedule-daily-view)
+      type: object
+      required: [date, rows]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        rows:
+          type: array
+          items: { $ref: "#/components/schemas/TimelineRow" }
+    MyTimeline:
+      x-stage: S3 (schedule-daily-view)
+      description: Own day; the row's own leave type is always shown
+      type: object
+      required: [date, row]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        row: { $ref: "#/components/schemas/TimelineRow" }
     FreeListEntry:
       type: object
       required: [employee, freeMinutesTotal, freeMinutesPerWeek]
@@ -2293,9 +2547,9 @@ components:
         error:
           _tag: ValidationError
           code: platform.validation_failed
-          message: "rateMinutes: Expected a multiple of 15"
+          message: "workingDayStartMinute: The working day starts on a 15-minute step and must end by 24:00"
           details:
-            issues: [{ path: rateMinutes, message: Expected a multiple of 15 }]
+            issues: [{ path: workingDayStartMinute, message: "The working day starts on a 15-minute step and must end by 24:00" }]
     Unauthenticated:
       value:
         error: { _tag: Unauthenticated, code: platform.unauthenticated, message: Sign in to continue }
@@ -2349,6 +2603,7 @@ components:
         teamId: 01933b8e-0000-7000-8000-000000000201
         contractMinutes: 2400
         workingDays: [1, 2, 3, 4, 5]
+        workingDayStartMinute: 480
         employmentStart: "2026-11-02"
         employmentEnd: null
     EmployeeRecordChange:
@@ -2365,6 +2620,8 @@ components:
         team: { id: 01933b8e-0000-7000-8000-000000000201, name: Platform }
         contractMinutes: 2400
         workingDays: [1, 2, 3, 4, 5]
+        workingDayStartMinute: 480
+        workingDayEndMinute: 960
         employmentStart: "2026-11-02"
         employmentEnd: null
         incomplete: false
@@ -2381,6 +2638,8 @@ components:
             team: null
             contractMinutes: null
             workingDays: [1, 2, 3, 4, 5]
+            workingDayStartMinute: 540
+            workingDayEndMinute: null
             employmentStart: null
             employmentEnd: null
             incomplete: true
@@ -2398,6 +2657,14 @@ components:
           code: org.invalid_employee_record
           message: The end date is before the start date
           details: { rules: [end_before_start] }
+    InvalidWorkingDayStart:
+      summary: schedule-daily-view AC-27b — 17:00 with 8 h a day would end after 24:00
+      value:
+        error:
+          _tag: ValidationError
+          code: org.invalid_employee_record
+          message: The working day starts on a 15-minute step and must end by 24:00
+          details: { rules: [working_day_ends_after_midnight] }
     UserNotFound:
       value:
         error: { _tag: NotFound, code: org.user_not_found, message: Login 01933b8e-0000-7000-8000-000000000101 not found }
@@ -2426,6 +2693,8 @@ components:
               team: null
               contractMinutes: 1920
               workingDays: [1, 2, 3, 4]
+              workingDayStartMinute: 540
+              workingDayEndMinute: 1020
               employmentStart: "2026-11-02"
               employmentEnd: null
               incomplete: false
@@ -2570,7 +2839,7 @@ components:
               - id: 01933b8e-0000-7000-8000-000000000601
                 project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
                 away: false
-                segments: [{ startsOn: "2026-11-02", endsOn: "2026-12-31", rateMinutes: 1200, ratePeriod: week }]
+                segments: [{ startsOn: "2026-11-02", endsOn: "2026-12-31", startsAtMinute: 540, endsAtMinute: 780 }]
                 minutesPerWeek: [{ weekStart: "2026-11-02", minutes: 720 }]
                 needsAttention: false
                 version: 1
@@ -2579,7 +2848,7 @@ components:
               - id: 01933b8e-0000-7000-8000-000000000603
                 project: null
                 away: true
-                segments: [{ startsOn: "2026-11-06", endsOn: "2026-11-06", rateMinutes: null, ratePeriod: full-day }]
+                segments: [{ startsOn: "2026-11-06", endsOn: "2026-11-06", startsAtMinute: null, endsAtMinute: null }]
                 minutesPerWeek: [{ weekStart: "2026-11-02", minutes: 480 }]
                 needsAttention: false
                 version: 1
@@ -2600,7 +2869,7 @@ components:
           message: The day view shows one to four weeks within 12 months back and 52 weeks ahead
           details: { rules: [window_out_of_range] }
     DayView:
-      summary: schedule-daily-view AC-01 — one week shown for brevity (the default is two); rate segments until S3
+      summary: schedule-daily-view AC-01 — one week shown for brevity (the default is two)
       value:
         from: "2026-11-30"
         to: "2026-12-06"
@@ -2624,7 +2893,7 @@ components:
               - id: 01933b8e-0000-7000-8000-000000000601
                 project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project 1, type: client }
                 away: false
-                segments: [{ startsOn: "2026-11-30", endsOn: "2026-12-02", rateMinutes: 240, ratePeriod: day }]
+                segments: [{ startsOn: "2026-11-30", endsOn: "2026-12-02", startsAtMinute: 540, endsAtMinute: 780 }]
                 minutesPerWeek: [{ weekStart: "2026-11-30", minutes: 720 }]
                 needsAttention: false
                 version: 2
@@ -2633,7 +2902,7 @@ components:
               - id: 01933b8e-0000-7000-8000-000000000602
                 project: null
                 away: true
-                segments: [{ startsOn: "2026-12-03", endsOn: "2026-12-03", rateMinutes: null, ratePeriod: full-day }]
+                segments: [{ startsOn: "2026-12-03", endsOn: "2026-12-03", startsAtMinute: null, endsAtMinute: null }]
                 minutesPerWeek: [{ weekStart: "2026-11-30", minutes: 480 }]
                 needsAttention: null
                 version: 1
@@ -2660,6 +2929,52 @@ components:
           weeks:
             - { weekStart: "2026-11-30", state: free, allocatedMinutes: 0, capacityMinutes: 2400, leaveDays: 0, overbookedDays: [] }
           allocations: []
+    Timeline:
+      summary: schedule-daily-view AC-21 — 09:00–13:00 and 14:00–16:00 within working hours 09:00–17:00
+      value:
+        date: "2026-12-01"
+        rows:
+          - employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
+            employmentEnd: null
+            incomplete: false
+            day: { date: "2026-12-01", state: partly-booked, allocatedMinutes: 360, capacityMinutes: 480, away: false, timeOverlap: false }
+            workingHours: { startMinute: 540, endMinute: 1020 }
+            blocks:
+              - allocationId: 01933b8e-0000-7000-8000-000000000601
+                project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project 1, type: client }
+                away: false
+                span: { startMinute: 540, endMinute: 780 }
+                minutes: 240
+                outsideWorkingHours: false
+              - allocationId: 01933b8e-0000-7000-8000-000000000603
+                project: { id: 01933b8e-0000-7000-8000-000000000503, name: Test Project 2, type: internal }
+                away: false
+                span: { startMinute: 840, endMinute: 960 }
+                minutes: 120
+                outsideWorkingHours: false
+            freeTime:
+              - { startMinute: 780, endMinute: 840 }
+              - { startMinute: 960, endMinute: 1020 }
+            overlaps: []
+    MyTimeline:
+      summary: schedule-daily-view AC-30 — an own leave day fills the working hours
+      value:
+        date: "2026-12-03"
+        row:
+          employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
+          employmentEnd: null
+          incomplete: false
+          day: { date: "2026-12-03", state: partly-booked, allocatedMinutes: 480, capacityMinutes: 480, away: true, timeOverlap: false }
+          workingHours: { startMinute: 540, endMinute: 1020 }
+          blocks:
+            - allocationId: 01933b8e-0000-7000-8000-000000000602
+              project: { id: 01933b8e-0000-7000-8000-000000000502, name: Test Leave, type: leave }
+              away: true
+              span: { startMinute: 540, endMinute: 1020 }
+              minutes: 480
+              outsideWorkingHours: false
+          freeTime: []
+          overlaps: []
     FreeList:
       value:
         from: "2026-11-02"
@@ -2691,7 +3006,7 @@ components:
           - id: 01933b8e-0000-7000-8000-000000000603
             project: { id: 01933b8e-0000-7000-8000-000000000502, name: Annual leave, type: leave }
             away: true
-            segments: [{ startsOn: "2026-11-06", endsOn: "2026-11-06", rateMinutes: null, ratePeriod: full-day }]
+            segments: [{ startsOn: "2026-11-06", endsOn: "2026-11-06", startsAtMinute: null, endsAtMinute: null }]
             minutesPerWeek: [{ weekStart: "2026-11-02", minutes: 480 }]
             needsAttention: false
             version: 1
@@ -2710,8 +3025,8 @@ components:
         projectId: 01933b8e-0000-7000-8000-000000000501
         startsOn: "2026-11-02"
         endsOn: "2026-12-31"
-        rateMinutes: 1200
-        ratePeriod: week
+        startsAtMinute: 540
+        endsAtMinute: 780
         confirm: false
     Allocation:
       value:
@@ -2719,14 +3034,15 @@ components:
         employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
         project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
         away: false
-        segments: [{ startsOn: "2026-11-02", endsOn: "2026-12-31", rateMinutes: 1200, ratePeriod: week }]
+        segments: [{ startsOn: "2026-11-02", endsOn: "2026-12-31", startsAtMinute: 540, endsAtMinute: 780 }]
         needsAttention: false
         version: 1
         lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
         lastChangedAt: "2026-10-31T09:00:00Z"
         createdAt: "2026-10-31T09:00:00Z"
     AllocationChange:
-      value: { version: 1, rateMinutes: 600, ratePeriod: week, confirm: false }
+      summary: schedule-daily-view AC-23 — from today, 09:00–11:00
+      value: { version: 1, startsAtMinute: 540, endsAtMinute: 660, confirm: false }
     AllocationChanged:
       value:
         id: 01933b8e-0000-7000-8000-000000000601
@@ -2734,8 +3050,8 @@ components:
         project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
         away: false
         segments:
-          - { startsOn: "2026-10-01", endsOn: "2026-10-27", rateMinutes: 1200, ratePeriod: week }
-          - { startsOn: "2026-10-28", endsOn: "2026-11-30", rateMinutes: 600, ratePeriod: week }
+          - { startsOn: "2026-10-01", endsOn: "2026-10-27", startsAtMinute: 540, endsAtMinute: 780 }
+          - { startsOn: "2026-10-28", endsOn: "2026-11-30", startsAtMinute: 540, endsAtMinute: 660 }
         needsAttention: false
         version: 2
         lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
@@ -2750,6 +3066,14 @@ components:
           code: scheduling.invalid_allocation
           message: The end date is before the start date
           details: { rules: [end_before_start] }
+    InvalidInterval:
+      summary: schedule-daily-view AC-24 — the end is not after the start
+      value:
+        error:
+          _tag: ValidationError
+          code: scheduling.invalid_allocation
+          message: The end must be after the start, and times go in 15-minute steps
+          details: { rules: [interval_end_not_after_start] }
     OutsideEmploymentPeriod:
       value:
         error:
@@ -2813,6 +3137,26 @@ components:
               - { weekStart: "2026-11-30", capacityMinutes: 2400, allocatedMinutes: 2400, overMinutes: 0, overbookedDays: ["2026-12-02"], existingMinutes: 1440, changeMinutes: 960 }
             workOnLeaveDays: []
             timeOverlaps: []
+    OverlapConfirmationRequired:
+      summary: schedule-daily-view AC-25 — booked twice on Tuesday 11:00–12:00
+      value:
+        error:
+          _tag: ConfirmationRequired
+          code: scheduling.overbooking_confirmation_required
+          message: The resource will be booked twice on 1 day
+          details:
+            overbookedDays: []
+            overbookedWeeks: []
+            workOnLeaveDays: []
+            timeOverlaps:
+              - date: "2026-12-01"
+                startMinute: 660
+                endMinute: 720
+                allocations:
+                  - allocationId: 01933b8e-0000-7000-8000-000000000601
+                    project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project 1, type: client }
+                  - allocationId: null
+                    project: { id: 01933b8e-0000-7000-8000-000000000503, name: Test Project 2, type: internal }
     LeaveConfirmationRequired:
       value:
         error:
@@ -2839,7 +3183,7 @@ components:
               employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
               project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
               away: false
-              segments: [{ startsOn: "2026-11-02", endsOn: "2026-12-31", rateMinutes: 960, ratePeriod: week }]
+              segments: [{ startsOn: "2026-11-02", endsOn: "2026-12-31", startsAtMinute: 540, endsAtMinute: 720 }]
               needsAttention: false
               version: 2
               lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
@@ -2858,7 +3202,7 @@ components:
         employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
         project: null
         away: true
-        segments: [{ startsOn: "2026-11-09", endsOn: "2026-11-13", rateMinutes: null, ratePeriod: full-day }]
+        segments: [{ startsOn: "2026-11-09", endsOn: "2026-11-13", startsAtMinute: null, endsAtMinute: null }]
         needsAttention: false
         version: 1
         lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
@@ -2875,7 +3219,7 @@ components:
             changeKind: created
             effectiveFrom: null
             before: null
-            after: [{ startsOn: "2026-10-01", endsOn: "2026-11-30", rateMinutes: 1200, ratePeriod: week }]
+            after: [{ startsOn: "2026-10-01", endsOn: "2026-11-30", startsAtMinute: 540, endsAtMinute: 780 }]
             changedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
             createdAt: "2026-09-30T09:00:00Z"
           - id: 01933b8e-0000-7000-8000-000000000702
@@ -2885,10 +3229,10 @@ components:
             away: false
             changeKind: changed
             effectiveFrom: "2026-10-28"
-            before: [{ startsOn: "2026-10-01", endsOn: "2026-11-30", rateMinutes: 1200, ratePeriod: week }]
+            before: [{ startsOn: "2026-10-01", endsOn: "2026-11-30", startsAtMinute: 540, endsAtMinute: 780 }]
             after:
-              - { startsOn: "2026-10-01", endsOn: "2026-10-27", rateMinutes: 1200, ratePeriod: week }
-              - { startsOn: "2026-10-28", endsOn: "2026-11-30", rateMinutes: 600, ratePeriod: week }
+              - { startsOn: "2026-10-01", endsOn: "2026-10-27", startsAtMinute: 540, endsAtMinute: 780 }
+              - { startsOn: "2026-10-28", endsOn: "2026-11-30", startsAtMinute: 540, endsAtMinute: 660 }
             changedBy: { id: 01933b8e-0000-7000-8000-000000000103, name: Test User 3 }
             createdAt: "2026-10-28T09:00:00Z"
         hasNext: false
