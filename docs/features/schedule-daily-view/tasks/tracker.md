@@ -17,10 +17,10 @@
 | [T10](./t10-start-change-from-day-view.md) | Open the existing forms from the day view: select a day range to prefill, click a bar to edit, read-only details for viewers | S1 | ui | TBD lead | M | T09 | done |
 | [T11](./t11-own-schedule-day-zoom.md) | Add the day zoom to the own schedule (1–4 weeks, two by default, one on a phone, own leave type, read-only) | S1 | ui | TBD lead | M | T06, T08 | done |
 | [T12](./t12-overbooked-days-in-warnings-and-board.md) | Name overbooked days in every confirmation dialog and on the weekly board cells | S1 | ui | TBD lead | M | T04, T05 | done |
-| [T13](./t13-s1-e2e.md) | Add stage 1 e2e: day-view spec with an axe audit, and update the weekly board spec for per-day overbooking | S1 | tests | TBD lead | M | T09, T10, T11, T12 | todo |
+| [T13](./t13-s1-e2e.md) | Add stage 1 e2e: day-view spec with an axe audit, and update the weekly board spec for per-day overbooking | S1 | tests | TBD lead | M | T09, T10, T11, T12 | done |
 | [T14](./t14-org-working-day-start-domain.md) | Add the working-day start to EmployeeRecord in org/domain (09:00 default, 15-minute step, ends by 24:00) | S3 | domain | TBD lead | S | — | done |
 | [T15](./t15-working-hours-and-time-overlap-domain.md) | Add working-hours.ts and time-overlap.ts (per-day overlaps, «made worse») to scheduling/domain | S3 | domain | TBD lead | M | — | done |
-| [T16](./t16-migration-scheduling-time-interval.md) | Promote staged migration 120000: replace the rate with the daily time interval in scheduling storage, domain and contract | S3 | migration | TBD lead | L | T04, T05, T06, T12 | todo |
+| [T16](./t16-migration-scheduling-time-interval.md) | Promote staged migration 120000: replace the rate with the daily time interval in scheduling storage, domain and contract | S3 | migration | TBD lead | L | T04, T05, T06, T12 | done |
 | [T17](./t17-migration-org-working-day-start.md) | Promote staged migration 120001: add org.employee_records.working_day_start_minute (one-shot DEFAULT 540, dropped) | S3 | migration | TBD lead | S | T14, T16 | todo |
 | [T18](./t18-org-working-day-start-ports.md) | Expose the working-day start through @arv/contracts/org, the employee-record routes and OrgApi employment terms | S3 | ports | TBD lead | M | T17 | todo |
 | [T19](./t19-interval-rules-on-saves.md) | Validate the time interval on allocation saves, apply interval changes from today, and add time overlaps to the impact | S3 | app | TBD lead | M | T15, T16 | todo |
@@ -32,13 +32,13 @@
 | [T25](./t25-working-day-start-field.md) | Add the working-day start field to the employee record dialog | S3 | ui | TBD lead | S | T18 | todo |
 | [T26](./t26-s3-e2e.md) | Add stage 3 e2e: timeline spec with an axe audit, booking with a time and an overlap warning, working-day start | S3 | tests | TBD lead | M | T22, T23, T24, T25 | todo |
 | [T27](./t27-s3-release-runbook-and-docs.md) | Write the stage 3 release runbook (ADR-0003 guard, QG-4 count check) and fold the S3 delta into the base contract and ARCHITECTURE.md | S3 | docs | TBD lead | S | T16, T17, T20 | todo |
-| [T28](./t28-decide-drag-and-drop-support.md) | Decide the drag-and-drop support for the gesture island and record it as an ADR | S2 | docs | TBD lead | S | — | todo |
+| [T28](./t28-decide-drag-and-drop-support.md) | Decide the drag-and-drop support for the gesture island and record it as an ADR | S2 | docs | TBD lead | S | — | done |
 | [T29](./t29-gesture-outcomes-domain.md) | Compute every reachable move and edge position of a gesture by working days in gesture-outcomes.ts | S2 | domain | TBD lead | L | T01, T15, T16 | todo |
 | [T30](./t30-gesture-outcomes-read-and-drop.md) | Serve GET /scheduling/allocations/{id}/gesture-outcomes and harden the gesture drop on PATCH (version, confirm, permission at drop) | S2 | ports | TBD lead | M | T29, T19 | todo |
 | [T31](./t31-pointer-gesture-island.md) | Build the pointer gesture island over the day grid: move and edge drags with a live preview, drop to save, confirm or revert | S2 | ui | TBD lead | L | T28, T30, T10 | todo |
 | [T32](./t32-keyboard-gestures.md) | Add keyboard move and stretch to the gesture island (arrow keys, confirm, Escape to cancel) | S2 | ui | TBD lead | M | T31 | todo |
 | [T33](./t33-s2-e2e-and-perf.md) | Add stage 2 e2e: drag and keyboard specs, a keyboard-only axe run, and the 300 ms preview performance test | S2 | tests | TBD lead | M | T32 | todo |
-| [T34](./t34-overbooking-details-in-confirms-and-cells.md) | Carry the hours behind overbooked days into the API and show them as in design V3 (availability chart, allocated/capacity, per-day hours over) | S1 | ports | TBD lead | L | T12 | todo |
+| [T34](./t34-overbooking-details-in-confirms-and-cells.md) | Carry the hours behind overbooked days into the API and show them as in design V3 (availability chart, allocated/capacity, per-day hours over) | S1 | ports | TBD lead | L | T12 | done |
 
 **Total:** 34 tasks, ~19.25 person-days (stage 1: ~8 · stage 3: ~7.5 · stage 2: ~3.75).
 
