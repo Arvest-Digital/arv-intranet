@@ -209,6 +209,79 @@ describe('CapacityImpactCheck.termsChange — per day (schedule-daily-view AC-07
       },
     ]);
   });
+  it('names a week whose already overbooked day only gets worse (AC-07, AC-08)', async () => {
+    // 12 h on Monday and 5 h a day Tuesday to Friday: 32 of 40, Monday 4 hours over its 8.
+    const resource = fakes.seedResource({ contractMinutes: 40 * H });
+    const project = fakes.seedProject().id;
+    fakes.seedAllocation(
+      resource.employeeId,
+      project,
+      [day('2026-11-02', '2026-11-02', 12)],
+      planner(),
+    );
+    fakes.seedAllocation(
+      resource.employeeId,
+      project,
+      [day('2026-11-03', '2026-11-06', 5)],
+      planner(),
+    );
+
+    // 36 contract hours: 7.2 a day, so Monday goes from 4 to 4.8 hours over. The week stays within
+    // its capacity (32 of 36) and gains no overbooked day, yet a day is made worse (AC-08).
+    const weeks = await check((port) =>
+      port.termsChange(resource.employeeId, {
+        contractMinutes: 36 * H,
+        workingDays: [1, 2, 3, 4, 5],
+        employmentStart: '2025-01-06',
+        employmentEnd: null,
+        workingDayStart: 540,
+      }),
+    );
+
+    expect(weeks).toEqual([
+      {
+        employeeId: resource.employeeId,
+        weekStart: '2026-11-02',
+        allocatedMinutes: 32 * H,
+        capacityMinutes: 36 * H,
+        overMinutes: 0,
+        overbookedDays: ['2026-11-02'],
+        daysOver: [
+          {
+            date: '2026-11-02',
+            capacityMinutes: 7.2 * H,
+            allocatedMinutes: 12 * H,
+            overMinutes: 4.8 * H,
+          },
+        ],
+        daysLost: [],
+      },
+    ]);
+  });
+
+  it('names nothing when an already overbooked day stays as it was', async () => {
+    const resource = fakes.seedResource({ contractMinutes: 40 * H });
+    fakes.seedAllocation(
+      resource.employeeId,
+      fakes.seedProject().id,
+      [day('2026-11-02', '2026-11-02', 12)],
+      planner(),
+    );
+
+    // 48 contract hours: Monday goes from 4 to 2.4 hours over, better rather than worse.
+    const weeks = await check((port) =>
+      port.termsChange(resource.employeeId, {
+        contractMinutes: 48 * H,
+        workingDays: [1, 2, 3, 4, 5],
+        employmentStart: '2025-01-06',
+        employmentEnd: null,
+        workingDayStart: 540,
+      }),
+    );
+
+    expect(weeks).toEqual([]);
+  });
+
   it('never names a day before today in the current week as newly overbooked (AC-09b)', async () => {
     // Today is Wednesday 2026-10-28. Monday 2026-10-26 (already past) holds 8 hours.
     const resource = fakes.seedResource({ contractMinutes: 40 * H });
