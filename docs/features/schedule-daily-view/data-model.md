@@ -211,5 +211,5 @@ The seed helpers in `@arv/db/testing` use raw SQL, so they change with the schem
 
 - `seedAllocations(...)` in `packages/db/src/testing/seed-scheduling.ts`: the segment seed type drops `rateMinutes` / `ratePeriod` and gains `startsAtMinute: number | null` / `endsAtMinute: number | null`. The `INSERT` column list changes to match. For a leave fixture, both are `null`.
 - `seedEmployeeRecords(...)` in `packages/db/src/testing/seed-org.ts`: gains an optional `workingDayStartMinute` that defaults to `540` **in the helper**, because the column has no DB default. It is inserted and returned as `workingDayStartMinute`.
-- `apps/api/test/integration/scheduling/import.test.ts` selects `s.rate_minutes, s.rate_period`. It switches to the interval columns when the import format changes (PRD §8 default: start and end time per row).
+- `apps/api/test/integration/scheduling/import.test.ts` selects `s.starts_at_minute, s.ends_at_minute` (T21: PRD §8 resolved with the default, a start and end time per row).
 - New rule-table rows (QG-1, QG-4) live in `modules/scheduling/src/domain/*.test.ts` and `modules/org/src/domain/*.test.ts`. They are pure and need no fixtures.

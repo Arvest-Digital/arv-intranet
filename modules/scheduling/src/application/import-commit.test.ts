@@ -13,13 +13,8 @@ import { EDIT_ALLOCATIONS, VIEW_WHOLE_BOARD } from '../permissions';
 import { getImportStatus, importSpreadsheet, MAX_IMPORT_BYTES } from './import-commit';
 import { makeSchedulingFakes, type SchedulingFakes } from './testing';
 
-// Stage 3 (schedule-daily-view ADR-0002) refuses import rows with a rate until the import reads a
-// start and end time per row (T21). The tests below import work rows with a rate: they are skipped
-// until T21 moves them to the new row format.
-const itUntilT21 = it.skip;
-
 const HEADER =
-  'Employee,Team,Contract hours,Working days,Employment start,Employment end,Project,Project type,Start,End,Hours,Per';
+  'Employee,Team,Contract hours,Working days,Employment start,Employment end,Project,Project type,Start,End,Start time,End time';
 const line = (...cells: string[]) => cells.join(',');
 const csv = (...rows: string[]) => [HEADER, ...rows].join('\n');
 
@@ -35,8 +30,8 @@ const CLEAN = csv(
     'client',
     '2026-09-07',
     '2026-11-27',
-    '24',
-    'week',
+    '09:00',
+    '14:00',
   ),
   line(
     'Ada Lovelace',
@@ -49,8 +44,8 @@ const CLEAN = csv(
     '',
     '2026-11-02',
     '2026-11-27',
-    '24',
-    'week',
+    '14:00',
+    '18:00',
   ),
   line(
     'Grace Hopper',
@@ -63,8 +58,8 @@ const CLEAN = csv(
     '',
     '2026-11-02',
     '2026-11-27',
-    '4',
-    'day',
+    '09:00',
+    '13:00',
   ),
   line(
     'Alan Turing',
@@ -161,7 +156,7 @@ describe('importSpreadsheet — refusals', () => {
 });
 
 describe('importSpreadsheet — preview, then confirm (AC-30, ADR-0010)', () => {
-  itUntilT21('answers an unconfirmed upload with the preview and creates nothing', async () => {
+  it('answers an unconfirmed upload with the preview and creates nothing', async () => {
     const error = await failed(run(importSpreadsheet({ file: upload(CLEAN), confirm: false })));
     expect(error).toBeInstanceOf(ImportConfirmationRequired);
     expect(error).toMatchObject({
@@ -175,85 +170,82 @@ describe('importSpreadsheet — preview, then confirm (AC-30, ADR-0010)', () => 
     expect(fakes.importRun()).toBeNull();
   });
 
-  itUntilT21(
-    'a confirmed upload creates records, projects, allocations, imported history and the run',
-    async () => {
-      const orion = fakes.seedProject({ name: 'Orion', type: 'internal' });
+  it('a confirmed upload creates records, projects, allocations, imported history and the run', async () => {
+    const orion = fakes.seedProject({ name: 'Orion', type: 'internal' });
 
-      const completed = await succeeded(
-        run(importSpreadsheet({ file: upload(CLEAN), confirm: true })),
-      );
+    const completed = await succeeded(
+      run(importSpreadsheet({ file: upload(CLEAN), confirm: true })),
+    );
 
-      const actorId = importer._tag === 'User' ? importer.id : undefined;
-      expect(completed).toMatchObject({
-        importedBy: actorId,
-        employeeRecordsCreated: 3,
-        projectsCreated: 2,
-        allocationsCreated: 4,
-      });
-      expect(fakes.importRun()).toEqual(completed);
+    const actorId = importer._tag === 'User' ? importer.id : undefined;
+    expect(completed).toMatchObject({
+      importedBy: actorId,
+      employeeRecordsCreated: 3,
+      projectsCreated: 2,
+      allocationsCreated: 4,
+    });
+    expect(fakes.importRun()).toEqual(completed);
 
-      const people = new Map(fakes.resources().map((r) => [r.fullName, r]));
-      expect([...people.keys()]).toEqual(['Ada Lovelace', 'Grace Hopper', 'Alan Turing']);
-      // «platform » matches the team «Platform» the first record created (AC-19d).
-      expect(people.get('Grace Hopper')?.teamId).toBe(people.get('Ada Lovelace')?.teamId);
+    const people = new Map(fakes.resources().map((r) => [r.fullName, r]));
+    expect([...people.keys()]).toEqual(['Ada Lovelace', 'Grace Hopper', 'Alan Turing']);
+    // «platform » matches the team «Platform» the first record created (AC-19d).
+    expect(people.get('Grace Hopper')?.teamId).toBe(people.get('Ada Lovelace')?.teamId);
 
-      const projects = new Map(fakes.projects().map((p) => [p.name, p]));
-      expect([...projects.keys()].sort()).toEqual(['Annual leave', 'Atlas', 'Orion']);
+    const projects = new Map(fakes.projects().map((p) => [p.name, p]));
+    expect([...projects.keys()].sort()).toEqual(['Annual leave', 'Atlas', 'Orion']);
 
-      const booked = fakes
-        .allocations()
-        .map(({ allocation, lastChangedBy }) => [
-          allocation.employeeId,
-          allocation.projectId,
-          allocation.version,
-          lastChangedBy,
-          allocation.segments.map((s) => [s.startsOn, s.endsOn, s.startsAtMinute, s.endsAtMinute]),
-        ]);
-      expect(booked).toEqual([
-        [
-          people.get('Ada Lovelace')?.employeeId,
-          projects.get('Atlas')?.id,
-          1,
-          actorId,
-          [['2026-09-07', '2026-11-27', 1440, 'week']],
-        ],
-        [
-          people.get('Ada Lovelace')?.employeeId,
-          orion.id,
-          1,
-          actorId,
-          [['2026-11-02', '2026-11-27', 1440, 'week']],
-        ],
-        [
-          people.get('Grace Hopper')?.employeeId,
-          projects.get('Atlas')?.id,
-          1,
-          actorId,
-          [['2026-11-02', '2026-11-27', 240, 'day']],
-        ],
-        [
-          people.get('Alan Turing')?.employeeId,
-          projects.get('Annual leave')?.id,
-          1,
-          actorId,
-          [['2026-12-21', '2026-12-24', null, 'full-day']],
-        ],
+    const booked = fakes
+      .allocations()
+      .map(({ allocation, lastChangedBy }) => [
+        allocation.employeeId,
+        allocation.projectId,
+        allocation.version,
+        lastChangedBy,
+        allocation.segments.map((s) => [s.startsOn, s.endsOn, s.startsAtMinute, s.endsAtMinute]),
       ]);
+    expect(booked).toEqual([
+      [
+        people.get('Ada Lovelace')?.employeeId,
+        projects.get('Atlas')?.id,
+        1,
+        actorId,
+        [['2026-09-07', '2026-11-27', 540, 840]],
+      ],
+      [
+        people.get('Ada Lovelace')?.employeeId,
+        orion.id,
+        1,
+        actorId,
+        [['2026-11-02', '2026-11-27', 840, 1080]],
+      ],
+      [
+        people.get('Grace Hopper')?.employeeId,
+        projects.get('Atlas')?.id,
+        1,
+        actorId,
+        [['2026-11-02', '2026-11-27', 540, 780]],
+      ],
+      [
+        people.get('Alan Turing')?.employeeId,
+        projects.get('Annual leave')?.id,
+        1,
+        actorId,
+        [['2026-12-21', '2026-12-24', null, null]],
+      ],
+    ]);
 
-      const history = fakes.history();
-      expect(history).toHaveLength(4);
-      expect(
-        history.every((h) => h.entry.changeKind === 'imported' && h.changedBy === actorId),
-      ).toBe(true);
-      expect(history.map((h) => h.allocationId)).toEqual(
-        fakes.allocations().map((a) => a.allocation.id),
-      );
-      expect(history[0]?.entry).toMatchObject({ effectiveFrom: null, before: null });
-    },
-  );
+    const history = fakes.history();
+    expect(history).toHaveLength(4);
+    expect(history.every((h) => h.entry.changeKind === 'imported' && h.changedBy === actorId)).toBe(
+      true,
+    );
+    expect(history.map((h) => h.allocationId)).toEqual(
+      fakes.allocations().map((a) => a.allocation.id),
+    );
+    expect(history[0]?.entry).toMatchObject({ effectiveFrom: null, before: null });
+  });
 
-  itUntilT21('a failing row mid-commit leaves nothing behind', async () => {
+  it('a failing row mid-commit leaves nothing behind', async () => {
     let inserted = 0;
     fakes.hooks.beforeInsertMany = () => {
       inserted += 1;
@@ -298,6 +290,41 @@ describe('importSpreadsheet — preview, then confirm (AC-30, ADR-0010)', () => 
       ),
     );
     expect(error).toMatchObject({ _tag: 'ImportProblemRows' });
+    expect(fakes.importRun()).toBeNull();
+  });
+
+  it('a confirmed upload with a rate row or an off-step time creates nothing (PRD §8, AC-24)', async () => {
+    const error = await failed(
+      run(
+        importSpreadsheet({
+          file: upload(
+            [
+              'Employee,Contract hours,Employment start,Project,Start,End,Start time,End time,Hours,Per',
+              'Ada Lovelace,40,2025-01-06,Atlas,2026-11-02,2026-11-06,09:00,13:00,4,day',
+              'Grace Hopper,40,2025-01-06,Atlas,2026-11-02,2026-11-06,09:00,12:50,,',
+            ].join('\n'),
+          ),
+          confirm: true,
+        }),
+      ),
+    );
+    expect(error).toMatchObject({
+      _tag: 'ImportProblemRows',
+      rows: [
+        {
+          row: 2,
+          reason: 'invalid_allocation',
+          message: expect.stringContaining('Hours per day or week can no longer be imported'),
+        },
+        {
+          row: 3,
+          reason: 'invalid_allocation',
+          message: 'Start time 09:00 and end time 12:50: times go in 15-minute steps',
+        },
+      ],
+    });
+    expect(fakes.resources()).toEqual([]);
+    expect(fakes.allocations()).toEqual([]);
     expect(fakes.importRun()).toBeNull();
   });
 });

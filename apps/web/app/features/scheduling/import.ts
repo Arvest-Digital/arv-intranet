@@ -56,7 +56,8 @@ export type ImportActionResult =
   | { readonly kind: 'error'; readonly message: string };
 
 export const PROBLEM_LABEL: Record<ImportProblemReason, string> = {
-  empty_hours: 'Empty hours',
+  // The wire reason keeps its name; since stage 3 it means a work row without its daily times.
+  empty_hours: 'Missing time',
   end_before_start: 'End date before start date',
   similar_name: 'Looks like the same person',
   invalid_allocation: 'Invalid allocation',

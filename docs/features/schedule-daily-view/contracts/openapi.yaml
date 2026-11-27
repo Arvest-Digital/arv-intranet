@@ -576,6 +576,75 @@ paths:
               examples:
                 workOnLeave: { $ref: "#/components/examples/LeaveConfirmationRequired" }
 
+  # ───────────────────────────── scheduling: one-time import (US-11, PRD §8) ─────────────────────────────
+  /scheduling/import:
+    post:
+      tags: [scheduling]
+      x-stage: S3 (row format — a daily start and end time per row; rows with a rate refused)
+      summary: Preview, then import, the planning spreadsheet — rows carry a start and end time
+      description: |
+        CHANGED by PRD §8 (resolved 2026-11-28) and AC-23, api-sync D-3. The request and response
+        shapes are unchanged from the base contract; only the rows the file may carry change, so the
+        problem rows (`scheduling.import_problem_rows`) name the new refusals. Flow 13, AC-30–AC-33,
+        resource-scheduling ADR-0010: without `confirm` the file is checked and answered with the
+        problem rows or the preview (`scheduling.import_confirmation_required`); confirming uploads
+        the same file again and everything is created in one unit of work.
+
+        **Row format from stage 3** (PRD §8, AC-23; api-sync D-3). The file is a CSV export with a
+        header row and one row per allocation; header names are matched ignoring case and extra
+        spaces, columns may come in any order and unknown columns are ignored. Required columns:
+        `Employee`, `Project`, `Start`, `End` (dates `YYYY-MM-DD`). Optional: `Team`,
+        `Contract hours`, `Working days`, `Employment start`, `Employment end`, `Project type`.
+        A work row gives its daily time in `Start time` and `End time` (`HH:MM`, minutes from
+        midnight 00:00–24:00 as in `MinuteOfDay`), checked by the same rules as the allocation form
+        (AC-24): 15-minute steps, end after start, by 24:00. A row missing either time is
+        `empty_hours`; an off-step or reversed interval is `invalid_allocation`. A work row with a
+        value in the retired `Hours` or `Per` column (the rate per day or week) is refused as
+        `invalid_allocation` with an explanation, never converted. Leave rows (a project of type
+        `leave`) take whole working days and leave both times empty (a time there is
+        `invalid_allocation`); their `Hours` / `Per` cells are ignored.
+      operationId: importSpreadsheet
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: "#/components/schemas/ImportUpload" }
+            examples:
+              preview:
+                summary: First upload — preview only (the file part carries the CSV bytes)
+                value: { file: "Employee,Project,Start,End,Start time,End time\nTest User 1,Test Project,2026-12-01,2026-12-18,09:00,13:00\n", confirm: false }
+      responses:
+        "201":
+          description: Imported
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImportResult" }
+              examples:
+                imported: { $ref: "#/components/examples/ImportResult" }
+        "400":
+          description: "`platform.validation_failed` (not the planning spreadsheet: no `Employee`, `Project`, `Start` or `End` column) or `scheduling.import_problem_rows` — nothing imported (AC-31)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                problemRows: { $ref: "#/components/examples/ImportProblemRows" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: Names every missing permission (AC-33)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                forbidden: { $ref: "#/components/examples/ForbiddenImport" }
+        "409":
+          description: "`scheduling.import_already_completed` (AC-32) or `scheduling.import_confirmation_required` (AC-30 preview)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                done: { $ref: "#/components/examples/ImportAlreadyCompleted" }
+                preview: { $ref: "#/components/examples/ImportConfirmationRequired" }
+
   # ───────────────────────────── org: CHANGED operations (US-10, AC-07) ─────────────────────────────
   /org/employee-records:
     post:
@@ -834,6 +903,9 @@ components:
             - scheduling.employee_record_not_found
             - scheduling.project_not_found
             - scheduling.not_a_resource
+            - scheduling.import_problem_rows
+            - scheduling.import_confirmation_required
+            - scheduling.import_already_completed
         message:
           type: string
           description: Human-readable, safe to show; never contains personal data the viewer may not see
@@ -846,6 +918,9 @@ components:
             - $ref: "#/components/schemas/AllocationConflictDetails"
             - $ref: "#/components/schemas/AllocationImpact"
             - $ref: "#/components/schemas/CapacityImpact"
+            - $ref: "#/components/schemas/ImportPreview"
+            - $ref: "#/components/schemas/ImportProblemRowsDetails"
+            - $ref: "#/components/schemas/ImportCompletedDetails"
     ValidationIssues:
       type: object
       required: [issues]
@@ -1078,6 +1153,79 @@ components:
         bookedMinutes: { $ref: "#/components/schemas/Minutes" }
 
     # ── Primitives and refs (unchanged from resource-scheduling, plus MinuteOfDay) ──
+    # ── One-time import (unchanged shapes; the row format is in `importSpreadsheet`) ──
+    ImportUpload:
+      type: object
+      required: [file]
+      properties:
+        file:
+          type: string
+          format: binary
+          description: The planning spreadsheet as CSV, one row per allocation with a daily `Start time` and `End time` (see `importSpreadsheet`); cells are read as plain text
+        confirm: { type: boolean, default: false }
+    ImportResult:
+      type: object
+      required: [id, importedBy, employeeRecordsCreated, projectsCreated, allocationsCreated, createdAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        importedBy: { $ref: "#/components/schemas/UserRef" }
+        employeeRecordsCreated: { type: integer, minimum: 0 }
+        projectsCreated: { type: integer, minimum: 0 }
+        allocationsCreated: { type: integer, minimum: 0 }
+        createdAt: { type: string, format: date-time }
+    ImportPreview:
+      description: "`scheduling.import_confirmation_required` (AC-30)"
+      type: object
+      required: [employeeRecordsToCreate, projectsToCreate, allocationsToCreate, incompleteRecords, overbookedWeeks]
+      additionalProperties: false
+      properties:
+        employeeRecordsToCreate: { type: integer, minimum: 0 }
+        projectsToCreate: { type: integer, minimum: 0 }
+        allocationsToCreate: { type: integer, minimum: 0 }
+        incompleteRecords: { type: integer, minimum: 0, description: Employee records still incomplete after the import }
+        overbookedWeeks:
+          type: array
+          items: { $ref: "#/components/schemas/ImportResourceWeekOver" }
+    ImportResourceWeekOver:
+      description: A resource-week the import would overbook; the resource may not exist yet, so it is named by the spreadsheet's full name
+      type: object
+      required: [fullName, weekStart, overMinutes]
+      additionalProperties: false
+      properties:
+        fullName: { type: string, maxLength: 200 }
+        weekStart: { type: string, format: date }
+        overMinutes: { $ref: "#/components/schemas/Minutes" }
+    ImportProblemRowsDetails:
+      description: |
+        `scheduling.import_problem_rows` (AC-31). From stage 3 `empty_hours` means a work row
+        without its `Start time` or `End time`; `invalid_allocation` also covers a row giving the
+        retired rate (`Hours` / `Per`), an interval off the AC-24 rules, and a time on a leave row.
+      type: object
+      required: [rows]
+      additionalProperties: false
+      properties:
+        rows:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [row, reason, message]
+            additionalProperties: false
+            properties:
+              row: { type: integer, minimum: 1, description: Spreadsheet row number }
+              reason:
+                type: string
+                enum: [empty_hours, end_before_start, similar_name, invalid_allocation, outside_employment_period, invalid_employee_record]
+              message: { type: string, description: Names the cell or rule and what to give instead }
+    ImportCompletedDetails:
+      description: "`scheduling.import_already_completed` (AC-32)"
+      type: object
+      required: [completedAt]
+      additionalProperties: false
+      properties:
+        completedAt: { type: string, format: date-time }
+
     Permission:
       type: string
       enum:
@@ -2009,3 +2157,52 @@ components:
               - { weekStart: "2026-11-30", state: partly-booked, allocatedMinutes: 1680, capacityMinutes: 2400, leaveDays: 0, overbookedDays: [] }
             impact: { overbookedDays: [], overbookedWeeks: [], workOnLeaveDays: [], timeOverlaps: [] }
             refusal: null
+    ImportResult:
+      value:
+        id: 01933b8e-0000-7000-8000-000000000801
+        importedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
+        employeeRecordsCreated: 30
+        projectsCreated: 42
+        allocationsCreated: 180
+        createdAt: "2026-10-31T09:00:00Z"
+    ImportProblemRows:
+      summary: PRD §8 — a missing time, a rate row and an off-step interval, each explained
+      value:
+        error:
+          _tag: ValidationError
+          code: scheduling.import_problem_rows
+          message: 3 rows need fixing; nothing was imported
+          details:
+            rows:
+              - { row: 14, reason: empty_hours, message: Start time and End time are empty }
+              - { row: 21, reason: invalid_allocation, message: "Hours per day or week can no longer be imported: give the allocation a daily Start time and End time instead, e.g. 09:00 and 13:00" }
+              - { row: 27, reason: invalid_allocation, message: "Start time 09:10 and end time 13:00: times go in 15-minute steps" }
+    ImportAlreadyCompleted:
+      value:
+        error:
+          _tag: Conflict
+          code: scheduling.import_already_completed
+          message: The import is one-time; make later changes on the board
+          details: { completedAt: "2026-10-31T09:00:00Z" }
+    ImportConfirmationRequired:
+      value:
+        error:
+          _tag: ConfirmationRequired
+          code: scheduling.import_confirmation_required
+          message: Review the import before confirming
+          details:
+            employeeRecordsToCreate: 30
+            projectsToCreate: 42
+            allocationsToCreate: 180
+            incompleteRecords: 2
+            overbookedWeeks:
+              - fullName: Test User 5
+                weekStart: "2026-11-16"
+                overMinutes: 240
+    ForbiddenImport:
+      value:
+        error:
+          _tag: Forbidden
+          code: scheduling.missing_permission
+          message: "You lack the permissions: manage employee records, manage projects"
+          details: { missingPermissions: ["org:manage-employee-records", "projects:manage-projects"] }
