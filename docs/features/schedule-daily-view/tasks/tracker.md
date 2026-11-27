@@ -28,7 +28,7 @@
 | [T21](./t21-import-time-per-row.md) | Accept a start and end time per import row and refuse rows with a weekly rate | S3 | app | TBD lead | M | T16 | todo |
 | [T22](./t22-allocation-dialog-times.md) | Finish the allocation dialog for time of day: 15-minute start/end, hours per day and total, errors, overlaps in the warning | S3 | ui | TBD lead | M | T19 | done |
 | [T23](./t23-board-timeline-route.md) | Build the one-day timeline route and components: time axis, blocks, working hours, free time, away, out-of-hours and overlap marks | S3 | ui | TBD lead | L | T20 | done |
-| [T24](./t24-own-timeline-and-day-overlap-marks.md) | Add the own timeline (vertical list at 390 px) and overlap marks on the day view and own day view | S3 | ui | TBD lead | M | T20, T23 | todo |
+| [T24](./t24-own-timeline-and-day-overlap-marks.md) | Add the own timeline (vertical list at 390 px) and overlap marks on the day view and own day view | S3 | ui | TBD lead | M | T20, T23 | done |
 | [T25](./t25-working-day-start-field.md) | Add the working-day start field to the employee record dialog | S3 | ui | TBD lead | S | T18 | done |
 | [T26](./t26-s3-e2e.md) | Add stage 3 e2e: timeline spec with an axe audit, booking with a time and an overlap warning, working-day start | S3 | tests | TBD lead | M | T22, T23, T24, T25 | todo |
 | [T27](./t27-s3-release-runbook-and-docs.md) | Write the stage 3 release runbook (ADR-0003 guard, QG-4 count check) and fold the S3 delta into the base contract and ARCHITECTURE.md | S3 | docs | TBD lead | S | T16, T17, T20 | review |
