@@ -522,6 +522,56 @@ describe('employee-record, holiday and project-close checks per day (schedule-da
     expect(confirmed.status).toBe(200);
   });
 
+  it('a contract-hours change that only pushes an overbooked day further over still warns (AC-08)', async () => {
+    const s = await setup();
+    // 12 h on Monday, 5 h a day Tuesday to Friday: 32 of 40, Monday already 4 h over its 8.
+    await seedOn(s, s.ann.id, [
+      { startsOn: MONDAY, endsOn: MONDAY, startsAtMinute: 540, endsAtMinute: 540 + 12 * H },
+      {
+        startsOn: addDays(MONDAY, 1),
+        endsOn: addDays(MONDAY, 4),
+        startsAtMinute: 540,
+        endsAtMinute: 540 + 5 * H,
+      },
+    ]);
+    // 36 h: 7.2 h a day, so Monday goes 4 → 4.8 h over; the week stays 32 of 36 with no new day.
+    const change = { version: 1, contractMinutes: 36 * H, workingDays: [1, 2, 3, 4, 5] };
+
+    const warned = await send(
+      'PATCH',
+      `/org/employee-records/${s.ann.id}`,
+      s.tokens.manager,
+      change,
+    );
+    expect(warned.status).toBe(409);
+    expect(await errorOf(warned)).toMatchObject({
+      _tag: 'ConfirmationRequired',
+      code: 'org.capacity_confirmation_required',
+      details: {
+        overbookedWeeks: [
+          {
+            employee: { id: s.ann.id, fullName: 'Ann Resource' },
+            weekStart: MONDAY,
+            allocatedMinutes: 32 * H,
+            capacityMinutes: 36 * H,
+            overMinutes: 0,
+            overbookedDays: [MONDAY],
+            daysOver: [
+              { date: MONDAY, capacityMinutes: 432, allocatedMinutes: 720, overMinutes: 288 },
+            ],
+            daysLost: [],
+          },
+        ],
+      },
+    });
+
+    const confirmed = await send('PATCH', `/org/employee-records/${s.ann.id}`, s.tokens.manager, {
+      ...change,
+      confirm: true,
+    });
+    expect(confirmed.status).toBe(200);
+  });
+
   it('a holiday that puts the week over names the week’s overbooked Wednesday', async () => {
     const s = await setup();
     await seedDailyOverload(s);

@@ -49,9 +49,10 @@ const minutesOverUp = (ticks: Ticks) => Math.ceil(ticks / TICKS_PER_MINUTE);
 /**
  * The weeks of `from`…`to` that `after` makes worse than `before`, judged per day and per week like
  * the board and every save warning (schedule-daily-view AC-07, flow 5; amends AC-19c): a week whose
- * hours over its capacity grow or that gains an overbooked day. Each names all of its overbooked
- * days; `overMinutes` is the week's own hours over, 0 when only its days are. Exact ticks
- * (ADR-0005). Only days from `today` on can be newly overbooked (AC-09b); `from` is just the range.
+ * hours over its capacity grow, that gains an overbooked day, or whose overbooked day grows over
+ * (AC-08). Each names all of its overbooked days; `overMinutes` is the week's own hours over, 0
+ * when only its days are. Exact ticks (ADR-0005). Only days from `today` on can be newly
+ * overbooked (AC-09b); `from` is just the range.
  */
 const madeOverbooked = (
   employeeId: EmployeeId,
@@ -73,7 +74,16 @@ const madeOverbooked = (
     ]),
   );
   // Days before today never count as newly overbooked: the past is not rewritten (AC-09b).
-  return madeWorse(judge(before), judgedAfter, today).overbookedWeeks.map((week) => ({
+  const worse = madeWorse(judge(before), judgedAfter, today);
+  // A day whose hours over grow asks for a confirmation like it does on an allocation save (AC-08),
+  // even when its week neither grows over nor gains a day: name that day's week too.
+  const worseWeeks = new Set(worse.overbookedWeeks.map((week) => week.weekStart));
+  const worseDays = new Set(worse.overbookedDays.map((day) => day.date));
+  const weeks = judgedAfter.overbookedWeeks.filter(
+    (week) =>
+      worseWeeks.has(week.weekStart) || week.overbookedDays.some((date) => worseDays.has(date)),
+  );
+  return weeks.map((week) => ({
     employeeId,
     weekStart: week.weekStart,
     allocatedMinutes: exactMinutes(week.allocated),
@@ -110,10 +120,10 @@ const holidaySet = (holidays: ReadonlyArray<{ readonly holidayDate: CalendarDate
 
 /**
  * Flow 9, AC-19c: the resource-weeks, from this week on, that `terms` would make overbooked or
- * worse than with the resource's current terms: more hours over, or a newly overbooked day. Each
- * names its overbooked days (schedule-daily-view AC-07, flow 5). Read-only: nothing is written and
- * no allocation history is recorded. Weeks needing attention or of an incomplete record are never
- * overbooked (AC-06, AC-21b).
+ * worse than with the resource's current terms: more hours over, a newly overbooked day, or a day
+ * further over. Each names its overbooked days (schedule-daily-view AC-07, flow 5). Read-only:
+ * nothing is written and no allocation history is recorded. Weeks needing attention or of an
+ * incomplete record are never overbooked (AC-06, AC-21b).
  */
 export const termsChangeImpact = (employeeId: EmployeeId, terms: EmployeeTerms) =>
   Effect.gen(function* () {
