@@ -42,6 +42,7 @@ import {
 // read only for a viewer (AC-11), the resource's own day view (AC-12), and the accessibility audit
 // of the day view (sad §10 QS-7). Dates follow today (UTC, as the web counts them).
 
+const thisWednesday = addDays(thisMonday, 2);
 const nextTuesday = addDays(nextMonday, 1);
 const nextWednesday = addDays(nextMonday, 2);
 const nextThursday = addDays(nextMonday, 3);
@@ -54,7 +55,10 @@ type Seeded = { token: string };
  * Wednesday, on annual leave next Thursday, with a public holiday next Monday; «Test Resource B»
  * (team «Test Team Other») free. «Test Project Beta» is open to plan on.
  */
-function seedDayView(permissions: ReadonlyArray<string>): Promise<Seeded> {
+function seedDayView(
+  permissions: ReadonlyArray<string>,
+  { overbooked = false }: { overbooked?: boolean } = {},
+): Promise<Seeded> {
   return withDb(async (db) => {
     await resetDatabase(db);
     const [user] = await seedUsers(db, [makeUser({ name: 'Test Planner' })]);
@@ -77,12 +81,12 @@ function seedDayView(permissions: ReadonlyArray<string>): Promise<Seeded> {
       makeEmployeeRecord({ fullName: 'Test Resource A', teamId: core.id, lastChangedBy: by }),
       makeEmployeeRecord({ fullName: 'Test Resource B', teamId: other.id, lastChangedBy: by }),
     ]);
-    const [alpha, , leave] = await seedProjects(db, [
+    const [alpha, beta, leave] = await seedProjects(db, [
       makeProject({ name: 'Test Project Alpha' }),
       makeProject({ name: 'Test Project Beta' }),
       makeProject({ name: 'Annual leave', type: 'leave' }),
     ]);
-    if (!a || !alpha || !leave) throw new Error('seedDayView: no resource or project');
+    if (!a || !alpha || !beta || !leave) throw new Error('seedDayView: no resource or project');
     await seedPublicHolidays(db, [makePublicHoliday({ holidayDate: nextMonday })]);
     await seedAllocations(db, [
       makeAllocation({
@@ -111,6 +115,23 @@ function seedDayView(permissions: ReadonlyArray<string>): Promise<Seeded> {
         ],
         lastChangedBy: by,
       }),
+      ...(overbooked
+        ? [
+            makeAllocation({
+              employeeId: a.id,
+              projectId: beta.id,
+              segments: [
+                {
+                  startsOn: thisWednesday,
+                  endsOn: thisWednesday,
+                  rateMinutes: 8 * 60,
+                  ratePeriod: 'day',
+                },
+              ],
+              lastChangedBy: by,
+            }),
+          ]
+        : []),
     ]);
     return { token: session.token };
   });
@@ -518,8 +539,9 @@ test('a resource sees their own day view, read only, with their leave type and o
   ).toContainText('8h/day');
   await expectTextStates(page, MY_DAY_TABLE, 14);
 
-  // Nothing to change: no selectable days, no edit controls.
+  // Nothing to change: no selectable days, no edit controls, and the bars are not buttons.
   await expect(days.locator('[data-day-select]')).toHaveCount(0);
+  await expect(days.getByRole('button')).toHaveCount(0);
   await expect(
     page.getByRole('button', { name: /Edit allocation|New allocation|Book leave/ }),
   ).toHaveCount(0);
@@ -540,11 +562,17 @@ test('the day view passes the accessibility audit in light and dark (QS-7)', asy
   page,
   baseURL,
 }) => {
-  await signIn(page, baseURL, await seedDayView(PLANNER_PERMISSIONS));
+  await signIn(page, baseURL, await seedDayView(PLANNER_PERMISSIONS, { overbooked: true }));
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
     await open(page, `/schedule?zoom=day&from=${thisMonday}`);
-    await expect(page.getByRole('table', { name: DAY_TABLE })).toBeVisible();
+    const days = page.getByRole('table', { name: DAY_TABLE });
+    await expect(days).toBeVisible();
+    // Audited with every state the day view draws in colour: an overbooked day among them.
+    await expect(stateOf(dayCell(days, 'Test Resource A', thisWednesday))).toHaveAttribute(
+      'data-state',
+      'overbooked',
+    );
     if (colorScheme === 'dark') await expect(page.locator('html')).toHaveClass(/\bdark\b/);
     else await expect(page.locator('html')).not.toHaveClass(/\bdark\b/);
     await expectNoAxeViolations(page);
