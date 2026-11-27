@@ -16,6 +16,7 @@ import {
   type LeaveBooking,
   MyDayView,
   MySchedule,
+  MyTimeline,
   Timeline,
 } from '@arv/contracts/scheduling';
 import { PAGE_LIMIT_MAX } from '@arv/contracts/shared';
@@ -308,4 +309,25 @@ export async function getMyDayView(
   });
   if (!res.ok) return failure(res, 'Could not load your schedule');
   return { ok: true, value: decodeMyDayView(await res.json()) };
+}
+
+const decodeMyTimeline = Schema.decodeUnknownSync(MyTimeline);
+
+/**
+ * The signed-in user's own day on the timeline (schedule-daily-view AC-30, flow 10 own branch):
+ * their working hours, blocks at their times, overlaps and overbooking, own leave type kept, read
+ * only. A login not linked to an employee record answers 404 `scheduling.not_a_resource`; a date
+ * past 12 months back or 52 weeks ahead answers 400 `scheduling.window_out_of_range`.
+ */
+export async function getMyTimeline(
+  api: Fetcher,
+  sessionToken: string | null,
+  date: string,
+): Promise<ApiResult<MyTimeline>> {
+  const scheduling = hc<SchedulingRoutes>(API_BASE_URL, {
+    fetch: bindingFetch(api, sessionToken),
+  });
+  const res = await scheduling.scheduling['my-schedule'].timeline.$get({ query: { date } });
+  if (!res.ok) return failure(res, 'Could not load your timeline');
+  return { ok: true, value: decodeMyTimeline(await res.json()) };
 }

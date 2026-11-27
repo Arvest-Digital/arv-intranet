@@ -1,4 +1,4 @@
-import type { TimelineBlock, TimelineRow, TimeSpan } from '@arv/contracts/scheduling';
+import type { TimelineBlock, TimelineRow, TimeOverlap, TimeSpan } from '@arv/contracts/scheduling';
 import { PATHS } from '~/shared/paths';
 import { addDays, isIsoDate, windowLimits } from './board';
 import { dayName } from './day-view';
@@ -39,6 +39,16 @@ export function timelineHref(params: TimelineParams, patch: Partial<TimelinePara
   if (next.project) search.set('project', next.project);
   const query = search.toString();
   return query ? `${PATHS.timeline}?${query}` : PATHS.timeline;
+}
+
+/**
+ * The own timeline (AC-30): the own schedule page at `zoom=timeline`, for `date` or today. The own
+ * schedule keeps its zooms on one page, so it carries no filters.
+ */
+export function myTimelineHref(date: string | null): string {
+  const search = new URLSearchParams({ zoom: 'timeline' });
+  if (date) search.set('date', date);
+  return `${PATHS.mySchedule}?${search.toString()}`;
 }
 
 /**
@@ -153,4 +163,34 @@ export function blockLanes(blocks: ReadonlyArray<TimelineBlock>): ReadonlyArray<
     ends[lane] = block.span.endMinute;
     return lane;
   });
+}
+
+// ---------- the own day as a list (AC-30, phones) ----------
+
+export type MyTimelineItem =
+  | { readonly kind: 'block'; readonly span: TimeSpan; readonly block: TimelineBlock }
+  | { readonly kind: 'overlap'; readonly span: TimeSpan; readonly overlap: TimeOverlap }
+  | { readonly kind: 'free'; readonly span: TimeSpan };
+
+const ITEM_ORDER: Record<MyTimelineItem['kind'], number> = { block: 0, overlap: 1, free: 2 };
+
+/**
+ * The own day top to bottom (AC-30, the 390 px layout): blocks, overlaps and free time by start;
+ * at the same start a block comes before the overlap it is part of, and blocks keep the server's
+ * order (leave first, so the work drawn over it follows, AC-22).
+ */
+export function myTimelineItems(row: TimelineRow): ReadonlyArray<MyTimelineItem> {
+  const items: MyTimelineItem[] = [
+    ...row.blocks.map((block) => ({ kind: 'block' as const, span: block.span, block })),
+    ...row.overlaps.map((overlap) => ({
+      kind: 'overlap' as const,
+      span: { startMinute: overlap.startMinute, endMinute: overlap.endMinute },
+      overlap,
+    })),
+    ...row.freeTime.map((span) => ({ kind: 'free' as const, span })),
+  ];
+  // Array.prototype.sort is stable, so equal keys keep the order above.
+  return items.sort(
+    (a, b) => a.span.startMinute - b.span.startMinute || ITEM_ORDER[a.kind] - ITEM_ORDER[b.kind],
+  );
 }

@@ -9,6 +9,7 @@ import type {
   DayView,
   DayViewRow,
   MySchedule,
+  MyTimeline,
   Timeline,
   TimelineBlock,
   TimelineRow,
@@ -591,4 +592,16 @@ export function timelineHolidayFixture(): Timeline {
     date,
     rows: [timelineRow(1, 'Olena Kovalenko', dayCell(date, 'non-working', 0, 0), null, [])],
   };
+}
+
+/**
+ * The own timeline (AC-30): one row of the AC-21 timeline as the signed-in resource's own day.
+ * Iryna by default (working hours, two blocks booked twice 11:00–12:00, free time); Taras has his
+ * own sick leave by its type with work drawn over it, overbooked; Sofia works outside her hours.
+ */
+export function myTimelineFixture(who: 'iryna' | 'taras' | 'sofia' = 'iryna'): MyTimeline {
+  const timeline = timelineFixture();
+  const row = timeline.rows[{ taras: 1, iryna: 2, sofia: 3 }[who]];
+  if (!row) throw new Error('fixture row missing');
+  return { date: timeline.date, row };
 }
