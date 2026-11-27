@@ -180,6 +180,12 @@ test('a viewer switches the board to the day view and back, keeping the filters 
   await expect(days).toBeVisible();
   await expect(page).toHaveURL(/[?&]zoom=day/);
   expect(new URL(page.url()).searchParams.get('team')).toBe(team);
+  // The zoom also offers «Day», the one-day timeline (stage 3, AC-21), keeping the filter.
+  await expect(
+    page
+      .getByRole('navigation', { name: 'Zoom level' })
+      .getByRole('link', { name: 'Day', exact: true }),
+  ).toHaveAttribute('href', new RegExp(`^/schedule/timeline\\?.*team=${team}`));
   const headers = days.getByRole('columnheader');
   await expect(headers).toHaveCount(1 + 14);
   await expect(headers.nth(1)).toHaveAttribute('title', new RegExp(`^${dayName(thisMonday)} `));
@@ -450,11 +456,11 @@ test('the day view passes the accessibility audit in light and dark (QS-7)', asy
     await open(page, `/schedule?zoom=day&from=${thisMonday}`);
     const days = page.getByRole('table', { name: DAY_TABLE });
     await expect(days).toBeVisible();
-    // Audited with every state the day view draws in colour: an overbooked day among them.
-    await expect(stateOf(dayCell(days, 'Test Resource A', thisWednesday))).toHaveAttribute(
-      'data-state',
-      'overbooked',
-    );
+    // Audited with every state the day view draws in colour: an overbooked day among them, which
+    // is also booked twice (Beta 09:00–17:00 over Alpha 09:00–13:00, stage 3 AC-25).
+    const wednesday = dayCell(days, 'Test Resource A', thisWednesday);
+    await expect(stateOf(wednesday)).toHaveAttribute('data-state', 'overbooked');
+    await expect(wednesday.locator('[data-mark="booked-twice"]')).toHaveCount(1);
     if (colorScheme === 'dark') await expect(page.locator('html')).toHaveClass(/\bdark\b/);
     else await expect(page.locator('html')).not.toHaveClass(/\bdark\b/);
     await expectNoAxeViolations(page);
