@@ -1,5 +1,5 @@
 import type { AllocationRule, BoardAllocation } from '@arv/contracts/scheduling';
-import { dayMonth, hours, isIsoDate, weekdayShort } from './board';
+import { addDays, dayMonth, hours, isIsoDate, weekdayIndex, weekdayShort } from './board';
 
 // The allocation dialog's model (T41): what the board action answers, the field errors it maps the
 // api's rule violations to (AC-09, AC-09b, AC-13, AC-21b), and the values the form opens with.
@@ -39,6 +39,17 @@ export type OnLeave = {
   readonly days: ReadonlyArray<string>;
 };
 
+/**
+ * A time overlap the save creates or lengthens (schedule-daily-view AC-25): the resource is booked
+ * twice on `date` from `startMinute` to `endMinute`, on both projects named.
+ */
+export type Overlap = {
+  readonly date: string;
+  readonly startMinute: number;
+  readonly endMinute: number;
+  readonly projects: readonly [string, string];
+};
+
 /** An allocation's values as the conflict view compares them (AC-07b). */
 export type AllocationValues = {
   readonly projectName: string;
@@ -69,13 +80,17 @@ export type AllocationActionResult =
       readonly fieldErrors: FieldErrors;
       readonly error?: string;
     }
-  /** Nothing saved: these days and weeks would be overbooked; resubmit with `confirm` (AC-10, ADR-0010). */
+  /**
+   * Nothing saved: these days and weeks would be overbooked, or these times booked twice
+   * (schedule-daily-view AC-25); resubmit with `confirm` (AC-10, ADR-0010).
+   */
   | {
       readonly ok: false;
       readonly kind: 'confirm';
       readonly days: ReadonlyArray<OverDay>;
       readonly weeks: ReadonlyArray<OverWeek>;
       readonly onLeave: ReadonlyArray<OnLeave>;
+      readonly overlaps: ReadonlyArray<Overlap>;
     }
   /** Nothing saved: someone else changed it meanwhile; these are its current values (AC-07b). */
   | {
@@ -172,6 +187,13 @@ export function parseClock(raw: string): number | null {
 export const clockText = (minute: number) =>
   `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 
+/** The quarter hours of a day, «00:00» to «24:00» (schedule-daily-view ADR-0002). */
+const QUARTER_HOURS = Array.from({ length: 97 }, (_, i) => clockText(i * 15));
+/** The starts the form offers: «00:00» to «23:45», in 15-minute steps (AC-23). */
+export const START_TIMES: ReadonlyArray<string> = QUARTER_HOURS.slice(0, -1);
+/** The ends the form offers: «00:15» to «24:00», in 15-minute steps (AC-23). */
+export const END_TIMES: ReadonlyArray<string> = QUARTER_HOURS.slice(1);
+
 /**
  * The form's daily start and end, checked as the api will (schedule-daily-view AC-24); minutes
  * from midnight when they pass.
@@ -195,6 +217,40 @@ export function parseTimes(
     errors.push(ALLOCATION_MESSAGE.rules.interval_off_quarter_hour);
   }
   return errors.length > 0 ? { ok: false, errors } : { ok: true, startsAtMinute, endsAtMinute };
+}
+
+/** Monday to Friday from `startsOn` to `endsOn` (a year at most: longer is the api's to refuse). */
+function weekdayCount(startsOn: string, endsOn: string): number {
+  let count = 0;
+  for (let day = startsOn, n = 0; day <= endsOn && n < 366; day = addDays(day, 1), n += 1) {
+    if (weekdayIndex(day) < 5) count += 1;
+  }
+  return count;
+}
+
+/**
+ * What the form's daily time gives (schedule-daily-view AC-23, design V3): «4h per day · 10
+ * weekdays · 40h in total», counted from today when the allocation has started (the change applies
+ * from today, AC-09b). The hours per day alone without valid dates; null for times the form
+ * refuses. Public holidays and days off in the working pattern are the api's to apply.
+ */
+export function timeSummary(form: {
+  readonly startsAt: string;
+  readonly endsAt: string;
+  readonly startsOn: string;
+  readonly endsOn: string;
+  readonly fromToday?: boolean;
+}): string | null {
+  const time = parseTimes(form.startsAt, form.endsAt);
+  if (!time.ok) return null;
+  const perDay = time.endsAtMinute - time.startsAtMinute;
+  const head = `${hours(perDay)}h per day`;
+  if (!isIsoDate(form.startsOn) || !isIsoDate(form.endsOn) || form.endsOn < form.startsOn) {
+    return head;
+  }
+  const days = weekdayCount(form.startsOn, form.endsOn);
+  const counted = `${count(days, 'weekday')}${form.fromToday ? ' from today' : ''}`;
+  return `${head} · ${counted} · ${hours(perDay * days)}h in total`;
 }
 
 /** The dates, checked before they reach the api (AC-09). */
@@ -257,6 +313,15 @@ export function worseText(days: number, weeks: number): string | null {
     ...(weeks > 0 ? [count(weeks, 'week')] : []),
   ];
   return parts.length > 0 ? `This change makes ${parts.join(' and ')} worse.` : null;
+}
+
+/**
+ * The overlaps line of the confirm (schedule-daily-view AC-25): «Olena will be booked twice on 1
+ * day.», or null when there are none.
+ */
+export function overlapText(firstName: string, overlaps: ReadonlyArray<Overlap>): string | null {
+  const days = new Set(overlaps.map((o) => o.date)).size;
+  return days > 0 ? `${firstName} will be booked twice on ${count(days, 'day')}.` : null;
 }
 
 /**

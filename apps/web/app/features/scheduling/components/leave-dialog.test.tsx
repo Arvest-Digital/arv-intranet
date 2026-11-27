@@ -76,6 +76,7 @@ async function book(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElemen
 const workOnLeave: AllocationActionResult = {
   ok: false,
   kind: 'confirm',
+  overlaps: [],
   days: [],
   weeks: [
     {
@@ -101,7 +102,10 @@ describe('LeaveDialog (AC-15)', () => {
     ]);
     const user = userEvent.setup();
     const dialog = await screen.findByRole('dialog', { name: 'Book leave' });
+    // No times of day for leave (schedule-daily-view AC-23).
     expect(within(dialog).queryByLabelText('Start time')).toBeNull();
+    expect(within(dialog).queryByLabelText('End time')).toBeNull();
+    expect(within(dialog).queryByText(/per day/)).toBeNull();
 
     await user.click(within(dialog).getByLabelText('Leave type'));
     // Only open leave projects: no work project, no closed leave type.
@@ -156,6 +160,7 @@ describe('LeaveDialog (AC-15)', () => {
       {
         ok: false,
         kind: 'confirm',
+        overlaps: [],
         days: [
           { date: '2026-12-02', capacityMinutes: 480, allocatedMinutes: 720, overMinutes: 240 },
         ],

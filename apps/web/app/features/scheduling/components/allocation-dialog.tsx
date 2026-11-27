@@ -46,22 +46,32 @@ import {
   clockText,
   dateErrors,
   dayBefore,
+  END_TIMES,
   type FieldErrors,
   firstName,
   longDate,
   type OnLeave,
   type OverDay,
+  type Overlap,
   type OverWeek,
+  overlapText,
   parseClock,
   parseTimes,
   prefilledDates,
+  START_TIMES,
+  timeSummary,
   timeText,
   weekdayDate,
   worseText,
 } from '../allocation';
 import { allocationName, dayMonth, type FilterOption, isIsoDate, TYPE_LABEL } from '../board';
 import { Avatar } from './board-grid';
-import { AvailabilityChart, OverbookedDaysTable, OverbookedWeeksTable } from './overbooking-tables';
+import {
+  AvailabilityChart,
+  OverbookedDaysTable,
+  OverbookedWeeksTable,
+  TimeOverlapsTable,
+} from './overbooking-tables';
 
 /** Where the dialog's fetcher posts (ADR-0002: edits are route actions). */
 export const ALLOCATION_ACTION = PATHS.allocations;
@@ -87,8 +97,11 @@ export type AllocationDialogState =
 const PROJECT_GROUPS = ['client', 'internal', 'bench', 'training'] as const;
 
 /**
- * Create, change and remove an allocation (US-03, critical flow 1). Each save goes once without
- * `confirm`: an overbooking answer lists the weeks over (AC-10) and «Save anyway» resends with
+ * Create, change and remove an allocation (US-03, critical flow 1; schedule-daily-view flow 11).
+ * The form asks for a daily start and end in 15-minute steps and shows the hours per day and in
+ * total (schedule-daily-view AC-23, AC-24). Each save goes once without `confirm`: an overbooking
+ * answer lists the days and weeks over and the times booked twice (AC-10; schedule-daily-view
+ * AC-06, AC-25) and «Save anyway» resends with
  * `confirm`; a version conflict shows the other user's values (AC-07b); broken rules sit under
  * their fields (AC-09, AC-13); a closed project (AC-11) or a missing permission (AC-12) shows in
  * the dialog and nothing changes. Each body mounts inside the popup, so a reopened dialog starts
@@ -324,6 +337,7 @@ function FormBody({
         days={failure.days}
         weeks={failure.weeks}
         onLeave={failure.onLeave}
+        overlaps={failure.overlaps}
         submitting={submitting}
         onBack={() => setView('form')}
         onConfirm={() => send(true)}
@@ -367,6 +381,13 @@ function FormBody({
   const describe = (field: AllocationField) => ({
     'aria-describedby': `${fid(field)}-message`,
     ...(errors[field]?.length ? { 'aria-invalid': true } : {}),
+  });
+  const summary = timeSummary({
+    startsAt: values.startsAt,
+    endsAt: values.endsAt,
+    startsOn: startLocked ? today : values.startsOn,
+    endsOn: values.endsOn,
+    fromToday: startLocked,
   });
   const workProjects = projects.filter((p) => p.status !== 'closed' && p.type !== 'leave');
   const banners: ReadonlyArray<{ kind: 'info' | 'error'; text: string }> = [
@@ -545,19 +566,25 @@ function FormBody({
         </FieldShell>
       </div>
 
-      {/* Minimal daily start and end (schedule-daily-view T16); T22 finishes the time-of-day UX. */}
+      {/*
+        The daily start and end (schedule-daily-view AC-23): typed or picked from the quarter hours
+        (a native datalist on the shared Input), so an off-step time can still be typed and is
+        refused before sending (AC-24). No rate per week.
+      */}
       <FieldShell
-        label="Time"
+        label="Time each working day"
         htmlFor={fid('time')}
         messageId={`${fid('time')}-message`}
         errors={errors.time}
-        hint="Every working day · HH:MM in 15-minute steps · ends by 24:00"
+        hint="15-minute steps · ends by 24:00"
       >
         <div className="flex flex-wrap items-center gap-2">
           <Input
             id={fid('time')}
             aria-label="Start time"
             inputMode="numeric"
+            autoComplete="off"
+            list={`${fid('time')}-starts`}
             placeholder="09:00"
             value={values.startsAt}
             onChange={(event) => set({ startsAt: event.target.value })}
@@ -568,12 +595,19 @@ function FormBody({
           <Input
             aria-label="End time"
             inputMode="numeric"
+            autoComplete="off"
+            list={`${fid('time')}-ends`}
             placeholder="17:00"
             value={values.endsAt}
             onChange={(event) => set({ endsAt: event.target.value })}
             className="num w-24"
             {...describe('time')}
           />
+          <QuarterHours id={`${fid('time')}-starts`} times={START_TIMES} />
+          <QuarterHours id={`${fid('time')}-ends`} times={END_TIMES} />
+          <p aria-live="polite" className="num text-[13px] text-muted-foreground sm:ml-2">
+            {summary}
+          </p>
         </div>
       </FieldShell>
 
@@ -621,8 +655,9 @@ function FormBody({
 }
 
 /**
- * AC-10, schedule-daily-view AC-06: every day and week the save makes overbooked or worse — a week
- * within its capacity names its overbooked days, never «+0h»; saved only once confirmed.
+ * AC-10, schedule-daily-view AC-06, AC-25: every day and week the save makes overbooked or worse —
+ * a week within its capacity names its overbooked days, never «+0h» — and every time it books the
+ * person twice, naming both projects, in the same warning; saved only once confirmed.
  */
 function OverbookingView({
   personName,
@@ -634,6 +669,7 @@ function OverbookingView({
   days,
   weeks,
   onLeave,
+  overlaps,
   submitting,
   onBack,
   onConfirm,
@@ -647,14 +683,21 @@ function OverbookingView({
   days: ReadonlyArray<OverDay>;
   weeks: ReadonlyArray<OverWeek>;
   onLeave: ReadonlyArray<OnLeave>;
+  overlaps: ReadonlyArray<Overlap>;
   submitting: boolean;
   onBack: () => void;
   onConfirm: () => void;
 }) {
   const first = firstName(personName);
   const over = days.length > 0 || weeks.length > 0;
-  const title = over ? `${first} will be overbooked` : `${first} has leave in this range`;
-  const worse = worseText(days.length, weeks.length);
+  const title = over
+    ? `${first} will be overbooked`
+    : overlaps.length > 0
+      ? `${first} will be booked twice`
+      : `${first} has leave in this range`;
+  const worse = [worseText(days.length, weeks.length), overlapText(first, overlaps)]
+    .filter(Boolean)
+    .join(' ');
   const descId = useId();
   const range = (iso: string) => (isIsoDate(iso) ? weekdayDate(iso) : iso);
   return (
@@ -669,7 +712,7 @@ function OverbookingView({
         <DialogDescription id={descId}>
           {worse
             ? `${worse} Only what this change makes worse is listed.`
-            : 'Go back to change the rate or dates, or save anyway.'}
+            : 'Go back to change the time or dates, or save anyway.'}
         </DialogDescription>
       </DialogHeader>
       <p className="flex items-center gap-2 text-[13px] leading-5 text-muted-foreground">
@@ -681,6 +724,7 @@ function OverbookingView({
       <AvailabilityChart personName={personName} weeks={weeks} />
       <OverbookedDaysTable days={days} />
       <OverbookedWeeksTable weeks={weeks} />
+      <TimeOverlapsTable overlaps={overlaps} />
       {onLeave.length > 0 ? (
         <ul className="flex flex-col gap-1 text-[13px]">
           {onLeave.map((item) => (
@@ -695,6 +739,12 @@ function OverbookingView({
         <Alert role="note" className="border-overload/35 bg-overload/5">
           <TriangleAlertIcon aria-hidden="true" className="text-overload" />
           <p>Overbooked days and weeks show in red on the board until hours are moved.</p>
+        </Alert>
+      ) : null}
+      {overlaps.length > 0 ? (
+        <Alert role="note" className="bg-muted/50">
+          <InfoIcon aria-hidden="true" />
+          <p>Days booked twice are marked on the timeline until one of the times is moved.</p>
         </Alert>
       ) : null}
       <DialogFooter>
@@ -985,6 +1035,17 @@ export function FieldShell({
         </p>
       ) : null}
     </div>
+  );
+}
+
+/** The quarter hours a time input suggests (schedule-daily-view AC-23). */
+function QuarterHours({ id, times }: { id: string; times: ReadonlyArray<string> }) {
+  return (
+    <datalist id={id}>
+      {times.map((time) => (
+        <option key={time} value={time} />
+      ))}
+    </datalist>
   );
 }
 
