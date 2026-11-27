@@ -113,6 +113,50 @@ describe('HolidayAddDialog', () => {
     await waitFor(() => expect(onAdded).toHaveBeenCalledWith('2026-12-25'));
   });
 
+  it('lists the weeks and days without figures for a caller who may not see employment ends (QG-2)', async () => {
+    // The api withholds allocated, capacity, per-day hours and lost days from a holiday keeper who
+    // does not manage employee records.
+    const bare: HolidayActionResult = {
+      ok: false,
+      kind: 'confirm',
+      weeks: [
+        {
+          employeeId: 'e2',
+          employeeName: 'Marko Ivanov',
+          weekStart: '2026-12-21',
+          overMinutes: 120,
+          overbookedDays: ['2026-12-24'],
+        },
+        {
+          employeeId: 'e3',
+          employeeName: 'Olena Kovalenko',
+          weekStart: '2026-12-21',
+          overMinutes: 0,
+          overbookedDays: ['2026-12-24'],
+        },
+      ],
+    };
+    renderWithAction(<HolidayAddDialog open onOpenChange={() => {}} />, bare);
+    const user = userEvent.setup();
+    const dialog = await fill(user);
+    await user.click(within(dialog).getByRole('button', { name: 'Add holiday' }));
+
+    const impact = await screen.findByRole('alertdialog');
+    expect(
+      within(impact)
+        .getAllByRole('columnheader')
+        .map((cell) => cell.textContent),
+    ).toEqual(['Resource', 'Week', 'Over', 'Overbooked days']);
+    expect(
+      within(impact)
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) => row.textContent),
+    ).toEqual(['Marko IvanovW52 · 21 Dec+2hThu 24 Dec', 'Olena KovalenkoW52 · 21 Dec—Thu 24 Dec']);
+    expect(impact.textContent).not.toMatch(/h booked|Allocated/);
+    expect(within(impact).getByRole('button', { name: 'Add anyway' })).toBeTruthy();
+  });
+
   it('goes back to the form without adding', async () => {
     const forms = renderWithAction(<HolidayAddDialog open onOpenChange={() => {}} />, confirm);
     const user = userEvent.setup();
