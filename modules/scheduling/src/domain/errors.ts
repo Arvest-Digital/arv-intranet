@@ -2,16 +2,16 @@
 import { Schema } from 'effect';
 
 /**
- * A rule an allocation's input breaks (AC-09, AC-09b, AC-13, AC-25). The names match the
+ * A rule an allocation's input breaks (AC-09, AC-09b, AC-13, AC-25, schedule-daily-view AC-24). The names match the
  * `RuleViolations.rules` values of the api contract where one exists.
  */
 export const AllocationRule = Schema.Literal(
   // AC-09
   'end_before_start',
-  'hours_not_positive',
-  'hours_not_quarter_hour',
   'hours_over_24_per_day',
-  'hours_over_24_per_working_day',
+  // schedule-daily-view AC-24: the daily time interval (ADR-0002)
+  'interval_end_not_after_start',
+  'interval_off_quarter_hour',
   // AC-09b: past plans are not rewritten
   'starts_before_today',
   'ends_before_today',

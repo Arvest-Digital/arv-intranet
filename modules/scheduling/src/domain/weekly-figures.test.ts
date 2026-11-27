@@ -1,7 +1,7 @@
 import { Option } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { EDIT_ALLOCATIONS } from '../permissions';
-import type { EmploymentTerms, Holidays, RateSegment } from './capacity';
+import type { BookedSegment, EmploymentTerms, Holidays } from './capacity';
 import { hoursToTicks } from './ticks';
 import { employmentEndView, type Viewer } from './visibility';
 import {
@@ -31,12 +31,20 @@ const terms = (overrides: Partial<EmploymentTerms> = {}): EmploymentTerms => ({
   ...overrides,
 });
 
-const weekly = (hours: number, startsOn = MON, endsOn = SUN2): ScheduledAllocation => ({
-  segments: [{ startsOn, endsOn, rateMinutes: hours * 60, ratePeriod: 'week' }],
+/** `hours` a week as a daily interval from 09:00 over `workingDays` days. */
+const weekly = (
+  hours: number,
+  startsOn = MON,
+  endsOn = SUN2,
+  workingDays = 5,
+): ScheduledAllocation => ({
+  segments: [
+    { startsOn, endsOn, startsAtMinute: 540, endsAtMinute: 540 + (hours * 60) / workingDays },
+  ],
 });
 
 const leave = (startsOn: string, endsOn: string): ScheduledAllocation => ({
-  segments: [{ startsOn, endsOn, rateMinutes: null, ratePeriod: 'full-day' } as RateSegment],
+  segments: [{ startsOn, endsOn, startsAtMinute: null, endsAtMinute: null } as BookedSegment],
 });
 
 const h = hoursToTicks;
@@ -149,7 +157,7 @@ describe('AC-01 / AC-06: exactly one state per board cell', () => {
     {
       name: 'part-timer Mon–Wed, 24 h fully booked',
       terms: { contractMinutes: 24 * 60, workingDays: [1, 2, 3] },
-      allocations: [weekly(24)],
+      allocations: [weekly(24, MON, SUN2, 3)],
       capacity: 24,
       allocated: 24,
       leaveDays: 0,

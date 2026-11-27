@@ -6,6 +6,7 @@ import {
   eachDay,
   type Holidays,
   type IsoDate,
+  isFullDay,
   isoWeekStart,
   isoWeeksInRange,
 } from './capacity';
@@ -197,16 +198,14 @@ export const workOnLeaveDays = <A extends ScheduledAllocation>(
     const days = leaveDays.filter((date) =>
       allocation.segments.some(
         (s) =>
-          s.ratePeriod !== 'full-day' &&
-          Option.getOrElse(allocatedOn(s, terms, holidays, date), () => 0) > 0,
+          !isFullDay(s) && Option.getOrElse(allocatedOn(s, terms, holidays, date), () => 0) > 0,
       ),
     );
     return days.length > 0 ? [{ allocation, days }] : [];
   });
 };
 
-const isLeave = (allocation: ScheduledAllocation): boolean =>
-  allocation.segments.some((segment) => segment.ratePeriod === 'full-day');
+const isLeave = (allocation: ScheduledAllocation): boolean => allocation.segments.some(isFullDay);
 
 /**
  * A week a save makes worse, with the part of its allocated ticks the saved allocation brings

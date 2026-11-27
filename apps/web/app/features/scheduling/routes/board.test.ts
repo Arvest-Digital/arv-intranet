@@ -487,7 +487,7 @@ describe('day view, starting a change (AC-09, AC-10, AC-11)', () => {
     const user = await renderDayAs(EDITOR, '?zoom=day');
     await user.click(
       screen.getByRole('button', {
-        name: 'Atlas CRM, 20h/wk, Mon 16 Nov – Wed 25 Nov. Edit allocation',
+        name: 'Atlas CRM, 4h/day, Mon 16 Nov – Wed 25 Nov. Edit allocation',
       }),
     );
     const form = await screen.findByRole('dialog', { name: 'Edit allocation' });
@@ -499,7 +499,7 @@ describe('day view, starting a change (AC-09, AC-10, AC-11)', () => {
     setToday(W47);
     const user = await renderDayAs(EDITOR, '?zoom=day');
     const bar = screen.getByRole('button', {
-      name: 'Atlas CRM, 20h/wk, Mon 16 Nov – Wed 25 Nov. Edit allocation',
+      name: 'Atlas CRM, 4h/day, Mon 16 Nov – Wed 25 Nov. Edit allocation',
     });
     await user.click(bar);
     let form = await screen.findByRole('dialog', { name: 'Edit allocation' });
@@ -524,7 +524,7 @@ describe('day view, starting a change (AC-09, AC-10, AC-11)', () => {
     expect(screen.queryByRole('button', { name: 'New allocation' })).toBeNull();
     await user.click(
       screen.getByRole('button', {
-        name: 'Atlas CRM, 20h/wk, Mon 16 Nov – Wed 25 Nov. Open details',
+        name: 'Atlas CRM, 4h/day, Mon 16 Nov – Wed 25 Nov. Open details',
       }),
     );
     const details = await screen.findByRole('dialog', { name: 'Atlas CRM' });

@@ -15,9 +15,9 @@ import { makeSchedulingFakes, type SchedulingFakes } from './testing';
 // Today (fakes) is Wednesday 28 October 2026: history reaches back to 28 October 2025.
 const H = 60;
 const week = (startsOn: string, endsOn: string, perWeek: number) =>
-  new Segment({ startsOn, endsOn, rateMinutes: perWeek * H, ratePeriod: 'week' });
+  new Segment({ startsOn, endsOn, startsAtMinute: 540, endsAtMinute: 540 + (perWeek * H) / 5 });
 const leave = (startsOn: string, endsOn: string) =>
-  new Segment({ startsOn, endsOn, rateMinutes: null, ratePeriod: 'full-day' });
+  new Segment({ startsOn, endsOn, startsAtMinute: null, endsAtMinute: null });
 
 let fakes: SchedulingFakes;
 let viewer: Actor;

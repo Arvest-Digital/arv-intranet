@@ -1,12 +1,5 @@
 import { Either, Option } from 'effect';
-import {
-  type BookingContext,
-  type IsoDate,
-  periodRules,
-  type Rate,
-  rateRules,
-  Segment,
-} from './allocation';
+import { type BookingContext, FULL_DAY, type IsoDate, periodRules, Segment } from './allocation';
 import { addDays, type EmploymentTerms, type Holidays, isoWeekStart } from './capacity';
 import { parseCsv } from './csv';
 import { ImportFileInvalid, type ImportProblemReason, type ImportProblemRow } from './errors';
@@ -527,13 +520,6 @@ const collectProjects = (
   return projects;
 };
 
-const RULE_MESSAGES: Record<string, string> = {
-  hours_not_positive: 'Hours must be above zero',
-  hours_not_quarter_hour: 'Hours must be whole quarter hours',
-  hours_over_24_per_day: 'Hours are more than 24 a day',
-  hours_over_24_per_working_day: 'Hours are more than 24 per working day in a week',
-};
-
 /** AC-09, AC-13, AC-25 on one row, as manual entry checks them; the past may be imported. */
 const allocationProblems = (
   row: ImportRow,
@@ -548,7 +534,6 @@ const allocationProblems = (
   const ctx: BookingContext = {
     today: row.startsOn,
     employment: { startsOn: resource.employmentStart, endsOn: resource.employmentEnd },
-    workingDaysPerWeek: new Set(resource.workingDays ?? [1, 2, 3, 4, 5]).size || 1,
     projectCloseDate: project.closeDate,
   };
   const period = periodRules(row.startsOn, row.endsOn, ctx);
@@ -576,22 +561,20 @@ const allocationProblems = (
     }
   }
 
-  let rate: Rate | null = null;
-  if (isLeave) rate = { ratePeriod: 'full-day', rateMinutes: null };
-  else if (row.hoursMinutes !== null) {
-    rate = { ratePeriod: row.per, rateMinutes: row.hoursMinutes };
-    for (const rule of rateRules(rate, ctx.workingDaysPerWeek)) {
-      problems.push(problem(row.row, 'invalid_allocation', RULE_MESSAGES[rule] ?? rule));
-    }
+  // Stage 3 (ADR-0002): work allocations take a daily start and end time, and the rate is gone.
+  // Until the import reads times per row (schedule-daily-view T21), a work row is refused.
+  if (!isLeave && row.hoursMinutes !== null) {
+    problems.push(
+      problem(
+        row.row,
+        'invalid_allocation',
+        'Rows with hours per day or week are no longer imported: allocations now take a daily start and end time',
+      ),
+    );
   }
   const segment =
-    problems.length === 0 && rate !== null
-      ? new Segment({
-          startsOn: row.startsOn,
-          endsOn: row.endsOn,
-          rateMinutes: rate.rateMinutes,
-          ratePeriod: rate.ratePeriod,
-        })
+    problems.length === 0 && isLeave
+      ? new Segment({ startsOn: row.startsOn, endsOn: row.endsOn, ...FULL_DAY })
       : null;
   return { problems, segment };
 };

@@ -23,11 +23,11 @@ const allocationCreate = {
   projectId: '01933b8e-0000-7000-8000-000000000501',
   startsOn: '2026-11-02',
   endsOn: '2026-12-31',
-  rateMinutes: 1200,
-  ratePeriod: 'week',
+  startsAtMinute: 540,
+  endsAtMinute: 780,
   confirm: false,
 };
-const allocationChange = { version: 1, rateMinutes: 600, ratePeriod: 'week', confirm: false };
+const allocationChange = { version: 1, startsAtMinute: 840, endsAtMinute: 960, confirm: false };
 const allocationRemoval = {
   allocationId: '01933b8e-0000-7000-8000-000000000601',
   outcome: 'ended',
@@ -46,7 +46,7 @@ const current = {
   project,
   away: false,
   segments: [
-    { startsOn: '2026-11-02', endsOn: '2026-12-31', rateMinutes: 960, ratePeriod: 'week' },
+    { startsOn: '2026-11-02', endsOn: '2026-12-31', startsAtMinute: 540, endsAtMinute: 780 },
   ],
   needsAttention: false,
   version: 2,
@@ -159,22 +159,33 @@ describe('scheduling write contracts accept the OpenAPI examples', () => {
 describe('scheduling write bodies refuse what the contract forbids', () => {
   it('unknown keys (additionalProperties: false)', () => {
     expect(decodes(AllocationCreate, { ...allocationCreate, version: 1 })).toBe(false);
-    expect(decodes(LeaveBooking, { ...leaveBooking, rateMinutes: 480 })).toBe(false);
+    expect(decodes(LeaveBooking, { ...leaveBooking, startsAtMinute: 540 })).toBe(false);
   });
 
-  it('a rate that is not a quarter hour, zero or past a week', () => {
-    expect(decodes(AllocationCreate, { ...allocationCreate, rateMinutes: 1201 })).toBe(false);
-    expect(decodes(AllocationCreate, { ...allocationCreate, rateMinutes: 0 })).toBe(false);
-    expect(decodes(AllocationCreate, { ...allocationCreate, rateMinutes: 10095 })).toBe(false);
+  it('the rate is gone (schedule-daily-view S3)', () => {
+    const { startsAtMinute: _s, endsAtMinute: _e, ...dates } = allocationCreate;
+    expect(decodes(AllocationCreate, { ...dates, rateMinutes: 1200, ratePeriod: 'week' })).toBe(
+      false,
+    );
+    expect(decodes(AllocationChange, { version: 1, rateMinutes: 600 })).toBe(false);
   });
 
-  it('full-day is leave only', () => {
-    expect(decodes(AllocationCreate, { ...allocationCreate, ratePeriod: 'full-day' })).toBe(false);
-    expect(decodes(AllocationChange, { version: 1, ratePeriod: 'full-day' })).toBe(false);
+  it('a time off the 15-minute step or outside 00:00–24:00 (AC-24)', () => {
+    expect(decodes(AllocationCreate, { ...allocationCreate, startsAtMinute: 545 })).toBe(false);
+    expect(decodes(AllocationCreate, { ...allocationCreate, endsAtMinute: 1455 })).toBe(false);
+    expect(decodes(AllocationCreate, { ...allocationCreate, startsAtMinute: -15 })).toBe(false);
+    expect(decodes(AllocationCreate, { ...allocationCreate, endsAtMinute: 1440 })).toBe(true);
+  });
+
+  it('a work allocation needs both times; a change sends both or neither', () => {
+    const { endsAtMinute: _e, ...startOnly } = allocationCreate;
+    expect(decodes(AllocationCreate, startOnly)).toBe(false);
+    expect(decodes(AllocationChange, { version: 1, startsAtMinute: 540 })).toBe(false);
+    expect(decodes(AllocationChange, { version: 1, endsAtMinute: 780 })).toBe(false);
   });
 
   it('a change needs the version it was opened at; confirm is optional', () => {
-    expect(decodes(AllocationChange, { rateMinutes: 600 })).toBe(false);
+    expect(decodes(AllocationChange, { startsAtMinute: 540, endsAtMinute: 780 })).toBe(false);
     expect(decodes(AllocationChange, { version: 0 })).toBe(false);
     expect(Schema.decodeUnknownSync(AllocationChange)({ version: 2 })).toEqual({ version: 2 });
   });

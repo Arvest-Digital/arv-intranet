@@ -16,7 +16,7 @@ import { makeSchedulingFakes, type SchedulingFakes } from './testing';
 const H = 60;
 
 const week = (startsOn: string, endsOn: string, hours: number) =>
-  new Segment({ startsOn, endsOn, rateMinutes: hours * H, ratePeriod: 'week' });
+  new Segment({ startsOn, endsOn, startsAtMinute: 540, endsAtMinute: 540 + (hours * H) / 5 });
 
 let fakes: SchedulingFakes;
 let planner: ReturnType<SchedulingFakes['user']>;
@@ -75,8 +75,8 @@ describe('bookLeave', () => {
       new Segment({
         startsOn: '2026-11-09',
         endsOn: '2026-11-13',
-        rateMinutes: null,
-        ratePeriod: 'full-day',
+        startsAtMinute: null,
+        endsAtMinute: null,
       }),
     ]);
     expect(saved.lastChangedBy).toBe(userId(planner));

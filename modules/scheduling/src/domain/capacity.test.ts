@@ -4,6 +4,7 @@ import {
   addDays,
   allocatedBetween,
   allocatedOn,
+  type BookedSegment,
   capacityBetween,
   dailyCapacity,
   dailyShare,
@@ -14,7 +15,6 @@ import {
   isoWeekday,
   isoWeekStart,
   isoWeeksInRange,
-  type RateSegment,
   weeklyAllocated,
   weeklyCapacity,
 } from './capacity';
@@ -39,11 +39,17 @@ const terms = (overrides: Partial<EmploymentTerms> = {}): EmploymentTerms => ({
   ...overrides,
 });
 
-const weekly = (hours: number, startsOn = MON, endsOn = '2027-12-31'): RateSegment => ({
+/** `hours` a week spread as a daily interval from 09:00 over `workingDays` days. */
+const weekly = (
+  hours: number,
+  startsOn = MON,
+  endsOn = '2027-12-31',
+  workingDays = 5,
+): BookedSegment => ({
   startsOn,
   endsOn,
-  rateMinutes: hours * 60,
-  ratePeriod: 'week',
+  startsAtMinute: 540,
+  endsAtMinute: 540 + (hours * 60) / workingDays,
 });
 
 const hours = (h: number): Option.Option<Ticks> => Option.some(hoursToTicks(h));
@@ -167,20 +173,17 @@ describe('property: a full week sums to the contract exactly', () => {
         const t = terms({ contractMinutes, workingDays });
         const contract = Option.some(minutesToTicks(contractMinutes));
         expect(capacityBetween(t, NO_HOLIDAYS, MON, SUN)).toEqual(contract);
-        // The `week` rate spreads the same way: a full week allocates the weekly rate.
-        const segment: RateSegment = { ...weekly(0), rateMinutes: contractMinutes };
-        expect(allocatedBetween([segment], t, NO_HOLIDAYS, MON, SUN)).toEqual(contract);
       }
     }
   });
 });
 
-describe('rate → per-day spread', () => {
+describe('interval → per-day spread', () => {
   it.each([
-    { name: 'week rate on a working day', s: weekly(40), date: MON, expected: hours(8) },
-    { name: 'week rate on a weekend day', s: weekly(40), date: SUN, expected: hours(0) },
+    { name: 'an interval on a working day', s: weekly(40), date: MON, expected: hours(8) },
+    { name: 'an interval on a weekend day', s: weekly(40), date: SUN, expected: hours(0) },
     {
-      name: 'week rate on a holiday',
+      name: 'an interval on a holiday',
       s: weekly(40),
       date: THU,
       holidays: [THU],
@@ -189,20 +192,20 @@ describe('rate → per-day spread', () => {
     { name: 'before the segment', s: weekly(40, TUE), date: MON, expected: hours(0) },
     { name: 'after the segment', s: weekly(40, MON, TUE), date: WED, expected: hours(0) },
     {
-      name: 'day rate',
-      s: { startsOn: MON, endsOn: FRI, rateMinutes: 4 * 60, ratePeriod: 'day' } as const,
+      name: 'a 4-hour interval',
+      s: { startsOn: MON, endsOn: FRI, startsAtMinute: 540, endsAtMinute: 540 + 4 * 60 } as const,
       date: TUE,
       expected: hours(4),
     },
     {
       name: 'full-day leave takes the daily share',
-      s: { startsOn: MON, endsOn: FRI, rateMinutes: null, ratePeriod: 'full-day' } as const,
+      s: { startsOn: MON, endsOn: FRI, startsAtMinute: null, endsAtMinute: null } as const,
       date: TUE,
       expected: hours(8),
     },
     {
       name: 'full-day leave skips a holiday',
-      s: { startsOn: MON, endsOn: FRI, rateMinutes: null, ratePeriod: 'full-day' } as const,
+      s: { startsOn: MON, endsOn: FRI, startsAtMinute: null, endsAtMinute: null } as const,
       date: THU,
       holidays: [THU],
       expected: hours(0),
@@ -218,11 +221,11 @@ describe('rate → per-day spread', () => {
   });
 
   it('leave on unknown contract hours is unknown', () => {
-    const leave: RateSegment = {
+    const leave: BookedSegment = {
       startsOn: MON,
       endsOn: FRI,
-      rateMinutes: null,
-      ratePeriod: 'full-day',
+      startsAtMinute: null,
+      endsAtMinute: null,
     };
     expect(allocatedOn(leave, terms({ contractMinutes: null }), NO_HOLIDAYS, MON)).toEqual(
       Option.none(),
@@ -266,7 +269,13 @@ describe('PRD rule table', () => {
     const mondayHoliday: Holidays = new Set([MON]);
     const figures = (t: EmploymentTerms, holidays: Holidays) => ({
       capacity: capacityBetween(t, holidays, MON, SUN),
-      allocated: allocatedBetween([weekly(Number(t.contractMinutes) / 60)], t, holidays, MON, SUN),
+      allocated: allocatedBetween(
+        [weekly(Number(t.contractMinutes) / 60, MON, '2027-12-31', t.workingDays.length)],
+        t,
+        holidays,
+        MON,
+        SUN,
+      ),
     });
 
     expect(figures(fullTimer, NO_HOLIDAYS)).toEqual({ capacity: hours(40), allocated: hours(40) });
@@ -291,11 +300,11 @@ describe('PRD rule table', () => {
     { name: '37.5 h Mon–Fri', t: terms({ contractMinutes: 2250 }), perDay: 7.5 },
     { name: '40 h over 3 days', t: terms({ workingDays: [1, 3, 5] }), perDay: 40 / 3 },
   ])('AC-15: a leave day takes contract ÷ working days ($name)', ({ t, perDay }) => {
-    const leave: RateSegment = {
+    const leave: BookedSegment = {
       startsOn: MON,
       endsOn: SUN,
-      rateMinutes: null,
-      ratePeriod: 'full-day',
+      startsAtMinute: null,
+      endsAtMinute: null,
     };
     const workingDays = new Set(t.workingDays).size;
     const day = Option.getOrThrow(dailyShare(t));
@@ -312,11 +321,11 @@ describe('PRD rule table', () => {
 
   it('AC-15: 5 working days of leave over a holiday week take the full daily capacity each', () => {
     // Leave Mon–Mon (next week), Thursday a holiday → 5 working days booked.
-    const leave: RateSegment = {
+    const leave: BookedSegment = {
       startsOn: MON,
       endsOn: addDays(MON, 7),
-      rateMinutes: null,
-      ratePeriod: 'full-day',
+      startsAtMinute: null,
+      endsAtMinute: null,
     };
     const holidays: Holidays = new Set([THU]);
     expect(

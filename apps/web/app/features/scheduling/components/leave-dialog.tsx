@@ -101,7 +101,7 @@ export function LeaveDialog({
   );
 }
 
-type LeaveField = Exclude<AllocationField, 'rate'>;
+type LeaveField = Exclude<AllocationField, 'time'>;
 
 type LeaveValues = { employeeId: string; projectId: string; startsOn: string; endsOn: string };
 

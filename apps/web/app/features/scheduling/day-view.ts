@@ -6,13 +6,12 @@ import type {
   DayView,
   DayViewRow,
 } from '@arv/contracts/scheduling';
+import { intervalMinutes } from './allocation';
 import {
-  addDays,
   allocationName,
   type CellKind,
   dayMonth,
   isoWeek,
-  mondayOf,
   NO_TEAM,
   STATE_LABEL,
   type StateKind,
@@ -142,9 +141,8 @@ const covers = (segment: AllocationSegment, date: string) =>
   segment.startsOn <= date && date <= segment.endsOn;
 
 /**
- * One work allocation's minutes on each day of the window (AC-01b): a day rate on every working
- * day it covers; a week rate as that week's minutes (`minutesPerWeek`, the server's figure) spread
- * over the working days its week segments cover, which is the rate's daily share. Leave has none.
+ * One work allocation's minutes on each day of the window (AC-01b): its daily interval's length on
+ * every working day a segment covers (schedule-daily-view ADR-0002). Leave has none.
  */
 export function minutesPerDay(
   allocation: BoardAllocation,
@@ -154,25 +152,10 @@ export function minutesPerDay(
   if (allocation.away) return days.map(() => 0);
   const cellOf = new Map(row.days.map((c) => [c.date, c]));
   const working = (date: string) => isWorkingDay(cellOf.get(date), date);
-  const dayRate = (date: string) =>
-    allocation.segments.find((s) => s.ratePeriod === 'day' && covers(s, date) && working(date))
-      ?.rateMinutes ?? 0;
-  const weekShare = new Map<string, number>();
-  for (const date of days) {
-    const monday = mondayOf(date);
-    if (weekShare.has(monday)) continue;
-    const week = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
-    const weekMinutes = allocation.minutesPerWeek.find((w) => w.weekStart === monday)?.minutes ?? 0;
-    const byDay = week.reduce((sum, d) => sum + dayRate(d), 0);
-    const weekDays = week.filter(
-      (d) => working(d) && allocation.segments.some((s) => s.ratePeriod === 'week' && covers(s, d)),
-    ).length;
-    weekShare.set(monday, weekDays > 0 ? Math.max(0, weekMinutes - byDay) / weekDays : 0);
-  }
   return days.map((date) => {
-    const inWeekRate =
-      working(date) && allocation.segments.some((s) => s.ratePeriod === 'week' && covers(s, date));
-    return dayRate(date) + (inWeekRate ? (weekShare.get(mondayOf(date)) ?? 0) : 0);
+    if (!working(date)) return 0;
+    const segment = allocation.segments.find((s) => covers(s, date));
+    return segment ? (intervalMinutes(segment) ?? 0) : 0;
   });
 }
 
@@ -188,15 +171,15 @@ export type DayBarModel = {
   readonly span: number;
   /** The project, the leave type, or «Away» when the viewer may not see it (AC-05). */
   readonly name: string;
-  /** «4h/day», «20h/wk» (several rates in the window joined), or null for leave. */
-  readonly rate: string | null;
+  /** «4h/day» (several intervals in the window joined), or null for leave. */
+  readonly hoursPerDay: string | null;
   readonly leave: boolean;
 };
 
-const rateLabel = (segment: AllocationSegment) =>
-  segment.ratePeriod === 'full-day' || segment.rateMinutes === null
-    ? null
-    : `${halfHours(segment.rateMinutes)}h/${segment.ratePeriod === 'day' ? 'day' : 'wk'}`;
+const hoursPerDayLabel = (segment: AllocationSegment) => {
+  const minutes = intervalMinutes(segment);
+  return minutes === null ? null : `${halfHours(minutes)}h/day`;
+};
 
 /** The bars of a row, earliest first; allocations with no day in the window are left out. */
 export function barsOf(
@@ -216,7 +199,9 @@ export function barsOf(
     const start = data.days.indexOf(from);
     const end = data.days.indexOf(to);
     if (start < 0 || end < start) continue;
-    const rates = [...new Set(inWindow.map(rateLabel).filter((r): r is string => r !== null))];
+    const labels = [
+      ...new Set(inWindow.map(hoursPerDayLabel).filter((l): l is string => l !== null)),
+    ];
     bars.push({
       allocation,
       from,
@@ -224,7 +209,7 @@ export function barsOf(
       start,
       span: end - start + 1,
       name: allocationName(allocation),
-      rate: allocation.away || rates.length === 0 ? null : rates.join(' → '),
+      hoursPerDay: allocation.away || labels.length === 0 ? null : labels.join(' → '),
       leave: allocation.away,
     });
   }
@@ -350,7 +335,7 @@ export type DayProjectGroup = {
 const AWAY_KEY = 'away';
 
 const isLeaveDay = (allocation: BoardAllocation, date: string) =>
-  allocation.segments.some((s) => s.ratePeriod === 'full-day' && covers(s, date));
+  allocation.segments.some((s) => s.startsAtMinute === null && covers(s, date));
 
 /**
  * The same day-view response regrouped by project (AC-01b): work projects by type then name, leave

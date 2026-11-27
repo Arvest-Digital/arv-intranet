@@ -1,5 +1,5 @@
 import { Option } from 'effect';
-import type { Holidays, IsoDate } from './capacity';
+import { type Holidays, type IsoDate, isFullDay } from './capacity';
 import {
   type CellState,
   cellState,
@@ -98,7 +98,7 @@ export const allocationBars = <A extends ScheduledAllocation>(
       allocation,
       from: barFrom,
       to: barTo,
-      away: segments.every((segment) => segment.ratePeriod === 'full-day'),
+      away: segments.every(isFullDay),
     });
   }
   return bars;

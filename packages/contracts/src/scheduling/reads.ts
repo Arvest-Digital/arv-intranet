@@ -18,16 +18,21 @@ export const ProjectRef = Schema.Struct({
 });
 export type ProjectRef = typeof ProjectRef.Type;
 
-/** `day` / `week` for work (AC-07); `full-day` for leave (AC-15). */
-export const RatePeriod = Schema.Literal('day', 'week', 'full-day');
-export type RatePeriod = typeof RatePeriod.Type;
+/**
+ * OpenAPI `MinuteOfDay`: a stored time of day, minutes from midnight in the company time zone, on
+ * a 15-minute step; 1440 = 24:00 (schedule-daily-view ADR-0002).
+ */
+export const MinuteOfDay = Schema.Int.pipe(Schema.between(0, 1440), Schema.multipleOf(15));
 
-/** OpenAPI `AllocationSegment`; `rateMinutes` is null only for `full-day`. */
+/**
+ * OpenAPI `AllocationSegment` (schedule-daily-view S3): both minutes are null exactly for leave;
+ * otherwise hours per day are `endsAtMinute − startsAtMinute` (ADR-0002). There is no rate.
+ */
 export const AllocationSegment = Schema.Struct({
   startsOn: IsoDate,
   endsOn: IsoDate,
-  rateMinutes: Schema.NullOr(Schema.Int.pipe(Schema.between(15, 10080), Schema.multipleOf(15))),
-  ratePeriod: RatePeriod,
+  startsAtMinute: Schema.NullOr(MinuteOfDay),
+  endsAtMinute: Schema.NullOr(MinuteOfDay),
 });
 export type AllocationSegment = typeof AllocationSegment.Type;
 
@@ -206,7 +211,7 @@ export type DayCell = typeof DayCell.Type;
 
 /**
  * OpenAPI `DayViewRow`: a resource's days, the same week figures as the board (never sums of
- * rounded days), and its allocation bars. Bars keep the rate segment until S3.
+ * rounded days), and its allocation bars.
  */
 export const DayViewRow = Schema.Struct({
   employee: EmployeeRef,

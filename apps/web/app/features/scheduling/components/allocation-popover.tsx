@@ -18,7 +18,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '~/shared/ui/popover';
-import { allocationTerms, changedAtText, firstName, rateText } from '../allocation';
+import { allocationTerms, changedAtText, firstName, timeText } from '../allocation';
 import { allocationName, hours, mondayOf, TYPE_LABEL, weekName } from '../board';
 import type { AllocationDialogState } from './allocation-dialog';
 import { TypeChip } from './board-cell';
@@ -85,7 +85,7 @@ export function NewAllocationCellButton({
 }
 
 /**
- * An allocation's block as a button that opens its details (US-03): dates, rate, last changed by
+ * An allocation's block as a button that opens its details (US-03): dates, time, last changed by
  * (AC-07), the week's overbooking, «History» for everyone (US-05) and — for editors — «Edit» and
  * «Remove». Leave is changed with «Book leave», so a leave allocation offers no «Edit».
  */
@@ -167,9 +167,9 @@ export function AllocationPopover({
           <dd className="num text-right text-[13px] leading-5">
             {terms.startsOn} – {terms.endsOn}
           </dd>
-          <dt className="text-xs leading-5 text-muted-foreground">Rate</dt>
+          <dt className="text-xs leading-5 text-muted-foreground">Time</dt>
           <dd className="num text-right text-[13px] leading-5">
-            {rateText(terms.rateMinutes, terms.ratePeriod)}
+            {timeText(terms.startsAtMinute, terms.endsAtMinute)}
           </dd>
           <dt className="text-xs leading-5 text-muted-foreground">This week</dt>
           <dd className="num text-right text-[13px] leading-5">

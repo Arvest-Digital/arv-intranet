@@ -14,7 +14,7 @@ describe('history entries (AC-16)', () => {
       // An import has no effective day of its own: it applies from the allocation's start.
       effectiveFrom: '2026-10-01',
       before: [{ text: '—', tone: 'same' }],
-      after: [{ text: '1 Oct–31 Dec · 20h/wk', tone: 'new' }],
+      after: [{ text: '1 Oct–31 Dec · 09:00–13:00', tone: 'new' }],
     });
   });
 
@@ -23,8 +23,8 @@ describe('history entries (AC-16)', () => {
       label: 'Trimmed',
       note: 'Trimmed when Atlas CRM was closed by Andrii',
       effectiveFrom: '2026-12-01',
-      before: [{ text: '1 Oct–31 Dec · 20h/wk', tone: 'gone' }],
-      after: [{ text: '1 Oct–30 Nov · 20h/wk', tone: 'new' }],
+      before: [{ text: '1 Oct–31 Dec · 09:00–13:00', tone: 'gone' }],
+      after: [{ text: '1 Oct–30 Nov · 09:00–13:00', tone: 'new' }],
     });
   });
 
@@ -34,10 +34,10 @@ describe('history entries (AC-16)', () => {
       who: 'Marko Ivanov',
       note: null,
       effectiveFrom: '2026-11-18',
-      before: [{ text: '1 Oct–30 Nov · 20h/wk', tone: 'gone' }],
+      before: [{ text: '1 Oct–30 Nov · 09:00–13:00', tone: 'gone' }],
       after: [
-        { text: '1 Oct–17 Nov · 20h/wk', tone: 'same' },
-        { text: '18 Nov–30 Nov · 10h/wk', tone: 'new' },
+        { text: '1 Oct–17 Nov · 09:00–13:00', tone: 'same' },
+        { text: '18 Nov–30 Nov · 09:00–11:00', tone: 'new' },
       ],
     });
   });
@@ -51,13 +51,13 @@ describe('history entries (AC-16)', () => {
     ]);
   });
 
-  it('shows a day rate and quarter hours', () => {
+  it('shows the daily interval, up to 24:00 (schedule-daily-view AC-23)', () => {
     const day = { startsOn: '2026-11-02', endsOn: '2026-11-06' };
-    expect(segmentText({ ...day, rateMinutes: 480, ratePeriod: 'day' }, false)).toBe(
-      '2 Nov–6 Nov · 8h/day',
+    expect(segmentText({ ...day, startsAtMinute: 540, endsAtMinute: 1020 }, false)).toBe(
+      '2 Nov–6 Nov · 09:00–17:00',
     );
-    expect(segmentText({ ...day, rateMinutes: 435, ratePeriod: 'day' }, false)).toBe(
-      '2 Nov–6 Nov · 7.25h/day',
+    expect(segmentText({ ...day, startsAtMinute: 1335, endsAtMinute: 1440 }, false)).toBe(
+      '2 Nov–6 Nov · 22:15–24:00',
     );
   });
 });

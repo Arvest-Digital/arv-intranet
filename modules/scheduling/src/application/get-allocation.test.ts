@@ -11,9 +11,9 @@ import { makeSchedulingFakes, type SchedulingFakes } from './testing';
 
 // Today (fakes) is Wednesday 28 October 2026.
 const week = (startsOn: string, endsOn: string, hours: number) =>
-  new Segment({ startsOn, endsOn, rateMinutes: hours * 60, ratePeriod: 'week' });
+  new Segment({ startsOn, endsOn, startsAtMinute: 540, endsAtMinute: 540 + (hours * 60) / 5 });
 const leave = (startsOn: string, endsOn: string) =>
-  new Segment({ startsOn, endsOn, rateMinutes: null, ratePeriod: 'full-day' });
+  new Segment({ startsOn, endsOn, startsAtMinute: null, endsAtMinute: null });
 
 let fakes: SchedulingFakes;
 const changer = UserId.make('00000000-0000-7000-8000-00000000c0de');

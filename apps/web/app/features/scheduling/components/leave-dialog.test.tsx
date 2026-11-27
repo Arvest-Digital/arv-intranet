@@ -101,7 +101,7 @@ describe('LeaveDialog (AC-15)', () => {
     ]);
     const user = userEvent.setup();
     const dialog = await screen.findByRole('dialog', { name: 'Book leave' });
-    expect(within(dialog).queryByLabelText('Rate')).toBeNull();
+    expect(within(dialog).queryByLabelText('Start time')).toBeNull();
 
     await user.click(within(dialog).getByLabelText('Leave type'));
     // Only open leave projects: no work project, no closed leave type.

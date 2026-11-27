@@ -44,10 +44,10 @@ export const allocationSegments = scheduling.table(
       .references(() => allocations.id, { onDelete: 'cascade' }),
     startsOn: date({ mode: 'string' }).notNull(),
     endsOn: date({ mode: 'string' }).notNull(),
-    // Null only when rate_period is full-day (leave takes the full daily capacity, AC-15).
-    rateMinutes: integer(),
-    // day | week | full-day; validated in the domain.
-    ratePeriod: varchar({ length: 8 }).notNull(),
+    // Daily time interval in minutes from midnight, 1440 = 24:00 (ADR-0002). Both null exactly for
+    // leave, which takes the full daily capacity (AC-15); invariants live in the domain.
+    startsAtMinute: integer(),
+    endsAtMinute: integer(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

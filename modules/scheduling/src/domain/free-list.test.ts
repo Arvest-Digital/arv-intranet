@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EDIT_ALLOCATIONS } from '../permissions';
-import type { EmploymentTerms, Holidays, RateSegment } from './capacity';
+import type { BookedSegment, EmploymentTerms, Holidays } from './capacity';
 import { type FreeListCandidate, freeList, freeListPeriod } from './free-list';
 import { hoursToTicks } from './ticks';
 import { employmentEndView, type Viewer } from './visibility';
@@ -26,20 +26,28 @@ const terms = (overrides: Partial<EmploymentTerms> = {}): EmploymentTerms => ({
   ...overrides,
 });
 
+// A `week` rate before stage 3 is now its share of the five working days as a daily interval.
 const seg = (
-  period: RateSegment['ratePeriod'],
+  period: 'day' | 'week' | 'full-day',
   hours: number | null,
   startsOn: string,
   endsOn: string,
-) => ({
+): { segments: BookedSegment[] } => ({
   segments: [
-    { startsOn, endsOn, rateMinutes: hours === null ? null : hours * 60, ratePeriod: period },
+    period === 'full-day' || hours === null
+      ? { startsOn, endsOn, startsAtMinute: null, endsAtMinute: null }
+      : {
+          startsOn,
+          endsOn,
+          startsAtMinute: 540,
+          endsAtMinute: 540 + (period === 'week' ? (hours * 60) / 5 : hours * 60),
+        },
   ],
 });
 
 const candidate = (
   resource: string,
-  allocations: ReadonlyArray<{ segments: ReadonlyArray<RateSegment> }> = [],
+  allocations: ReadonlyArray<{ segments: ReadonlyArray<BookedSegment> }> = [],
   overrides: Partial<EmploymentTerms> = {},
 ): FreeListCandidate<string> => ({ resource, terms: terms(overrides), allocations });
 
@@ -150,7 +158,7 @@ describe('AC-07: free hours are summed day by day', () => {
   const FRI = '2026-11-20';
   const SUN = '2026-11-22';
 
-  const freeThisWeek = (allocations: ReadonlyArray<{ segments: ReadonlyArray<RateSegment> }>) =>
+  const freeThisWeek = (allocations: ReadonlyArray<{ segments: ReadonlyArray<BookedSegment> }>) =>
     freeList([candidate('r', allocations)], NO_HOLIDAYS, MON, 1, h(0)).entries[0]?.freePerWeek;
 
   it.each([

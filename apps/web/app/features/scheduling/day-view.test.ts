@@ -26,7 +26,7 @@ describe('dayCellView', () => {
 });
 
 describe('minutesPerDay', () => {
-  it('spreads a week rate over the working days it covers, skipping the holiday', () => {
+  it('spreads an interval over the working days it covers, skipping the holiday', () => {
     const olena = dayViewFixture().rows[0];
     const atlas = olena?.allocations[0];
     if (!olena || !atlas) throw new Error('fixture');
@@ -42,7 +42,7 @@ describe('bars', () => {
     const iryna = view.rows[2];
     if (!iryna) throw new Error('fixture');
     const bars = barsOf(iryna, view);
-    expect(bars.map((b) => [b.name, b.start, b.span, b.rate])).toEqual([
+    expect(bars.map((b) => [b.name, b.start, b.span, b.hoursPerDay])).toEqual([
       ['Atlas CRM', 0, 3, '8h/day'],
       ['Cobalt billing', 2, 2, '8h/day'],
     ]);

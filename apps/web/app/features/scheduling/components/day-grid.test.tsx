@@ -75,9 +75,9 @@ describe('day view by people (AC-01)', () => {
 
   it('draws each allocation as one labelled bar across its days, leave as its own bar', () => {
     renderAt(<PeopleDayGrid data={dayViewFixture()} today={TODAY} />);
-    const atlas = screen.getByTitle('Atlas CRM, 20h/wk, Mon 16 Nov – Wed 25 Nov');
+    const atlas = screen.getByTitle('Atlas CRM, 4h/day, Mon 16 Nov – Wed 25 Nov');
     expect(atlas.textContent).toContain('Atlas CRM');
-    expect(atlas.textContent).toContain('20h/wk');
+    expect(atlas.textContent).toContain('4h/day');
     expect(atlas.closest('td')?.getAttribute('colspan')).toBe('10');
 
     const leave = screen.getByTitle('Annual leave, Thu 26 Nov');

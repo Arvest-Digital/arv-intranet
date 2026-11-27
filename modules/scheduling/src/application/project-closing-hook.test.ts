@@ -10,7 +10,7 @@ const H = 60;
 const CLOSE_DATE = '2026-11-13';
 
 const week = (startsOn: string, endsOn: string, hours: number) =>
-  new Segment({ startsOn, endsOn, rateMinutes: hours * H, ratePeriod: 'week' });
+  new Segment({ startsOn, endsOn, startsAtMinute: 540, endsAtMinute: 540 + (hours * H) / 5 });
 
 let fakes: SchedulingFakes;
 

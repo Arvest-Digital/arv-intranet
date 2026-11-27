@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { EmploymentTerms, Holidays, RateSegment } from './capacity';
+import type { BookedSegment, EmploymentTerms, Holidays } from './capacity';
 import {
   allocationImpact,
   changeImpact,
@@ -22,7 +22,7 @@ const SUN2 = '2026-11-29';
 const NO_HOLIDAYS: Holidays = new Set();
 const h = hoursToTicks;
 
-type Alloc = { readonly id: string; readonly segments: ReadonlyArray<RateSegment> };
+type Alloc = { readonly id: string; readonly segments: ReadonlyArray<BookedSegment> };
 
 const fullTime: EmploymentTerms = {
   contractMinutes: 40 * 60,
@@ -45,11 +45,18 @@ const work = (
   endsOn: string,
 ): Alloc => ({
   id,
-  segments: [{ startsOn, endsOn, rateMinutes: hours * 60, ratePeriod: period }],
+  segments: [
+    {
+      startsOn,
+      endsOn,
+      startsAtMinute: 540,
+      endsAtMinute: 540 + (period === 'week' ? (hours * 60) / 5 : hours * 60),
+    },
+  ],
 });
 const leave = (id: string, startsOn: string, endsOn: string): Alloc => ({
   id,
-  segments: [{ startsOn, endsOn, rateMinutes: null, ratePeriod: 'full-day' }],
+  segments: [{ startsOn, endsOn, startsAtMinute: null, endsAtMinute: null }],
 });
 
 describe('weekly-only rule', () => {
@@ -70,8 +77,8 @@ describe('weekly-only rule', () => {
 
 describe('AC-10: overbooking warning', () => {
   it('32 h capacity, 24 h allocated, a 16 h allocation → 8 h over in that week only', () => {
-    const existing = work('a', 'week', 24, MON, SUN);
-    const proposed = work('new', 'week', 16, MON, SUN2);
+    const existing = work('a', 'day', 6, MON, SUN);
+    const proposed = work('new', 'day', 4, MON, SUN2);
     const impact = allocationImpact(
       { terms: thirtyTwo, allocations: [existing] },
       proposed,
@@ -102,7 +109,7 @@ describe('AC-10: overbooking warning', () => {
   });
 
   it('judges an allocation starting mid-week on its whole week', () => {
-    const existing = work('a', 'week', 32, MON, SUN);
+    const existing = work('a', 'day', 8, MON, SUN);
     const proposed = work('new', 'day', 2, WED, THU);
     const impact = allocationImpact(
       { terms: thirtyTwo, allocations: [existing] },
@@ -131,8 +138,8 @@ describe('AC-10: overbooking warning', () => {
     const proposed: Alloc = {
       id: 'x',
       segments: [
-        { startsOn: MON, endsOn: SUN, rateMinutes: 16 * 60, ratePeriod: 'week' },
-        { startsOn: MON2, endsOn: SUN2, rateMinutes: 8 * 60, ratePeriod: 'week' },
+        { startsOn: MON, endsOn: SUN, startsAtMinute: 540, endsAtMinute: 540 + (16 * 60) / 5 },
+        { startsOn: MON2, endsOn: SUN2, startsAtMinute: 540, endsAtMinute: 540 + (8 * 60) / 5 },
       ],
     };
     const impact = allocationImpact(
@@ -298,7 +305,7 @@ describe('schedule-daily-view AC-06: a day over its daily capacity is overbooked
   it('judges exact ticks: a sliver over a day is overbooked, a day exactly full is not', () => {
     const sliver: Alloc = {
       id: 's',
-      segments: [{ startsOn: THU, endsOn: THU, rateMinutes: 1, ratePeriod: 'day' }],
+      segments: [{ startsOn: THU, endsOn: THU, startsAtMinute: 540, endsAtMinute: 540 + 1 }],
     };
     const judged = overbookingOf(
       { terms: fullTime, allocations: [work('a', 'day', 8, MON, FRI), sliver] },

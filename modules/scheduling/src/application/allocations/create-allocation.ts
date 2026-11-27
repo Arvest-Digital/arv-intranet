@@ -20,8 +20,9 @@ export interface AllocationCreateInput {
   readonly projectId: ProjectId;
   readonly startsOn: IsoDate;
   readonly endsOn: IsoDate;
-  readonly rateMinutes: number;
-  readonly ratePeriod: 'day' | 'week';
+  /** The daily interval, minutes from midnight (schedule-daily-view AC-23). */
+  readonly startsAtMinute: number;
+  readonly endsAtMinute: number;
   /** The user saw the overbooking warning and confirms it (AC-10, ADR-0010). */
   readonly confirm?: boolean;
 }
@@ -60,8 +61,8 @@ export const createAllocation = (input: AllocationCreateInput) =>
           {
             startsOn: input.startsOn,
             endsOn: input.endsOn,
-            rateMinutes: input.rateMinutes,
-            ratePeriod: input.ratePeriod,
+            startsAtMinute: input.startsAtMinute,
+            endsAtMinute: input.endsAtMinute,
           },
           bookingContext(today, facts, project),
         );

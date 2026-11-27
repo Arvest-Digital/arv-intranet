@@ -69,7 +69,7 @@ describe('HistoryPanel', () => {
     expect(within(trimmedItem!).getByText('2 Nov 2026, 10:15')).toBeTruthy();
     expect(
       within(within(trimmedItem!).getByRole('list', { name: 'After' })).getByText(
-        '1 Oct–30 Nov · 20h/wk',
+        '1 Oct–30 Nov · 09:00–13:00',
       ),
     ).toBeTruthy();
     expect(
@@ -77,7 +77,7 @@ describe('HistoryPanel', () => {
     ).toBeTruthy();
     expect(within(importedItem!).getByText('Andrii Melnyk')).toBeTruthy();
     expect(within(changedItem!).getByText('Marko Ivanov')).toBeTruthy();
-    expect(within(changedItem!).getByText('18 Nov–30 Nov · 10h/wk')).toBeTruthy();
+    expect(within(changedItem!).getByText('18 Nov–30 Nov · 09:00–11:00')).toBeTruthy();
 
     expect(within(panel).getByText(HISTORY_MESSAGE.covers)).toBeTruthy();
     expect(within(panel).queryByText(HISTORY_MESSAGE.redacted)).toBeNull();

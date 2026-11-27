@@ -8,10 +8,10 @@ import { makeSchedulingFakes, type SchedulingFakes } from './testing';
 const H = 60;
 
 const week = (startsOn: string, endsOn: string, hours: number) =>
-  new Segment({ startsOn, endsOn, rateMinutes: hours * H, ratePeriod: 'week' });
+  new Segment({ startsOn, endsOn, startsAtMinute: 540, endsAtMinute: 540 + (hours * H) / 5 });
 
 const day = (startsOn: string, endsOn: string, hours: number) =>
-  new Segment({ startsOn, endsOn, rateMinutes: hours * H, ratePeriod: 'day' });
+  new Segment({ startsOn, endsOn, startsAtMinute: 540, endsAtMinute: 540 + hours * H });
 
 let fakes: SchedulingFakes;
 
@@ -42,21 +42,22 @@ describe('CapacityImpactCheck.termsChange', () => {
       workingDayStart: 540,
     }) satisfies EmployeeTerms;
 
-  it('lists every coming week 24 contract hours would overbook, and writes nothing (AC-19c)', async () => {
+  it('lists every coming week 15 contract hours would overbook, and writes nothing (AC-19c)', async () => {
     const resource = fakes.seedResource({ contractMinutes: 40 * H });
     const client = fakes.seedProject();
     const by = planner();
-    // 32 of 40 hours in four coming weeks; the week of 2026-11-30 is already over at 48 hours.
+    // 6 h a day (30 of 40 hours) in four coming weeks; the week of 2026-11-30 is already over at
+    // 10 h a day (50 hours).
     const fits = fakes.seedAllocation(
       resource.employeeId,
       client.id,
-      [week('2026-11-02', '2026-11-29', 32)],
+      [day('2026-11-02', '2026-11-29', 6)],
       by,
     );
     const over = fakes.seedAllocation(
       resource.employeeId,
       fakes.seedProject().id,
-      [week('2026-11-30', '2026-12-06', 48)],
+      [day('2026-11-30', '2026-12-06', 10)],
       by,
     );
     // A week before this one is never reported, overbooked or not.
@@ -69,19 +70,19 @@ describe('CapacityImpactCheck.termsChange', () => {
     const before = fakes.allocations();
 
     const weeks = await check((port) =>
-      port.termsChange(resource.employeeId, termsOf(24 * H, [1, 2, 3])),
+      port.termsChange(resource.employeeId, termsOf(15 * H, [1, 2, 3])),
     );
 
-    // 32 h over three 8-hour days overbooks each of them; the already overbooked week of
-    // 2026-11-30 gets worse (8 → 24 h over) and gains overbooked days, so it is named too (AC-07).
+    // 6 h on each of three 5-hour days overbooks them (18 of 15 hours); the already overbooked
+    // week of 2026-11-30 gets worse (10 → 15 h over), so it is named too (AC-07).
     const days = (monday: string, n: number) =>
       Array.from({ length: n }, (_, i) => {
         const d = new Date(`${monday}T00:00:00Z`);
         d.setUTCDate(d.getUTCDate() + i);
         return d.toISOString().slice(0, 10);
       });
-    // Thursday and Friday stop being worked; their hours (32 h ÷ 5 = 6.4 h, or 48 h ÷ 5 = 9.6 h)
-    // move onto Monday to Wednesday (design V3 «no longer a working day, 6.4h booked»).
+    // Thursday and Friday stop being worked; the 6 h (or 10 h) booked on each lapses (design V3
+    // «no longer a working day, 6h booked»).
     const lost = (weekStart: string, bookedMinutes: number) =>
       days(weekStart, 5)
         .slice(3)
@@ -90,32 +91,32 @@ describe('CapacityImpactCheck.termsChange', () => {
       ...['2026-11-02', '2026-11-09', '2026-11-16', '2026-11-23'].map((weekStart) => ({
         employeeId: resource.employeeId,
         weekStart,
-        allocatedMinutes: 32 * H,
-        capacityMinutes: 24 * H,
-        overMinutes: 8 * H,
+        allocatedMinutes: 18 * H,
+        capacityMinutes: 15 * H,
+        overMinutes: 3 * H,
         overbookedDays: days(weekStart, 3),
         daysOver: days(weekStart, 3).map((date) => ({
           date,
-          capacityMinutes: 8 * H,
-          allocatedMinutes: 640,
-          overMinutes: 160,
+          capacityMinutes: 5 * H,
+          allocatedMinutes: 6 * H,
+          overMinutes: 1 * H,
         })),
-        daysLost: lost(weekStart, 384),
+        daysLost: lost(weekStart, 6 * H),
       })),
       {
         employeeId: resource.employeeId,
         weekStart: '2026-11-30',
-        allocatedMinutes: 48 * H,
-        capacityMinutes: 24 * H,
-        overMinutes: 24 * H,
+        allocatedMinutes: 30 * H,
+        capacityMinutes: 15 * H,
+        overMinutes: 15 * H,
         overbookedDays: days('2026-11-30', 3),
         daysOver: days('2026-11-30', 3).map((date) => ({
           date,
-          capacityMinutes: 8 * H,
-          allocatedMinutes: 16 * H,
-          overMinutes: 8 * H,
+          capacityMinutes: 5 * H,
+          allocatedMinutes: 10 * H,
+          overMinutes: 5 * H,
         })),
-        daysLost: lost('2026-11-30', 576),
+        daysLost: lost('2026-11-30', 10 * H),
       },
     ]);
     expect(fakes.history()).toEqual([]);

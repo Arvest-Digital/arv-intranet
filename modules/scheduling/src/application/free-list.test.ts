@@ -14,11 +14,11 @@ const H = 60;
 const hours = (n: number) => n * TICKS_PER_HOUR;
 
 const week = (startsOn: string, endsOn: string, perWeek: number) =>
-  new Segment({ startsOn, endsOn, rateMinutes: perWeek * H, ratePeriod: 'week' });
+  new Segment({ startsOn, endsOn, startsAtMinute: 540, endsAtMinute: 540 + (perWeek * H) / 5 });
 const leave = (startsOn: string, endsOn: string) =>
-  new Segment({ startsOn, endsOn, rateMinutes: null, ratePeriod: 'full-day' });
+  new Segment({ startsOn, endsOn, startsAtMinute: null, endsAtMinute: null });
 const daily = (startsOn: string, endsOn: string, perDay: number) =>
-  new Segment({ startsOn, endsOn, rateMinutes: perDay * H, ratePeriod: 'day' });
+  new Segment({ startsOn, endsOn, startsAtMinute: 540, endsAtMinute: 540 + perDay * H });
 
 let fakes: SchedulingFakes;
 let viewer: Actor;

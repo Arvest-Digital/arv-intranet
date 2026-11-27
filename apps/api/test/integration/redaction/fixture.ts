@@ -111,16 +111,16 @@ export interface Fixture {
 const workSegment: SegmentSeed = {
   startsOn: day(-30),
   endsOn: WORK_END,
-  rateMinutes: 1200,
-  ratePeriod: 'week',
+  startsAtMinute: 540,
+  endsAtMinute: 780,
 };
 /** The first day of every resource's `late` allocation, wholly after `END`. */
 export const LATE_START = day(50);
 const lateSegment: SegmentSeed = {
   startsOn: LATE_START,
   endsOn: day(70),
-  rateMinutes: 600,
-  ratePeriod: 'week',
+  startsAtMinute: 540,
+  endsAtMinute: 660,
 };
 /** The Monday of every resource's week of leave (Monday to Friday). */
 export const LEAVE_MONDAY = addDays(mondayOf(day(0)), 21);
@@ -128,8 +128,8 @@ const leaveMonday = LEAVE_MONDAY;
 const leaveSegment: SegmentSeed = {
   startsOn: leaveMonday,
   endsOn: addDays(leaveMonday, 4),
-  rateMinutes: null,
-  ratePeriod: 'full-day',
+  startsAtMinute: null,
+  endsAtMinute: null,
 };
 
 export const seedFixture = (): Promise<Fixture> =>

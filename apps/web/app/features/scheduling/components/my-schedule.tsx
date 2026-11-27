@@ -3,6 +3,7 @@ import { ClockIcon, LockIcon, PlaneIcon, UserXIcon } from 'lucide-react';
 import { cn } from '~/shared/lib/utils';
 import { Badge } from '~/shared/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
+import { intervalMinutes } from '../allocation';
 import {
   allocationName,
   type CellView,
@@ -23,14 +24,13 @@ import { DayPersonRows, DayTable } from './day-grid';
 /** Shown under the own schedule: it cannot be changed from here (AC-17, AC-12). */
 const READ_ONLY_NOTE = 'Your schedule is read-only. Ask a planner to change an allocation.';
 
-/** «8h / day», «40h / week», «Full working days» (leave, AC-15); «Varies» across segments. */
-export function rateLabel(allocation: BoardAllocation): string {
+/** «8h / day», «Full working days» (leave, AC-15); «Varies» across segments. */
+export function hoursPerDayLabel(allocation: BoardAllocation): string {
   const labels = new Set(
-    allocation.segments.map((segment) =>
-      segment.ratePeriod === 'full-day' || segment.rateMinutes === null
-        ? 'Full working days'
-        : `${hours(segment.rateMinutes)}h / ${segment.ratePeriod}`,
-    ),
+    allocation.segments.map((segment) => {
+      const minutes = intervalMinutes(segment);
+      return minutes === null ? 'Full working days' : `${hours(minutes)}h / day`;
+    }),
   );
   return labels.size === 1 ? ([...labels][0] ?? '') : 'Varies';
 }
@@ -285,7 +285,7 @@ export function MyAllocations({
                       </span>
                     </TableCell>
                     <TableCell className="num">{spanLabel(allocation)}</TableCell>
-                    <TableCell className="num text-right">{rateLabel(allocation)}</TableCell>
+                    <TableCell className="num text-right">{hoursPerDayLabel(allocation)}</TableCell>
                     <TableCell className="num text-right">{hours(minutes)}h</TableCell>
                   </TableRow>
                 );

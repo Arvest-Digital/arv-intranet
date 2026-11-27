@@ -78,8 +78,8 @@ const projectRef = (project: BoardAllocation['project']) =>
 const segmentDto = (s: Segment) => ({
   startsOn: s.startsOn,
   endsOn: s.endsOn,
-  rateMinutes: s.rateMinutes,
-  ratePeriod: s.ratePeriod,
+  startsAtMinute: s.startsAtMinute,
+  endsAtMinute: s.endsAtMinute,
 });
 
 /** OpenAPI `DayOver`: one overbooked day in exact minutes (schedule-daily-view AC-06, AC-07). */
@@ -317,15 +317,6 @@ const SCHEDULING_ERROR_TAGS: ReadonlySet<string> = new Set<SchedulingError['_tag
   'ImportConfirmationRequired',
 ]);
 
-/**
- * Rules the request schema already refuses (hours above 0, in quarter hours): should one ever reach
- * the domain it answers the same `platform.validation_failed` the schema would.
- */
-const SCHEMA_RULES: ReadonlySet<AllocationRule> = new Set<AllocationRule>([
-  'hours_not_positive',
-  'hours_not_quarter_hour',
-]);
-
 /** Which code a broken rule answers with, most fundamental first when several break at once. */
 const RULE_CODES = [
   {
@@ -335,11 +326,19 @@ const RULE_CODES = [
   },
   {
     code: SchedulingErrorCodes.invalidAllocation,
-    rules: ['end_before_start', 'hours_over_24_per_day', 'hours_over_24_per_working_day'],
+    rules: [
+      'end_before_start',
+      'interval_end_not_after_start',
+      'interval_off_quarter_hour',
+      'hours_over_24_per_day',
+    ],
     message: (rules: ReadonlyArray<AllocationRule>) =>
       rules.includes('end_before_start')
         ? 'The end date is before the start date'
-        : 'An allocation can take at most 24 hours a working day',
+        : rules.includes('interval_end_not_after_start') ||
+            rules.includes('interval_off_quarter_hour')
+          ? 'The end must be after the start, and times go in 15-minute steps'
+          : 'An allocation can take at most 24 hours a working day',
   },
   {
     code: SchedulingErrorCodes.pastNotRewritable,
@@ -370,23 +369,14 @@ const RULE_CODES = [
 
 /** AC-09, AC-09b, AC-13, AC-15, AC-25: every rule the input breaks, under the most fundamental code. */
 const allocationRulesBroken = ({ rules, lastBookableDate }: AllocationRulesBroken) => {
-  const contractRules = rules.filter((r): r is ContractAllocationRule => !SCHEMA_RULES.has(r));
-  const [first, ...rest] = contractRules;
-  const match = RULE_CODES.find((entry) =>
-    (entry.rules as ReadonlyArray<ContractAllocationRule>).some((r) => contractRules.includes(r)),
-  );
-  if (first === undefined || match === undefined) {
-    const details: ValidationIssues = {
-      issues: [{ path: 'rateMinutes', message: 'Hours must be above 0, in quarter hours' }],
-    };
-    return new Invalid({
-      message: 'rateMinutes: Hours must be above 0, in quarter hours',
-      code: 'platform.validation_failed',
-      details,
-    });
-  }
+  // The domain's rule names are the contract's (`RuleViolations.rules`).
+  const contractRules: ReadonlyArray<ContractAllocationRule> = rules;
+  const match =
+    RULE_CODES.find((entry) =>
+      (entry.rules as ReadonlyArray<ContractAllocationRule>).some((r) => contractRules.includes(r)),
+    ) ?? RULE_CODES[1]; // every rule is listed above; `invalid_allocation` is only the type's fallback
   const details: AllocationRuleViolations = {
-    rules: [first, ...rest],
+    rules,
     ...(lastBookableDate === null ? {} : { lastBookableDate }),
   };
   return new Invalid({

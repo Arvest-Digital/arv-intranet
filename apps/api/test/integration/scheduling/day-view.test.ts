@@ -120,8 +120,8 @@ const setup = () =>
           {
             startsOn: monday,
             endsOn: addDays(nextMonday, 2),
-            rateMinutes: 1200,
-            ratePeriod: 'week',
+            startsAtMinute: 540,
+            endsAtMinute: 780,
           },
         ],
         lastChangedBy: planner!.id,
@@ -133,8 +133,8 @@ const setup = () =>
           {
             startsOn: addDays(nextMonday, 3),
             endsOn: addDays(nextMonday, 3),
-            rateMinutes: null,
-            ratePeriod: 'full-day',
+            startsAtMinute: null,
+            endsAtMinute: null,
           },
         ],
         lastChangedBy: planner!.id,
@@ -239,8 +239,8 @@ describe('GET /scheduling/day-view (AC-01, AC-03, AC-04)', () => {
         {
           startsOn: monday,
           endsOn: addDays(NEXT_MONDAY(), 2),
-          rateMinutes: 1200,
-          ratePeriod: 'week',
+          startsAtMinute: 540,
+          endsAtMinute: 780,
         },
       ],
       lastChangedBy: { name: 'Test Planner' },

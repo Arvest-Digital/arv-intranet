@@ -120,7 +120,7 @@ const setup = () =>
       makeProject({ name: 'Atlas' }),
       makeProject({ name: 'Sick leave', type: 'leave' }),
     ]);
-    const work = { rateMinutes: 1200, ratePeriod: 'week' as const };
+    const work = { startsAtMinute: 540, endsAtMinute: 780 };
     const leaveMonday = addDays(mondayOf(day(0)), 21);
     const [annWork, annLeave, bobWork] = await seedAllocations(db, [
       makeAllocation({
@@ -136,8 +136,8 @@ const setup = () =>
           {
             startsOn: leaveMonday,
             endsOn: addDays(leaveMonday, 4),
-            rateMinutes: null,
-            ratePeriod: 'full-day',
+            startsAtMinute: null,
+            endsAtMinute: null,
           },
         ],
         lastChangedBy: planner!.id,
@@ -357,7 +357,7 @@ describe('GET /scheduling/allocations/:allocationId (US-05)', () => {
       lastChangedBy: { id: s.planner.id, name: 'Test Planner' },
     });
     expect(allocation.segments).toEqual([
-      { startsOn: day(-30), endsOn: day(120), rateMinutes: 1200, ratePeriod: 'week' },
+      { startsOn: day(-30), endsOn: day(120), startsAtMinute: 540, endsAtMinute: 780 },
     ]);
   });
 
@@ -392,7 +392,7 @@ describe('GET /scheduling/allocations/:allocationId/history (AC-16)', () => {
   it('answers 200 with a page oldest first, even for a removed allocation', async () => {
     const s = await setup();
     const removedId = '01933b8e-0000-7000-8000-00000000a110';
-    const segment = { startsOn: day(-60), endsOn: day(30), rateMinutes: 600, ratePeriod: 'week' };
+    const segment = { startsOn: day(-60), endsOn: day(30), startsAtMinute: 540, endsAtMinute: 660 };
     await withDb((db) =>
       seedAllocationHistory(db, [
         makeHistoryEntry({
@@ -438,6 +438,35 @@ describe('GET /scheduling/allocations/:allocationId/history (AC-16)', () => {
     );
     expect(second.items.map((item) => item.changeKind)).toEqual(['removed']);
     expect(second).toMatchObject({ hasNext: false, hasPrev: true, nextCursor: null });
+  });
+
+  it('reads a leave snapshot stored in the rate shape before stage 3 as leave (schedule-daily-view ADR-0003)', async () => {
+    const s = await setup();
+    const legacyLeave = {
+      startsOn: day(-10),
+      endsOn: day(-8),
+      rateMinutes: null,
+      ratePeriod: 'full-day',
+    };
+    await withDb((db) =>
+      seedAllocationHistory(db, [
+        makeHistoryEntry({
+          allocationId: s.annLeave.id,
+          employeeId: s.ann.id,
+          projectId: s.sick.id,
+          changedBy: s.planner.id,
+          afterValues: [legacyLeave as never],
+          createdAt: new Date(Date.now() - DAY_MS),
+        }),
+      ]),
+    );
+
+    const res = await call(`/scheduling/allocations/${s.annLeave.id}/history`, s.token);
+    expect(res.status).toBe(200);
+    const page = await body(AllocationHistoryPage, res);
+    expect(page.items.map((item) => item.after)).toEqual([
+      [{ startsOn: day(-10), endsOn: day(-8), startsAtMinute: null, endsAtMinute: null }],
+    ]);
   });
 
   it('answers an empty page for an unknown id, 403 without permission', async () => {
