@@ -1,4 +1,8 @@
-import type { EmployeeRecord, ResourceWeekOver } from '@arv/contracts/org';
+import {
+  type EmployeeRecord,
+  type ResourceWeekOver,
+  WORKING_DAY_START_RULE,
+} from '@arv/contracts/org';
 
 /** The permission that shows «People» in the navigation and opens the employee records (AC-22). */
 export const MANAGE_EMPLOYEE_RECORDS = 'org:manage-employee-records';
@@ -15,6 +19,7 @@ export type RecordField =
   | 'teamId'
   | 'contractHours'
   | 'workingDays'
+  | 'workingDayStart'
   | 'employmentStart'
   | 'employmentEnd'
   | 'userId';
@@ -96,6 +101,7 @@ export const RULE_MESSAGE = {
   fullName: 'Enter a full name',
   contractHours: 'Contract hours must be more than 0 and at most 60',
   workingDays: 'Select at least one working day',
+  workingDayStart: WORKING_DAY_START_RULE,
   endBeforeStart: 'End date is before start date',
   date: 'Enter a date as YYYY-MM-DD',
   loginLinked: (holder: string) => `This login is already linked to ${holder}.`,
@@ -113,6 +119,42 @@ export const WEEKDAYS = [
   { day: 6, short: 'Sat', letter: 'S' },
   { day: 7, short: 'Sun', letter: 'S' },
 ] as const;
+
+/** A new record's working-day start unless set otherwise: 09:00 (schedule-daily-view AC-27). */
+export const DEFAULT_WORKING_DAY_START = 540;
+
+/** The working-day starts the form offers: every 15-minute step from 00:00 to 23:45 (AC-27b). */
+export const WORKING_DAY_STARTS: ReadonlyArray<number> = Array.from(
+  { length: 96 },
+  (_, step) => step * 15,
+);
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * Minutes from midnight as a clock: 540 → «09:00», 1440 → «24:00». An end off a whole minute keeps
+ * its seconds («12:34:17»), so working hours are shown exactly (AC-27b).
+ */
+export function clockText(minute: number): string {
+  const seconds = Math.round(minute * 60);
+  const hh = Math.floor(seconds / 3600);
+  const mm = Math.floor((seconds % 3600) / 60);
+  const ss = seconds % 60;
+  return ss === 0 ? `${pad(hh)}:${pad(mm)}` : `${pad(hh)}:${pad(mm)}:${pad(ss)}`;
+}
+
+/** «09:00» → 540; null when it is not a clock time. */
+export function parseClock(raw: string): number | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(raw.trim());
+  if (!match) return null;
+  const minutes = Number(match[2]);
+  const minute = Number(match[1]) * 60 + minutes;
+  return minutes < 60 && minute <= 24 * 60 ? minute : null;
+}
+
+/** Working hours: the start plus the daily capacity, exact — «09:00–15:24» for 6 h 24 min (AC-27, AC-27b). */
+export const workingHoursText = (startMinute: number, dailyMinutes: number) =>
+  `${clockText(startMinute)}–${clockText(startMinute + dailyMinutes)}`;
 
 /** Hours with at most two decimals and no trailing zeros: 2400 min → «40», 450 → «7.5». */
 export const hoursOf = (minutes: number) => String(Math.round((minutes / 60) * 100) / 100);

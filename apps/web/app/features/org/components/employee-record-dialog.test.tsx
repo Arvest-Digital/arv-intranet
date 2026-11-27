@@ -1,3 +1,4 @@
+import { WORKING_DAY_START_RULE } from '@arv/contracts/org';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRoutesStub } from 'react-router';
@@ -246,6 +247,72 @@ describe('EmployeeRecordDialog', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(forms).toHaveLength(2));
     expect(forms[1]!.get('version')).toBe('4');
+  });
+
+  it('starts a new record at 09:00 and shows working hours as start plus daily capacity (AC-27, AC-27b)', async () => {
+    const forms = renderWithAction(<EmployeeRecordDialog {...dialogProps} />, saved);
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'New employee record' });
+    await user.type(within(dialog).getByLabelText('Full name'), 'Nadiia Moroz');
+    // 32h over Mon–Fri: 6 h 24 min a day, so the working day ends off a 15-minute step.
+    await user.type(within(dialog).getByLabelText('Contract hours per week'), '32');
+
+    const start = within(dialog).getByLabelText('Working day starts');
+    expect(start.textContent).toContain('09:00');
+    expect(within(dialog).getByText('09:00–15:24')).toBeTruthy();
+
+    // The choices are the day's 15-minute steps.
+    await user.click(start);
+    const options = (await screen.findAllByRole('option')).map((o) => o.textContent);
+    expect(options).toHaveLength(96);
+    expect(options.slice(0, 3)).toEqual(['00:00', '00:15', '00:30']);
+    expect(options.at(-1)).toBe('23:45');
+    expect(options).not.toContain('09:10');
+    await user.click(screen.getByRole('option', { name: '09:00' }));
+
+    await user.click(within(dialog).getByRole('button', { name: 'Create record' }));
+    await waitFor(() => expect(forms).toHaveLength(1));
+    expect(forms[0]!.get('workingDayStart')).toBe('09:00');
+  });
+
+  it('moves the working hours with the start, keeping capacity and allocations (AC-27)', async () => {
+    const forms = renderWithAction(<EmployeeRecordDialog {...dialogProps} record={olena} />, saved);
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'Edit employee record' });
+    expect(within(dialog).getByText('09:00–17:00')).toBeTruthy();
+    expect(within(dialog).queryByText('Allocations are not moved.')).toBeNull();
+
+    await user.click(within(dialog).getByLabelText('Working day starts'));
+    await user.click(await screen.findByRole('option', { name: '08:00' }));
+
+    expect(within(dialog).getByText('08:00–16:00')).toBeTruthy();
+    expect(within(dialog).getByText('8h')).toBeTruthy();
+    expect(within(dialog).getByText('40h')).toBeTruthy();
+    expect(within(dialog).getByText('Allocations are not moved.')).toBeTruthy();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(forms).toHaveLength(1));
+    expect(forms[0]!.get('workingDayStart')).toBe('08:00');
+  });
+
+  it('shows the refusal of a working day ending after 24:00 under the start (AC-27b)', async () => {
+    renderWithAction(<EmployeeRecordDialog {...dialogProps} record={olena} />, {
+      ok: false,
+      kind: 'invalid',
+      fieldErrors: { workingDayStart: WORKING_DAY_START_RULE },
+    });
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByLabelText('Working day starts'));
+    await user.click(await screen.findByRole('option', { name: '17:00' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+
+    const start = within(dialog).getByLabelText('Working day starts');
+    await waitFor(() => expect(start.getAttribute('aria-invalid')).toBe('true'));
+    expect(document.getElementById(start.getAttribute('aria-describedby')!)!.textContent).toBe(
+      WORKING_DAY_START_RULE,
+    );
+    expect(screen.getByRole('dialog')).toBeTruthy();
   });
 
   it('keeps the login as it is when the access list cannot be read', async () => {

@@ -4,7 +4,6 @@ import {
   EmployeeRecordRuleViolations,
   LoginAlreadyLinkedDetails,
   OrgErrorCodes,
-  WORKING_DAY_START_RULE,
 } from '@arv/contracts/org';
 import { Option, Schema } from 'effect';
 import type { ApiFailure } from '~/shared/lib/api.server';
@@ -13,6 +12,7 @@ import {
   type FieldErrors,
   NONE,
   overbookedWeekOf,
+  parseClock,
   type RecordField,
   RULE_MESSAGE,
 } from './employee-record';
@@ -23,6 +23,8 @@ export type RecordInput = {
   readonly teamId: string | null;
   readonly contractMinutes: number | null;
   readonly workingDays: ReadonlyArray<1 | 2 | 3 | 4 | 5 | 6 | 7>;
+  /** Minutes from midnight; absent when the form sent none, so the api keeps or defaults it (AC-27). */
+  readonly workingDayStartMinute?: number;
   readonly employmentStart: string | null;
   readonly employmentEnd: string | null;
   /** Absent when the form could not offer logins (no access to the access list). */
@@ -33,8 +35,9 @@ const text = (form: FormData, key: string) => String(form.get(key) ?? '').trim()
 const orNull = (value: string) => (value === '' || value === NONE ? null : value);
 
 /**
- * Reads the record form. Hours are typed as hours and sent as minutes (ADR-0009); hours that are
- * not a number come back as a field error at once, everything else is the api's to judge (AC-20).
+ * Reads the record form. Hours are typed as hours and sent as minutes (ADR-0009), the working-day
+ * start as «HH:MM» and sent as minutes from midnight; hours or a start that are not a number or a
+ * time come back as a field error at once, everything else is the api's to judge (AC-20, AC-27b).
  */
 export function readRecordForm(
   form: FormData,
@@ -43,6 +46,10 @@ export function readRecordForm(
   const hoursNumber = Number(hours);
   if (hours !== '' && !Number.isFinite(hoursNumber)) {
     return { ok: false, fieldErrors: { contractHours: RULE_MESSAGE.contractHours } };
+  }
+  const start = form.has('workingDayStart') ? parseClock(text(form, 'workingDayStart')) : undefined;
+  if (start === null) {
+    return { ok: false, fieldErrors: { workingDayStart: RULE_MESSAGE.workingDayStart } };
   }
   const workingDays = form
     .getAll('workingDay')
@@ -58,6 +65,7 @@ export function readRecordForm(
       teamId: orNull(text(form, 'teamId')),
       contractMinutes: hours === '' ? null : Math.round(hoursNumber * 60),
       workingDays,
+      ...(start === undefined ? {} : { workingDayStartMinute: start }),
       employmentStart: orNull(text(form, 'employmentStart')),
       employmentEnd: orNull(text(form, 'employmentEnd')),
       ...(form.has('userId') ? { userId: orNull(text(form, 'userId')) } : {}),
@@ -70,6 +78,7 @@ const ISSUE_FIELD: Record<string, { field: RecordField; message: string }> = {
   fullName: { field: 'fullName', message: RULE_MESSAGE.fullName },
   contractMinutes: { field: 'contractHours', message: RULE_MESSAGE.contractHours },
   workingDays: { field: 'workingDays', message: RULE_MESSAGE.workingDays },
+  workingDayStartMinute: { field: 'workingDayStart', message: RULE_MESSAGE.workingDayStart },
   employmentStart: { field: 'employmentStart', message: RULE_MESSAGE.date },
   employmentEnd: { field: 'employmentEnd', message: RULE_MESSAGE.date },
 };
@@ -120,16 +129,16 @@ export function recordFailure(failed: ApiFailure): EmployeeRecordActionResult {
     case OrgErrorCodes.invalidEmployeeRecord:
       return Option.match(decodeRules(failed.details), {
         onNone: () => invalid({}, failed.message),
-        onSome: ({ rules }) => {
-          const endBeforeStart = rules.includes('end_before_start');
-          // The working-day start rules (AC-27b) have no field on the form yet (T25): the api's
-          // sentence goes on the form itself.
-          const workingDay = rules.some((rule) => rule !== 'end_before_start');
-          return invalid(
-            endBeforeStart ? { employmentEnd: RULE_MESSAGE.endBeforeStart } : {},
-            workingDay ? WORKING_DAY_START_RULE : undefined,
-          );
-        },
+        // «End before start» under the end date; the working-day start rules (AC-27b) under the start.
+        onSome: ({ rules }) =>
+          invalid({
+            ...(rules.includes('end_before_start')
+              ? { employmentEnd: RULE_MESSAGE.endBeforeStart }
+              : {}),
+            ...(rules.some((rule) => rule !== 'end_before_start')
+              ? { workingDayStart: RULE_MESSAGE.workingDayStart }
+              : {}),
+          }),
       });
     case OrgErrorCodes.loginAlreadyLinked:
       return Option.match(decodeLinked(failed.details), {
