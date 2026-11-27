@@ -213,6 +213,44 @@ describe('validateEmployeeTerms — working-day start (AC-27, AC-27b)', () => {
   });
 });
 
+describe('validateEmployeeTerms — a record stored past 24:00 (T14 review, T18)', () => {
+  // 60 h over 3 days from the 09:00 every record got before stage 3: ends at 29:00.
+  const stored = { contractMinutes: 60 * 60, workingDays: [1, 2, 3] as IsoWeekday[] };
+  const legacy: EmployeeTermsInput = { ...valid, ...stored, workingDayStart: at('09:00') };
+  const storedHours = { ...stored, workingDayStart: at('09:00') };
+
+  it('takes an edit that leaves the start, hours and days as stored', () => {
+    expect(Either.isRight(validateEmployeeTerms(legacy, storedHours))).toBe(true);
+    // Same days resent in another order are the same days.
+    expect(
+      Either.isRight(validateEmployeeTerms({ ...legacy, workingDays: [3, 2, 1] }, storedHours)),
+    ).toBe(true);
+  });
+
+  it.each<[string, Partial<EmployeeTermsInput>]>([
+    ['the start moves but still ends after 24:00', { workingDayStart: at('08:00') }],
+    ['the hours change', { contractMinutes: 59 * 60 }],
+    ['the days change', { workingDays: [1, 2, 4] }],
+  ])('checks «ends by 24:00» again when %s', (_, change) => {
+    const result = validateEmployeeTerms({ ...legacy, ...change }, storedHours);
+    expect(Either.isLeft(result) && result.left.violations.map((v) => v._tag)).toEqual([
+      'WorkingDayEndsAfterMidnight',
+    ]);
+  });
+
+  it('saves once the start is early enough: 04:00 + 20 h ends at 24:00', () => {
+    expect(
+      Either.isRight(
+        validateEmployeeTerms({ ...legacy, workingDayStart: at('04:00') }, storedHours),
+      ),
+    ).toBe(true);
+  });
+
+  it('still refuses the same terms on a new record', () => {
+    expect(brokenRules(legacy)).toEqual(['WorkingDayEndsAfterMidnight']);
+  });
+});
+
 describe('workingDayEnd (AC-27)', () => {
   it.each<[string, number | null, ReadonlyArray<IsoWeekday>, number, number | null]>([
     ['40 h over 5 days from 09:00', 2400, [1, 2, 3, 4, 5], 540, at('17:00')],

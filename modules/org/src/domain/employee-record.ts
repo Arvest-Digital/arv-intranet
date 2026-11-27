@@ -96,21 +96,39 @@ export const workingDayEnd = (
   return terms.workingDayStart + terms.contractMinutes / days;
 };
 
+/** What decides a record's working hours: its start, contract hours and working days (AC-27). */
+export type WorkingHoursTerms = Pick<
+  EmployeeTerms,
+  'workingDayStart' | 'contractMinutes' | 'workingDays'
+>;
+
+/** On an edit: the start, contract hours and working days are all the stored ones. */
+const hoursUnchanged = (stored: WorkingHoursTerms | undefined, next: WorkingHoursTerms) =>
+  stored !== undefined &&
+  stored.workingDayStart === next.workingDayStart &&
+  stored.contractMinutes === next.contractMinutes &&
+  normaliseWorkingDays(stored.workingDays).join() === next.workingDays.join();
+
 /**
  * The AC-27b rules on the working-day start: on a 15-minute step between 00:00 and 23:45, and
  * start + daily capacity ending by 24:00. The end rule needs the daily capacity, so it is skipped
  * when that is unknown (no contract hours, AC-06) or the contract hours or working days already
- * break an AC-20 rule.
+ * break an AC-20 rule. On an edit it is also skipped while the start, contract hours and working
+ * days all stay as stored (T14 review, settled in T18): records saved before stage 3 were given
+ * 09:00, so one working more than 15 h a day already ends after 24:00 and must still take a
+ * rename, a team move or an employment-date change. Changing any of the three re-checks it.
  */
 const workingDayStartViolations = (
   workingDayStart: number,
   contractMinutes: number | null,
   workingDays: ReadonlyArray<IsoWeekday>,
+  stored: WorkingHoursTerms | undefined,
 ): EmployeeRecordRuleViolation[] => {
   if (!Schema.is(WorkingDayStart)(workingDayStart)) {
     return [new WorkingDayStartOffQuarterHour({ workingDayStart })];
   }
   if (
+    hoursUnchanged(stored, { workingDayStart, contractMinutes, workingDays }) ||
     contractMinutes === null ||
     !Schema.is(ContractMinutes)(contractMinutes) ||
     workingDays.length === 0
@@ -134,9 +152,12 @@ const workingDayStartViolations = (
  * reports every rule broken at once. On success the terms come back normalised: working days
  * defaulted and sorted without repeats, the working-day start defaulted to 09:00. Missing
  * contract hours or start date are allowed; they make the record incomplete (AC-06), not invalid.
+ * On an edit, `stored` is the record's current working-hours terms: while none of them changes,
+ * «ends by 24:00» is not re-checked.
  */
 export const validateEmployeeTerms = (
   input: EmployeeTermsInput,
+  stored?: WorkingHoursTerms,
 ): Either.Either<EmployeeTerms, InvalidEmployeeRecord> => {
   const workingDays = normaliseWorkingDays(input.workingDays ?? DEFAULT_WORKING_DAYS);
   const { contractMinutes, employmentStart, employmentEnd } = input;
@@ -149,7 +170,9 @@ export const validateEmployeeTerms = (
   if (employmentStart !== null && employmentEnd !== null && employmentEnd < employmentStart) {
     violations.push(new EmploymentEndsBeforeStart({ employmentStart, employmentEnd }));
   }
-  violations.push(...workingDayStartViolations(workingDayStart, contractMinutes, workingDays));
+  violations.push(
+    ...workingDayStartViolations(workingDayStart, contractMinutes, workingDays, stored),
+  );
   const [first, ...rest] = violations;
   return first === undefined
     ? Either.right({

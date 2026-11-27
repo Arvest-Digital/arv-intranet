@@ -4,6 +4,7 @@ import {
   EmployeeRecordRuleViolations,
   LoginAlreadyLinkedDetails,
   OrgErrorCodes,
+  WORKING_DAY_START_RULE,
 } from '@arv/contracts/org';
 import { Option, Schema } from 'effect';
 import type { ApiFailure } from '~/shared/lib/api.server';
@@ -117,9 +118,19 @@ export function recordFailure(failed: ApiFailure): EmployeeRecordActionResult {
     case 'platform.validation_failed':
       return validationFailure(failed.details, failed.message);
     case OrgErrorCodes.invalidEmployeeRecord:
-      return Option.isSome(decodeRules(failed.details))
-        ? invalid({ employmentEnd: RULE_MESSAGE.endBeforeStart })
-        : invalid({}, failed.message);
+      return Option.match(decodeRules(failed.details), {
+        onNone: () => invalid({}, failed.message),
+        onSome: ({ rules }) => {
+          const endBeforeStart = rules.includes('end_before_start');
+          // The working-day start rules (AC-27b) have no field on the form yet (T25): the api's
+          // sentence goes on the form itself.
+          const workingDay = rules.some((rule) => rule !== 'end_before_start');
+          return invalid(
+            endBeforeStart ? { employmentEnd: RULE_MESSAGE.endBeforeStart } : {},
+            workingDay ? WORKING_DAY_START_RULE : undefined,
+          );
+        },
+      });
     case OrgErrorCodes.loginAlreadyLinked:
       return Option.match(decodeLinked(failed.details), {
         onNone: () => invalid({ userId: failed.message }),

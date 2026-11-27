@@ -32,6 +32,24 @@ export const NullableContractMinutes = Schema.NullOr(Schema.Number).pipe(
   Schema.filter((n) => n === null || isContractMinutes(n), { message: () => CONTRACT_HOURS_RULE }),
 );
 
+/** The AC-27b sentence, shown for every working-day start rule. */
+export const WORKING_DAY_START_RULE =
+  'The working day starts on a 15-minute step and must end by 24:00';
+
+/**
+ * OpenAPI `MinuteOfDay` as the working-day start (schedule-daily-view AC-27): minutes from
+ * midnight, a whole number on a 15-minute step from 0 to 1440, checked as one rule so a bad value
+ * reports the AC-27b sentence. «Ends by 24:00» needs the daily capacity and is the domain's.
+ */
+export const WorkingDayStartMinute = Schema.Number.pipe(
+  Schema.filter((n) => Number.isInteger(n) && n >= 0 && n <= 1440 && n % 15 === 0, {
+    message: () => WORKING_DAY_START_RULE,
+  }),
+);
+
+/** OpenAPI `Minutes`: exact computed minutes, may carry a fraction (ADR-0009). */
+export const ComputedMinutes = Schema.Number.pipe(Schema.nonNegative());
+
 /** ISO weekday, 1 = Monday … 7 = Sunday. */
 export const IsoWeekday = Schema.Literal(1, 2, 3, 4, 5, 6, 7);
 

@@ -30,6 +30,8 @@ export interface EmployeeRecordChange {
   readonly workingDays?: ReadonlyArray<IsoWeekday>;
   readonly employmentStart?: CalendarDate | null;
   readonly employmentEnd?: CalendarDate | null;
+  /** Minutes from midnight; changes the working hours only, never capacity (AC-27). */
+  readonly workingDayStart?: number;
   /** The user saw the capacity warning and confirms it (AC-19c, ADR-0010). */
   readonly confirm?: boolean;
 }
@@ -52,7 +54,8 @@ const capacityChanged = (record: EmployeeRecord, terms: EmployeeTerms): boolean 
  * - Missing `org:manage-employee-records` → `PermissionDenied`, nothing read (AC-22).
  * - Gone → `EmployeeRecordNotFound`; opened at an older version → `EmployeeRecordVersionConflict`
  *   carrying the current values and who changed them (sad §8).
- * - Every broken AC-20 rule at once → `InvalidEmployeeRecord`.
+ * - Every broken AC-20 / AC-27b rule at once → `InvalidEmployeeRecord`. A new working-day start
+ *   changes the working hours only: no capacity check, no allocation moves (AC-27).
  * - A login linked to another record → `LoginAlreadyLinked` naming it (AC-19b).
  * - New contract hours or working days that would overbook a coming week →
  *   `CapacityConfirmationRequired` listing the weeks, unless `confirm` (AC-19c). Allocations are
@@ -74,14 +77,18 @@ export const changeEmployeeRecord = (id: EmployeeId, change: EmployeeRecordChang
         if (Option.isNone(found)) return yield* new EmployeeRecordNotFound({ id });
         const current = yield* checkVersion(found.value, change.version);
 
-        const terms = yield* validateEmployeeTerms({
-          contractMinutes: pick(change, current, 'contractMinutes'),
-          workingDays: pick(change, current, 'workingDays'),
-          employmentStart: pick(change, current, 'employmentStart'),
-          employmentEnd: pick(change, current, 'employmentEnd'),
-          // Not editable yet (the contract field arrives with T18): keep the record's own start.
-          workingDayStart: current.workingDayStart,
-        });
+        // `current` lets a record that predates the «ends by 24:00» rule take edits that leave
+        // its start, hours and days alone (AC-27b).
+        const terms = yield* validateEmployeeTerms(
+          {
+            contractMinutes: pick(change, current, 'contractMinutes'),
+            workingDays: pick(change, current, 'workingDays'),
+            employmentStart: pick(change, current, 'employmentStart'),
+            employmentEnd: pick(change, current, 'employmentEnd'),
+            workingDayStart: pick(change, current, 'workingDayStart'),
+          },
+          current,
+        );
         const userId = pick(change, current, 'userId');
         const teamId = pick(change, current, 'teamId');
         // Only a newly named team or login is looked up; the current ones were checked when set.

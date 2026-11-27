@@ -46,6 +46,8 @@ type RecordBody = {
   team: { id: string; name: string } | null;
   contractMinutes: number | null;
   workingDays: number[];
+  workingDayStartMinute: number;
+  workingDayEndMinute: number | null;
   employmentStart: string | null;
   employmentEnd: string | null;
   incomplete: boolean;
@@ -354,6 +356,174 @@ describe('updateEmployeeRecord (AC-19, AC-19a, AC-20)', () => {
       expect(res.status).toBe(400);
       expect((await errorOf(res)).code).toBe('platform.validation_failed');
     }
+  });
+});
+
+describe('working-day start (schedule-daily-view AC-27, AC-27b, flow 12)', () => {
+  const seedOne = (lastChangedBy: string, overrides = {}) =>
+    withDb((db) =>
+      seedEmployeeRecords(db, [
+        makeEmployeeRecord({
+          fullName: 'Test User 1',
+          lastChangedBy,
+          contractMinutes: 2400,
+          workingDays: [1, 2, 3, 4, 5],
+          ...overrides,
+        }),
+      ]),
+    ).then(([row]) => row!);
+
+  const patch = (token: string, id: string, body: unknown) =>
+    call(`/org/employee-records/${id}`, { method: 'PATCH', token, body });
+
+  it('a new record starts at 09:00 unless set otherwise, the end computed', async () => {
+    const { manager } = await setup();
+    const plain = await call('/org/employee-records', {
+      method: 'POST',
+      token: manager.token,
+      body: { fullName: 'Test User 3', contractMinutes: 2400 },
+    });
+    expect(plain.status).toBe(201);
+    expect(await recordOf(plain)).toMatchObject({
+      workingDayStartMinute: 540,
+      workingDayEndMinute: 1020,
+    });
+
+    const early = await call('/org/employee-records', {
+      method: 'POST',
+      token: manager.token,
+      body: { fullName: 'Test User 4', contractMinutes: 2400, workingDayStartMinute: 480 },
+    });
+    expect(early.status).toBe(201);
+    expect(await recordOf(early)).toMatchObject({
+      workingDayStartMinute: 480,
+      workingDayEndMinute: 960,
+    });
+
+    const incomplete = await call('/org/employee-records', {
+      method: 'POST',
+      token: manager.token,
+      body: { fullName: 'Test User 5' },
+    });
+    expect(await recordOf(incomplete)).toMatchObject({
+      workingDayStartMinute: 540,
+      workingDayEndMinute: null,
+    });
+  });
+
+  it('AC-27: PATCH 08:00 saves working hours 08:00–16:00, capacity unchanged', async () => {
+    const { manager } = await setup();
+    const row = await seedOne(manager.id);
+
+    const res = await patch(manager.token, row.id, { version: 1, workingDayStartMinute: 480 });
+
+    expect(res.status).toBe(200);
+    const saved = await recordOf(res);
+    expect(saved).toMatchObject({
+      workingDayStartMinute: 480,
+      workingDayEndMinute: 960,
+      contractMinutes: 2400,
+      workingDays: [1, 2, 3, 4, 5],
+      version: 2,
+    });
+    const fetched = await call(`/org/employee-records/${row.id}`, { token: manager.token });
+    expect(await recordOf(fetched)).toEqual(saved);
+    const [stored] = await records();
+    expect(stored).toMatchObject({ working_day_start_minute: 480, contract_minutes: 2400 });
+  });
+
+  it('AC-27: a stale version covers the start too', async () => {
+    const { manager } = await setup();
+    const row = await seedOne(manager.id, { version: 2 });
+    const res = await patch(manager.token, row.id, { version: 1, workingDayStartMinute: 480 });
+    expect(res.status).toBe(409);
+    expect((await errorOf(res)).code).toBe('org.version_conflict');
+  });
+
+  it('AC-27b: 17:00 with 8 h a day is refused as Invalid with the explanation, nothing saved', async () => {
+    const { manager } = await setup();
+    const row = await seedOne(manager.id);
+    const before = await records();
+
+    const res = await patch(manager.token, row.id, { version: 1, workingDayStartMinute: 1020 });
+
+    expect(res.status).toBe(400);
+    expect(await errorOf(res)).toEqual({
+      _tag: 'ValidationError',
+      code: 'org.invalid_employee_record',
+      message: 'The working day starts on a 15-minute step and must end by 24:00',
+      details: { rules: ['working_day_ends_after_midnight'] },
+    });
+    expect(await records()).toEqual(before);
+  });
+
+  it('AC-27b: a start off a 15-minute step is refused as Invalid with the explanation', async () => {
+    const { manager } = await setup();
+    const row = await seedOne(manager.id);
+    const before = await records();
+
+    const res = await patch(manager.token, row.id, { version: 1, workingDayStartMinute: 485 });
+
+    expect(res.status).toBe(400);
+    expect(await errorOf(res)).toMatchObject({
+      _tag: 'ValidationError',
+      code: 'platform.validation_failed',
+      details: {
+        issues: [
+          {
+            path: 'workingDayStartMinute',
+            message: 'The working day starts on a 15-minute step and must end by 24:00',
+          },
+        ],
+      },
+    });
+    expect(await records()).toEqual(before);
+  });
+
+  it('AC-27b: a start of 24:00 is refused by the domain rule', async () => {
+    const { manager } = await setup();
+    const row = await seedOne(manager.id, { contractMinutes: null });
+    const res = await patch(manager.token, row.id, { version: 1, workingDayStartMinute: 1440 });
+    expect(res.status).toBe(400);
+    expect(await errorOf(res)).toMatchObject({
+      code: 'org.invalid_employee_record',
+      details: { rules: ['working_day_start_off_quarter_hour'] },
+    });
+  });
+
+  it('AC-27b: an end off a 15-minute step is accepted and shown exactly (09:00 + 6 h 24 min)', async () => {
+    const { manager } = await setup();
+    const row = await seedOne(manager.id);
+    const res = await patch(manager.token, row.id, { version: 1, contractMinutes: 1920 });
+    expect(res.status).toBe(200);
+    expect(await recordOf(res)).toMatchObject({
+      workingDayStartMinute: 540,
+      workingDayEndMinute: 924,
+    });
+  });
+
+  it('T14 review: a record stored past 24:00 takes a rename; its hours are re-checked when changed', async () => {
+    const { manager } = await setup();
+    // 60 h over Monday–Wednesday from the backfilled 09:00 ends at 29:00.
+    const row = await seedOne(manager.id, { contractMinutes: 3600, workingDays: [1, 2, 3] });
+
+    const renamed = await patch(manager.token, row.id, { version: 1, fullName: 'Test User 9' });
+    expect(renamed.status).toBe(200);
+    expect(await recordOf(renamed)).toMatchObject({
+      fullName: 'Test User 9',
+      workingDayEndMinute: 1740,
+    });
+
+    const hours = await patch(manager.token, row.id, { version: 2, contractMinutes: 3540 });
+    expect(hours.status).toBe(400);
+    expect((await errorOf(hours)).details).toEqual({ rules: ['working_day_ends_after_midnight'] });
+
+    const fixed = await patch(manager.token, row.id, { version: 2, workingDayStartMinute: 240 });
+    expect(fixed.status).toBe(200);
+    expect(await recordOf(fixed)).toMatchObject({
+      workingDayStartMinute: 240,
+      workingDayEndMinute: 1440,
+    });
   });
 });
 

@@ -1,11 +1,13 @@
 import { Schema } from 'effect';
 import {
+  ComputedMinutes,
   FullName,
   IsoDate,
   NullableContractMinutes,
   strict,
   TeamRef,
   UserRef,
+  WorkingDayStartMinute,
   WorkingDays,
 } from './values';
 
@@ -23,6 +25,13 @@ export const EmployeeRecord = Schema.Struct({
   /** Weekly contract hours × 60; null = incomplete record. */
   contractMinutes: NullableContractMinutes,
   workingDays: WorkingDays,
+  /** When the working day starts, minutes from midnight; 540 = 09:00 (AC-27). */
+  workingDayStartMinute: WorkingDayStartMinute,
+  /**
+   * Computed, never stored: start + daily capacity, exact even off a 15-minute step (AC-27b);
+   * null for a record without contract hours.
+   */
+  workingDayEndMinute: Schema.NullOr(ComputedMinutes),
   employmentStart: Schema.NullOr(IsoDate),
   employmentEnd: Schema.NullOr(IsoDate),
   /** No contract hours or no start date (AC-06). */
@@ -61,6 +70,8 @@ export const EmployeeRecordCreate = strict(
     teamId: optional(Schema.NullOr(Schema.UUID)),
     contractMinutes: optional(NullableContractMinutes),
     workingDays: optional(WorkingDays),
+    /** Left out = 09:00, set in the org domain (AC-27). */
+    workingDayStartMinute: optional(WorkingDayStartMinute),
     employmentStart: optional(Schema.NullOr(IsoDate)),
     employmentEnd: optional(Schema.NullOr(IsoDate)),
   }),
@@ -79,6 +90,8 @@ export const EmployeeRecordChange = strict(
     teamId: optional(Schema.NullOr(Schema.UUID)),
     contractMinutes: optional(NullableContractMinutes),
     workingDays: optional(WorkingDays),
+    /** Changes the working hours only; capacity stays (AC-27). Left out keeps the stored start. */
+    workingDayStartMinute: optional(WorkingDayStartMinute),
     employmentStart: optional(Schema.NullOr(IsoDate)),
     employmentEnd: optional(Schema.NullOr(IsoDate)),
     /** Confirms the capacity warning (AC-19c). */

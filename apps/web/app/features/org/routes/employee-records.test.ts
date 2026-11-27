@@ -226,6 +226,22 @@ describe('employee records action', () => {
     });
   });
 
+  it('shows a working-day start refusal on the form, not under the end date (AC-27b)', async () => {
+    const api = fakeApi(() =>
+      apiError('ValidationError', 'org.invalid_employee_record', 'x', 400, {
+        rules: ['working_day_ends_after_midnight'],
+      }),
+    );
+    const result = await submit(api, createFields);
+    expect(result).toMatchObject({
+      data: {
+        kind: 'invalid',
+        fieldErrors: {},
+        error: 'The working day starts on a 15-minute step and must end by 24:00',
+      },
+    });
+  });
+
   it('refuses hours that are not a number without calling the api (AC-20)', async () => {
     const api = fakeApi(() => json({}));
     const fields = createFields.map(([k, v]): [string, string] =>

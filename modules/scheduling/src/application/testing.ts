@@ -291,6 +291,7 @@ export const makeSchedulingFakes = () => {
             workingDays: record.workingDays ?? [1, 2, 3, 4, 5],
             employmentStart: record.employmentStart,
             employmentEnd: record.employmentEnd,
+            workingDayStart: record.workingDayStart ?? 9 * 60,
           };
           store.resources.set(resource.employeeId, resource);
           return resource;
@@ -395,6 +396,7 @@ export const makeSchedulingFakes = () => {
         workingDays: [1, 2, 3, 4, 5],
         employmentStart: '2025-01-06',
         employmentEnd: null,
+        workingDayStart: 9 * 60,
         ...input,
       };
       store.resources.set(resource.employeeId, resource);
