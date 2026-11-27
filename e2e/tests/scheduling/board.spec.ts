@@ -14,52 +14,33 @@ import {
   seedUserAccessRoles,
   seedUsers,
 } from '@arv/db/testing';
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, test } from '@playwright/test';
 import { withDb } from '../../db';
 import { clickToOpen, open, useSession } from '../identity/session';
+import {
+  addDays,
+  BOARD_TABLE,
+  expectNoAxeViolations,
+  expectTextStates as expectStates,
+  nextMonday,
+  PLANNER_PERMISSIONS,
+  thisMonday,
+  weekdayShort,
+  weekName,
+} from './support';
 
 // Critical flow 1 end to end (AC-01, AC-07, AC-10) and the board's accessibility audit (sad §10
 // QS-7): a planner opens the board, plans an allocation that overbooks a week, confirms it, and
-// the cell says «Overbooked» in words. Dates follow today (UTC, as the web counts them).
-
-const DAY = 86_400_000;
-const iso = (time: number) => new Date(time).toISOString().slice(0, 10);
-const addDays = (date: string, days: number) => iso(Date.parse(`${date}T00:00:00Z`) + days * DAY);
-const mondayOf = (date: string) =>
-  addDays(date, -((new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7));
-
-/** «W48 2026», as the board names a week in its cells. */
-function weekName(monday: string) {
-  const thursday = addDays(monday, 3);
-  const yearStart = Date.UTC(Number(thursday.slice(0, 4)), 0, 1);
-  const week = Math.floor((Date.parse(`${thursday}T00:00:00Z`) - yearStart) / DAY / 7) + 1;
-  return `W${week} ${thursday.slice(0, 4)}`;
-}
-
-/** Each cell state's text label (apps/web `STATE_LABEL`): never colour alone. */
-const STATE_LABEL: Record<string, string> = {
-  free: 'Free',
-  'partly-booked': 'Partly booked',
-  'fully-booked': 'Fully booked',
-  overbooked: 'Overbooked',
-  'non-working': 'Non-working',
-  'incomplete-record': 'Incomplete record',
-  'needs-attention': 'Needs attention',
-};
-
-const PLANNER_PERMISSIONS = ['scheduling:view-whole-board', 'scheduling:edit-allocations'];
-const BOARD_TABLE = 'Team schedule, one column per week';
-const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
-
-const today = iso(Date.now());
-const thisMonday = mondayOf(today);
-const nextMonday = addDays(thisMonday, 7);
+// the cell says «Overbooked» in words. Overbooking is judged per day and per week
+// (schedule-daily-view AC-06, AC-07): a week within its hours is still overbooked when one of its
+// days is, and names that day. Dates follow today (UTC, as the web counts them).
 
 /**
- * A planner (view-whole-board + edit-allocations) signed in, and three resources: one booked
- * 32h a week on «Test Project Alpha» for four weeks, one with an incomplete record, one free;
- * «Test Project Beta» is open to plan on.
+ * A planner (view-whole-board + edit-allocations) signed in, and four resources: one booked
+ * 32h a week on «Test Project Alpha» for four weeks, one with an incomplete record, one free, and
+ * one booked 8h a day on Alpha from next Monday to Wednesday and on «Test Project Beta» on
+ * Wednesday and Thursday — 40h of 40h next week, but 16h of 8h on Wednesday (saved before the
+ * per-day rule, schedule-daily-view AC-07). Beta is open to plan on.
  */
 function seedBoard() {
   return withDb(async (db) => {
@@ -75,7 +56,7 @@ function seedBoard() {
     if (!session) throw new Error('seedBoard: no session');
 
     const by = planner.id;
-    const [booked] = await seedEmployeeRecords(db, [
+    const [booked, , , perDay] = await seedEmployeeRecords(db, [
       makeEmployeeRecord({ fullName: 'Test Resource A', lastChangedBy: by }),
       makeEmployeeRecord({
         fullName: 'Test Resource B',
@@ -84,12 +65,13 @@ function seedBoard() {
         lastChangedBy: by,
       }),
       makeEmployeeRecord({ fullName: 'Test Resource C', lastChangedBy: by }),
+      makeEmployeeRecord({ fullName: 'Test Resource D', lastChangedBy: by }),
     ]);
-    const [alpha] = await seedProjects(db, [
+    const [alpha, beta] = await seedProjects(db, [
       makeProject({ name: 'Test Project Alpha' }),
       makeProject({ name: 'Test Project Beta' }),
     ]);
-    if (!booked || !alpha) throw new Error('seedBoard: no resource or project');
+    if (!booked || !perDay || !alpha || !beta) throw new Error('seedBoard: no resource or project');
     await seedAllocations(db, [
       makeAllocation({
         employeeId: booked.id,
@@ -104,31 +86,39 @@ function seedBoard() {
         ],
         lastChangedBy: by,
       }),
+      makeAllocation({
+        employeeId: perDay.id,
+        projectId: alpha.id,
+        segments: [
+          {
+            startsOn: nextMonday,
+            endsOn: addDays(nextMonday, 2),
+            rateMinutes: 8 * 60,
+            ratePeriod: 'day',
+          },
+        ],
+        lastChangedBy: by,
+      }),
+      makeAllocation({
+        employeeId: perDay.id,
+        projectId: beta.id,
+        segments: [
+          {
+            startsOn: addDays(nextMonday, 2),
+            endsOn: addDays(nextMonday, 3),
+            rateMinutes: 8 * 60,
+            ratePeriod: 'day',
+          },
+        ],
+        lastChangedBy: by,
+      }),
     ]);
     return { token: session.token };
   });
 }
 
 /** Every week cell on the board carries its state as text (sad §8, QS-7). */
-async function expectTextStates(page: Page) {
-  const cells = page.getByRole('table', { name: BOARD_TABLE }).locator('[data-state]');
-  const count = await cells.count();
-  // Three people, one cell per week in the window.
-  expect(count).toBeGreaterThanOrEqual(3);
-  for (let i = 0; i < count; i += 1) {
-    const cell = cells.nth(i);
-    const state = (await cell.getAttribute('data-state')) ?? '';
-    expect(STATE_LABEL[state], `a known state, got «${state}»`).toBeDefined();
-    await expect(cell).toContainText(STATE_LABEL[state] ?? '');
-  }
-}
-
-async function expectNoAxeViolations(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).withTags(WCAG).analyze();
-  expect(
-    violations.map((v) => ({ id: v.id, help: v.help, targets: v.nodes.map((n) => n.target) })),
-  ).toEqual([]);
-}
+const expectTextStates = (page: Page) => expectStates(page, BOARD_TABLE, 4);
 
 test('a planner plans an allocation that overbooks a week and confirms it (AC-01, AC-07, AC-10)', async ({
   page,
@@ -164,13 +154,24 @@ test('a planner plans an allocation that overbooks a week and confirms it (AC-01
   await dialog.getByLabel('Rate', { exact: true }).fill('16');
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
 
-  // AC-10: nothing saved until confirmed; the week over is named with its hours.
-  const confirm = page.getByRole('alertdialog', { name: 'Test will be overbooked in 1 week' });
+  // AC-10: nothing saved until confirmed; the week over is named with its hours. Per day
+  // (schedule-daily-view AC-06) 6.4h + 3.2h = 9.6h against 8h makes every working day worse too.
+  const confirm = page.getByRole('alertdialog', { name: 'Test will be overbooked' });
   await expect(confirm).toBeVisible();
-  const overRow = confirm.getByRole('row').filter({ hasText: weekName(nextMonday).split(' ')[0] });
-  await expect(overRow).toContainText('40h');
-  await expect(overRow).toContainText('48h');
+  await expect(confirm).toContainText('This change makes 5 days and 1 week worse.');
+  const days = confirm.getByRole('table', { name: 'Overbooked days' });
+  await expect(days.getByRole('row')).toHaveCount(1 + 5);
+  const monday = days.getByRole('row').filter({ hasText: `Mon ${Number(nextMonday.slice(8))} ` });
+  await expect(monday).toContainText('8h');
+  await expect(monday).toContainText('9.6h');
+  await expect(monday).toContainText('+1.6h');
+  const overRow = confirm
+    .getByRole('table', { name: 'Weeks' })
+    .getByRole('row')
+    .filter({ hasText: weekName(nextMonday).split(' ')[0] });
+  await expect(overRow).toContainText('48/40');
   await expect(overRow).toContainText('+8h');
+  await expect(overRow).toContainText('Mon, Tue, Wed, Thu, Fri');
   await confirm.getByRole('button', { name: 'Save anyway' }).click();
 
   await expect(
@@ -182,6 +183,38 @@ test('a planner plans an allocation that overbooks a week and confirms it (AC-01
   await expect(nextWeek).toContainText('+8h over');
   // The week after is untouched.
   await expect(cellOf('Test Resource A', addDays(nextMonday, 7))).toContainText('Partly booked');
+  await expectTextStates(page);
+});
+
+test('a week within its hours is overbooked on a day over its capacity, and names it (schedule-daily-view AC-06, AC-07)', async ({
+  page,
+  baseURL,
+}) => {
+  const { token } = await seedBoard();
+  if (!baseURL) throw new Error('missing baseURL');
+  await useSession(page.context(), baseURL, token);
+
+  await open(page, '/schedule');
+  const board = page.getByRole('table', { name: BOARD_TABLE });
+  await expect(board).toBeVisible();
+  const cellOf = (name: string, monday: string) =>
+    board.getByRole('cell', { name: new RegExp(`^${name}, ${weekName(monday)}: `) });
+
+  // 40h of 40h, yet Wednesday holds 16h of 8h: the week is overbooked and names the day, not
+  // «+0h over».
+  const wednesday = weekdayShort(addDays(nextMonday, 2));
+  const week = cellOf('Test Resource D', nextMonday);
+  await expect(week).toHaveAttribute(
+    'aria-label',
+    `Test Resource D, ${weekName(nextMonday)}: Overbooked · 40h of 40h · Over on ${wednesday}`,
+  );
+  await expect(week).toContainText('Overbooked');
+  await expect(week).toContainText('40/40');
+  await expect(week).toContainText(`Over on ${wednesday}`);
+  await expect(week).not.toContainText('h over');
+  // The weeks around it are free.
+  await expect(cellOf('Test Resource D', thisMonday)).toContainText('Free');
+  await expect(cellOf('Test Resource D', addDays(nextMonday, 7))).toContainText('Free');
   await expectTextStates(page);
 });
 
