@@ -11,8 +11,9 @@ import {
 import { dayMonth, hours, isoWeek } from '../board';
 
 // The overbooking confirm's lists (schedule-daily-view AC-06, AC-08), shared by the allocation and
-// leave dialogs: the days the save makes worse, then the weeks — a week within its capacity shows
-// «—» for hours over and names its overbooked days instead, never «+0h».
+// leave dialogs: the availability chart (design V3), the days the save makes worse, then the weeks
+// — a week within its capacity shows «—» for hours over and names its overbooked days instead,
+// never «+0h».
 
 /** «+8h» in the overload colour with the overbooked icon. */
 function OverHours({ text }: { text: string }) {
@@ -116,5 +117,112 @@ export function OverbookedWeeksTable({ weeks }: { weeks: ReadonlyArray<OverWeek>
         </Table>
       )}
     </Section>
+  );
+}
+
+/** Share of `scale` as a CSS width, 0–100 %. */
+const pct = (minutes: number, scale: number) =>
+  `${scale > 0 ? Math.min(100, (Math.max(0, minutes) / scale) * 100) : 0}%`;
+
+/** The chart's legend: swatch class and words. */
+const LEGEND = [
+  ['bg-muted-foreground/40', 'Booked'],
+  ['bg-primary', 'This change'],
+  ['bg-overload', 'Over'],
+] as const;
+
+/**
+ * «Availability · <name>» (design V3 OverDay, OverDayWeek): one bar per listed week, the hours
+ * already booked and this change's hours apart, a tick at capacity, the hours past it in the
+ * overload colour, and a marker naming the week's overbooked days. The bar is decoration; each row
+ * says the same in words for screen readers.
+ */
+export function AvailabilityChart({
+  personName,
+  weeks,
+}: {
+  personName: string;
+  weeks: ReadonlyArray<OverWeek>;
+}) {
+  const id = useId();
+  if (weeks.length === 0) return null;
+  const title = `Availability · ${personName}`;
+  return (
+    <section aria-labelledby={id} className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id={id} className="font-semibold text-[13px] leading-5">
+          {title}
+        </h3>
+        <div aria-hidden="true" className="flex items-center gap-3 text-xs text-muted-foreground">
+          {LEGEND.map(([swatch, text]) => (
+            <span key={text} className="inline-flex items-center gap-1">
+              <span className={`size-2 rounded-[2px] ${swatch}`} />
+              {text}
+            </span>
+          ))}
+        </div>
+      </div>
+      <ul aria-labelledby={id} className="flex flex-col gap-2">
+        {weeks.map((week) => {
+          const scale = Math.max(week.capacityMinutes, week.allocatedMinutes);
+          const overStart = Math.min(week.capacityMinutes, week.allocatedMinutes);
+          const days = weekOverDays(week);
+          const label = `W${isoWeek(week.weekStart)}`;
+          const words = [
+            `${label}: ${hours(week.existingMinutes)}h booked`,
+            `${hours(week.changeMinutes)}h this change`,
+            `${hours(week.allocatedMinutes)} of ${hours(week.capacityMinutes)}h`,
+            ...(days ? [`overbooked on ${days}`] : []),
+          ].join(', ');
+          return (
+            <li
+              key={week.weekStart}
+              className="grid grid-cols-[2.5rem_1fr_auto] items-center gap-2 text-xs"
+            >
+              <span className="sr-only">{words}</span>
+              <span aria-hidden="true" className="num text-muted-foreground">
+                {label}
+              </span>
+              <div aria-hidden="true" className="relative h-3 rounded-sm bg-muted">
+                <div className="absolute inset-y-0 left-0 flex w-full overflow-hidden rounded-sm">
+                  <span
+                    className="h-full bg-muted-foreground/40"
+                    style={{ width: pct(week.existingMinutes, scale) }}
+                  />
+                  <span
+                    className="h-full bg-primary"
+                    style={{ width: pct(week.changeMinutes, scale) }}
+                  />
+                </div>
+                {week.allocatedMinutes > week.capacityMinutes ? (
+                  <span
+                    className="absolute inset-y-0 bg-overload"
+                    style={{
+                      left: pct(overStart, scale),
+                      width: pct(week.allocatedMinutes - overStart, scale),
+                    }}
+                  />
+                ) : null}
+                <span
+                  className="absolute -inset-y-0.5 w-px bg-foreground"
+                  style={{ left: pct(week.capacityMinutes, scale) }}
+                />
+              </div>
+              <span aria-hidden="true" className="flex items-center gap-2 whitespace-nowrap">
+                <span className="num">
+                  {hours(week.allocatedMinutes)}/{hours(week.capacityMinutes)}
+                </span>
+                {days ? (
+                  <span className="inline-flex items-center gap-1 font-medium text-overload">
+                    <TriangleAlertIcon aria-hidden="true" className="size-3 shrink-0" />
+                    {days}
+                  </span>
+                ) : null}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

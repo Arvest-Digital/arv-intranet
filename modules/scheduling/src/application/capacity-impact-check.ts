@@ -2,27 +2,49 @@ import { type EmployeeId, Today } from '@arv/kernel';
 import {
   type CalendarDate,
   CapacityImpactCheck,
+  type DayLossReason,
   type EmployeeTerms,
   OrgApi,
   type OverbookedWeek,
 } from '@arv/org';
-import { Effect, Layer } from 'effect';
+import { Effect, Layer, Option } from 'effect';
 import type { IsoDate } from '../domain/allocation';
 import {
   addDays,
   type EmploymentTerms,
+  eachDay,
   type Holidays,
   isoWeekday,
   isoWeekStart,
+  isWorkingDay,
 } from '../domain/capacity';
 import { madeWorse, overbookingOf } from '../domain/overbooking';
-import { TICKS_PER_MINUTE } from '../domain/ticks';
-import type { ScheduledAllocation } from '../domain/weekly-figures';
+import { TICKS_PER_MINUTE, type Ticks, ZERO_TICKS } from '../domain/ticks';
+import { dailyFigures, type ScheduledAllocation } from '../domain/weekly-figures';
 import { termsOf } from './allocations/context';
 import { AllocationRepository } from './ports';
 
 /** No allocation runs past this date: the open end of «from this week on». */
 const END_OF_TIME: IsoDate = '9999-12-31';
+
+type Side = { readonly terms: EmploymentTerms; readonly holidays: Holidays };
+
+/**
+ * Why `date` stops being a working day with the change (design V3 «no longer a working day»): a new
+ * public holiday or a weekday no longer worked; `None` when it stays as it was.
+ */
+const dayLossReason = (before: Side, after: Side, date: IsoDate): Option.Option<DayLossReason> => {
+  if (!isWorkingDay(before.terms, before.holidays, date)) return Option.none();
+  if (after.holidays.has(date) && !before.holidays.has(date)) return Option.some('public_holiday');
+  if (!isWorkingDay(after.terms, after.holidays, date)) return Option.some('not_a_working_day');
+  return Option.none();
+};
+
+/** Exact ticks → exact minutes, possibly fractional; the web rounds for display. */
+const exactMinutes = (ticks: Ticks) => ticks / TICKS_PER_MINUTE;
+
+/** Whole minutes for the warning; rounded up so a sliver over never reads as 0. */
+const minutesOverUp = (ticks: Ticks) => Math.ceil(ticks / TICKS_PER_MINUTE);
 
 /**
  * The weeks of `from`…`to` that `after` makes worse than `before`, judged per day and per week like
@@ -34,21 +56,52 @@ const END_OF_TIME: IsoDate = '9999-12-31';
 const madeOverbooked = (
   employeeId: EmployeeId,
   allocations: ReadonlyArray<ScheduledAllocation>,
-  before: { readonly terms: EmploymentTerms; readonly holidays: Holidays },
-  after: { readonly terms: EmploymentTerms; readonly holidays: Holidays },
+  before: Side,
+  after: Side,
   from: IsoDate,
   to: IsoDate,
   today: IsoDate,
 ): ReadonlyArray<OverbookedWeek> => {
-  const judge = (side: typeof before) =>
+  const judge = (side: Side) =>
     overbookingOf({ terms: side.terms, allocations }, side.holidays, from, to);
+  const judgedAfter = judge(after);
+  const daysAfter = new Map(judgedAfter.overbookedDays.map((day) => [day.date, day]));
+  const bookedBefore = new Map(
+    dailyFigures({ terms: before.terms, allocations }, before.holidays, from, to).map((day) => [
+      day.date,
+      day.allocated,
+    ]),
+  );
   // Days before today never count as newly overbooked: the past is not rewritten (AC-09b).
-  return madeWorse(judge(before), judge(after), today).overbookedWeeks.map((week) => ({
+  return madeWorse(judge(before), judgedAfter, today).overbookedWeeks.map((week) => ({
     employeeId,
     weekStart: week.weekStart,
-    // Whole minutes for the warning; rounded up so a sliver over never reads as 0.
-    overMinutes: Math.ceil(week.over / TICKS_PER_MINUTE),
+    allocatedMinutes: exactMinutes(week.allocated),
+    capacityMinutes: exactMinutes(week.capacity),
+    overMinutes: minutesOverUp(week.over),
     overbookedDays: week.overbookedDays,
+    daysOver: week.overbookedDays.flatMap((date) => {
+      const day = daysAfter.get(date);
+      if (day === undefined) return [];
+      return [
+        {
+          date,
+          capacityMinutes: exactMinutes(day.capacity),
+          allocatedMinutes: exactMinutes(day.allocated),
+          overMinutes: minutesOverUp(day.over),
+        },
+      ];
+    }),
+    // Booked days from today on that the change takes out of the working week (design V3).
+    daysLost: eachDay(week.weekStart, addDays(week.weekStart, 6)).flatMap((date) => {
+      const booked = bookedBefore.get(date) ?? ZERO_TICKS;
+      if (date < today || booked <= 0) return [];
+      return Option.toArray(dayLossReason(before, after, date)).map((reason) => ({
+        date,
+        reason,
+        bookedMinutes: exactMinutes(booked),
+      }));
+    }),
   }));
 };
 

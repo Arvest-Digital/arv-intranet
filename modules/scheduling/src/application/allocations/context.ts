@@ -146,6 +146,7 @@ export const requireConfirmation = (
       allocated: week.allocated,
       over: week.over,
       overbookedDays: week.overbookedDays,
+      change: week.change,
     }),
   );
   const workOnLeaveDays: ReadonlyArray<WorkOnLeaveDays> = impact.workOnLeaveDays.map(

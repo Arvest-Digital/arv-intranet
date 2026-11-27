@@ -214,6 +214,9 @@ describe('POST /scheduling/allocations (AC-07, AC-09, AC-10, AC-11, AC-12, AC-13
         allocatedMinutes: 3600,
         overMinutes: 1200,
         overbookedDays: weekdays(addDays(MONDAY, offset)),
+        // The availability chart's split (design V3): 40 h already booked + 20 h of this one.
+        existingMinutes: 2400,
+        changeMinutes: 1200,
       })),
     );
     // 12 h on each working day against 8 h of daily capacity (schedule-daily-view AC-06).
@@ -732,6 +735,8 @@ describe('per-day overbooking on saves (schedule-daily-view AC-06, AC-08)', () =
           allocatedMinutes: 2400,
           overMinutes: 0,
           overbookedDays: [WEDNESDAY],
+          existingMinutes: 1440,
+          changeMinutes: 960,
         },
       ],
       workOnLeaveDays: [],

@@ -59,6 +59,8 @@ export function allocationFailure(
             allocatedMinutes: w.allocatedMinutes,
             overMinutes: w.overMinutes,
             overbookedDays: [...w.overbookedDays],
+            existingMinutes: w.existingMinutes,
+            changeMinutes: w.changeMinutes,
           })),
           onLeave: impact.workOnLeaveDays.map((w) => ({
             projectId: w.project.id,

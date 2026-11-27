@@ -171,14 +171,26 @@ describe('employee-record errors', () => {
     });
   });
 
-  it('names the overbooked days of each resource-week (schedule-daily-view AC-07)', () => {
+  it('names the overbooked days of a week over by one day only, with their figures (schedule-daily-view AC-07, T34)', () => {
     const ref = { id: ids.record, fullName: 'Test User 1', team: null };
+    // Mon–Thu 10 h of 40 h; Friday no longer worked: its 8 h lapse, Wednesday is over.
+    const day = {
+      date: '2026-12-02',
+      capacityMinutes: 600,
+      allocatedMinutes: 720,
+      overMinutes: 120,
+    };
+    const lost = { date: '2026-12-04', reason: 'not_a_working_day' as const, bookedMinutes: 480 };
     const weeks = [
       {
         employeeId: ids.record,
         weekStart: '2026-11-30',
+        allocatedMinutes: 1920,
+        capacityMinutes: 1920,
         overMinutes: 0,
         overbookedDays: ['2026-12-02'],
+        daysOver: [day],
+        daysLost: [lost],
       },
     ];
     expect(body(capacityConfirmationRequired(weeks, new Map([[ids.record, ref]])))).toMatchObject({
@@ -189,8 +201,12 @@ describe('employee-record errors', () => {
             {
               employee: ref,
               weekStart: '2026-11-30',
+              allocatedMinutes: 1920,
+              capacityMinutes: 1920,
               overMinutes: 0,
               overbookedDays: ['2026-12-02'],
+              daysOver: [day],
+              daysLost: [lost],
             },
           ],
         },
@@ -198,9 +214,45 @@ describe('employee-record errors', () => {
     });
   });
 
+  it('sends a week without its figures as just the minutes over and the days (QG-2)', () => {
+    const ref = { id: ids.record, fullName: 'Test User 1', team: null };
+    const weeks = [
+      {
+        employeeId: ids.record,
+        weekStart: '2026-11-30',
+        overMinutes: 240,
+        overbookedDays: ['2026-12-02'],
+      },
+    ];
+    const { body: raw } = toHttpError(
+      capacityConfirmationRequired(weeks, new Map([[ids.record, ref]])),
+    );
+    expect(JSON.parse(JSON.stringify(raw)).error.details).toEqual({
+      overbookedWeeks: [
+        {
+          employee: ref,
+          weekStart: '2026-11-30',
+          overMinutes: 240,
+          overbookedDays: ['2026-12-02'],
+        },
+      ],
+    });
+  });
+
   it('new overbooked weeks → 409 ConfirmationRequired listing each resource-week (AC-19c)', () => {
     const ref = { id: ids.record, fullName: 'Test User 1', team: null };
-    const weeks = [{ employeeId: ids.record, weekStart: '2026-11-09', overMinutes: 480 }];
+    const weeks = [
+      {
+        employeeId: ids.record,
+        weekStart: '2026-11-09',
+        allocatedMinutes: 2880,
+        capacityMinutes: 2400,
+        overMinutes: 480,
+        overbookedDays: [],
+        daysOver: [],
+        daysLost: [],
+      },
+    ];
     expect(body(capacityConfirmationRequired(weeks, new Map([[ids.record, ref]])))).toEqual({
       status: 409,
       error: {
@@ -208,7 +260,18 @@ describe('employee-record errors', () => {
         code: 'org.capacity_confirmation_required',
         message: '1 resource-week would become overbooked',
         details: {
-          overbookedWeeks: [{ employee: ref, weekStart: '2026-11-09', overMinutes: 480 }],
+          overbookedWeeks: [
+            {
+              employee: ref,
+              weekStart: '2026-11-09',
+              allocatedMinutes: 2880,
+              capacityMinutes: 2400,
+              overMinutes: 480,
+              overbookedDays: [],
+              daysOver: [],
+              daysLost: [],
+            },
+          ],
         },
       },
     });

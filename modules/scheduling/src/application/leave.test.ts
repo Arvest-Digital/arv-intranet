@@ -188,6 +188,7 @@ describe('bookLeave', () => {
         allocated: 48 * TICKS_PER_HOUR,
         over: 8 * TICKS_PER_HOUR,
         overbookedDays: ['2026-11-13'],
+        change: 8 * TICKS_PER_HOUR,
       },
     ]);
     expect((warning as OverbookingConfirmationRequired).overbookedDays).toEqual([

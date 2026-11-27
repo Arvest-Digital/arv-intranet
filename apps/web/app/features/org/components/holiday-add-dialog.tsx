@@ -14,7 +14,7 @@ import {
 } from '~/shared/ui/dialog';
 import { Input } from '~/shared/ui/input';
 import type { OverbookedWeek } from '../employee-record';
-import { type HolidayActionResult, isIsoDate, longDateText } from '../holiday';
+import { type HolidayActionResult, holidayImpactText, isIsoDate, longDateText } from '../holiday';
 import { CapacityImpactTable } from './capacity-impact-table';
 
 /**
@@ -185,7 +185,11 @@ function ConfirmHolidayImpact({
       <DialogHeader>
         <DialogTitle>Adding {short} makes these days and weeks overbooked or worse</DialogTitle>
         <DialogDescription>
-          {holidayName} · {day} lowers capacity for everyone who works that day.
+          {holidayName} · {day}{' '}
+          {isIsoDate(holidayDate)
+            ? holidayImpactText(holidayDate)
+            : 'lowers capacity for everyone who works that day'}
+          . These days and weeks would become overbooked.
         </DialogDescription>
       </DialogHeader>
       <div className="max-h-80 overflow-auto rounded-lg border border-border">

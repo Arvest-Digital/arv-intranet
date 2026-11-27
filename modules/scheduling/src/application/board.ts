@@ -6,7 +6,7 @@ import type { AllocationId, IsoDate } from '../domain/allocation';
 import { Segment } from '../domain/allocation';
 import { addDays, type Holidays, isIncompleteRecord, isoWeekStart } from '../domain/capacity';
 import { BoardWindowOutOfRange } from '../domain/errors';
-import { overbookedWeeks } from '../domain/overbooking';
+import { type DayOver, overbookedDays, overbookedWeeks } from '../domain/overbooking';
 import type { Ticks } from '../domain/ticks';
 import {
   canFilterByLeaveProjects,
@@ -135,6 +135,8 @@ export interface BoardAllocation {
 export interface BoardCell extends WeekFigures {
   /** Its overbooked days, in date order; empty when none (schedule-daily-view AC-07). */
   readonly overbookedDays: ReadonlyArray<IsoDate>;
+  /** The same days with their figures, for «Wed +8h» (design V3); empty when none. */
+  readonly daysOver: ReadonlyArray<DayOver>;
 }
 
 /**
@@ -153,6 +155,7 @@ export const boardCells = (
   const days = dailyFigures(schedule, holidays, from, to, visibility);
   const weeks = weeksOfDays(days, from, to).map(({ week }) => week);
   const named = new Map(overbookedWeeks(weeks, days).map((w) => [w.weekStart, w.overbookedDays]));
+  const daysOver = overbookedDays(days);
   return weeks.map((week): BoardCell => {
     const overbookedDays = named.get(week.weekStart) ?? [];
     return {
@@ -160,6 +163,7 @@ export const boardCells = (
       state:
         week.state === 'partly-booked' && overbookedDays.length > 0 ? 'overbooked' : week.state,
       overbookedDays,
+      daysOver: daysOver.filter((day) => overbookedDays.includes(day.date)),
     };
   });
 };

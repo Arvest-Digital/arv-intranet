@@ -158,6 +158,35 @@ describe('cell view', () => {
     expect(over(48, ['2026-11-18']).note).toBe('+8h over');
   });
 
+  it('names each overbooked day with its hours over, as design V3 «Wed +8h» (T34)', () => {
+    const dayOver = (date: string, overHours: number) => ({
+      date,
+      capacityMinutes: 480,
+      allocatedMinutes: 480 + overHours * 60,
+      overMinutes: overHours * 60,
+    });
+    const over = (allocated: number, days: ReadonlyArray<ReturnType<typeof dayOver>>) =>
+      cellView({
+        ...cell(W47, 'overbooked', allocated, 40),
+        overbookedDays: days.map((d) => d.date),
+        daysOver: days,
+      });
+    const wed = over(40, [dayOver('2026-11-18', 8)]);
+    expect(wed.note).toBe('Wed +8h');
+    expect(wed.description).toBe('Overbooked · 40h of 40h · Wed +8h');
+    expect(over(40, [dayOver('2026-11-18', 8), dayOver('2026-11-20', 2.5)]).note).toBe(
+      'Wed +8h, Fri +2.5h',
+    );
+    expect(
+      over(36, [dayOver('2026-11-16', 1), dayOver('2026-11-18', 1), dayOver('2026-11-20', 1)]).note,
+    ).toBe('Over on 3 days');
+    // A week over by its total still reads its own hours over.
+    expect(over(48, [dayOver('2026-11-18', 8)]).note).toBe('+8h over');
+    // A sliver over rounds up, never «+0h»; an exact tenth stays as it is.
+    expect(over(40, [dayOver('2026-11-18', 2 / 60)]).note).toBe('Wed +0.1h');
+    expect(over(40, [dayOver('2026-11-18', 0.5)]).note).toBe('Wed +0.5h');
+  });
+
   it('shows hours to one decimal from exact minutes', () => {
     expect(cellView({ ...cell(W47, 'partly-booked', 0, 40), allocatedMinutes: 450 }).figure).toBe(
       '7.5/40',

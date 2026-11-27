@@ -35,3 +35,18 @@ export const requireAnyPermission = (
           : Effect.fail(new PermissionDenied({ permission: permissions[0] })),
     }),
   );
+
+/**
+ * Whether the current actor holds `permission`, for shaping an answer rather than refusing one; an
+ * anonymous actor holds nothing.
+ */
+export const holdsPermission = (
+  permission: Permission,
+): Effect.Effect<boolean, never, CurrentActor> =>
+  Effect.map(
+    CurrentActor,
+    Actor.$match({
+      Anonymous: () => false,
+      User: ({ permissions }) => permissions.has(permission),
+    }),
+  );

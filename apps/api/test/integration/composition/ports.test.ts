@@ -67,8 +67,8 @@ const historyRows = () =>
   );
 
 /**
- * A manager (employee records), a holiday keeper, a project manager and a planner
- * (edit-allocations), each with a session. Ann works Monday to Friday, 40 h a week; Pat works
+ * A manager (employee records), a holiday keeper, a project manager, a planner (edit-allocations)
+ * and a keeper who also manages employee records, each with a session. Ann works Monday to Friday, 40 h a week; Pat works
  * Wednesday to Friday, 24 h a week. Atlas is an open client project.
  */
 const setup = () =>
@@ -78,8 +78,9 @@ const setup = () =>
       makeUser({ name: 'Test Keeper' }),
       makeUser({ name: 'Test Closer' }),
       makeUser({ name: 'Test Planner' }),
+      makeUser({ name: 'Test Keeping Manager' }),
     ]);
-    const [manager, keeper, closer, planner] = users.map((u) => u!);
+    const [manager, keeper, closer, planner, keepingManager] = users.map((u) => u!);
     const [managers, keepers, closers, planners] = await seedAccessRoles(db, [
       makeAccessRole({ name: 'Managers', permissionKeys: ['org:manage-employee-records'] }),
       makeAccessRole({ name: 'Holiday keepers', permissionKeys: ['org:manage-holiday-list'] }),
@@ -91,12 +92,15 @@ const setup = () =>
       { userId: keeper!.id, accessRoleId: keepers!.id },
       { userId: closer!.id, accessRoleId: closers!.id },
       { userId: planner!.id, accessRoleId: planners!.id },
+      { userId: keepingManager!.id, accessRoleId: keepers!.id },
+      { userId: keepingManager!.id, accessRoleId: managers!.id },
     ]);
     const sessions = await seedSessions(
       db,
       users.map((u) => makeSession({ userId: u!.id })),
     );
-    const [managerToken, keeperToken, closerToken, plannerToken] = sessions.map((s) => s!.token);
+    const [managerToken, keeperToken, closerToken, plannerToken, keepingManagerToken] =
+      sessions.map((s) => s!.token);
 
     const [ann, pat] = await seedEmployeeRecords(db, [
       makeEmployeeRecord({
@@ -119,6 +123,7 @@ const setup = () =>
         keeper: keeperToken!,
         closer: closerToken!,
         planner: plannerToken!,
+        keepingManager: keepingManagerToken!,
       },
       closer: closer!,
       planner: planner!,
@@ -386,6 +391,7 @@ type Cell = {
   allocatedMinutes: number;
   capacityMinutes: number | null;
   overbookedDays?: string[];
+  daysOver?: { date: string; overMinutes: number }[];
 };
 
 describe('a pre-existing daily overload on the weekly reads (schedule-daily-view AC-07)', () => {
@@ -400,6 +406,10 @@ describe('a pre-existing daily overload on the weekly reads (schedule-daily-view
       capacityMinutes: 40 * H,
       leaveDays: 0,
       overbookedDays: [WEDNESDAY],
+      // design V3 «Wed +8h» (T34).
+      daysOver: [
+        { date: WEDNESDAY, capacityMinutes: 8 * H, allocatedMinutes: 16 * H, overMinutes: 8 * H },
+      ],
     };
 
     const board = await send('GET', `/scheduling/board?from=${MONDAY}&weeks=2`, token);
@@ -417,6 +427,7 @@ describe('a pre-existing daily overload on the weekly reads (schedule-daily-view
         capacityMinutes: 40 * H,
         leaveDays: 0,
         overbookedDays: [],
+        daysOver: [],
       },
     ]);
 
@@ -471,8 +482,18 @@ describe('employee-record, holiday and project-close checks per day (schedule-da
           {
             employee: { id: s.ann.id, fullName: 'Ann Resource' },
             weekStart: MONDAY,
+            allocatedMinutes: 32 * H,
+            capacityMinutes: 32 * H,
             overMinutes: 0,
             overbookedDays: [0, 1, 2, 3].map((n) => addDays(MONDAY, n)),
+            // 8 h booked against 6.4 h each (design V3, T34); no day stops being worked.
+            daysOver: [0, 1, 2, 3].map((n) => ({
+              date: addDays(MONDAY, n),
+              capacityMinutes: 384,
+              allocatedMinutes: 480,
+              overMinutes: 96,
+            })),
+            daysLost: [],
           },
         ],
       },
@@ -491,7 +512,22 @@ describe('employee-record, holiday and project-close checks per day (schedule-da
     // Friday (nothing booked) off: 40 of 32, and Wednesday is still over.
     const holiday = { holidayDate: addDays(MONDAY, 4), name: 'Test holiday' };
 
-    const warned = await send('POST', '/org/public-holidays', s.tokens.keeper, holiday);
+    // A keeper alone may not see employment ends, so gets no figures a capacity would reveal one
+    // by: only the hours over and the days (QG-2).
+    const bare = await send('POST', '/org/public-holidays', s.tokens.keeper, holiday);
+    expect(bare.status).toBe(409);
+    const { overbookedWeeks } = (await errorOf(bare)).details as {
+      overbookedWeeks: ReadonlyArray<Record<string, unknown>>;
+    };
+    expect(overbookedWeeks).toHaveLength(1);
+    expect(overbookedWeeks[0]).toStrictEqual({
+      employee: expect.objectContaining({ id: s.ann.id }),
+      weekStart: MONDAY,
+      overMinutes: 8 * H,
+      overbookedDays: [WEDNESDAY],
+    });
+
+    const warned = await send('POST', '/org/public-holidays', s.tokens.keepingManager, holiday);
     expect(warned.status).toBe(409);
     expect(await errorOf(warned)).toMatchObject({
       code: 'org.capacity_confirmation_required',
@@ -500,8 +536,20 @@ describe('employee-record, holiday and project-close checks per day (schedule-da
           {
             employee: { id: s.ann.id },
             weekStart: MONDAY,
+            allocatedMinutes: 40 * H,
+            capacityMinutes: 32 * H,
             overMinutes: 8 * H,
             overbookedDays: [WEDNESDAY],
+            daysOver: [
+              {
+                date: WEDNESDAY,
+                capacityMinutes: 8 * H,
+                allocatedMinutes: 16 * H,
+                overMinutes: 8 * H,
+              },
+            ],
+            // Nothing was booked on the Friday, so it is not named as lost.
+            daysLost: [],
           },
         ],
       },

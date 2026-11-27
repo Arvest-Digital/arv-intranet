@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { IsoDate, strict } from '../org/values';
-import { Allocation, Minutes, ProjectRef } from './reads';
+import { Allocation, DayOver, Minutes, ProjectRef } from './reads';
 
 // The scheduling write bodies and their error details (openapi.yaml `createAllocation`,
 // `updateAllocation`, `removeAllocation`, `bookLeave`; ADR-0010). A save that overbooks answers
@@ -94,19 +94,12 @@ export const AllocationRuleViolations = Schema.Struct({
 });
 export type AllocationRuleViolations = typeof AllocationRuleViolations.Type;
 
-/** OpenAPI `DayOver`: a day the save would overbook, in exact minutes (schedule-daily-view AC-06). */
-export const DayOver = Schema.Struct({
-  date: IsoDate,
-  capacityMinutes: Minutes,
-  allocatedMinutes: Minutes,
-  overMinutes: Minutes,
-});
-export type DayOver = typeof DayOver.Type;
-
 /**
  * OpenAPI `WeekOver`: a week the save would overbook, in exact minutes (AC-10). From the day view
  * (S1) it also names its overbooked days, and `overMinutes` is 0 when the week is named only for a
- * newly overbooked day («40/40»).
+ * newly overbooked day («40/40»). `allocatedMinutes` splits into `existingMinutes` (the resource's
+ * other allocations) and `changeMinutes` (the allocation being saved), for the availability chart
+ * of the confirm (design V3).
  */
 export const WeekOver = Schema.Struct({
   weekStart: IsoDate,
@@ -114,6 +107,8 @@ export const WeekOver = Schema.Struct({
   allocatedMinutes: Minutes,
   overMinutes: Minutes,
   overbookedDays: Schema.Array(IsoDate),
+  existingMinutes: Minutes,
+  changeMinutes: Minutes,
 });
 export type WeekOver = typeof WeekOver.Type;
 

@@ -262,8 +262,12 @@ export const capacityConfirmationRequired = (
       // only covers one removed in between.
       employee: employees.get(week.employeeId) ?? { id: week.employeeId, fullName: '', team: null },
       weekStart: week.weekStart,
+      allocatedMinutes: week.allocatedMinutes,
+      capacityMinutes: week.capacityMinutes,
       overMinutes: week.overMinutes,
-      ...(week.overbookedDays === undefined ? {} : { overbookedDays: week.overbookedDays }),
+      overbookedDays: week.overbookedDays,
+      daysOver: week.daysOver,
+      daysLost: week.daysLost,
     })),
   };
   const count = weeks.length;

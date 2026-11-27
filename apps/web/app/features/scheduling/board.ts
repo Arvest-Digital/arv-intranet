@@ -295,7 +295,7 @@ export type CellView = {
   readonly label: string;
   /** «24/40», «0/40», «—» (non-working) or «?» (capacity unknown). */
   readonly figure: string;
-  /** «+8h over», «Over on Wed», «Capacity unknown», «Past end date». */
+  /** «+8h over», «Wed +8h», «Over on 3 days», «Capacity unknown», «Past end date». */
   readonly note: string | null;
   /** «Away · 3d». */
   readonly away: string | null;
@@ -305,14 +305,25 @@ export type CellView = {
   readonly description: string;
 };
 
+/** A day's hours over, rounded up to the tenth so a sliver over never reads «+0h». */
+const hoursOverText = (minutes: number) => hours(Math.ceil(minutes / 6) * 6);
+
 /**
  * The note of a week overbooked only by its days (schedule-daily-view AC-06): its own hours are
- * within capacity, so it names the days instead of hours over. «Over on Wed», «Over on Wed, Fri»,
- * «Over on 3 days».
+ * within capacity, so it names the days and their hours over instead (design V3): «Wed +8h»,
+ * «Wed +8h, Fri +2h», «Over on 3 days». Without the days' hours (an older read) it names the days
+ * alone: «Over on Wed».
  */
-const overOnDays = (days: ReadonlyArray<string>): string | null => {
+const overOnDays = (cell: BoardCell): string | null => {
+  const days = cell.overbookedDays ?? [];
   if (days.length === 0) return null;
   if (days.length > 2) return `Over on ${days.length} days`;
+  const over = new Map((cell.daysOver ?? []).map((day) => [day.date, day.overMinutes]));
+  if (days.every((day) => over.has(day))) {
+    return days
+      .map((day) => `${weekdayShort(day)} +${hoursOverText(over.get(day) ?? 0)}h`)
+      .join(', ');
+  }
   return `Over on ${days.map(weekdayShort).join(', ')}`;
 };
 
@@ -338,7 +349,7 @@ export function cellView(cell: BoardCell): CellView {
     note =
       cell.allocatedMinutes > cell.capacityMinutes
         ? `+${hours(cell.allocatedMinutes - cell.capacityMinutes)}h over`
-        : overOnDays(cell.overbookedDays ?? []);
+        : overOnDays(cell);
   }
   if (kind === 'needs-attention') note = 'Past end date';
   const fill =

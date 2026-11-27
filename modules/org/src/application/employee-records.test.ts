@@ -287,7 +287,18 @@ describe('changeEmployeeRecord', () => {
 
   it('AC-19c: asks for confirmation listing the weeks that would overbook, saving nothing', async () => {
     const { fakes, manager, record } = seeded();
-    const weeks = [{ employeeId: record.id, weekStart: '2026-11-23', overMinutes: 480 }];
+    const weeks = [
+      {
+        employeeId: record.id,
+        weekStart: '2026-11-23',
+        allocatedMinutes: 2400,
+        capacityMinutes: 1920,
+        overMinutes: 480,
+        overbookedDays: [],
+        daysOver: [],
+        daysLost: [],
+      },
+    ];
     fakes.impact.weeks = weeks;
     const before = fakes.snapshot();
 
@@ -306,7 +317,18 @@ describe('changeEmployeeRecord', () => {
 
   it('AC-19c: saves once confirmed, whatever the impact', async () => {
     const { fakes, manager, record } = seeded();
-    fakes.impact.weeks = [{ employeeId: record.id, weekStart: '2026-11-23', overMinutes: 480 }];
+    fakes.impact.weeks = [
+      {
+        employeeId: record.id,
+        weekStart: '2026-11-23',
+        allocatedMinutes: 2400,
+        capacityMinutes: 1920,
+        overMinutes: 480,
+        overbookedDays: [],
+        daysOver: [],
+        daysLost: [],
+      },
+    ];
 
     const saved = right(
       await run(
@@ -322,7 +344,18 @@ describe('changeEmployeeRecord', () => {
 
   it('AC-21: a new end date saves without a capacity check, allocations untouched', async () => {
     const { fakes, manager, record } = seeded();
-    fakes.impact.weeks = [{ employeeId: record.id, weekStart: '2026-12-07', overMinutes: 60 }];
+    fakes.impact.weeks = [
+      {
+        employeeId: record.id,
+        weekStart: '2026-12-07',
+        allocatedMinutes: 2460,
+        capacityMinutes: 2400,
+        overMinutes: 60,
+        overbookedDays: [],
+        daysOver: [],
+        daysLost: [],
+      },
+    ];
 
     const saved = right(
       await run(

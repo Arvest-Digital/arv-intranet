@@ -42,6 +42,31 @@ export function isIsoDate(value: string): boolean {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+const WEEKDAY_NAMES = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
+
+/** The ISO week number of `iso`: «2026-12-25» → 52. */
+export function isoWeekNumber(iso: string): number {
+  const date = utc(iso);
+  const thursday = new Date(date.getTime() + (3 - ((date.getUTCDay() + 6) % 7)) * 86_400_000);
+  const yearStart = Date.UTC(thursday.getUTCFullYear(), 0, 1);
+  return Math.ceil(((thursday.getTime() - yearStart) / 86_400_000 + 1) / 7);
+}
+
+/**
+ * Whose capacity a holiday lowers, as the confirm says it (design V3 HolidayImpactDay):
+ * «lowers capacity in W52 for everyone who works Fridays».
+ */
+export const holidayImpactText = (iso: string) =>
+  `lowers capacity in W${isoWeekNumber(iso)} for everyone who works ${WEEKDAY_NAMES[utc(iso).getUTCDay()]}s`;
+
 /** «2026-12-25» → «Fri 2026-12-25», as the holiday list shows a date. */
 export const holidayDateText = (iso: string) => `${DAYS[utc(iso).getUTCDay()]} ${iso}`;
 

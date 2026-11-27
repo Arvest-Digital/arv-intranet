@@ -686,6 +686,8 @@ paths:
       description: |
         CHANGED by AC-07 (flow 5). Unchanged body, permission (`org:manage-holiday-list`) and errors;
         the confirmation impact gains the overbooked days.
+        Its figures (`ResourceWeekOver.allocatedMinutes`, `capacityMinutes`, `daysOver`, `daysLost`)
+        are sent only when the caller also holds `org:manage-employee-records` (QG-2).
       operationId: createPublicHoliday
       requestBody:
         required: true
@@ -940,9 +942,11 @@ components:
     WeekOver:
       description: |
         A week the change makes worse (AC-06). `overMinutes` is 0 when the week is named only for a
-        newly overbooked day (its total within capacity, e.g. «40/40»).
+        newly overbooked day (its total within capacity, e.g. «40/40»). `allocatedMinutes` =
+        `existingMinutes` (the resource's other allocations) + `changeMinutes` (the allocation being
+        saved), for the confirm's availability chart (design V3, T34).
       type: object
-      required: [weekStart, capacityMinutes, allocatedMinutes, overMinutes, overbookedDays]
+      required: [weekStart, capacityMinutes, allocatedMinutes, overMinutes, overbookedDays, existingMinutes, changeMinutes]
       additionalProperties: false
       properties:
         weekStart: { type: string, format: date }
@@ -952,6 +956,8 @@ components:
         overbookedDays:
           type: array
           items: { type: string, format: date }
+        existingMinutes: { $ref: "#/components/schemas/Minutes" }
+        changeMinutes: { $ref: "#/components/schemas/Minutes" }
     WorkOnLeaveDays:
       type: object
       required: [allocationId, project, days]
@@ -1013,16 +1019,58 @@ components:
         date: { type: string, format: date }
         overMinutes: { $ref: "#/components/schemas/Minutes" }
     ResourceWeekOver:
+      description: |
+        A resource-week after the change: allocated and capacity minutes (design V3 «32/32»), its
+        own minutes over (0 when only its days are), its overbooked days and their figures (T34).
+        `allocatedMinutes`, `capacityMinutes`, `daysOver` and `daysLost` are present only for a
+        caller holding `org:manage-employee-records` (always, on `updateEmployeeRecord`); on
+        `createPublicHoliday` without it they are absent (all four together), since a lower capacity
+        reveals an employment end (AC-22, QG-2) — the week carries its `overMinutes` and
+        `overbookedDays` only.
       type: object
       required: [employee, weekStart, overMinutes, overbookedDays]
       additionalProperties: false
       properties:
         employee: { $ref: "#/components/schemas/EmployeeRef" }
         weekStart: { type: string, format: date }
+        allocatedMinutes: { $ref: "#/components/schemas/Minutes" }
+        capacityMinutes: { $ref: "#/components/schemas/Minutes" }
         overMinutes: { $ref: "#/components/schemas/Minutes" }
         overbookedDays:
           type: array
           items: { type: string, format: date }
+        daysOver:
+          type: array
+          items: { $ref: "#/components/schemas/ResourceWeekDayOver" }
+        daysLost:
+          type: array
+          items: { $ref: "#/components/schemas/ResourceWeekDayLost" }
+    DayLossReason:
+      description: Why a day stops being worked with the change — a new public holiday or a weekday no longer worked
+      type: string
+      enum: [public_holiday, not_a_working_day]
+    ResourceWeekDayOver:
+      description: An overbooked day of a resource-week after the change («Thu 24 Dec (+4h)»)
+      type: object
+      required: [date, capacityMinutes, allocatedMinutes, overMinutes]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        capacityMinutes: { $ref: "#/components/schemas/Minutes" }
+        allocatedMinutes: { $ref: "#/components/schemas/Minutes" }
+        overMinutes: { $ref: "#/components/schemas/Minutes" }
+    ResourceWeekDayLost:
+      description: |
+        A booked day of a resource-week, from today on, that the change takes out of the working
+        week, with what was booked on it before («Fri 27 Nov — no longer a working day, 8h booked»).
+        Its hours lapse, or spread over the remaining working days for a weekly rate.
+      type: object
+      required: [date, reason, bookedMinutes]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        reason: { $ref: "#/components/schemas/DayLossReason" }
+        bookedMinutes: { $ref: "#/components/schemas/Minutes" }
 
     # ── Primitives and refs (unchanged from resource-scheduling, plus MinuteOfDay) ──
     Permission:
@@ -1206,6 +1254,10 @@ components:
         overbookedDays:
           type: array
           items: { type: string, format: date }
+        daysOver:
+          description: The same days with their figures, for «Wed +8h» (design V3, T34); from the same redacted day figures as the cell
+          type: array
+          items: { $ref: "#/components/schemas/DayOver" }
     BoardAllocation:
       description: An allocation bar; `segments` overlapping the window. Reused unchanged by the day view (AC-01 bar, AC-11 details).
       type: object
@@ -1691,7 +1743,7 @@ components:
             overbookedDays:
               - { date: "2026-12-02", capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 }
             overbookedWeeks:
-              - { weekStart: "2026-11-30", capacityMinutes: 2400, allocatedMinutes: 2400, overMinutes: 0, overbookedDays: ["2026-12-02"] }
+              - { weekStart: "2026-11-30", capacityMinutes: 2400, allocatedMinutes: 2400, overMinutes: 0, overbookedDays: ["2026-12-02"], existingMinutes: 1440, changeMinutes: 960 }
             workOnLeaveDays: []
             timeOverlaps: []
     OverlapConfirmationRequired:
@@ -1724,7 +1776,7 @@ components:
             overbookedDays:
               - { date: "2026-12-03", capacityMinutes: 480, allocatedMinutes: 720, overMinutes: 240 }
             overbookedWeeks:
-              - { weekStart: "2026-11-30", capacityMinutes: 2400, allocatedMinutes: 2640, overMinutes: 240, overbookedDays: ["2026-12-03"] }
+              - { weekStart: "2026-11-30", capacityMinutes: 2400, allocatedMinutes: 2640, overMinutes: 240, overbookedDays: ["2026-12-03"], existingMinutes: 2400, changeMinutes: 240 }
             workOnLeaveDays:
               - allocationId: 01933b8e-0000-7000-8000-000000000601
                 project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project 1, type: client }
@@ -1739,13 +1791,19 @@ components:
           details:
             overbookedDays:
               - employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
-                date: "2026-12-07"
+                date: "2026-12-08"
                 overMinutes: 480
             overbookedWeeks:
               - employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
                 weekStart: "2026-12-07"
+                allocatedMinutes: 1920
+                capacityMinutes: 1920
                 overMinutes: 0
-                overbookedDays: ["2026-12-07"]
+                overbookedDays: ["2026-12-08"]
+                daysOver:
+                  - { date: "2026-12-08", capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 }
+                daysLost:
+                  - { date: "2026-12-11", reason: not_a_working_day, bookedMinutes: 480 }
     AllocationVersionConflict:
       value:
         error:
@@ -1817,7 +1875,7 @@ components:
             employmentEnd: null
             incomplete: false
             cells:
-              - { weekStart: "2026-11-30", state: overbooked, allocatedMinutes: 2400, capacityMinutes: 2400, leaveDays: 0, overbookedDays: ["2026-12-02"] }
+              - { weekStart: "2026-11-30", state: overbooked, allocatedMinutes: 2400, capacityMinutes: 2400, leaveDays: 0, overbookedDays: ["2026-12-02"], daysOver: [{ date: "2026-12-02", capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 }] }
             allocations: []
     DayView:
       summary: AC-01 — one week shown for brevity (the default is two)

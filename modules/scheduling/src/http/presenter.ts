@@ -51,6 +51,7 @@ import type {
   ProjectNotFound,
 } from '../domain/errors';
 import type { FreeList } from '../domain/free-list';
+import type { DayOver } from '../domain/overbooking';
 import { TICKS_PER_MINUTE, type Ticks } from '../domain/ticks';
 
 // Domain → contract DTO (`Schema.encodeSync`) and domain error → shared contract error. Messages
@@ -81,6 +82,14 @@ const segmentDto = (s: Segment) => ({
   ratePeriod: s.ratePeriod,
 });
 
+/** OpenAPI `DayOver`: one overbooked day in exact minutes (schedule-daily-view AC-06, AC-07). */
+const dayOverDto = (day: DayOver) => ({
+  date: day.date,
+  capacityMinutes: minutes(day.capacity),
+  allocatedMinutes: minutes(day.allocated),
+  overMinutes: minutes(day.over),
+});
+
 /** OpenAPI `BoardCell`, naming the week's overbooked days (schedule-daily-view AC-07). */
 export const cellDto = (week: BoardCell) => ({
   weekStart: week.weekStart,
@@ -89,6 +98,7 @@ export const cellDto = (week: BoardCell) => ({
   capacityMinutes: Option.match(week.capacity, { onNone: () => null, onSome: minutes }),
   leaveDays: week.leaveDays,
   overbookedDays: week.overbookedDays,
+  daysOver: week.daysOver.map(dayOverDto),
 });
 
 export const boardAllocationDto = (refs: Refs) => (a: BoardAllocation) => ({
@@ -244,6 +254,8 @@ export const overbookingConfirmationRequired = ({
       allocatedMinutes: minutes(week.allocated as Ticks),
       overMinutes: minutes(week.over as Ticks),
       overbookedDays: week.overbookedDays,
+      existingMinutes: minutes((week.allocated - week.change) as Ticks),
+      changeMinutes: minutes(week.change as Ticks),
     })),
     workOnLeaveDays: impact.workOnLeaveDays.map((conflict) => ({
       allocationId: conflict.allocationId,

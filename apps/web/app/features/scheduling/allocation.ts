@@ -19,6 +19,8 @@ export type OverDay = {
 /**
  * A week the save would overbook or make worse (AC-10; schedule-daily-view AC-06), in exact minutes.
  * `overMinutes` is 0 when only its days are over («40/40»); `overbookedDays` names them.
+ * `allocatedMinutes` = `existingMinutes` + `changeMinutes` (this change), for the availability
+ * chart (design V3).
  */
 export type OverWeek = {
   readonly weekStart: string;
@@ -26,6 +28,8 @@ export type OverWeek = {
   readonly allocatedMinutes: number;
   readonly overMinutes: number;
   readonly overbookedDays: ReadonlyArray<string>;
+  readonly existingMinutes: number;
+  readonly changeMinutes: number;
 };
 
 /** A work allocation with hours on leave days (AC-15). */

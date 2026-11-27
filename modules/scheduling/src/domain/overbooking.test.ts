@@ -86,6 +86,8 @@ describe('AC-10: overbooking warning', () => {
         allocated: h(40),
         over: h(8),
         overbookedDays: [MON, TUE, WED, THU],
+        // The availability chart's split: 24 h existing + 16 h of this allocation (design V3).
+        change: h(16),
       },
     ]);
     expect(impact.overbookedDays).toEqual(
@@ -109,7 +111,14 @@ describe('AC-10: overbooking warning', () => {
       MON,
     );
     expect(impact.overbookedWeeks).toEqual([
-      { weekStart: MON, capacity: h(32), allocated: h(36), over: h(4), overbookedDays: [WED, THU] },
+      {
+        weekStart: MON,
+        capacity: h(32),
+        allocated: h(36),
+        over: h(4),
+        overbookedDays: [WED, THU],
+        change: h(4),
+      },
     ]);
     expect(impact.overbookedDays.map((d) => [d.date, d.over])).toEqual([
       [WED, h(2)],
@@ -173,7 +182,14 @@ describe('AC-15: work on leave days', () => {
     // 20 h work + 2 leave days × 8 h = 36 h ≤ 40 h, but Thursday and Friday each carry 4 h work
     // plus an 8 h leave day: 4 h over per day, so the week is overbooked (PRD AC-07 amends AC-15).
     expect(impact.overbookedWeeks).toEqual([
-      { weekStart: MON, capacity: h(40), allocated: h(36), over: h(0), overbookedDays: [THU, FRI] },
+      {
+        weekStart: MON,
+        capacity: h(40),
+        allocated: h(36),
+        over: h(0),
+        overbookedDays: [THU, FRI],
+        change: h(16),
+      },
     ]);
     expect(impact.overbookedDays.map((d) => [d.date, d.allocated, d.over])).toEqual([
       [THU, h(12), h(4)],
@@ -196,6 +212,7 @@ describe('AC-15: work on leave days', () => {
         allocated: h(56),
         over: h(16),
         overbookedDays: [THU, FRI],
+        change: h(16),
       },
     ]);
     expect(impact.workOnLeaveDays.map((c) => [c.allocation.id, c.days])).toEqual([
@@ -253,7 +270,14 @@ describe('schedule-daily-view AC-06: a day over its daily capacity is overbooked
     ]);
     // A week's own hours over are named only when its total exceeds its capacity.
     expect(impact.overbookedWeeks).toEqual([
-      { weekStart: MON, capacity: h(40), allocated: h(40), over: h(0), overbookedDays: [WED] },
+      {
+        weekStart: MON,
+        capacity: h(40),
+        allocated: h(40),
+        over: h(0),
+        overbookedDays: [WED],
+        change: h(16),
+      },
     ]);
     expect(impact.workOnLeaveDays).toEqual([]);
   });
@@ -366,7 +390,14 @@ describe('schedule-daily-view AC-08: only what a change makes worse is named', (
     );
     expect(impact.overbookedDays.map((d) => [d.date, d.over])).toEqual([[FRI, h(2)]]);
     expect(impact.overbookedWeeks).toEqual([
-      { weekStart: MON, capacity: h(40), allocated: h(42), over: h(2), overbookedDays: [WED, FRI] },
+      {
+        weekStart: MON,
+        capacity: h(40),
+        allocated: h(42),
+        over: h(2),
+        overbookedDays: [WED, FRI],
+        change: h(10),
+      },
     ]);
   });
 
@@ -380,7 +411,15 @@ describe('schedule-daily-view AC-08: only what a change makes worse is named', (
       MON,
     );
     expect(impact.overbookedWeeks).toEqual([
-      { weekStart: MON, capacity: h(40), allocated: h(50), over: h(10), overbookedDays: [WED] },
+      {
+        weekStart: MON,
+        capacity: h(40),
+        allocated: h(50),
+        over: h(10),
+        overbookedDays: [WED],
+        // Only the changed allocation's new hours are «this change»; the rest is existing.
+        change: h(10),
+      },
     ]);
     expect(impact.overbookedDays.map((d) => [d.date, d.over])).toEqual([[WED, h(10)]]);
   });

@@ -28,20 +28,33 @@ const confirm: HolidayActionResult = {
   ok: false,
   kind: 'confirm',
   weeks: [
+    // 34/32 with Thursday 2h over; the 4h booked on the Friday lapse with the holiday (design V3).
     {
-      employeeId: 'e1',
-      employeeName: 'Olena Kovalenko',
+      employeeId: 'e2',
+      employeeName: 'Marko Ivanov',
       weekStart: '2026-12-21',
-      overMinutes: 480,
+      allocatedMinutes: 2040,
+      capacityMinutes: 1920,
+      overMinutes: 120,
+      overbookedDays: ['2026-12-24'],
+      daysOver: [
+        { date: '2026-12-24', capacityMinutes: 480, allocatedMinutes: 600, overMinutes: 120 },
+      ],
+      daysLost: [{ date: '2026-12-25', reason: 'public_holiday', bookedMinutes: 240 }],
     },
-    { employeeId: 'e2', employeeName: 'Marko Ivanov', weekStart: '2026-12-21', overMinutes: 240 },
     // Already at 32/32, only Thursday over: 0 hours over of its own (schedule-daily-view AC-07).
     {
       employeeId: 'e3',
-      employeeName: 'Iryna Bondar',
+      employeeName: 'Olena Kovalenko',
       weekStart: '2026-12-21',
+      allocatedMinutes: 1920,
+      capacityMinutes: 1920,
       overMinutes: 0,
       overbookedDays: ['2026-12-24'],
+      daysOver: [
+        { date: '2026-12-24', capacityMinutes: 480, allocatedMinutes: 720, overMinutes: 240 },
+      ],
+      daysLost: [],
     },
   ],
 };
@@ -76,12 +89,17 @@ describe('HolidayAddDialog', () => {
       .getAllByRole('row')
       .slice(1)
       .map((row) => row.textContent);
-    // Each week's own hours over, «—» when within capacity, and the days named (schedule-daily-view AC-07).
+    // Each week's allocated of capacity, its own hours over («—» when within capacity), and per-day
+    // notes: hours over and the booked holiday (schedule-daily-view AC-07, design V3).
     expect(rows).toEqual([
-      'Olena KovalenkoW52 · 21 Dec+8h—',
-      'Marko IvanovW52 · 21 Dec+4h—',
-      'Iryna BondarW52 · 21 Dec—Thu 24 Dec',
+      'Marko IvanovW52 · 21 Dec34/32+2hThu 24 Dec (+2h)Fri 25 Dec — public holiday, 4h booked',
+      'Olena KovalenkoW52 · 21 Dec32/32—Thu 24 Dec (+4h)',
     ]);
+    expect(
+      within(impact).getByText(
+        'Christmas Day · Fri 25 Dec 2026 lowers capacity in W52 for everyone who works Fridays. These days and weeks would become overbooked.',
+      ),
+    ).toBeTruthy();
     expect(impact.textContent).not.toContain('+0h');
     expect(within(impact).getByText('Allocations are not changed.')).toBeTruthy();
     expect(onAdded).not.toHaveBeenCalled();
@@ -93,6 +111,50 @@ describe('HolidayAddDialog', () => {
     expect(forms[1]!.get('holidayDate')).toBe('2026-12-25');
     expect(forms[1]!.get('name')).toBe('Christmas Day');
     await waitFor(() => expect(onAdded).toHaveBeenCalledWith('2026-12-25'));
+  });
+
+  it('lists the weeks and days without figures for a caller who may not see employment ends (QG-2)', async () => {
+    // The api withholds allocated, capacity, per-day hours and lost days from a holiday keeper who
+    // does not manage employee records.
+    const bare: HolidayActionResult = {
+      ok: false,
+      kind: 'confirm',
+      weeks: [
+        {
+          employeeId: 'e2',
+          employeeName: 'Marko Ivanov',
+          weekStart: '2026-12-21',
+          overMinutes: 120,
+          overbookedDays: ['2026-12-24'],
+        },
+        {
+          employeeId: 'e3',
+          employeeName: 'Olena Kovalenko',
+          weekStart: '2026-12-21',
+          overMinutes: 0,
+          overbookedDays: ['2026-12-24'],
+        },
+      ],
+    };
+    renderWithAction(<HolidayAddDialog open onOpenChange={() => {}} />, bare);
+    const user = userEvent.setup();
+    const dialog = await fill(user);
+    await user.click(within(dialog).getByRole('button', { name: 'Add holiday' }));
+
+    const impact = await screen.findByRole('alertdialog');
+    expect(
+      within(impact)
+        .getAllByRole('columnheader')
+        .map((cell) => cell.textContent),
+    ).toEqual(['Resource', 'Week', 'Over', 'Overbooked days']);
+    expect(
+      within(impact)
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) => row.textContent),
+    ).toEqual(['Marko IvanovW52 · 21 Dec+2hThu 24 Dec', 'Olena KovalenkoW52 · 21 Dec—Thu 24 Dec']);
+    expect(impact.textContent).not.toMatch(/h booked|Allocated/);
+    expect(within(impact).getByRole('button', { name: 'Add anyway' })).toBeTruthy();
   });
 
   it('goes back to the form without adding', async () => {

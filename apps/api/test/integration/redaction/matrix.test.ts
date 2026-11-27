@@ -208,6 +208,7 @@ interface DayRowLike extends Omit<ScheduleLike, 'cells'> {
     readonly state: string;
     readonly allocatedMinutes: number;
     readonly overbookedDays?: ReadonlyArray<string> | undefined;
+    readonly daysOver?: ReadonlyArray<{ readonly date: string }> | undefined;
   }>;
 }
 
@@ -268,6 +269,8 @@ const expectDayRow = (
     }
     for (const w of row.weeks) {
       for (const date of w.overbookedDays ?? []) expect(date <= END, date).toBe(true);
+      // The hours over of each day come from the same redacted days (T34).
+      for (const day of w.daysOver ?? []) expect(day.date <= END, day.date).toBe(true);
     }
   }
 };
