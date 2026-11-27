@@ -21,7 +21,9 @@ import { ApiErrorBody } from '@arv/contracts/shared';
 import { Schema } from 'effect';
 import { beforeAll, describe, expect, it } from 'vitest';
 import openapi from '../../../../../docs/features/resource-scheduling/contracts/openapi.yaml?raw';
-// The schedule-daily-view delta until T27 folds its stage 3 reads into the base contract (D-4).
+// The schedule-daily-view delta still holds the stage 2 read `getGestureOutcomes` (T30), which the
+// base contract gets only once it ships (T27 folded stages 1 and 3). Reading both keeps that read
+// enumerated, so NOT_YET_MOUNTED flags it the day its route is mounted.
 import dailyViewOpenapi from '../../../../../docs/features/schedule-daily-view/contracts/openapi.yaml?raw';
 import { api, resetDb } from '../../helpers';
 import {

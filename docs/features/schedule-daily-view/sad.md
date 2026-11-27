@@ -765,13 +765,13 @@ Coverage: 10/10 user stories · 32/32 ACs — 1 non-runtime N/A.
 The feature ships inside the two existing Cloudflare Workers, which are serverless and scaled by Cloudflare per request. It adds **no Worker, binding, Cron Trigger or Hyperdrive config**: `arv-web` gains routes and components in `features/scheduling` and `features/org`, and `arv-api` gains reads and rules in `scheduling` and `org`. The monthly history purge (`0 3 1 * *`) is unchanged.
 
 - **Stage 1** has **no database migration**: per-day figures are computed from existing inputs.
-- **Stage 3** has **one drizzle-generated migration** ([ADR-0002](./adr/0002-store-daily-time-interval-as-minutes-on-segments-and-drop-the-rate.md), [ADR-0003](./adr/0003-replace-the-rate-without-converting-pre-production-allocations.md)):
+- **Stage 3** has **two drizzle-generated migrations**, `0006_scheduling_time_interval` and `0007_org_working_day_start`, applied together by one `pnpm db:migrate` ([ADR-0002](./adr/0002-store-daily-time-interval-as-minutes-on-segments-and-drop-the-rate.md), [ADR-0003](./adr/0003-replace-the-rate-without-converting-pre-production-allocations.md)):
   - `scheduling.allocation_segments` gains `starts_at_minute` and `ends_at_minute` and loses `rate_minutes` and `rate_period` (leave = NULL interval);
   - `org.employee_records` gains `working_day_start_minute` NOT NULL, existing rows backfilled to 540, no DB default kept ([data-model](./data-model.md)).
 
 Because the stage 3 migration drops columns, it is **not additive** (§2 override). Rolling back past it is done with a new forward migration, as `.claude/rules/backend/db.md` requires, never with a schema rollback. This is acceptable only because scheduling holds no production data yet (ADR-0003).
 
-**Stage 3 release sequence** (every environment, previews included):
+**Stage 3 release sequence** (every environment, previews included; the SQL and checks are in the [stage 3 release runbook](./release-stage-3.md)):
 0. **Guard** — count allocations in the environment that are not test data. In production a non-zero count **stops the release**, and the ADR-0003 fallback (expand → convert → contract) is built first (§11).
 1. Delete test allocations: non-leave allocations, their segments and history.
 2. Apply the migration through `@arv/migrations` (`pnpm db:migrate`).

@@ -189,7 +189,8 @@ SELECT
                       OR starts_at_minute % 15 <> 0 OR ends_at_minute % 15 <> 0
                       OR starts_at_minute < 0 OR ends_at_minute > 1440)                  AS invalid_interval
 FROM scheduling.allocation_segments;
--- plus, through the api or a join on projects.projects.kind by hand: 0 non-leave allocations with a NULL interval
+-- plus, through the api or a join on projects.projects.type by hand: 0 non-leave allocations with a NULL interval
+-- (the release runbook, release-stage-3.md, runs all of these with that join)
 ```
 
 Before step 1 runs, check that no allocation has segments of both kinds. A leave allocation is a single `full-day` segment and can't become work, so mixed allocations are not expected.
