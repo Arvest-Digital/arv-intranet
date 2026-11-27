@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ALLOCATION_MESSAGE,
   type OverWeek,
   prefilledDates,
+  ruleErrors,
   weekdayDate,
   weekOverDays,
   weekOverHours,
@@ -67,5 +69,14 @@ describe('prefilledDates', () => {
   });
   it('starts today without dates', () => {
     expect(prefilledDates(null, undefined, today)).toEqual({ startsOn: today, endsOn: '' });
+  });
+});
+
+describe('ruleErrors (schedule-daily-view AC-24, T19)', () => {
+  it('puts the interval rules under the time and a time on leave under the project', () => {
+    expect(ruleErrors(['interval_end_not_after_start', 'interval_on_leave'], null)).toEqual({
+      time: [ALLOCATION_MESSAGE.rules.interval_end_not_after_start],
+      projectId: [ALLOCATION_MESSAGE.rules.interval_on_leave],
+    });
   });
 });

@@ -365,9 +365,13 @@ paths:
         length on every working day the allocation covers. An interval outside working hours is
         accepted silently (AC-26). A save that makes a day or week overbooked or worse, or a time
         overlap worse, answers `scheduling.overbooking_confirmation_required` with the impact until
-        re-sent with `confirm: true`; nothing made worse saves directly (AC-08). Interval rules the
-        schema cannot express (end after start; 15-minute step) answer `scheduling.invalid_allocation`
-        with `details.rules` (AC-24). Other rules unchanged: past not rewritten, closed project,
+        re-sent with `confirm: true`; nothing made worse saves directly (AC-08). An end not after the
+        start answers `scheduling.invalid_allocation` with `details.rules`
+        `[interval_end_not_after_start]` (AC-24); a time off the 15-minute step is refused by
+        `MinuteOfDay` as `platform.validation_failed` (the domain's `interval_off_quarter_hour` guards
+        every other caller). An interval on a leave-type project answers
+        `scheduling.invalid_allocation` with `interval_on_leave`: leave is booked through
+        `/scheduling/leave`, with no time. Other rules unchanged: past not rewritten, closed project,
         employment period.
       operationId: createAllocation
       requestBody:
@@ -467,8 +471,10 @@ paths:
         with the `version` the outcome table was computed against. A started allocation cannot move or
         change its start; its end may move to today or later (AC-14). A changed interval on a started
         allocation applies from today, past days keeping the old one (AC-23). Stretching keeps the
-        interval and hours per day (AC-19); leave gains or loses whole working days. A stale `version`
-        answers `scheduling.version_conflict` with the current values and who changed them (AC-17).
+        interval and hours per day (AC-19); leave gains or loses whole working days, and an interval
+        sent for leave answers `scheduling.invalid_allocation` with `interval_on_leave`. A stale
+        `version` answers `scheduling.version_conflict` with the current values and who changed them
+        (AC-17).
       operationId: updateAllocation
       requestBody:
         required: true

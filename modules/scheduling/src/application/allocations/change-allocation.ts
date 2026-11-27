@@ -3,11 +3,9 @@ import { Effect, Option } from 'effect';
 import {
   type AllocationId,
   changeFromToday,
-  currentSegment,
+  type DailyInterval,
   type IsoDate,
   type Segment,
-  type SegmentTime,
-  timeOf,
 } from '../../domain/allocation';
 import { AllocationNotFound } from '../../domain/errors';
 import { changeImpact } from '../../domain/overbooking';
@@ -30,26 +28,14 @@ export interface AllocationChangeInput {
   readonly version: number;
   readonly startsOn?: IsoDate;
   readonly endsOn?: IsoDate;
-  /** The daily interval from today (schedule-daily-view AC-23); the two go together. */
-  readonly startsAtMinute?: number;
-  readonly endsAtMinute?: number;
+  /**
+   * The daily interval from today (schedule-daily-view AC-23); left out, the current one is kept.
+   * Leave takes none: naming one for leave is `interval_on_leave`.
+   */
+  readonly time?: DailyInterval;
   /** The user saw the overbooking warning and confirms it (AC-10, ADR-0010). */
   readonly confirm?: boolean;
 }
-
-/**
- * The new daily interval, if the form names one; a time left out keeps the current one. Leave
- * keeps no interval: for leave only the dates change (contract `updateAllocation`).
- */
-const newTime = (current: Segment, input: AllocationChangeInput): SegmentTime | undefined => {
-  if (input.startsAtMinute === undefined && input.endsAtMinute === undefined) return undefined;
-  const time = timeOf(current);
-  if (time.startsAtMinute === null) return time;
-  return {
-    startsAtMinute: input.startsAtMinute ?? time.startsAtMinute,
-    endsAtMinute: input.endsAtMinute ?? time.endsAtMinute,
-  };
-};
 
 /**
  * Flow 5: changes an allocation's daily interval or dates from today (AC-09b).
@@ -58,10 +44,14 @@ const newTime = (current: Segment, input: AllocationChangeInput): SegmentTime | 
  * - Gone → `AllocationNotFound`; opened at an older version, or changed between the read and the
  *   write → `AllocationChangedMeanwhile` with the current values (AC-07b).
  * - Closed project → `ProjectClosed` (AC-11); every broken rule → `AllocationRulesBroken`, including
- *   a change that leaves it running past the employment end date (AC-13, AC-21b).
- * - Hours that make a day or week overbooked or worse, or land on leave days →
- *   `OverbookingConfirmationRequired`, unless `confirm` (AC-10; schedule-daily-view AC-06, AC-08);
- *   shrinking or moving hours off an overbooked day never asks.
+ *   a change that leaves it running past the employment end date (AC-13, AC-21b), an interval off a
+ *   quarter hour or ending not after its start (schedule-daily-view AC-24) and a time named for
+ *   leave (`interval_on_leave`).
+ * - A new interval on a started allocation applies from today: the current segment ends yesterday
+ *   and the past keeps its interval (schedule-daily-view AC-23, AC-09b).
+ * - Hours that make a day or week overbooked or worse, land on leave days, or create or lengthen a
+ *   time overlap → `OverbookingConfirmationRequired`, unless `confirm` (AC-10; schedule-daily-view
+ *   AC-06, AC-08, AC-25); shrinking or moving hours off an overbooked day never asks.
  * - Otherwise stores the segments and a `changed` history entry effective today in one unit of work.
  */
 export const changeAllocation = (id: AllocationId, input: AllocationChangeInput) =>
@@ -88,14 +78,13 @@ export const changeAllocation = (id: AllocationId, input: AllocationChangeInput)
         );
         const facts = yield* loadResource(allocation.employeeId, window);
 
-        const time = newTime(currentSegment(allocation, today), input);
         const update = yield* changeFromToday(
           allocation,
           input.version,
           {
             ...(input.startsOn === undefined ? {} : { startsOn: input.startsOn }),
             ...(input.endsOn === undefined ? {} : { endsOn: input.endsOn }),
-            ...(time === undefined ? {} : { time }),
+            ...(input.time === undefined ? {} : { time: input.time }),
           },
           bookingContext(today, facts, project),
         );

@@ -65,10 +65,16 @@ const describeConflict = (error: AllocationChangedMeanwhile) =>
     Effect.flatMap((current) => Effect.fail(allocationVersionConflict(current))),
   );
 
-/** AC-10, AC-15: the overbooked weeks and the work on leave days, with their projects named. */
+/**
+ * AC-10, AC-15, schedule-daily-view AC-25: the overbooked days and weeks, the work on leave days and
+ * the time overlaps, with their projects named.
+ */
 const describeOverbooking = (error: OverbookingConfirmationRequired) =>
   withRefs((impact: OverbookingConfirmationRequired) => ({
-    projectIds: impact.workOnLeaveDays.map((c) => ProjectId.make(c.projectId)),
+    projectIds: [
+      ...impact.workOnLeaveDays.map((c) => ProjectId.make(c.projectId)),
+      ...impact.timeOverlaps.flatMap((o) => o.allocations.map((a) => ProjectId.make(a.projectId))),
+    ],
   }))(error).pipe(Effect.flatMap((impact) => Effect.fail(overbookingConfirmationRequired(impact))));
 
 /**
@@ -197,13 +203,19 @@ export const schedulingRoutes = new Hono<HttpEnv>()
     validate('param', AllocationIdPath),
     validate('json', AllocationChange),
     (c) => {
-      const { startsOn, endsOn, ...rest } = c.req.valid('json');
+      const { startsOn, endsOn, startsAtMinute, endsAtMinute, version, confirm } =
+        c.req.valid('json');
       return runEffect(
         c,
         changeAllocation(AllocationId.make(c.req.valid('param').allocationId), {
-          ...rest,
+          version,
+          ...(confirm === undefined ? {} : { confirm }),
           ...(startsOn === undefined ? {} : { startsOn: startsOn as IsoDate }),
           ...(endsOn === undefined ? {} : { endsOn: endsOn as IsoDate }),
+          // The contract sends the two minutes together or not at all.
+          ...(startsAtMinute === undefined || endsAtMinute === undefined
+            ? {}
+            : { time: { startsAtMinute, endsAtMinute } }),
         }).pipe(
           Effect.flatMap(presentSaved),
           Effect.catchTags({

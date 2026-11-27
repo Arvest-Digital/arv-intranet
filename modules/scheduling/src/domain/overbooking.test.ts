@@ -355,7 +355,7 @@ describe('schedule-daily-view AC-08: only what a change makes worse is named', (
   const monToWed = work('a', 'day', 8, MON, WED);
   const onWed = work('b', 'day', 8, WED, WED);
   const schedule = { terms: fullTime, allocations: [monToWed] };
-  const none = { overbookedDays: [], overbookedWeeks: [], workOnLeaveDays: [] };
+  const none = { overbookedDays: [], overbookedWeeks: [], workOnLeaveDays: [], timeOverlaps: [] };
 
   it('shortening the allocation off Wednesday asks for nothing', () => {
     const current = work('b', 'day', 8, WED, THU);
@@ -441,5 +441,71 @@ describe('schedule-daily-view AC-08: only what a change makes worse is named', (
     );
     expect(impact.overbookedDays).toEqual([]);
     expect(impact.overbookedWeeks).toEqual([]);
+  });
+});
+
+describe('schedule-daily-view AC-25: time overlaps in the impact', () => {
+  const at = (id: string, startsOn: string, endsOn: string, from: number, to: number): Alloc => ({
+    id,
+    segments: [{ startsOn, endsOn, startsAtMinute: from * 60, endsAtMinute: to * 60 }],
+  });
+  // 09:00–13:00 every working day of the week: 4 h a day, well within capacity.
+  const mornings = at('a', MON, FRI, 9, 13);
+  const schedule = { terms: fullTime, allocations: [mornings] };
+
+  it('names the overlap of a new allocation with both sides, the new one second', () => {
+    const added = at('new', TUE, TUE, 11, 12);
+    const impact = allocationImpact(schedule, added, NO_HOLIDAYS, MON);
+    expect(impact.overbookedDays).toEqual([]);
+    expect(impact.overbookedWeeks).toEqual([]);
+    expect(impact.timeOverlaps).toEqual([
+      { date: TUE, startMinute: 660, endMinute: 720, allocations: [mornings, added] },
+    ]);
+  });
+
+  it('names nothing for intervals that only touch or lie apart (AC-26 17:00–19:00)', () => {
+    const touching = allocationImpact(schedule, at('new', TUE, TUE, 13, 15), NO_HOLIDAYS, MON);
+    expect(touching.timeOverlaps).toEqual([]);
+    const evening = allocationImpact(schedule, at('new', TUE, TUE, 17, 19), NO_HOLIDAYS, MON);
+    expect(evening.timeOverlaps).toEqual([]);
+  });
+
+  it('leave takes no part: booking leave over work names no overlap', () => {
+    const impact = allocationImpact(schedule, leave('l', TUE, TUE), NO_HOLIDAYS, MON);
+    expect(impact.timeOverlaps).toEqual([]);
+    expect(impact.workOnLeaveDays).toHaveLength(1);
+  });
+
+  it('work on a leave day names no overlap with the leave', () => {
+    const impact = allocationImpact(
+      { terms: fullTime, allocations: [leave('l', TUE, TUE)] },
+      at('new', TUE, TUE, 9, 13),
+      NO_HOLIDAYS,
+      MON,
+    );
+    expect(impact.timeOverlaps).toEqual([]);
+  });
+
+  it('extending an overlapping allocation onto new days names only the new days', () => {
+    const current = at('b', TUE, TUE, 11, 12);
+    const proposed = at('b', TUE, THU, 11, 12);
+    const impact = changeImpact(schedule, current, proposed, NO_HOLIDAYS, MON);
+    expect(impact.timeOverlaps.map((o) => o.date)).toEqual([WED, THU]);
+    expect(impact.timeOverlaps[0]?.allocations).toEqual([mornings, proposed]);
+  });
+
+  it('lengthening the overlap on a day names that day; shrinking it names nothing', () => {
+    const current = at('b', TUE, TUE, 11, 12);
+    const longer = at('b', TUE, TUE, 10, 12);
+    expect(changeImpact(schedule, current, longer, NO_HOLIDAYS, MON).timeOverlaps).toEqual([
+      { date: TUE, startMinute: 600, endMinute: 720, allocations: [mornings, longer] },
+    ]);
+    const shorter = at('b', TUE, TUE, 12, 13);
+    expect(changeImpact(schedule, current, shorter, NO_HOLIDAYS, MON).timeOverlaps).toEqual([]);
+  });
+
+  it('does not name overlaps before today (AC-09b)', () => {
+    const impact = allocationImpact(schedule, at('new', MON, WED, 11, 12), NO_HOLIDAYS, WED);
+    expect(impact.timeOverlaps.map((o) => o.date)).toEqual([WED]);
   });
 });

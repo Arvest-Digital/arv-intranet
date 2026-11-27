@@ -233,14 +233,20 @@ export const allocationVersionConflict = (current: WithRefs<AllocationView>) => 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /**
- * AC-10, AC-15, schedule-daily-view AC-06: the overbooked days, the overbooked weeks naming their
- * overbooked days, and the work on leave days with the projects named; nothing was saved until the
- * request is re-sent with `confirm: true` (ADR-0010).
+ * AC-10, AC-15, schedule-daily-view AC-06, AC-25: the overbooked days, the overbooked weeks naming
+ * their overbooked days, the work on leave days and the time overlaps, with the projects named;
+ * nothing was saved until the request is re-sent with `confirm: true` (ADR-0010).
  */
 export const overbookingConfirmationRequired = ({
   value: impact,
   refs,
 }: WithRefs<OverbookingConfirmationRequired>) => {
+  const overlapSide = (
+    side: OverbookingConfirmationRequired['timeOverlaps'][number]['allocations'][number],
+  ) => ({
+    allocationId: side.allocationId,
+    project: workProjectRef(refs.project(side.projectId as ProjectId)),
+  });
   const details: AllocationImpact = {
     overbookedDays: impact.overbookedDays.map((day) => ({
       date: day.date,
@@ -262,10 +268,17 @@ export const overbookingConfirmationRequired = ({
       project: workProjectRef(refs.project(conflict.projectId as ProjectId)),
       days: conflict.days,
     })),
+    timeOverlaps: impact.timeOverlaps.map((overlap) => ({
+      date: overlap.date,
+      startMinute: overlap.startMinute,
+      endMinute: overlap.endMinute,
+      allocations: [overlapSide(overlap.allocations[0]), overlapSide(overlap.allocations[1])],
+    })),
   };
   const days = impact.overbookedDays.length;
   const weeks = impact.overbookedWeeks.length;
   const onLeave = impact.workOnLeaveDays.length;
+  const twiceOn = new Set(impact.timeOverlaps.map((overlap) => overlap.date)).size;
   const overbooked = [
     ...(days > 0 ? [`on ${plural(days, 'day', 'days')}`] : []),
     ...(weeks > 0 ? [`in ${plural(weeks, 'week', 'weeks')}`] : []),
@@ -276,6 +289,9 @@ export const overbookingConfirmationRequired = ({
       : []),
     ...(onLeave > 0
       ? [`${plural(onLeave, 'work allocation falls', 'work allocations fall')} on the leave days`]
+      : []),
+    ...(twiceOn > 0
+      ? [`The resource will be booked twice on ${plural(twiceOn, 'day', 'days')}`]
       : []),
   ];
   return new ConfirmationRequired({
@@ -331,6 +347,7 @@ const RULE_CODES = [
       'interval_end_not_after_start',
       'interval_off_quarter_hour',
       'hours_over_24_per_day',
+      'interval_on_leave',
     ],
     message: (rules: ReadonlyArray<AllocationRule>) =>
       rules.includes('end_before_start')
@@ -338,7 +355,9 @@ const RULE_CODES = [
         : rules.includes('interval_end_not_after_start') ||
             rules.includes('interval_off_quarter_hour')
           ? 'The end must be after the start, and times go in 15-minute steps'
-          : 'An allocation can take at most 24 hours a working day',
+          : rules.includes('hours_over_24_per_day')
+            ? 'An allocation can take at most 24 hours a working day'
+            : 'Leave takes no time of day; book it as leave',
   },
   {
     code: SchedulingErrorCodes.pastNotRewritable,

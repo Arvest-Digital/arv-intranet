@@ -195,8 +195,15 @@ describe('POST /scheduling/allocations (AC-07, AC-09, AC-10, AC-11, AC-12, AC-13
   it('asks to confirm an overbooking, then saves it re-sent with confirm (AC-10)', async () => {
     const s = await setup();
     await seedAnn(s, s.beacon.id, MONDAY, addDays(MONDAY, 27), 2400);
+    // 17:00–21:00, after Beacon's 09:00–17:00: overbooked, but no time overlap (AC-25 is T19's).
+    const evenings = { startsAtMinute: 1020, endsAtMinute: 1260 };
 
-    const first = await send('POST', '/scheduling/allocations', s.plannerToken, annOnAtlas(s));
+    const first = await send(
+      'POST',
+      '/scheduling/allocations',
+      s.plannerToken,
+      annOnAtlas(s, evenings),
+    );
     expect(first.status).toBe(409);
     const error = await errorOf(first);
     expect(error).toMatchObject({
@@ -235,7 +242,7 @@ describe('POST /scheduling/allocations (AC-07, AC-09, AC-10, AC-11, AC-12, AC-13
       'POST',
       '/scheduling/allocations',
       s.plannerToken,
-      annOnAtlas(s, { confirm: true }),
+      annOnAtlas(s, { ...evenings, confirm: true }),
     );
     expect(confirmed.status).toBe(201);
     expect((await body(Allocation, confirmed)).version).toBe(1);
@@ -707,14 +714,21 @@ describe('per-day overbooking on saves (schedule-daily-view AC-06, AC-08)', () =
   const THURSDAY = addDays(MONDAY, 3);
   const FRIDAY = addDays(MONDAY, 4);
 
-  /** Ann on `projectId` at `hours` a day from `startsOn` to `endsOn`. */
-  const seedAnnDaily = (s: Setup, projectId: string, startsOn: string, endsOn: string, hours = 8) =>
+  /** Ann on `projectId` at `hours` a day from `startsOn` to `endsOn`, from `from` (09:00). */
+  const seedAnnDaily = (
+    s: Setup,
+    projectId: string,
+    startsOn: string,
+    endsOn: string,
+    hours = 8,
+    from = 540,
+  ) =>
     withDb(async (db) => {
       const [allocation] = await seedAllocations(db, [
         makeAllocation({
           employeeId: s.ann.id,
           projectId,
-          segments: [{ startsOn, endsOn, startsAtMinute: 540, endsAtMinute: 540 + hours * 60 }],
+          segments: [{ startsOn, endsOn, startsAtMinute: from, endsAtMinute: from + hours * 60 }],
           lastChangedBy: s.planner.id,
         }),
       ]);
@@ -732,7 +746,8 @@ describe('per-day overbooking on saves (schedule-daily-view AC-06, AC-08)', () =
 
   it('names Wednesday +8 h and the 40/40 week, then saves with confirm (AC-06)', async () => {
     const s = await setup();
-    await seedAnnDaily(s, s.atlas.id, MONDAY, WEDNESDAY);
+    // 00:00–08:00, so the 09:00–17:00 save overbooks Wednesday without a time overlap (AC-25).
+    await seedAnnDaily(s, s.atlas.id, MONDAY, WEDNESDAY, 8, 0);
     const proposed = daily(s, WEDNESDAY, THURSDAY, 8);
 
     const first = await send('POST', '/scheduling/allocations', s.plannerToken, proposed);
@@ -759,6 +774,7 @@ describe('per-day overbooking on saves (schedule-daily-view AC-06, AC-08)', () =
         },
       ],
       workOnLeaveDays: [],
+      timeOverlaps: [],
     });
 
     const confirmed = await send('POST', '/scheduling/allocations', s.plannerToken, {

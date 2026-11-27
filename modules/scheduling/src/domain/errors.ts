@@ -12,6 +12,8 @@ export const AllocationRule = Schema.Literal(
   // schedule-daily-view AC-24: the daily time interval (ADR-0002)
   'interval_end_not_after_start',
   'interval_off_quarter_hour',
+  // data-model invariant: the interval is null exactly for leave, so leave takes no time of day
+  'interval_on_leave',
   // AC-09b: past plans are not rewritten
   'starts_before_today',
   'ends_before_today',
@@ -103,10 +105,31 @@ export const WorkOnLeaveDays = Schema.Struct({
 });
 export type WorkOnLeaveDays = typeof WorkOnLeaveDays.Type;
 
+/** One side of a time overlap: the allocation (null for the one being created) and its project. */
+export const OverlapSide = Schema.Struct({
+  allocationId: Schema.NullOr(Schema.String),
+  projectId: Schema.String,
+});
+export type OverlapSide = typeof OverlapSide.Type;
+
 /**
- * `scheduling.overbooking_confirmation_required`: the save would overbook these days or weeks or
- * put work on leave days; nothing was saved until the request is re-sent with `confirm` (AC-10,
- * AC-15, schedule-daily-view AC-06, ADR-0010). At least one of the lists is non-empty.
+ * Two work allocations of the resource booked at the same time on `date`, from `startMinute` to
+ * `endMinute` (minutes from midnight), naming both (schedule-daily-view AC-25).
+ */
+export const TimeOverlapOfSave = Schema.Struct({
+  /** `YYYY-MM-DD`. */
+  date: Schema.String,
+  startMinute: Schema.Number,
+  endMinute: Schema.Number,
+  allocations: Schema.Tuple(OverlapSide, OverlapSide),
+});
+export type TimeOverlapOfSave = typeof TimeOverlapOfSave.Type;
+
+/**
+ * `scheduling.overbooking_confirmation_required`: the save would overbook these days or weeks,
+ * put work on leave days or create or lengthen time overlaps; nothing was saved until the request
+ * is re-sent with `confirm` (AC-10, AC-15, schedule-daily-view AC-06, AC-25, ADR-0010). At least
+ * one of the lists is non-empty.
  */
 export class OverbookingConfirmationRequired extends Schema.TaggedError<OverbookingConfirmationRequired>()(
   'OverbookingConfirmationRequired',
@@ -114,6 +137,8 @@ export class OverbookingConfirmationRequired extends Schema.TaggedError<Overbook
     overbookedDays: Schema.Array(OverbookedDay),
     overbookedWeeks: Schema.Array(OverbookedWeekOfSave),
     workOnLeaveDays: Schema.Array(WorkOnLeaveDays),
+    /** The overlaps on every day the save makes worse (schedule-daily-view AC-25). */
+    timeOverlaps: Schema.Array(TimeOverlapOfSave),
   },
 ) {}
 

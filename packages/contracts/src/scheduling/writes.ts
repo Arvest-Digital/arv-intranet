@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { IsoDate, strict } from '../org/values';
-import { Allocation, DayOver, MinuteOfDay, Minutes, ProjectRef } from './reads';
+import { Allocation, DayOver, MinuteOfDay, Minutes, ProjectRef, TimeOverlap } from './reads';
 
 // The scheduling write bodies and their error details (openapi.yaml `createAllocation`,
 // `updateAllocation`, `removeAllocation`, `bookLeave`; ADR-0010). A save that overbooks answers
@@ -75,13 +75,15 @@ export type LeaveBooking = typeof LeaveBooking.Type;
 
 /**
  * The allocation rules a save can break (OpenAPI `RuleViolations.rules`, AC-09, AC-09b, AC-13,
- * AC-15, AC-25; schedule-daily-view AC-24).
+ * AC-15, AC-25; schedule-daily-view AC-24 and `interval_on_leave`, the data-model invariant that
+ * leave takes no time of day).
  */
 export const AllocationRule = Schema.Literal(
   'end_before_start',
   'hours_over_24_per_day',
   'interval_end_not_after_start',
   'interval_off_quarter_hour',
+  'interval_on_leave',
   'starts_before_today',
   'ends_before_today',
   'outside_employment_period',
@@ -133,13 +135,15 @@ export type WorkOnLeaveDays = typeof WorkOnLeaveDays.Type;
 
 /**
  * `details` of `scheduling.overbooking_confirmation_required` (OpenAPI `AllocationImpact`, AC-10,
- * AC-15, schedule-daily-view AC-06): the days and weeks the save makes overbooked or worse, and the
- * work on leave days.
+ * AC-15, schedule-daily-view AC-06, AC-25): the days and weeks the save makes overbooked or worse,
+ * the work on leave days and (S3) the time overlaps on the days it makes worse. The api always
+ * sends `timeOverlaps`; a body from before S3 without it reads as no overlaps.
  */
 export const AllocationImpact = Schema.Struct({
   overbookedDays: Schema.Array(DayOver),
   overbookedWeeks: Schema.Array(WeekOver),
   workOnLeaveDays: Schema.Array(WorkOnLeaveDays),
+  timeOverlaps: Schema.optionalWith(Schema.Array(TimeOverlap), { default: () => [] }),
 });
 export type AllocationImpact = typeof AllocationImpact.Type;
 

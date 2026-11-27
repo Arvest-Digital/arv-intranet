@@ -1,6 +1,6 @@
 import { type EmployeeId, type ProjectId, requirePermission, Today, UnitOfWork } from '@arv/kernel';
 import { Effect } from 'effect';
-import { createAllocation as create, type IsoDate, type Segment } from '../../domain/allocation';
+import { createWorkAllocation, type IsoDate, type Segment } from '../../domain/allocation';
 import { allocationImpact } from '../../domain/overbooking';
 import { EDIT_ALLOCATIONS } from '../../permissions';
 import { AllocationHistoryRepository, AllocationRepository } from '../ports';
@@ -34,10 +34,13 @@ export interface AllocationCreateInput {
  *   (AC-12, AC-14).
  * - Unknown project or resource → `ProjectNotFound` / `EmployeeRecordNotFound`.
  * - Closed project → `ProjectClosed` (AC-11); every broken rule at once → `AllocationRulesBroken`
- *   (AC-09, AC-09b, AC-13).
- * - Days or weeks it makes overbooked or worse, judged per day and per week, or work on leave
- *   days → `OverbookingConfirmationRequired`, unless `confirm` (AC-10, AC-15; schedule-daily-view
- *   AC-06, AC-08).
+ *   (AC-09, AC-09b, AC-13), including an interval off a quarter hour or ending not after its start
+ *   (schedule-daily-view AC-24) and an interval on a leave-type project (`interval_on_leave`: leave
+ *   is booked with no time, through `bookLeave`).
+ * - Days or weeks it makes overbooked or worse, judged per day and per week, work on leave days, or
+ *   time overlaps it creates or lengthens → `OverbookingConfirmationRequired`, unless `confirm`
+ *   (AC-10, AC-15; schedule-daily-view AC-06, AC-08, AC-25). An interval outside working hours
+ *   asks for nothing (AC-26).
  * - Otherwise stores the allocation and its `created` history entry in one unit of work, stamped
  *   with the actor as last changed by (AC-07).
  */
@@ -56,8 +59,9 @@ export const createAllocation = (input: AllocationCreateInput) =>
         const window = weeksAround([input.startsOn, input.endsOn]);
         const facts = yield* loadResource(input.employeeId, window);
 
-        const update = yield* create(
+        const update = yield* createWorkAllocation(
           input.projectId,
+          project.type === 'leave',
           {
             startsOn: input.startsOn,
             endsOn: input.endsOn,

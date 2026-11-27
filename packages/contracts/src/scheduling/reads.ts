@@ -36,6 +36,25 @@ export const AllocationSegment = Schema.Struct({
 });
 export type AllocationSegment = typeof AllocationSegment.Type;
 
+/** OpenAPI `OverlapSide`: one allocation of a time overlap; `allocationId` is null for the one being created. */
+export const OverlapSide = Schema.Struct({
+  allocationId: Schema.NullOr(Schema.UUID),
+  project: ProjectRef,
+});
+export type OverlapSide = typeof OverlapSide.Type;
+
+/**
+ * OpenAPI `TimeOverlap` (schedule-daily-view S3, AC-25): two non-leave allocations of one resource
+ * booked at the same time on `date`, from `startMinute` to `endMinute`, naming both projects.
+ */
+export const TimeOverlap = Schema.Struct({
+  date: IsoDate,
+  startMinute: MinuteOfDay,
+  endMinute: MinuteOfDay,
+  allocations: Schema.Tuple(OverlapSide, OverlapSide),
+});
+export type TimeOverlap = typeof TimeOverlap.Type;
+
 /** OpenAPI `WeekMinutes`. */
 export const WeekMinutes = Schema.Struct({ weekStart: IsoDate, minutes: Minutes });
 export type WeekMinutes = typeof WeekMinutes.Type;
