@@ -33,7 +33,8 @@ import { withDb } from '../../helpers';
  * - employment ends on `END` (40 days from today, inside the default 12-week board window);
  * - `work`: 20 h a week on Atlas from 30 days ago to 120 days ahead — it runs past `END`
  *   (needs attention, AC-21) and is cut at `END` for viewers who may not see the end (AC-22);
- * - `late`: 10 h a week on Atlas wholly after `END` — invisible to those viewers;
+ * - `late`: 10 h a week on Atlas wholly after `END` — invisible to those viewers; at 09:00–11:00
+ *   it overlaps `work` on each of its working days (schedule-daily-view AC-25);
  * - `leave`: a whole week of leave three weeks ahead, before `END`. The other resource's leave
  *   is «Sick leave», every own resource's «Parental leave», so a leaked «Sick leave» anywhere in
  *   a body is always someone else's leave type (AC-29).
@@ -116,9 +117,11 @@ const workSegment: SegmentSeed = {
 };
 /** The first day of every resource's `late` allocation, wholly after `END`. */
 export const LATE_START = day(50);
+/** The last day of every resource's `late` allocation. */
+export const LATE_END = day(70);
 const lateSegment: SegmentSeed = {
   startsOn: LATE_START,
-  endsOn: day(70),
+  endsOn: LATE_END,
   startsAtMinute: 540,
   endsAtMinute: 660,
 };
