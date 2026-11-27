@@ -217,7 +217,8 @@ export type AllocationHistoryPageEncoded = typeof AllocationHistoryPage.Encoded;
 /**
  * OpenAPI `DayCell`: one resource-day (schedule-daily-view S1). `capacityMinutes` is null for an
  * incomplete record and 0 on a weekend, public holiday or non-working day. `away` (a leave day) and
- * `overbooked` can hold together. `timeOverlap` stays false until time of day ships (S3).
+ * `overbooked` can hold together. `timeOverlap`: the day has a time overlap between two non-leave
+ * allocations (S3, AC-25).
  */
 export const DayCell = Schema.Struct({
   date: IsoDate,
@@ -269,6 +270,59 @@ export const MyDayView = Schema.Struct({
 export type MyDayView = typeof MyDayView.Type;
 export type MyDayViewEncoded = typeof MyDayView.Encoded;
 
+/**
+ * OpenAPI `TimeSpan` (schedule-daily-view S3): a span of one day in minutes from midnight. Computed
+ * spans (working hours, leave filling them, free time) may end off a 15-minute step or a whole
+ * minute for part-timers and are sent exactly (AC-27b).
+ */
+export const TimeSpan = Schema.Struct({
+  startMinute: Schema.Number.pipe(Schema.between(0, 1440)),
+  endMinute: Schema.Number.pipe(Schema.between(0, 1440)),
+});
+export type TimeSpan = typeof TimeSpan.Type;
+
+/**
+ * OpenAPI `TimelineBlock` (AC-21, AC-22, AC-26): an allocation at its time on the day. Leave has no
+ * interval of its own and fills the working hours, `project: null` («away») unless the viewer may
+ * see its type.
+ */
+export const TimelineBlock = Schema.Struct({
+  allocationId: Schema.UUID,
+  project: Schema.NullOr(ProjectRef),
+  away: Schema.Boolean,
+  span: TimeSpan,
+  minutes: Minutes,
+  outsideWorkingHours: Schema.Boolean,
+});
+export type TimelineBlock = typeof TimelineBlock.Type;
+
+/**
+ * OpenAPI `TimelineRow` (AC-21, AC-22, AC-25, AC-29): one resource's day. `workingHours` is null on
+ * a non-working day or public holiday, for an incomplete record, and after an employment end
+ * hidden from the viewer, who then gets no blocks either.
+ */
+export const TimelineRow = Schema.Struct({
+  employee: EmployeeRef,
+  employmentEnd: Schema.NullOr(IsoDate),
+  incomplete: Schema.Boolean,
+  day: DayCell,
+  workingHours: Schema.NullOr(TimeSpan),
+  blocks: Schema.Array(TimelineBlock),
+  freeTime: Schema.Array(TimeSpan),
+  overlaps: Schema.Array(TimeOverlap),
+});
+export type TimelineRow = typeof TimelineRow.Type;
+
+/** `getTimeline` 200 (schedule-daily-view AC-21): one day, always grouped by resource. */
+export const Timeline = Schema.Struct({ date: IsoDate, rows: Schema.Array(TimelineRow) });
+export type Timeline = typeof Timeline.Type;
+export type TimelineEncoded = typeof Timeline.Encoded;
+
+/** `getMyTimeline` 200 (schedule-daily-view AC-30): the own row, own leave type always shown. */
+export const MyTimeline = Schema.Struct({ date: IsoDate, row: TimelineRow });
+export type MyTimeline = typeof MyTimeline.Type;
+export type MyTimelineEncoded = typeof MyTimeline.Encoded;
+
 /** Number of week columns, 1 to 12, as a query string (OpenAPI `WindowWeeks`). */
 const WindowWeeks = Schema.NumberFromString.pipe(Schema.int(), Schema.between(1, 12));
 
@@ -315,6 +369,21 @@ export const DayViewQuery = Schema.Struct({
   projectId: Schema.optional(Schema.UUID),
 });
 export type DayViewQuery = typeof DayViewQuery.Type;
+
+/**
+ * `getMyTimeline` query (OpenAPI `TimelineDate`): the one day shown. Whether it lies within 12
+ * months back and 52 weeks ahead is the server's rule (`scheduling.window_out_of_range`, AC-21).
+ */
+export const MyTimelineQuery = Schema.Struct({ date: IsoDate });
+export type MyTimelineQuery = typeof MyTimelineQuery.Type;
+
+/** `getTimeline` query: the day plus a team and / or project filter (AC-21). */
+export const TimelineQuery = Schema.Struct({
+  ...MyTimelineQuery.fields,
+  teamId: Schema.optional(Schema.UUID),
+  projectId: Schema.optional(Schema.UUID),
+});
+export type TimelineQuery = typeof TimelineQuery.Type;
 
 /**
  * `getFreeList` query (AC-04). Both arrive as raw strings: the server checks the ranges and that

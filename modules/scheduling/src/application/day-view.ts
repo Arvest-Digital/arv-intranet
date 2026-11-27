@@ -7,11 +7,13 @@ import { eachDay, type Holidays } from '../domain/capacity';
 import { type DayCell, dayCells } from '../domain/daily-figures';
 import { DayWindowOutOfRange } from '../domain/errors';
 import { type DayOver, overbookedDays as daysOverOf } from '../domain/overbooking';
+import { type TimeOverlap, timeOverlapsOf } from '../domain/time-overlap';
 import { employmentEndView, type Viewer } from '../domain/visibility';
 import { type WeekFigures, weeksOfDays } from '../domain/weekly-figures';
 import { termsOf } from './allocations/context';
 import {
   BOARD_WEEKS,
+  type BoardAllocation,
   type BoardQuery,
   type BoardRow,
   type BoardWindow,
@@ -67,10 +69,25 @@ export interface DayViewWeek extends WeekFigures {
   readonly daysOver: ReadonlyArray<DayOver>;
 }
 
+/** One resource-day of the day views and the timeline. */
+export interface DayViewCell extends DayCell {
+  /** The day has a time overlap between two non-leave allocations (schedule-daily-view AC-25). */
+  readonly timeOverlap: boolean;
+}
+
+/** Marks the days of `days` on which `overlaps` fall (AC-25: timeline, day view, own day view). */
+export const markTimeOverlaps = (
+  days: ReadonlyArray<DayCell>,
+  overlaps: ReadonlyArray<TimeOverlap<BoardAllocation>>,
+): ReadonlyArray<DayViewCell> => {
+  const dates = new Set(overlaps.map((overlap) => overlap.date));
+  return days.map((day) => ({ ...day, timeOverlap: dates.has(day.date) }));
+};
+
 /** One resource row of the day view, already redacted for the viewer. */
 export interface DayViewRow extends Omit<BoardRow, 'cells'> {
-  /** One per day column, in exact ticks (AC-01). */
-  readonly days: ReadonlyArray<DayCell>;
+  /** One per day column, in exact ticks (AC-01), marked where time overlaps (AC-25). */
+  readonly days: ReadonlyArray<DayViewCell>;
   /** One per ISO week, the same figures as the board: never sums of rounded days. */
   readonly weeks: ReadonlyArray<DayViewWeek>;
 }
@@ -97,8 +114,9 @@ const dayViewWeek = (week: WeekFigures, days: ReadonlyArray<DayCell>): DayViewWe
 /**
  * One resource's day-view row, redacted for `viewer` before anything leaves the use case (QG-2):
  * leave keeps its project only when the viewer may see its type; a hidden employment end is sent
- * as `null`, and after it the days have zero capacity with nothing allocated, no overbooking and
- * no needing-attention mark, and allocations are cut at it (AC-05, AC-22, AC-29).
+ * as `null`, and after it the days have zero capacity with nothing allocated, no overbooking, no
+ * overlap and no needing-attention mark, and allocations are cut at it (AC-05, AC-22, AC-29). Time
+ * overlaps are found among the allocations the viewer may see (AC-25).
  */
 export const buildDayViewRow = (
   viewer: Viewer,
@@ -117,16 +135,17 @@ export const buildDayViewRow = (
     holidays,
   );
   const visibility = employmentEndView(viewer, resource.employmentEnd);
-  const days = dayCells(
-    { terms: termsOf(resource), allocations },
+  const terms = termsOf(resource);
+  const days = dayCells({ terms, allocations }, holidays, window.from, window.to, visibility);
+  const overlaps = timeOverlapsOf(
+    { terms, allocations: row.allocations },
     holidays,
     window.from,
     window.to,
-    visibility,
   );
   return {
     ...row,
-    days,
+    days: markTimeOverlaps(days, overlaps),
     weeks: weeksOfDays(days, window.from, window.to).map(({ week }) =>
       dayViewWeek(
         week,

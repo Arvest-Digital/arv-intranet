@@ -11,6 +11,8 @@ import {
   LeaveBooking,
   MyDayViewQuery,
   MyScheduleQuery,
+  MyTimelineQuery,
+  TimelineQuery,
 } from '@arv/contracts/scheduling';
 import { EmployeeId, ProjectId } from '@arv/kernel';
 import { type HttpEnv, runEffect, validate } from '@arv/platform/http';
@@ -25,12 +27,19 @@ import { type AllocationView, getAllocation, viewAllocation } from '../applicati
 import { listAllocationHistory } from '../application/history';
 import { getImportStatus, importSpreadsheet } from '../application/import-commit';
 import { bookLeave } from '../application/leave';
-import { getMyDayView, getMySchedule } from '../application/my-schedule';
+import { getMyDayView, getMySchedule, getMyTimeline } from '../application/my-schedule';
 import type { StoredAllocation } from '../application/ports';
 import { withRefs } from '../application/refs';
+import { getTimeline } from '../application/timeline';
 import { AllocationId, type IsoDate } from '../domain/allocation';
 import type { OverbookingConfirmationRequired } from '../domain/errors';
-import { dayWindowOutOfRange, presentDayView, presentMyDayView } from './day-view-presenter';
+import {
+  dayWindowOutOfRange,
+  presentDayView,
+  presentMyDayView,
+  presentMyTimeline,
+  presentTimeline,
+} from './day-view-presenter';
 import {
   allocationVersionConflict,
   mapSchedulingErrors,
@@ -165,6 +174,32 @@ export const schedulingRoutes = new Hono<HttpEnv>()
           })),
         ),
         Effect.map(presentMyDayView),
+        Effect.catchTag('DayWindowOutOfRange', (error) => Effect.fail(dayWindowOutOfRange(error))),
+        mapSchedulingErrors,
+      ),
+    ),
+  )
+  // The timeline (schedule-daily-view S3, ADR-0005): one day at its times, redacted by the query.
+  .get('/scheduling/timeline', validate('query', TimelineQuery), (c) => {
+    const { date, ...filters } = c.req.valid('query');
+    return runEffect(
+      c,
+      getTimeline({ date, ...boardQueryFrom(filters) }).pipe(
+        Effect.flatMap(
+          withRefs((timeline) => ({ teamIds: timeline.rows.map((row) => row.teamId) })),
+        ),
+        Effect.map(presentTimeline),
+        Effect.catchTag('DayWindowOutOfRange', (error) => Effect.fail(dayWindowOutOfRange(error))),
+        mapSchedulingErrors,
+      ),
+    );
+  })
+  .get('/scheduling/my-schedule/timeline', validate('query', MyTimelineQuery), (c) =>
+    runEffect(
+      c,
+      getMyTimeline(c.req.valid('query')).pipe(
+        Effect.flatMap(withRefs((mine) => ({ teamIds: [mine.row.teamId] }))),
+        Effect.map(presentMyTimeline),
         Effect.catchTag('DayWindowOutOfRange', (error) => Effect.fail(dayWindowOutOfRange(error))),
         mapSchedulingErrors,
       ),

@@ -20,6 +20,12 @@ import {
   MyDayViewQuery,
   MySchedule,
   MyScheduleQuery,
+  MyTimeline,
+  MyTimelineQuery,
+  Timeline,
+  TimelineQuery,
+  TimelineRow,
+  TimeSpan,
 } from './reads';
 import { AllocationImpact, WeekOver } from './writes';
 
@@ -643,5 +649,141 @@ describe('schedule-daily-view day window queries', () => {
       true,
       false,
     ]);
+  });
+});
+
+// Examples from docs/features/schedule-daily-view/contracts/openapi.yaml (`Timeline`, `MyTimeline`).
+const timeline = {
+  date: '2026-12-01',
+  rows: [
+    {
+      employee,
+      employmentEnd: null,
+      incomplete: false,
+      day: { ...day('2026-12-01', 'partly-booked', 360, 480) },
+      workingHours: { startMinute: 540, endMinute: 1020 },
+      blocks: [
+        {
+          allocationId: '01933b8e-0000-7000-8000-000000000601',
+          project: {
+            id: '01933b8e-0000-7000-8000-000000000501',
+            name: 'Test Project 1',
+            type: 'client',
+          },
+          away: false,
+          span: { startMinute: 540, endMinute: 780 },
+          minutes: 240,
+          outsideWorkingHours: false,
+        },
+        {
+          allocationId: '01933b8e-0000-7000-8000-000000000603',
+          project: {
+            id: '01933b8e-0000-7000-8000-000000000503',
+            name: 'Test Project 2',
+            type: 'internal',
+          },
+          away: false,
+          span: { startMinute: 840, endMinute: 960 },
+          minutes: 120,
+          outsideWorkingHours: false,
+        },
+      ],
+      freeTime: [
+        { startMinute: 780, endMinute: 840 },
+        { startMinute: 960, endMinute: 1020 },
+      ],
+      overlaps: [],
+    },
+  ],
+};
+const myTimeline = {
+  date: '2026-12-03',
+  row: {
+    employee,
+    employmentEnd: null,
+    incomplete: false,
+    day: { ...day('2026-12-03', 'partly-booked', 480, 480), away: true },
+    workingHours: { startMinute: 540, endMinute: 1020 },
+    blocks: [
+      {
+        allocationId: '01933b8e-0000-7000-8000-000000000602',
+        project: { id: '01933b8e-0000-7000-8000-000000000502', name: 'Test Leave', type: 'leave' },
+        away: true,
+        span: { startMinute: 540, endMinute: 1020 },
+        minutes: 480,
+        outsideWorkingHours: false,
+      },
+    ],
+    freeTime: [],
+    overlaps: [],
+  },
+};
+
+describe('schedule-daily-view stage 3 timeline contracts (getTimeline, getMyTimeline)', () => {
+  it.each([
+    ['Timeline', Timeline, timeline],
+    ['MyTimeline', MyTimeline, myTimeline],
+  ] as const)('round-trips the %s example unchanged', (_, schema, example) => {
+    const decoded = Schema.decodeUnknownSync(schema as Schema.Schema<unknown, unknown>)(example);
+    expect(Schema.encodeSync(schema as Schema.Schema<unknown, unknown>)(decoded)).toEqual(example);
+  });
+
+  it('a row after a hidden employment end carries null working hours and no blocks (AC-29)', () => {
+    const [row] = timeline.rows;
+    expect(
+      decodes(TimelineRow, { ...row, workingHours: null, blocks: [], freeTime: [], overlaps: [] }),
+    ).toBe(true);
+  });
+
+  it('a row names its overlaps with both projects (AC-25)', () => {
+    const [row] = timeline.rows;
+    const side = (id: string) => ({
+      allocationId: id,
+      project: {
+        id: '01933b8e-0000-7000-8000-000000000501',
+        name: 'Test Project 1',
+        type: 'client',
+      },
+    });
+    const overlap = {
+      date: '2026-12-01',
+      startMinute: 660,
+      endMinute: 720,
+      allocations: [
+        side('01933b8e-0000-7000-8000-000000000601'),
+        side('01933b8e-0000-7000-8000-000000000603'),
+      ],
+    };
+    expect(decodes(TimelineRow, { ...row, overlaps: [overlap] })).toBe(true);
+    expect(decodes(TimelineRow, { ...row, overlaps: [{ ...overlap, allocations: [] }] })).toBe(
+      false,
+    );
+  });
+
+  it('a computed span may end off a whole minute, within the day (AC-27b)', () => {
+    expect(decodes(TimeSpan, { startMinute: 540, endMinute: 924.5 })).toBe(true);
+    expect(decodes(TimeSpan, { startMinute: 540, endMinute: 1441 })).toBe(false);
+    expect(decodes(TimeSpan, { startMinute: -1, endMinute: 60 })).toBe(false);
+  });
+
+  it('the timeline needs a date and takes the board filters; the own timeline only a date', () => {
+    expect(
+      Schema.decodeUnknownSync(TimelineQuery)({
+        date: '2026-12-01',
+        teamId: '01933b8e-0000-7000-8000-000000000201',
+        projectId: '01933b8e-0000-7000-8000-000000000501',
+      }),
+    ).toEqual({
+      date: '2026-12-01',
+      teamId: '01933b8e-0000-7000-8000-000000000201',
+      projectId: '01933b8e-0000-7000-8000-000000000501',
+    });
+    expect(decodes(TimelineQuery, {})).toBe(false);
+    expect(decodes(TimelineQuery, { date: '2026-02-30' })).toBe(false);
+    expect(decodes(TimelineQuery, { date: '2026-12-01', teamId: '42' })).toBe(false);
+    expect(Schema.decodeUnknownSync(MyTimelineQuery)({ date: '2026-12-01' })).toEqual({
+      date: '2026-12-01',
+    });
+    expect(decodes(MyTimelineQuery, {})).toBe(false);
   });
 });
