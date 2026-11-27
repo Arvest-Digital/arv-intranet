@@ -1,30 +1,26 @@
 import {
-  makeAccessRole,
   makeAllocation,
   makeEmployeeRecord,
   makeProject,
-  makeSession,
-  makeUser,
-  resetDatabase,
-  seedAccessRoles,
   seedAllocations,
   seedEmployeeRecords,
   seedProjects,
-  seedSessions,
-  seedUserAccessRoles,
-  seedUsers,
 } from '@arv/db/testing';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { withDb } from '../../db';
-import { clickToOpen, open, useSession } from '../identity/session';
+import { clickToOpen, open } from '../identity/session';
 import {
   addDays,
   BOARD_TABLE,
   expectNoAxeViolations,
-  expectTextStates as expectStates,
+  expectTextStates,
+  hoursPer,
   nextMonday,
   PLANNER_PERMISSIONS,
+  resetWithSignedInUser,
+  signIn,
   thisMonday,
+  weekCell,
   weekdayShort,
   weekName,
 } from './support';
@@ -44,18 +40,11 @@ import {
  */
 function seedBoard() {
   return withDb(async (db) => {
-    await resetDatabase(db);
-    const [planner] = await seedUsers(db, [makeUser({ name: 'Test Planner' })]);
-    if (!planner) throw new Error('seedBoard: no planner');
-    const [role] = await seedAccessRoles(db, [
-      makeAccessRole({ name: 'Planner', permissionKeys: PLANNER_PERMISSIONS }),
-    ]);
-    if (!role) throw new Error('seedBoard: no role');
-    await seedUserAccessRoles(db, [{ userId: planner.id, accessRoleId: role.id }]);
-    const [session] = await seedSessions(db, [makeSession({ userId: planner.id })]);
-    if (!session) throw new Error('seedBoard: no session');
-
-    const by = planner.id;
+    const { userId: by, token } = await resetWithSignedInUser(
+      db,
+      'Test Planner',
+      PLANNER_PERMISSIONS,
+    );
     const [booked, , , perDay] = await seedEmployeeRecords(db, [
       makeEmployeeRecord({ fullName: 'Test Resource A', lastChangedBy: by }),
       makeEmployeeRecord({
@@ -76,71 +65,43 @@ function seedBoard() {
       makeAllocation({
         employeeId: booked.id,
         projectId: alpha.id,
-        segments: [
-          {
-            startsOn: thisMonday,
-            endsOn: addDays(thisMonday, 27),
-            rateMinutes: 32 * 60,
-            ratePeriod: 'week',
-          },
-        ],
+        segments: [hoursPer('week', 32, thisMonday, addDays(thisMonday, 27))],
         lastChangedBy: by,
       }),
       makeAllocation({
         employeeId: perDay.id,
         projectId: alpha.id,
-        segments: [
-          {
-            startsOn: nextMonday,
-            endsOn: addDays(nextMonday, 2),
-            rateMinutes: 8 * 60,
-            ratePeriod: 'day',
-          },
-        ],
+        segments: [hoursPer('day', 8, nextMonday, addDays(nextMonday, 2))],
         lastChangedBy: by,
       }),
       makeAllocation({
         employeeId: perDay.id,
         projectId: beta.id,
-        segments: [
-          {
-            startsOn: addDays(nextMonday, 2),
-            endsOn: addDays(nextMonday, 3),
-            rateMinutes: 8 * 60,
-            ratePeriod: 'day',
-          },
-        ],
+        segments: [hoursPer('day', 8, addDays(nextMonday, 2), addDays(nextMonday, 3))],
         lastChangedBy: by,
       }),
     ]);
-    return { token: session.token };
+    return token;
   });
 }
-
-/** Every week cell on the board carries its state as text (sad §8, QS-7). */
-const expectTextStates = (page: Page) => expectStates(page, BOARD_TABLE, 4);
 
 test('a planner plans an allocation that overbooks a week and confirms it (AC-01, AC-07, AC-10)', async ({
   page,
   baseURL,
 }) => {
-  const { token } = await seedBoard();
-  if (!baseURL) throw new Error('missing baseURL');
-  await useSession(page.context(), baseURL, token);
+  await signIn(page, baseURL, await seedBoard());
 
   await open(page, '/schedule');
   const board = page.getByRole('table', { name: BOARD_TABLE });
   await expect(board).toBeVisible();
-  const cellOf = (name: string, monday: string) =>
-    board.getByRole('cell', { name: new RegExp(`^${name}, ${weekName(monday)}: `) });
 
   // AC-01: each person's week as allocated/capacity with the state in words.
-  const nextWeek = cellOf('Test Resource A', nextMonday);
+  const nextWeek = weekCell(board, 'Test Resource A', nextMonday);
   await expect(nextWeek).toContainText('Partly booked');
   await expect(nextWeek).toContainText('32/40');
-  await expect(cellOf('Test Resource B', nextMonday)).toContainText('Incomplete record');
-  await expect(cellOf('Test Resource C', nextMonday)).toContainText('Free');
-  await expectTextStates(page);
+  await expect(weekCell(board, 'Test Resource B', nextMonday)).toContainText('Incomplete record');
+  await expect(weekCell(board, 'Test Resource C', nextMonday)).toContainText('Free');
+  await expectTextStates(page, BOARD_TABLE, 4);
 
   // AC-07: allocate A to Beta, 16h a week next week — 48h against 40h.
   const dialog = page.getByRole('dialog', { name: 'New allocation' });
@@ -182,28 +143,26 @@ test('a planner plans an allocation that overbooks a week and confirms it (AC-01
   await expect(nextWeek).toContainText('48/40');
   await expect(nextWeek).toContainText('+8h over');
   // The week after is untouched.
-  await expect(cellOf('Test Resource A', addDays(nextMonday, 7))).toContainText('Partly booked');
-  await expectTextStates(page);
+  await expect(weekCell(board, 'Test Resource A', addDays(nextMonday, 7))).toContainText(
+    'Partly booked',
+  );
+  await expectTextStates(page, BOARD_TABLE, 4);
 });
 
 test('a week within its hours is overbooked on a day over its capacity, and names it (schedule-daily-view AC-06, AC-07)', async ({
   page,
   baseURL,
 }) => {
-  const { token } = await seedBoard();
-  if (!baseURL) throw new Error('missing baseURL');
-  await useSession(page.context(), baseURL, token);
+  await signIn(page, baseURL, await seedBoard());
 
   await open(page, '/schedule');
   const board = page.getByRole('table', { name: BOARD_TABLE });
   await expect(board).toBeVisible();
-  const cellOf = (name: string, monday: string) =>
-    board.getByRole('cell', { name: new RegExp(`^${name}, ${weekName(monday)}: `) });
 
   // 40h of 40h, yet Wednesday holds 16h of 8h: the week is overbooked and names the day, not
   // «+0h over».
   const wednesday = weekdayShort(addDays(nextMonday, 2));
-  const week = cellOf('Test Resource D', nextMonday);
+  const week = weekCell(board, 'Test Resource D', nextMonday);
   await expect(week).toHaveAttribute(
     'aria-label',
     `Test Resource D, ${weekName(nextMonday)}: Overbooked · 40h of 40h · Over on ${wednesday}`,
@@ -213,18 +172,16 @@ test('a week within its hours is overbooked on a day over its capacity, and name
   await expect(week).toContainText(`Over on ${wednesday}`);
   await expect(week).not.toContainText('h over');
   // The weeks around it are free.
-  await expect(cellOf('Test Resource D', thisMonday)).toContainText('Free');
-  await expect(cellOf('Test Resource D', addDays(nextMonday, 7))).toContainText('Free');
-  await expectTextStates(page);
+  await expect(weekCell(board, 'Test Resource D', thisMonday)).toContainText('Free');
+  await expect(weekCell(board, 'Test Resource D', addDays(nextMonday, 7))).toContainText('Free');
+  await expectTextStates(page, BOARD_TABLE, 4);
 });
 
 test('the board passes the accessibility audit in light and dark (QS-7)', async ({
   page,
   baseURL,
 }) => {
-  const { token } = await seedBoard();
-  if (!baseURL) throw new Error('missing baseURL');
-  await useSession(page.context(), baseURL, token);
+  await signIn(page, baseURL, await seedBoard());
 
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });

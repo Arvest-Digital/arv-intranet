@@ -1,26 +1,19 @@
 import {
-  makeAccessRole,
   makeAllocation,
   makeEmployeeRecord,
   makeProject,
   makePublicHoliday,
-  makeSession,
   makeTeam,
-  makeUser,
-  resetDatabase,
-  seedAccessRoles,
+  type SegmentSeed,
   seedAllocations,
   seedEmployeeRecords,
   seedProjects,
   seedPublicHolidays,
-  seedSessions,
   seedTeams,
-  seedUserAccessRoles,
-  seedUsers,
 } from '@arv/db/testing';
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { withDb } from '../../db';
-import { clickToOpen, open, useSession } from '../identity/session';
+import { clickToOpen, open } from '../identity/session';
 import {
   addDays,
   BOARD_TABLE,
@@ -28,13 +21,19 @@ import {
   dayName,
   expectNoAxeViolations,
   expectTextStates,
+  fullDay,
+  hoursPer,
   MY_DAY_TABLE,
   nextMonday,
   PLANNER_PERMISSIONS,
+  resetWithSignedInUser,
+  signIn,
   thisMonday,
   VIEW_WHOLE_BOARD,
+  weekCell,
   weekdayShort,
   weekName,
+  zoomTo,
 } from './support';
 
 // Stage 1 of schedule-daily-view end to end: the board's day view (AC-01), a change that overbooks
@@ -47,8 +46,6 @@ const nextTuesday = addDays(nextMonday, 1);
 const nextWednesday = addDays(nextMonday, 2);
 const nextThursday = addDays(nextMonday, 3);
 
-type Seeded = { token: string };
-
 /**
  * A signed-in user holding `permissions`, and the plan of AC-01: «Test Resource A» (team «Test Team
  * Core», 40h Monday to Friday) on «Test Project Alpha» 20h a week from this Monday to next
@@ -58,20 +55,9 @@ type Seeded = { token: string };
 function seedDayView(
   permissions: ReadonlyArray<string>,
   { overbooked = false }: { overbooked?: boolean } = {},
-): Promise<Seeded> {
+) {
   return withDb(async (db) => {
-    await resetDatabase(db);
-    const [user] = await seedUsers(db, [makeUser({ name: 'Test Planner' })]);
-    if (!user) throw new Error('seedDayView: no user');
-    const [role] = await seedAccessRoles(db, [
-      makeAccessRole({ name: 'Scheduling', permissionKeys: [...permissions] }),
-    ]);
-    if (!role) throw new Error('seedDayView: no role');
-    await seedUserAccessRoles(db, [{ userId: user.id, accessRoleId: role.id }]);
-    const [session] = await seedSessions(db, [makeSession({ userId: user.id })]);
-    if (!session) throw new Error('seedDayView: no session');
-
-    const by = user.id;
+    const { userId: by, token } = await resetWithSignedInUser(db, 'Test Planner', permissions);
     const [core, other] = await seedTeams(db, [
       makeTeam({ name: 'Test Team Core' }),
       makeTeam({ name: 'Test Team Other' }),
@@ -88,52 +74,14 @@ function seedDayView(
     ]);
     if (!a || !alpha || !beta || !leave) throw new Error('seedDayView: no resource or project');
     await seedPublicHolidays(db, [makePublicHoliday({ holidayDate: nextMonday })]);
+    const allocate = (projectId: string, segment: SegmentSeed) =>
+      makeAllocation({ employeeId: a.id, projectId, segments: [segment], lastChangedBy: by });
     await seedAllocations(db, [
-      makeAllocation({
-        employeeId: a.id,
-        projectId: alpha.id,
-        segments: [
-          {
-            startsOn: thisMonday,
-            endsOn: nextWednesday,
-            rateMinutes: 20 * 60,
-            ratePeriod: 'week',
-          },
-        ],
-        lastChangedBy: by,
-      }),
-      makeAllocation({
-        employeeId: a.id,
-        projectId: leave.id,
-        segments: [
-          {
-            startsOn: nextThursday,
-            endsOn: nextThursday,
-            rateMinutes: null,
-            ratePeriod: 'full-day',
-          },
-        ],
-        lastChangedBy: by,
-      }),
-      ...(overbooked
-        ? [
-            makeAllocation({
-              employeeId: a.id,
-              projectId: beta.id,
-              segments: [
-                {
-                  startsOn: thisWednesday,
-                  endsOn: thisWednesday,
-                  rateMinutes: 8 * 60,
-                  ratePeriod: 'day',
-                },
-              ],
-              lastChangedBy: by,
-            }),
-          ]
-        : []),
+      allocate(alpha.id, hoursPer('week', 20, thisMonday, nextWednesday)),
+      allocate(leave.id, fullDay(nextThursday)),
+      ...(overbooked ? [allocate(beta.id, hoursPer('day', 8, thisWednesday, thisWednesday))] : []),
     ]);
-    return { token: session.token };
+    return token;
   });
 }
 
@@ -141,20 +89,13 @@ function seedDayView(
  * A planner and «Test Resource A» booked 8h a day on «Test Project Alpha» from next Monday to
  * Wednesday (AC-06's given); «Test Resource C» free; «Test Project Beta» open to plan on.
  */
-function seedPlanner(): Promise<Seeded> {
+function seedPlanner() {
   return withDb(async (db) => {
-    await resetDatabase(db);
-    const [planner] = await seedUsers(db, [makeUser({ name: 'Test Planner' })]);
-    if (!planner) throw new Error('seedPlanner: no planner');
-    const [role] = await seedAccessRoles(db, [
-      makeAccessRole({ name: 'Planner', permissionKeys: PLANNER_PERMISSIONS }),
-    ]);
-    if (!role) throw new Error('seedPlanner: no role');
-    await seedUserAccessRoles(db, [{ userId: planner.id, accessRoleId: role.id }]);
-    const [session] = await seedSessions(db, [makeSession({ userId: planner.id })]);
-    if (!session) throw new Error('seedPlanner: no session');
-
-    const by = planner.id;
+    const { userId: by, token } = await resetWithSignedInUser(
+      db,
+      'Test Planner',
+      PLANNER_PERMISSIONS,
+    );
     const [a] = await seedEmployeeRecords(db, [
       makeEmployeeRecord({ fullName: 'Test Resource A', lastChangedBy: by }),
       makeEmployeeRecord({ fullName: 'Test Resource C', lastChangedBy: by }),
@@ -168,13 +109,11 @@ function seedPlanner(): Promise<Seeded> {
       makeAllocation({
         employeeId: a.id,
         projectId: alpha.id,
-        segments: [
-          { startsOn: nextMonday, endsOn: nextWednesday, rateMinutes: 8 * 60, ratePeriod: 'day' },
-        ],
+        segments: [hoursPer('day', 8, nextMonday, nextWednesday)],
         lastChangedBy: by,
       }),
     ]);
-    return { token: session.token };
+    return token;
   });
 }
 
@@ -183,16 +122,11 @@ function seedPlanner(): Promise<Seeded> {
  * next Monday to Wednesday and 8h on «Test Project Beta» next Wednesday (overbooked by 8h), and
  * annual leave next Thursday.
  */
-function seedResource(): Promise<Seeded> {
+function seedResource() {
   return withDb(async (db) => {
-    await resetDatabase(db);
-    const [user] = await seedUsers(db, [makeUser({ name: 'Test Resource Own' })]);
-    if (!user) throw new Error('seedResource: no user');
-    const [session] = await seedSessions(db, [makeSession({ userId: user.id })]);
-    if (!session) throw new Error('seedResource: no session');
-    const by = user.id;
+    const { userId: by, token } = await resetWithSignedInUser(db, 'Test Resource Own');
     const [me] = await seedEmployeeRecords(db, [
-      makeEmployeeRecord({ fullName: 'Test Resource Own', userId: user.id, lastChangedBy: by }),
+      makeEmployeeRecord({ fullName: 'Test Resource Own', userId: by, lastChangedBy: by }),
     ]);
     const [alpha, beta, leave] = await seedProjects(db, [
       makeProject({ name: 'Test Project Alpha' }),
@@ -200,49 +134,15 @@ function seedResource(): Promise<Seeded> {
       makeProject({ name: 'Annual leave', type: 'leave' }),
     ]);
     if (!me || !alpha || !beta || !leave) throw new Error('seedResource: no record or project');
+    const allocate = (projectId: string, segment: SegmentSeed) =>
+      makeAllocation({ employeeId: me.id, projectId, segments: [segment], lastChangedBy: by });
     await seedAllocations(db, [
-      makeAllocation({
-        employeeId: me.id,
-        projectId: alpha.id,
-        segments: [
-          { startsOn: nextMonday, endsOn: nextWednesday, rateMinutes: 8 * 60, ratePeriod: 'day' },
-        ],
-        lastChangedBy: by,
-      }),
-      makeAllocation({
-        employeeId: me.id,
-        projectId: beta.id,
-        segments: [
-          {
-            startsOn: nextWednesday,
-            endsOn: nextWednesday,
-            rateMinutes: 8 * 60,
-            ratePeriod: 'day',
-          },
-        ],
-        lastChangedBy: by,
-      }),
-      makeAllocation({
-        employeeId: me.id,
-        projectId: leave.id,
-        segments: [
-          {
-            startsOn: nextThursday,
-            endsOn: nextThursday,
-            rateMinutes: null,
-            ratePeriod: 'full-day',
-          },
-        ],
-        lastChangedBy: by,
-      }),
+      allocate(alpha.id, hoursPer('day', 8, nextMonday, nextWednesday)),
+      allocate(beta.id, hoursPer('day', 8, nextWednesday, nextWednesday)),
+      allocate(leave.id, fullDay(nextThursday)),
     ]);
-    return { token: session.token };
+    return token;
   });
-}
-
-async function signIn(page: Page, baseURL: string | undefined, seeded: Seeded) {
-  if (!baseURL) throw new Error('missing baseURL');
-  await useSession(page.context(), baseURL, seeded.token);
 }
 
 /** A resource-day on a day grid, by its accessible name «Name, Wed 2 Dec: …». */
@@ -275,10 +175,7 @@ test('a viewer switches the board to the day view and back, keeping the filters 
   await expect(page.getByRole('table', { name: BOARD_TABLE })).not.toContainText('Test Resource B');
 
   // Days: two weeks from the first week the board showed (this week), one column per day.
-  await page
-    .getByRole('navigation', { name: 'Zoom level' })
-    .getByRole('link', { name: 'Days' })
-    .click();
+  await zoomTo(page, 'Days');
   const days = page.getByRole('table', { name: DAY_TABLE });
   await expect(days).toBeVisible();
   await expect(page).toHaveURL(/[?&]zoom=day/);
@@ -324,10 +221,7 @@ test('a viewer switches the board to the day view and back, keeping the filters 
   // with the same filter.
   await page.getByRole('link', { name: 'Next week' }).click();
   await expect(headers.nth(1)).toHaveAttribute('title', new RegExp(`^${dayName(nextMonday)} `));
-  await page
-    .getByRole('navigation', { name: 'Zoom level' })
-    .getByRole('link', { name: 'Weeks' })
-    .click();
+  await zoomTo(page, 'Weeks');
   const board = page.getByRole('table', { name: BOARD_TABLE });
   await expect(board).toBeVisible();
   expect(new URL(page.url()).searchParams.get('zoom')).not.toBe('day');
@@ -398,13 +292,8 @@ test('a planner overbooks a day from the day view, is warned, and confirms (AC-0
   await expectTextStates(page, DAY_TABLE, 14);
 
   // The weekly board shows that week as 40/40, overbooked, naming Wednesday.
-  await page
-    .getByRole('navigation', { name: 'Zoom level' })
-    .getByRole('link', { name: 'Weeks' })
-    .click();
-  const week = page
-    .getByRole('table', { name: BOARD_TABLE })
-    .getByRole('cell', { name: new RegExp(`^${a}, ${weekName(nextMonday)}: `) });
+  await zoomTo(page, 'Weeks');
+  const week = weekCell(page.getByRole('table', { name: BOARD_TABLE }), a, nextMonday);
   await expect(week).toContainText('Overbooked');
   await expect(week).toContainText('40/40');
   await expect(week).toContainText(`Over on ${weekdayShort(nextWednesday)}`);
@@ -501,11 +390,7 @@ test('a viewer without edit-allocations gets the day view read only (AC-11)', as
   await bar.dragTo(dayCell(days, a, addDays(nextMonday, 4)));
   await expect(page.getByRole('dialog', { name: /allocation/i })).toHaveCount(0);
   await open(page, `/schedule?zoom=day&from=${thisMonday}`);
-  await expect(
-    days.getByRole('button', {
-      name: `Test Project Alpha, Client, 20h/wk, ${dayName(thisMonday)} – ${dayName(nextWednesday)}. Open details`,
-    }),
-  ).toBeVisible();
+  await expect(bar).toBeVisible();
   await expect(stateOf(dayCell(days, a, addDays(thisMonday, 2)))).toContainText('4/8');
 });
 
@@ -515,10 +400,7 @@ test('a resource sees their own day view, read only, with their leave type and o
 }) => {
   await signIn(page, baseURL, await seedResource());
   await open(page, '/schedule/mine');
-  await page
-    .getByRole('navigation', { name: 'Zoom level' })
-    .getByRole('link', { name: 'Days' })
-    .click();
+  await zoomTo(page, 'Days');
   const days = page.getByRole('table', { name: MY_DAY_TABLE });
   await expect(days).toBeVisible();
   await expect(page).toHaveURL(/[?&]zoom=day/);
