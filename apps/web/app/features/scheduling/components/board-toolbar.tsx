@@ -14,6 +14,7 @@ import {
   DropdownMenuTrigger,
 } from '~/shared/ui/dropdown-menu';
 import {
+  addDays,
   type BoardParams,
   type BoardZoom,
   boardHref,
@@ -28,6 +29,7 @@ import {
   windowNav,
   ZOOMS,
 } from '../board';
+import { timelineHref } from '../timeline';
 
 export const segClass =
   'inline-flex h-8 items-center gap-0.5 rounded-md border border-border bg-background p-0.5';
@@ -76,7 +78,7 @@ export function Segmented({
  * Previous / today / next as links; a disabled one is a disabled button (no URL to go to). At a
  * window limit, `limit` says why there is no further step (schedule-daily-view AC-02).
  */
-function NavStep({
+export function NavStep({
   to,
   label,
   limit,
@@ -181,6 +183,54 @@ function FilterMenu({
   );
 }
 
+/**
+ * The team and project filters (AC-02), shared by the board and the timeline
+ * (schedule-daily-view AC-21); leave projects only for viewers who may see leave types (AC-29, the
+ * api leaves them out too).
+ */
+export function ScheduleFilters({
+  filters,
+  teams,
+  projects,
+  canSeeLeaveReasons,
+  onChange,
+}: {
+  filters: { readonly team: string | null; readonly project: string | null };
+  teams: ReadonlyArray<FilterOption>;
+  projects: ReadonlyArray<FilterOption>;
+  canSeeLeaveReasons: boolean;
+  onChange: (patch: { team?: string | null; project?: string | null }) => void;
+}) {
+  const offered = canSeeLeaveReasons ? projects : projects.filter((p) => p.type !== 'leave');
+  const filtered = filters.team !== null || filters.project !== null;
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      <FilterMenu
+        label="Team"
+        value={filters.team}
+        sections={[{ heading: 'Teams', options: teams }]}
+        onChange={(team) => onChange({ team })}
+      />
+      <FilterMenu
+        label="Project"
+        value={filters.project}
+        sections={projectSections(offered)}
+        note={
+          canSeeLeaveReasons
+            ? undefined
+            : 'Leave shows as «Away». Leave types are hidden for your role.'
+        }
+        onChange={(project) => onChange({ project })}
+      />
+      {filtered ? (
+        <Button variant="ghost" size="sm" onClick={() => onChange({ team: null, project: null })}>
+          Clear filters
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 /** Project filter sections: open projects by type, then closed ones. */
 function projectSections(projects: ReadonlyArray<FilterOption>) {
   const open = projects.filter((p) => p.status !== 'closed');
@@ -232,9 +282,10 @@ export function BoardToolbar({
   };
   const go = (patch: Partial<BoardParams>) =>
     navigate(boardHref(params, patch), { preventScrollReset: true });
-  // AC-29: no leave projects for viewers without see-leave-reasons (the api leaves them out too).
-  const offered = canSeeLeaveReasons ? projects : projects.filter((p) => p.type !== 'leave');
-  const filtered = params.team !== null || params.project !== null;
+  // The one-day timeline (schedule-daily-view AC-21) opens on today when the window shows it,
+  // otherwise on the window's first day, with the same filters.
+  const last = addDays(from, 7 * weeks.length - 1);
+  const timelineDay = from <= today && today <= last ? today : from;
 
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
@@ -265,6 +316,12 @@ export function BoardToolbar({
             active: !day,
           },
           { key: 'day', label: 'Days', href: windowHref('day', defaultWeeks('day')), active: day },
+          {
+            key: 'timeline',
+            label: 'Day',
+            href: timelineHref({ date: timelineDay, team: params.team, project: params.project }),
+            active: false,
+          },
         ]}
       />
       <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />
@@ -300,30 +357,13 @@ export function BoardToolbar({
         />
       </div>
       <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />
-      <div className="flex flex-wrap items-center gap-1">
-        <FilterMenu
-          label="Team"
-          value={params.team}
-          sections={[{ heading: 'Teams', options: teams }]}
-          onChange={(team) => go({ team })}
-        />
-        <FilterMenu
-          label="Project"
-          value={params.project}
-          sections={projectSections(offered)}
-          note={
-            canSeeLeaveReasons
-              ? undefined
-              : 'Leave shows as «Away». Leave types are hidden for your role.'
-          }
-          onChange={(project) => go({ project })}
-        />
-        {filtered ? (
-          <Button variant="ghost" size="sm" onClick={() => go({ team: null, project: null })}>
-            Clear filters
-          </Button>
-        ) : null}
-      </div>
+      <ScheduleFilters
+        filters={params}
+        teams={teams}
+        projects={projects}
+        canSeeLeaveReasons={canSeeLeaveReasons}
+        onChange={go}
+      />
       <div className="ml-auto flex flex-wrap items-center gap-2">
         {actions}
         <Link

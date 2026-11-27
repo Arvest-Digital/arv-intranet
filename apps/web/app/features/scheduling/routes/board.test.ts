@@ -281,6 +281,20 @@ describe('board loader, zoom=day (schedule-daily-view ADR-0001)', () => {
     expect(screen.getByText('W47–W48 · 16–29 Nov 2026')).toBeTruthy();
   });
 
+  it('opens a day’s timeline from its header or the zoom, with the filters (schedule-daily-view AC-21)', async () => {
+    setToday('2026-11-18');
+    await renderRoute(dayApi(), `?zoom=day&from=${W47}&team=${TEAM_DELIVERY.id}`);
+    const header = await screen.findByRole('link', { name: 'Tue 24 Nov, open the timeline' });
+    expect(header.getAttribute('href')).toBe(
+      `${PATHS.timeline}?date=2026-11-24&team=${TEAM_DELIVERY.id}`,
+    );
+    // The zoom's «Day» opens today when the window shows it.
+    const zoom = screen.getByRole('navigation', { name: 'Zoom level' });
+    expect(within(zoom).getByRole('link', { name: 'Day' }).getAttribute('href')).toBe(
+      `${PATHS.timeline}?date=2026-11-18&team=${TEAM_DELIVERY.id}`,
+    );
+  });
+
   it('opens the day view from the weekly board at its first week, with its filters', async () => {
     setToday('2026-11-18');
     await renderRoute(dayApi(), `?from=${W48}&weeks=4&team=${TEAM_DELIVERY.id}`);

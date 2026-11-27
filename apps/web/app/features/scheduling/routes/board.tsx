@@ -52,6 +52,7 @@ import { LeaveDialog, type LeaveDialogState } from '../components/leave-dialog';
 import { dayName } from '../day-view';
 import type { FreeListResult } from '../free-list';
 import { schedulingGateway } from '../scheduling.server';
+import { timelineHref } from '../timeline';
 import type { Route } from './+types/board';
 
 export const meta: Route.MetaFunction = () => [{ title: 'Schedule · ARV Intranet' }];
@@ -270,6 +271,9 @@ function BoardScreen({
   const firstWeek = shown.weeks[0] ?? currentMonday;
   const filtered = params.team !== null || params.project !== null;
   const empty = rows.length === 0;
+  // A day header opens that day's timeline with the same filters (schedule-daily-view AC-21).
+  const timelineOf = (date: string) =>
+    timelineHref({ date, team: params.team, project: params.project });
 
   const fromUrl = canEdit ? allocateFromUrl(search) : null;
   const openDialog = dialog ?? fromUrl;
@@ -407,9 +411,9 @@ function BoardScreen({
               />
             ) : loaderData.kind === 'day' ? (
               params.view === 'project' ? (
-                <ProjectDayGrid data={loaderData.view} today={today} />
+                <ProjectDayGrid data={loaderData.view} today={today} dayHref={timelineOf} />
               ) : (
-                <PeopleDayGrid data={loaderData.view} today={today} />
+                <PeopleDayGrid data={loaderData.view} today={today} dayHref={timelineOf} />
               )
             ) : params.view === 'project' ? (
               <ProjectGrid board={loaderData.board} currentMonday={currentMonday} />

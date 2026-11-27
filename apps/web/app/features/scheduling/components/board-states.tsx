@@ -72,21 +72,25 @@ export function DayWindowOutOfRange({
   message,
   today,
   weeks,
+  todayLabel = 'Open the day view from today',
+  weeksLabel = 'Back to weeks',
 }: {
   message: string;
-  /** The day view from the current week, with the same filters. */
+  /** The day view from the current week (or the timeline of today), with the same filters. */
   today: string;
-  /** The weekly board, with the same filters. */
+  /** The weekly board (or the day view), with the same filters. */
   weeks: string;
+  todayLabel?: string;
+  weeksLabel?: string;
 }) {
   return (
     <EmptyState icon={<CalendarX2Icon />} title="This view can’t be shown" text={message}>
       <div className="flex flex-wrap items-center justify-center gap-2">
         <Link to={today} className={buttonVariants()}>
-          Open the day view from today
+          {todayLabel}
         </Link>
         <Link to={weeks} className={buttonVariants({ variant: 'outline' })}>
-          Back to weeks
+          {weeksLabel}
         </Link>
       </div>
     </EmptyState>
