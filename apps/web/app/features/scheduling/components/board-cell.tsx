@@ -45,6 +45,16 @@ export function StateIcon({ kind, className }: { kind: StateKind; className?: st
   );
 }
 
+/** A team total's «⚠ N over»: the icon carries the overload colour, the text stays readable on the tint. */
+export function OverCount({ over }: { over: number }) {
+  return (
+    <span className="inline-flex items-center gap-0.5 font-medium">
+      <TriangleAlertIcon aria-hidden="true" className="size-3 shrink-0 text-overload" />
+      {over} over
+    </span>
+  );
+}
+
 /** Cell surface per state: overbooked tinted, non-working quiet, capacity unknown hatched. */
 export const cellTone = (kind: StateKind) =>
   cn(

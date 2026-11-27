@@ -46,8 +46,7 @@ export function DayCellContent({ view }: { view: DayCellView }) {
         <span
           className={cn(
             'num truncate text-xs leading-4',
-            view.kind === 'overbooked' && 'font-medium text-overload',
-            view.kind === 'needs-attention' && 'font-medium',
+            (view.kind === 'overbooked' || view.kind === 'needs-attention') && 'font-medium',
           )}
         >
           {view.note}

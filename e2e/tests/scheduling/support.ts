@@ -1,0 +1,142 @@
+import {
+  makeAccessRole,
+  makeSession,
+  makeUser,
+  resetDatabase,
+  type SegmentSeed,
+  seedAccessRoles,
+  seedSessions,
+  seedUserAccessRoles,
+  seedUsers,
+} from '@arv/db/testing';
+import AxeBuilder from '@axe-core/playwright';
+import { expect, type Locator, type Page } from '@playwright/test';
+import type { TestDb } from '../../db';
+import { useSession } from '../identity/session';
+
+// Shared by the scheduling specs: seeding and signing in, dates as the web counts them (UTC),
+// names as the board and the day view write them, and the accessibility audit (sad §10 QS-7).
+
+const DAY = 86_400_000;
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const iso = (time: number) => new Date(time).toISOString().slice(0, 10);
+export const addDays = (date: string, days: number) =>
+  iso(Date.parse(`${date}T00:00:00Z`) + days * DAY);
+const weekdayIndex = (date: string) => (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
+const mondayOf = (date: string) => addDays(date, -weekdayIndex(date));
+
+const today = iso(Date.now());
+export const thisMonday = mondayOf(today);
+export const nextMonday = addDays(thisMonday, 7);
+
+/** «W48 2026», as the board names a week in its cells. */
+export function weekName(monday: string) {
+  const thursday = addDays(monday, 3);
+  const yearStart = Date.UTC(Number(thursday.slice(0, 4)), 0, 1);
+  const week = Math.floor((Date.parse(`${thursday}T00:00:00Z`) - yearStart) / DAY / 7) + 1;
+  return `W${week} ${thursday.slice(0, 4)}`;
+}
+
+/** «Wed 2 Dec», as the day view names a day (apps/web `dayName`). */
+export const dayName = (date: string) =>
+  `${WEEKDAYS[weekdayIndex(date)]} ${Number(date.slice(8, 10))} ${MONTHS[Number(date.slice(5, 7)) - 1]}`;
+
+/** «Wed», as the weekly board and the confirm name an overbooked day. */
+export const weekdayShort = (date: string) => WEEKDAYS[weekdayIndex(date)] ?? '';
+
+/** Each cell state's text label (apps/web `STATE_LABEL`): never colour alone. */
+const STATE_LABEL: Record<string, string> = {
+  free: 'Free',
+  'partly-booked': 'Partly booked',
+  'fully-booked': 'Fully booked',
+  overbooked: 'Overbooked',
+  'non-working': 'Non-working',
+  'incomplete-record': 'Incomplete record',
+  'needs-attention': 'Needs attention',
+  away: 'Away',
+};
+
+export const VIEW_WHOLE_BOARD = 'scheduling:view-whole-board';
+export const PLANNER_PERMISSIONS = [VIEW_WHOLE_BOARD, 'scheduling:edit-allocations'];
+
+export const BOARD_TABLE = 'Team schedule, one column per week';
+export const DAY_TABLE = 'Team schedule, one column per day';
+export const MY_DAY_TABLE = 'My schedule, one column per day';
+
+/** A resource-week on the weekly board, by its accessible name «Name, W48 2026: …». */
+export const weekCell = (table: Locator, name: string, monday: string) =>
+  table.getByRole('cell', { name: new RegExp(`^${name}, ${weekName(monday)}: `) });
+
+const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+
+export async function expectNoAxeViolations(page: Page) {
+  const { violations } = await new AxeBuilder({ page }).withTags(WCAG).analyze();
+  expect(
+    violations.map((v) => ({ id: v.id, help: v.help, targets: v.nodes.map((n) => n.target) })),
+  ).toEqual([]);
+}
+
+/** Every state cell in the table named `table` carries its state as text (sad §8, QS-7). */
+export async function expectTextStates(page: Page, table: string, atLeast: number) {
+  const cells = page.getByRole('table', { name: table }).locator('[data-state]');
+  const count = await cells.count();
+  expect(count).toBeGreaterThanOrEqual(atLeast);
+  for (let i = 0; i < count; i += 1) {
+    const cell = cells.nth(i);
+    const state = (await cell.getAttribute('data-state')) ?? '';
+    expect(STATE_LABEL[state], `a known state, got «${state}»`).toBeDefined();
+    await expect(cell).toContainText(STATE_LABEL[state] ?? '');
+  }
+}
+
+/**
+ * Empties the database and seeds `name` with one live session, holding `permissions` through one
+ * role (no role when there are none).
+ */
+export async function resetWithSignedInUser(
+  db: TestDb,
+  name: string,
+  permissions: ReadonlyArray<string> = [],
+) {
+  await resetDatabase(db);
+  const [user] = await seedUsers(db, [makeUser({ name })]);
+  if (!user) throw new Error('resetWithSignedInUser: no user');
+  if (permissions.length > 0) {
+    const [role] = await seedAccessRoles(db, [
+      makeAccessRole({ name: 'Scheduling', permissionKeys: [...permissions] }),
+    ]);
+    if (!role) throw new Error('resetWithSignedInUser: no role');
+    await seedUserAccessRoles(db, [{ userId: user.id, accessRoleId: role.id }]);
+  }
+  const [session] = await seedSessions(db, [makeSession({ userId: user.id })]);
+  if (!session) throw new Error('resetWithSignedInUser: no session');
+  return { userId: user.id, token: session.token };
+}
+
+/** Signs the page's browser context in with a seeded session token. */
+export async function signIn(page: Page, baseURL: string | undefined, token: string) {
+  if (!baseURL) throw new Error('missing baseURL');
+  await useSession(page.context(), baseURL, token);
+}
+
+/** An allocation segment of `hours` a day or a week, from `startsOn` to `endsOn` inclusive. */
+export const hoursPer = (
+  ratePeriod: 'day' | 'week',
+  hours: number,
+  startsOn: string,
+  endsOn: string,
+): SegmentSeed => ({ startsOn, endsOn, rateMinutes: hours * 60, ratePeriod });
+
+/** A full-day leave segment on `date`. */
+export const fullDay = (date: string): SegmentSeed => ({
+  startsOn: date,
+  endsOn: date,
+  rateMinutes: null,
+  ratePeriod: 'full-day',
+});
+
+/** Switches the board or the own schedule between «Days» and «Weeks». */
+export const zoomTo = (page: Page, level: 'Days' | 'Weeks') =>
+  page.getByRole('navigation', { name: 'Zoom level' }).getByRole('link', { name: level }).click();
