@@ -1,44 +1,48 @@
 import { Schema } from 'effect';
 import { IsoDate, strict } from '../org/values';
-import { Allocation, Minutes, ProjectRef } from './reads';
+import { Allocation, MinuteOfDay, Minutes, ProjectRef } from './reads';
 
 // The scheduling write bodies and their error details (openapi.yaml `createAllocation`,
 // `updateAllocation`, `removeAllocation`, `bookLeave`; ADR-0010). A save that overbooks answers
 // `ConfirmationRequired` until it is re-sent with `confirm: true`.
 
-/** Quarter hours from 15 minutes to a whole week (OpenAPI `AllocationCreate.rateMinutes`, AC-09). */
-const RateMinutes = Schema.Int.pipe(Schema.between(15, 10080), Schema.multipleOf(15));
-
-/** `day` / `week`: the periods a work allocation's hours are given in (`full-day` is leave's). */
-export const WorkRatePeriod = Schema.Literal('day', 'week');
-export type WorkRatePeriod = typeof WorkRatePeriod.Type;
-
 const Version = Schema.Int.pipe(Schema.greaterThanOrEqualTo(1));
 
-/** `createAllocation` body (AC-07, AC-08, AC-09, AC-10). */
+/**
+ * `createAllocation` body (AC-07, AC-08, AC-09, AC-10; schedule-daily-view AC-23): dates and a
+ * daily interval. An end not after the start is the domain's `interval_end_not_after_start`.
+ */
 export const AllocationCreate = strict(
   Schema.Struct({
     employeeId: Schema.UUID,
     projectId: Schema.UUID,
     startsOn: IsoDate,
     endsOn: IsoDate,
-    rateMinutes: RateMinutes,
-    ratePeriod: WorkRatePeriod,
+    startsAtMinute: MinuteOfDay,
+    endsAtMinute: MinuteOfDay,
     confirm: Schema.optional(Schema.Boolean),
   }),
 );
 export type AllocationCreate = typeof AllocationCreate.Type;
 
-/** `updateAllocation` body: the terms from today; fields left out keep their value (AC-07b, AC-09b). */
+/**
+ * `updateAllocation` body: the terms from today; fields left out keep their value (AC-07b, AC-09b).
+ * The two interval fields go together (OpenAPI `dependentRequired`).
+ */
 export const AllocationChange = strict(
   Schema.Struct({
     version: Version,
     startsOn: Schema.optional(IsoDate),
     endsOn: Schema.optional(IsoDate),
-    rateMinutes: Schema.optional(RateMinutes),
-    ratePeriod: Schema.optional(WorkRatePeriod),
+    startsAtMinute: Schema.optional(MinuteOfDay),
+    endsAtMinute: Schema.optional(MinuteOfDay),
     confirm: Schema.optional(Schema.Boolean),
   }),
+).pipe(
+  Schema.filter(
+    (change) => (change.startsAtMinute === undefined) === (change.endsAtMinute === undefined),
+    { message: () => 'startsAtMinute and endsAtMinute go together' },
+  ),
 );
 export type AllocationChange = typeof AllocationChange.Type;
 
@@ -69,11 +73,15 @@ export const LeaveBooking = strict(
 );
 export type LeaveBooking = typeof LeaveBooking.Type;
 
-/** The allocation rules a save can break (OpenAPI `RuleViolations.rules`, AC-09, AC-09b, AC-13, AC-15, AC-25). */
+/**
+ * The allocation rules a save can break (OpenAPI `RuleViolations.rules`, AC-09, AC-09b, AC-13,
+ * AC-15, AC-25; schedule-daily-view AC-24).
+ */
 export const AllocationRule = Schema.Literal(
   'end_before_start',
   'hours_over_24_per_day',
-  'hours_over_24_per_working_day',
+  'interval_end_not_after_start',
+  'interval_off_quarter_hour',
   'starts_before_today',
   'ends_before_today',
   'outside_employment_period',

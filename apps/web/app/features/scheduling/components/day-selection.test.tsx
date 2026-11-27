@@ -274,7 +274,7 @@ describe('clicking a bar (AC-10)', () => {
     const user = renderGrid(value, people());
     await user.click(
       screen.getByRole('button', {
-        name: 'Atlas CRM, 20h/wk, Mon 16 Nov – Wed 25 Nov. Edit allocation',
+        name: 'Atlas CRM, 4h/day, Mon 16 Nov – Wed 25 Nov. Edit allocation',
       }),
     );
     expect(value.open).toHaveBeenCalledWith({
@@ -309,14 +309,14 @@ describe('a viewer without edit-allocations (AC-11)', () => {
 
     await user.click(
       screen.getByRole('button', {
-        name: 'Atlas CRM, 20h/wk, Mon 16 Nov – Wed 25 Nov. Open details',
+        name: 'Atlas CRM, 4h/day, Mon 16 Nov – Wed 25 Nov. Open details',
       }),
     );
     const details = await screen.findByRole('dialog', { name: 'Atlas CRM' });
     expect(within(details).queryByRole('button', { name: 'Edit' })).toBeNull();
     expect(within(details).queryByRole('button', { name: 'Remove' })).toBeNull();
     expect(within(details).getByText('Dates')).toBeTruthy();
-    expect(within(details).getByText('Rate')).toBeTruthy();
+    expect(within(details).getByText('Time')).toBeTruthy();
     await user.keyboard('{Escape}');
 
     const away = screen.getAllByRole('button', { name: /^Away.*Open details$/ })[0];

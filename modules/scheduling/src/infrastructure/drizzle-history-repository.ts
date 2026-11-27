@@ -1,20 +1,16 @@
 import { Database, type DbError, query } from '@arv/db';
 import { EmployeeId, ProjectId, UserId } from '@arv/kernel';
 import { and, asc, eq, gte, lt, min } from 'drizzle-orm';
-import { Effect, Layer, Schema } from 'effect';
+import { Effect, Layer } from 'effect';
 import { AllocationHistoryRepository, type StoredHistoryEntry } from '../application/ports';
-import { AllocationId, type ChangeKind, HistoryEntry, Segment } from '../domain/allocation';
+import { AllocationId, type ChangeKind, HistoryEntry } from '../domain/allocation';
+import { decodeSnapshot, encodeSnapshot } from './history-snapshot';
 import { allocationHistory } from './schema';
 
 type Row = typeof allocationHistory.$inferSelect;
 
 /** Rows per batched INSERT in `appendMany`. */
 const BATCH_SIZE = 1000;
-
-/** The before / after snapshots: an opaque JSON list of segments (data-model.md). */
-const Snapshot = Schema.NullOr(Schema.Array(Segment));
-const encodeSnapshot = Schema.encodeSync(Snapshot);
-const decodeSnapshot = Schema.decodeUnknownSync(Snapshot);
 
 /** A row as the domain entry; a row the domain refuses is a defect. */
 const toStored = (row: Row): StoredHistoryEntry => ({

@@ -63,11 +63,12 @@ const PROJECT = ProjectId.make('0190a0b0-0000-7000-8000-000000000201');
 const OTHER_PROJECT = ProjectId.make('0190a0b0-0000-7000-8000-000000000202');
 const UNKNOWN = AllocationId.make('0190a0b0-0000-7000-8000-00000000ffff');
 
-const seg = (startsOn: string, endsOn: string, rateMinutes: number | null = 240): SegmentSeed => ({
+/** A segment of `minutes` a day from 09:00; `null` for leave (no interval). */
+const seg = (startsOn: string, endsOn: string, minutes: number | null = 240): SegmentSeed => ({
   startsOn,
   endsOn,
-  rateMinutes,
-  ratePeriod: rateMinutes === null ? 'full-day' : 'day',
+  startsAtMinute: minutes === null ? null : 540,
+  endsAtMinute: minutes === null ? null : 540 + minutes,
 });
 
 const seed = async (...rows: Array<Partial<AllocationSeed> & Pick<AllocationSeed, 'segments'>>) => {
@@ -124,7 +125,9 @@ describe('DrizzleAllocationRepository: write and read the aggregate', () => {
       employeeId: EMPLOYEE,
       projectId: PROJECT,
       version: 1,
-      segments: [{ startsOn: '2026-11-16', endsOn: '2026-12-31', rateMinutes: 240 }],
+      segments: [
+        { startsOn: '2026-11-16', endsOn: '2026-12-31', startsAtMinute: 540, endsAtMinute: 780 },
+      ],
     });
     expect(stored.lastChangedBy).toBe(CHANGER);
     expect(stored.lastChangedAt).toBeInstanceOf(Date);
@@ -157,7 +160,7 @@ describe('DrizzleAllocationRepository: write and read the aggregate', () => {
         employeeId: inputs[i]!.employeeId,
         projectId: inputs[i]!.projectId,
         version: 1,
-        segments: [{ rateMinutes: 15 * (1 + (i % 32)) }],
+        segments: [{ startsAtMinute: 540, endsAtMinute: 540 + 15 * (1 + (i % 32)) }],
       });
       expect(found.lastChangedBy).toBe(CHANGER);
     }
@@ -194,7 +197,13 @@ describe('DrizzleAllocationRepository: write and read the aggregate', () => {
     );
     expect(updated.allocation.version).toBe(3);
     expect(updated.lastChangedBy).toBe(OTHER_CHANGER);
-    expect(updated.allocation.segments.map((s) => [s.startsOn, s.endsOn, s.rateMinutes])).toEqual([
+    expect(
+      updated.allocation.segments.map((s) => [
+        s.startsOn,
+        s.endsOn,
+        (s.endsAtMinute ?? 0) - (s.startsAtMinute ?? 0),
+      ]),
+    ).toEqual([
       ['2026-11-02', '2026-11-08', 120],
       ['2026-11-09', '2026-11-16', 240],
       ['2026-11-17', '2027-01-31', 480],
@@ -345,8 +354,8 @@ describe('DrizzleAllocationRepository: window reads', () => {
       new Segment({
         startsOn: '2026-11-29',
         endsOn: '2026-11-29',
-        rateMinutes: null,
-        ratePeriod: 'full-day',
+        startsAtMinute: null,
+        endsAtMinute: null,
       }),
     ]);
   });
@@ -381,8 +390,8 @@ describe('DrizzleAllocationHistoryRepository (AC-16)', () => {
       new Segment({
         startsOn: '2026-11-17',
         endsOn: '2026-12-31',
-        rateMinutes: 1200,
-        ratePeriod: 'week',
+        startsAtMinute: 540,
+        endsAtMinute: 780,
       }),
     ];
     const ids = { allocationId: ALLOCATION, employeeId: EMPLOYEE, projectId: PROJECT };

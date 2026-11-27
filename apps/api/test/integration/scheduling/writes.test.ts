@@ -152,8 +152,8 @@ const annOnAtlas = (s: Setup, overrides: Record<string, unknown> = {}) => ({
   projectId: s.atlas.id,
   startsOn: MONDAY,
   endsOn: addDays(MONDAY, 27),
-  rateMinutes: 1200,
-  ratePeriod: 'week',
+  startsAtMinute: 540,
+  endsAtMinute: 780,
   ...overrides,
 });
 
@@ -163,7 +163,7 @@ const seedAnn = (s: Setup, projectId: string, startsOn: string, endsOn: string, 
       makeAllocation({
         employeeId: s.ann.id,
         projectId,
-        segments: [{ startsOn, endsOn, rateMinutes: rate, ratePeriod: 'week' }],
+        segments: [{ startsOn, endsOn, startsAtMinute: 540, endsAtMinute: 540 + rate / 5 }],
         lastChangedBy: s.planner.id,
       }),
     ]);
@@ -181,7 +181,7 @@ describe('POST /scheduling/allocations (AC-07, AC-09, AC-10, AC-11, AC-12, AC-13
       project: { id: s.atlas.id, name: 'Atlas', type: 'client' },
       away: false,
       segments: [
-        { startsOn: MONDAY, endsOn: addDays(MONDAY, 27), rateMinutes: 1200, ratePeriod: 'week' },
+        { startsOn: MONDAY, endsOn: addDays(MONDAY, 27), startsAtMinute: 540, endsAtMinute: 780 },
       ],
       version: 1,
       lastChangedBy: { id: s.planner.id, name: 'Test Planner' },
@@ -246,7 +246,7 @@ describe('POST /scheduling/allocations (AC-07, AC-09, AC-10, AC-11, AC-12, AC-13
           employeeId: s.ann.id,
           projectId: s.sick.id,
           segments: [
-            { startsOn: MONDAY, endsOn: MONDAY, rateMinutes: null, ratePeriod: 'full-day' },
+            { startsOn: MONDAY, endsOn: MONDAY, startsAtMinute: null, endsAtMinute: null },
           ],
           lastChangedBy: s.planner.id,
         }),
@@ -349,10 +349,14 @@ describe('POST /scheduling/allocations (AC-07, AC-09, AC-10, AC-11, AC-12, AC-13
       'POST',
       '/scheduling/allocations',
       s.plannerToken,
-      annOnAtlas(s, { rateMinutes: 1500, ratePeriod: 'day' }),
+      annOnAtlas(s, { startsAtMinute: 780, endsAtMinute: 540 }),
     );
     expect(tooMuch.status).toBe(400);
-    expect((await errorOf(tooMuch)).code).toBe('scheduling.invalid_allocation');
+    const tooMuchError = await errorOf(tooMuch);
+    expect(tooMuchError.code).toBe('scheduling.invalid_allocation');
+    expect(detailsOf(AllocationRuleViolations, tooMuchError).rules).toEqual([
+      'interval_end_not_after_start',
+    ]);
   });
 
   it('refuses a body the schema rejects with 400 platform.validation_failed', async () => {
@@ -361,7 +365,7 @@ describe('POST /scheduling/allocations (AC-07, AC-09, AC-10, AC-11, AC-12, AC-13
       'POST',
       '/scheduling/allocations',
       s.plannerToken,
-      annOnAtlas(s, { rateMinutes: 1201 }),
+      annOnAtlas(s, { startsAtMinute: 545 }),
     );
     expect(res.status).toBe(400);
     expect((await errorOf(res)).code).toBe('platform.validation_failed');
@@ -419,13 +423,14 @@ describe('PATCH /scheduling/allocations/:id (AC-07b, AC-09b, AC-10)', () => {
     const seeded = await seedAnn(s, s.atlas.id, MONDAY, addDays(MONDAY, 27));
     const res = await send('PATCH', `/scheduling/allocations/${seeded.id}`, s.plannerToken, {
       version: 1,
-      rateMinutes: 600,
+      startsAtMinute: 540,
+      endsAtMinute: 660,
     });
     expect(res.status).toBe(200);
     const saved = await body(Allocation, res);
     expect(saved.version).toBe(2);
     expect(saved.segments).toEqual([
-      { startsOn: MONDAY, endsOn: addDays(MONDAY, 27), rateMinutes: 600, ratePeriod: 'week' },
+      { startsOn: MONDAY, endsOn: addDays(MONDAY, 27), startsAtMinute: 540, endsAtMinute: 660 },
     ]);
   });
 
@@ -434,10 +439,20 @@ describe('PATCH /scheduling/allocations/:id (AC-07b, AC-09b, AC-10)', () => {
     const seeded = await seedAnn(s, s.atlas.id, MONDAY, addDays(MONDAY, 27));
     const path = `/scheduling/allocations/${seeded.id}`;
     expect(
-      (await send('PATCH', path, s.plannerToken, { version: 1, rateMinutes: 960 })).status,
+      (
+        await send('PATCH', path, s.plannerToken, {
+          version: 1,
+          startsAtMinute: 540,
+          endsAtMinute: 720,
+        })
+      ).status,
     ).toBe(200);
 
-    const stale = await send('PATCH', path, s.plannerToken, { version: 1, rateMinutes: 600 });
+    const stale = await send('PATCH', path, s.plannerToken, {
+      version: 1,
+      startsAtMinute: 540,
+      endsAtMinute: 660,
+    });
     expect(stale.status).toBe(409);
     const error = await errorOf(stale);
     expect(error).toMatchObject({
@@ -451,7 +466,7 @@ describe('PATCH /scheduling/allocations/:id (AC-07b, AC-09b, AC-10)', () => {
       version: 2,
       lastChangedBy: { id: s.planner.id, name: 'Test Planner' },
     });
-    expect(current.segments[0]?.rateMinutes).toBe(960);
+    expect(current.segments[0]?.endsAtMinute).toBe(720);
   });
 
   it('asks to confirm hours that grow into an overbooked week (AC-10)', async () => {
@@ -474,7 +489,8 @@ describe('PATCH /scheduling/allocations/:id (AC-07b, AC-09b, AC-10)', () => {
     const seeded = await seedAnn(s, s.gone.id, day(-20), day(-2));
     const res = await send('PATCH', `/scheduling/allocations/${seeded.id}`, s.plannerToken, {
       version: 1,
-      rateMinutes: 600,
+      startsAtMinute: 540,
+      endsAtMinute: 660,
     });
     expect(res.status).toBe(409);
     expect((await errorOf(res)).code).toBe('scheduling.project_closed');
@@ -491,7 +507,8 @@ describe('PATCH /scheduling/allocations/:id (AC-07b, AC-09b, AC-10)', () => {
     const seeded = await seedAnn(s, s.atlas.id, MONDAY, addDays(MONDAY, 27));
     const forbidden = await send('PATCH', `/scheduling/allocations/${seeded.id}`, s.viewerToken, {
       version: 1,
-      rateMinutes: 600,
+      startsAtMinute: 540,
+      endsAtMinute: 660,
     });
     expect(forbidden.status).toBe(403);
     expect((await errorOf(forbidden)).code).toBe('scheduling.missing_permission');
@@ -501,7 +518,8 @@ describe('PATCH /scheduling/allocations/:id (AC-07b, AC-09b, AC-10)', () => {
     const s = await setup();
     const seeded = await seedAnn(s, s.atlas.id, MONDAY, addDays(MONDAY, 27));
     const res = await send('PATCH', `/scheduling/allocations/${seeded.id}`, s.plannerToken, {
-      rateMinutes: 600,
+      startsAtMinute: 540,
+      endsAtMinute: 660,
     });
     expect(res.status).toBe(400);
     expect((await errorOf(res)).code).toBe('platform.validation_failed');
@@ -555,7 +573,8 @@ describe('DELETE /scheduling/allocations/:id (AC-07a, AC-07b)', () => {
     const seeded = await seedAnn(s, s.atlas.id, MONDAY, addDays(MONDAY, 27));
     await send('PATCH', `/scheduling/allocations/${seeded.id}`, s.plannerToken, {
       version: 1,
-      rateMinutes: 600,
+      startsAtMinute: 540,
+      endsAtMinute: 660,
     });
     const res = await send(
       'DELETE',
@@ -633,7 +652,7 @@ describe('POST /scheduling/leave (AC-15, AC-29)', () => {
       project: null,
       away: true,
       segments: [
-        { startsOn: MONDAY, endsOn: addDays(MONDAY, 4), rateMinutes: null, ratePeriod: 'full-day' },
+        { startsOn: MONDAY, endsOn: addDays(MONDAY, 4), startsAtMinute: null, endsAtMinute: null },
       ],
       version: 1,
     });
@@ -667,14 +686,14 @@ describe('POST /scheduling/leave (AC-15, AC-29)', () => {
     });
   });
 
-  it('answers 403 without edit-allocations and 400 for a rate in the body', async () => {
+  it('answers 403 without edit-allocations and 400 for a time in the body (leave has none)', async () => {
     const s = await setup();
     expect((await send('POST', '/scheduling/leave', s.viewerToken, leaveWeek(s))).status).toBe(403);
     const extra = await send(
       'POST',
       '/scheduling/leave',
       s.plannerToken,
-      leaveWeek(s, { rateMinutes: 480 }),
+      leaveWeek(s, { startsAtMinute: 540, endsAtMinute: 1020 }),
     );
     expect(extra.status).toBe(400);
   });
@@ -692,7 +711,7 @@ describe('per-day overbooking on saves (schedule-daily-view AC-06, AC-08)', () =
         makeAllocation({
           employeeId: s.ann.id,
           projectId,
-          segments: [{ startsOn, endsOn, rateMinutes: hours * 60, ratePeriod: 'day' }],
+          segments: [{ startsOn, endsOn, startsAtMinute: 540, endsAtMinute: 540 + hours * 60 }],
           lastChangedBy: s.planner.id,
         }),
       ]);
@@ -704,8 +723,8 @@ describe('per-day overbooking on saves (schedule-daily-view AC-06, AC-08)', () =
     projectId: s.beacon.id,
     startsOn,
     endsOn,
-    rateMinutes: hours * 60,
-    ratePeriod: 'day',
+    startsAtMinute: 540,
+    endsAtMinute: 540 + hours * 60,
   });
 
   it('names Wednesday +8 h and the 40/40 week, then saves with confirm (AC-06)', async () => {
@@ -743,7 +762,7 @@ describe('per-day overbooking on saves (schedule-daily-view AC-06, AC-08)', () =
     });
     expect(confirmed.status).toBe(201);
     expect((await body(Allocation, confirmed)).segments).toEqual([
-      { startsOn: WEDNESDAY, endsOn: THURSDAY, rateMinutes: 480, ratePeriod: 'day' },
+      { startsOn: WEDNESDAY, endsOn: THURSDAY, startsAtMinute: 540, endsAtMinute: 540 + 480 },
     ]);
   });
 
@@ -773,7 +792,7 @@ describe('per-day overbooking on saves (schedule-daily-view AC-06, AC-08)', () =
     });
     expect(res.status).toBe(200);
     expect((await body(Allocation, res)).segments).toEqual([
-      { startsOn: THURSDAY, endsOn: FRIDAY, rateMinutes: 480, ratePeriod: 'day' },
+      { startsOn: THURSDAY, endsOn: FRIDAY, startsAtMinute: 540, endsAtMinute: 540 + 480 },
     ]);
   });
 });

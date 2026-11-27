@@ -33,14 +33,14 @@ const employee = {
 const workSegment = {
   startsOn: '2026-11-02',
   endsOn: '2026-12-31',
-  rateMinutes: 1200,
-  ratePeriod: 'week',
+  startsAtMinute: 540,
+  endsAtMinute: 780,
 };
 const leaveSegment = {
   startsOn: '2026-11-06',
   endsOn: '2026-11-06',
-  rateMinutes: null,
-  ratePeriod: 'full-day',
+  startsAtMinute: null,
+  endsAtMinute: null,
 };
 const board = {
   from: '2026-11-02',
@@ -185,7 +185,7 @@ const historyPage = {
       before: [{ ...workSegment, startsOn: '2026-10-01', endsOn: '2026-11-30' }],
       after: [
         { ...workSegment, startsOn: '2026-10-01', endsOn: '2026-10-27' },
-        { ...workSegment, startsOn: '2026-10-28', endsOn: '2026-11-30', rateMinutes: 600 },
+        { ...workSegment, startsOn: '2026-10-28', endsOn: '2026-11-30', endsAtMinute: 660 },
       ],
       changedBy: { id: '01933b8e-0000-7000-8000-000000000103', name: 'Test User 3' },
       createdAt: '2026-10-28T09:00:00Z',
@@ -268,9 +268,12 @@ describe('scheduling read responses refuse what the contract forbids', () => {
     expect(decodes(Allocation, { ...allocation, segments: [] })).toBe(false);
   });
 
-  it('a rate that is not a quarter hour', () => {
+  it('a time that is not on a quarter hour, or past 24:00', () => {
     expect(
-      decodes(Allocation, { ...allocation, segments: [{ ...workSegment, rateMinutes: 1201 }] }),
+      decodes(Allocation, { ...allocation, segments: [{ ...workSegment, endsAtMinute: 785 }] }),
+    ).toBe(false);
+    expect(
+      decodes(Allocation, { ...allocation, segments: [{ ...workSegment, endsAtMinute: 1455 }] }),
     ).toBe(false);
   });
 
@@ -377,7 +380,12 @@ const dayView = {
           },
           away: false,
           segments: [
-            { startsOn: '2026-11-30', endsOn: '2026-12-02', rateMinutes: 240, ratePeriod: 'day' },
+            {
+              startsOn: '2026-11-30',
+              endsOn: '2026-12-02',
+              startsAtMinute: 540,
+              endsAtMinute: 780,
+            },
           ],
           minutesPerWeek: [{ weekStart: '2026-11-30', minutes: 720 }],
           needsAttention: false,
@@ -516,14 +524,15 @@ describe('schedule-daily-view stage 1 shapes are additive', () => {
     expect(decodes(AllocationImpact, { ...weekImpact, overbookedWeeks: [] })).toBe(false);
   });
 
-  it('day views keep the rate segment until stage 3 (D-5)', () => {
+  it('day views carry the interval segment from stage 3, not the rate (D-5)', () => {
     const row = dayView.rows[0];
     const bar = {
       ...row?.allocations[0],
       segments: [
-        { startsOn: '2026-11-30', endsOn: '2026-12-02', startsAtMinute: 540, endsAtMinute: 780 },
+        { startsOn: '2026-11-30', endsOn: '2026-12-02', rateMinutes: 240, ratePeriod: 'day' },
       ],
     };
+    expect(decodes(DayView, dayView)).toBe(true);
     expect(decodes(DayView, { ...dayView, rows: [{ ...row, allocations: [bar] }] })).toBe(false);
   });
 

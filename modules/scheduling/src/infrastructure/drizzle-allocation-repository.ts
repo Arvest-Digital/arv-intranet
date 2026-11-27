@@ -7,7 +7,7 @@ import {
   AllocationRepository,
   type StoredAllocation,
 } from '../application/ports';
-import { Allocation, AllocationId, type RatePeriod, Segment } from '../domain/allocation';
+import { Allocation, AllocationId, Segment } from '../domain/allocation';
 import { AllocationNotFound, AllocationVersionConflict } from '../domain/errors';
 import { allocationSegments, allocations } from './schema';
 
@@ -16,14 +16,15 @@ type AllocationRow = typeof allocations.$inferSelect;
 /** Rows per batched INSERT in `insertMany`: 5 bind parameters each, far below the 65,535 limit. */
 const BATCH_SIZE = 1000;
 type SegmentRow = typeof allocationSegments.$inferSelect;
+type SegmentField = 'startsOn' | 'endsOn' | 'startsAtMinute' | 'endsAtMinute';
 
 /** A row as the domain segment; a row the domain refuses is a defect (the domain owns the rules). */
-const toSegment = (row: Pick<SegmentRow, 'startsOn' | 'endsOn' | 'rateMinutes' | 'ratePeriod'>) =>
+const toSegment = (row: Pick<SegmentRow, SegmentField>) =>
   new Segment({
     startsOn: row.startsOn,
     endsOn: row.endsOn,
-    rateMinutes: row.rateMinutes,
-    ratePeriod: row.ratePeriod as RatePeriod,
+    startsAtMinute: row.startsAtMinute,
+    endsAtMinute: row.endsAtMinute,
   });
 
 const toStored = (row: AllocationRow, segments: ReadonlyArray<SegmentRow>): StoredAllocation => {
@@ -44,16 +45,16 @@ const toStored = (row: AllocationRow, segments: ReadonlyArray<SegmentRow>): Stor
 };
 
 /** Identifies a segment by its values, so an unchanged stored segment keeps its row. */
-const segmentKey = (s: Pick<SegmentRow, 'startsOn' | 'endsOn' | 'rateMinutes' | 'ratePeriod'>) =>
-  `${s.startsOn}|${s.endsOn}|${s.rateMinutes ?? ''}|${s.ratePeriod}`;
+const segmentKey = (s: Pick<SegmentRow, SegmentField>) =>
+  `${s.startsOn}|${s.endsOn}|${s.startsAtMinute ?? ''}|${s.endsAtMinute ?? ''}`;
 
 const segmentValues = (allocationId: string, segments: ReadonlyArray<Segment>) =>
   segments.map((s) => ({
     allocationId,
     startsOn: s.startsOn,
     endsOn: s.endsOn,
-    rateMinutes: s.rateMinutes,
-    ratePeriod: s.ratePeriod,
+    startsAtMinute: s.startsAtMinute,
+    endsAtMinute: s.endsAtMinute,
   }));
 
 const selectSegments = (db: Executor, allocationId: string) =>

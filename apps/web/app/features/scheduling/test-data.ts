@@ -65,8 +65,8 @@ export const allocation = (
       {
         startsOn: W47,
         endsOn: '2026-11-29',
-        rateMinutes: away ? null : 480,
-        ratePeriod: away ? 'full-day' : 'day',
+        startsAtMinute: away ? null : 540,
+        endsAtMinute: away ? null : 1020,
       },
     ],
     minutesPerWeek: perWeek.map(([weekStart, h]) => ({ weekStart, minutes: h * H })),
@@ -192,18 +192,19 @@ const ANDRII = { id: '01933b8e-0000-7000-8000-000000000202', name: 'Andrii Melny
 export const ATLAS_ALLOCATION = '01933b8e-0000-7000-8000-000000000601';
 export const LEAVE_ALLOCATION = '01933b8e-0000-7000-8000-000000000602';
 
+/** `hours` a week before stage 3, as a daily interval from 09:00 over five working days. */
 const week = (startsOn: string, endsOn: string, hours: number) => ({
   startsOn,
   endsOn,
-  rateMinutes: hours * 60,
-  ratePeriod: 'week' as const,
+  startsAtMinute: 540,
+  endsAtMinute: 540 + (hours * 60) / 5,
 });
 
 const away = (startsOn: string, endsOn: string) => ({
   startsOn,
   endsOn,
-  rateMinutes: null,
-  ratePeriod: 'full-day' as const,
+  startsAtMinute: null,
+  endsAtMinute: null,
 });
 
 /** Atlas CRM's history, oldest first, as the api sends it. */
@@ -325,17 +326,24 @@ const fortnight = (
     return dayCell(date, capacity === 0 ? 'non-working' : 'free', 0, capacity);
   });
 
+/**
+ * A segment from 09:00 of `hours` a day; `week` hours are spread over five working days, `full-day`
+ * is leave (no interval, schedule-daily-view ADR-0002).
+ */
 const daySegment = (
   startsOn: string,
   endsOn: string,
-  ratePeriod: AllocationSegment['ratePeriod'],
-  rateHours: number | null,
-): AllocationSegment => ({
-  startsOn,
-  endsOn,
-  ratePeriod,
-  rateMinutes: rateHours === null ? null : rateHours * H,
-});
+  period: 'day' | 'week' | 'full-day',
+  hours: number | null,
+): AllocationSegment =>
+  period === 'full-day' || hours === null
+    ? { startsOn, endsOn, startsAtMinute: null, endsAtMinute: null }
+    : {
+        startsOn,
+        endsOn,
+        startsAtMinute: 9 * H,
+        endsAtMinute: 9 * H + (period === 'week' ? (hours * H) / 5 : hours * H),
+      };
 
 export const dayAllocation = (
   project: BoardAllocation['project'],
@@ -345,7 +353,7 @@ export const dayAllocation = (
   ...allocation(
     project,
     perWeek,
-    segments.every((s) => s.ratePeriod === 'full-day'),
+    segments.every((s) => s.startsAtMinute === null),
   ),
   segments,
 });

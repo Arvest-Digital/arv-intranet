@@ -142,11 +142,17 @@ const seedOn = (s: Setup, employeeId: string, segments: SegmentSeed[]) =>
 describe('contract-hours change through scheduling’s CapacityImpactCheck (AC-19c)', () => {
   it('409 listing the newly overbooked weeks; saved on confirm, allocations and history untouched', async () => {
     const s = await setup();
-    // 32 of Ann's 40 hours in each of two coming weeks: 8 h over once she drops to 24 h.
+    // 6 h a day (30 of Ann's 40 hours) in each of two coming weeks: 3 h over once she drops to
+    // 15 h over Monday to Wednesday (5 h a day).
     const allocation = await seedOn(s, s.ann.id, [
-      { startsOn: MONDAY, endsOn: addDays(MONDAY, 13), rateMinutes: 32 * H, ratePeriod: 'week' },
+      {
+        startsOn: MONDAY,
+        endsOn: addDays(MONDAY, 13),
+        startsAtMinute: 540,
+        endsAtMinute: 540 + 6 * H,
+      },
     ]);
-    const change = { version: 1, contractMinutes: 24 * H, workingDays: [1, 2, 3] };
+    const change = { version: 1, contractMinutes: 15 * H, workingDays: [1, 2, 3] };
 
     const warned = await send(
       'PATCH',
@@ -164,12 +170,12 @@ describe('contract-hours change through scheduling’s CapacityImpactCheck (AC-1
           {
             employee: { id: s.ann.id, fullName: 'Ann Resource', team: null },
             weekStart: MONDAY,
-            overMinutes: 8 * H,
+            overMinutes: 3 * H,
           },
           {
             employee: { id: s.ann.id, fullName: 'Ann Resource', team: null },
             weekStart: addDays(MONDAY, 7),
-            overMinutes: 8 * H,
+            overMinutes: 3 * H,
           },
         ],
       },
@@ -184,7 +190,7 @@ describe('contract-hours change through scheduling’s CapacityImpactCheck (AC-1
       confirm: true,
     });
     expect(confirmed.status).toBe(200);
-    expect(await confirmed.json()).toMatchObject({ contractMinutes: 24 * H, version: 2 });
+    expect(await confirmed.json()).toMatchObject({ contractMinutes: 15 * H, version: 2 });
 
     const [stored] = await select(
       `SELECT version FROM scheduling.allocations WHERE id = '${allocation.id}'`,
@@ -196,7 +202,7 @@ describe('contract-hours change through scheduling’s CapacityImpactCheck (AC-1
   it('saves without confirmation when no week becomes overbooked', async () => {
     const s = await setup();
     await seedOn(s, s.ann.id, [
-      { startsOn: MONDAY, endsOn: addDays(MONDAY, 6), rateMinutes: 20 * H, ratePeriod: 'week' },
+      { startsOn: MONDAY, endsOn: addDays(MONDAY, 6), startsAtMinute: 540, endsAtMinute: 780 },
     ]);
     const res = await send('PATCH', `/org/employee-records/${s.ann.id}`, s.tokens.manager, {
       version: 1,
@@ -215,8 +221,8 @@ describe('public holiday through scheduling’s CapacityImpactCheck (AC-27, AC-1
       {
         startsOn: addDays(MONDAY, 1),
         endsOn: addDays(MONDAY, 4),
-        rateMinutes: 10 * H,
-        ratePeriod: 'day',
+        startsAtMinute: 540,
+        endsAtMinute: 540 + 10 * H,
       },
     ]);
     // Pat: her whole Wednesday-to-Friday week, which a Monday doesn't touch.
@@ -224,8 +230,8 @@ describe('public holiday through scheduling’s CapacityImpactCheck (AC-27, AC-1
       {
         startsOn: addDays(MONDAY, 2),
         endsOn: addDays(MONDAY, 4),
-        rateMinutes: 8 * H,
-        ratePeriod: 'day',
+        startsAtMinute: 540,
+        endsAtMinute: 540 + 8 * H,
       },
     ]);
     const holiday = { holidayDate: MONDAY, name: 'Test holiday' };
@@ -264,25 +270,25 @@ describe('project close through scheduling’s ProjectClosingHook (AC-25, AC-16)
     const s = await setup();
     const thisMonday = mondayOf(day(0));
     const closeDate = day(10);
-    const running = (rate: number): SegmentSeed[] => [
+    const running = (minutesPerDay: number): SegmentSeed[] => [
       {
         startsOn: thisMonday,
         endsOn: addDays(thisMonday, 55),
-        rateMinutes: rate,
-        ratePeriod: 'week',
+        startsAtMinute: 540,
+        endsAtMinute: 540 + minutesPerDay,
       },
     ];
     const trimmed = [
-      await seedOn(s, s.ann.id, running(8 * H)),
-      await seedOn(s, s.ann.id, running(4 * H)),
-      await seedOn(s, s.pat.id, running(8 * H)),
+      await seedOn(s, s.ann.id, running(2 * H)),
+      await seedOn(s, s.ann.id, running(H)),
+      await seedOn(s, s.pat.id, running(2 * H)),
     ];
     const removed = await seedOn(s, s.pat.id, [
       {
         startsOn: addDays(closeDate, 10),
         endsOn: addDays(closeDate, 30),
-        rateMinutes: 4 * H,
-        ratePeriod: 'week',
+        startsAtMinute: 540,
+        endsAtMinute: 540 + H,
       },
     ]);
     const path = `/projects/${s.atlas.id}/close`;
@@ -352,7 +358,12 @@ const seedDailyOverload = async (s: Setup) => {
         employeeId: s.ann.id,
         projectId: beacon!.id,
         segments: [
-          { startsOn: MONDAY, endsOn: addDays(MONDAY, 3), rateMinutes: 8 * H, ratePeriod: 'day' },
+          {
+            startsOn: MONDAY,
+            endsOn: addDays(MONDAY, 3),
+            startsAtMinute: 540,
+            endsAtMinute: 540 + 8 * H,
+          },
         ],
         lastChangedBy: s.planner.id,
       }),
@@ -360,7 +371,7 @@ const seedDailyOverload = async (s: Setup) => {
     return allocation!;
   });
   const extra = await seedOn(s, s.ann.id, [
-    { startsOn: WEDNESDAY, endsOn: WEDNESDAY, rateMinutes: 8 * H, ratePeriod: 'day' },
+    { startsOn: WEDNESDAY, endsOn: WEDNESDAY, startsAtMinute: 540, endsAtMinute: 540 + 8 * H },
   ]);
   return { base, extra };
 };
@@ -451,7 +462,12 @@ describe('employee-record, holiday and project-close checks per day (schedule-da
     const s = await setup();
     // 8 h a day Monday to Thursday: 32 of 40, every day within its 8 hours.
     await seedOn(s, s.ann.id, [
-      { startsOn: MONDAY, endsOn: addDays(MONDAY, 3), rateMinutes: 8 * H, ratePeriod: 'day' },
+      {
+        startsOn: MONDAY,
+        endsOn: addDays(MONDAY, 3),
+        startsAtMinute: 540,
+        endsAtMinute: 540 + 8 * H,
+      },
     ]);
     // 32 h over five days: 6.4 h a day, so the week fits (32 of 32) but four days are over.
     const change = { version: 1, contractMinutes: 32 * H, workingDays: [1, 2, 3, 4, 5] };
@@ -544,8 +560,8 @@ describe('permissions read on every request (AC-14)', () => {
       projectId: s.atlas.id,
       startsOn,
       endsOn: addDays(startsOn, 4),
-      rateMinutes: 4 * H,
-      ratePeriod: 'week',
+      startsAtMinute: 540,
+      endsAtMinute: 540 + H,
     });
 
     const granted = await send(

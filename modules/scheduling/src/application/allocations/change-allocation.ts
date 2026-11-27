@@ -5,9 +5,9 @@ import {
   changeFromToday,
   currentSegment,
   type IsoDate,
-  type Rate,
-  rateOf,
   type Segment,
+  type SegmentTime,
+  timeOf,
 } from '../../domain/allocation';
 import { AllocationNotFound } from '../../domain/errors';
 import { changeImpact } from '../../domain/overbooking';
@@ -30,28 +30,29 @@ export interface AllocationChangeInput {
   readonly version: number;
   readonly startsOn?: IsoDate;
   readonly endsOn?: IsoDate;
-  readonly rateMinutes?: number;
-  readonly ratePeriod?: 'day' | 'week';
+  /** The daily interval from today (schedule-daily-view AC-23); the two go together. */
+  readonly startsAtMinute?: number;
+  readonly endsAtMinute?: number;
   /** The user saw the overbooking warning and confirms it (AC-10, ADR-0010). */
   readonly confirm?: boolean;
 }
 
 /**
- * The new rate, if the form names one; a field left out keeps the current one. Leave keeps its
- * full-day rate: for leave only the dates change (contract `updateAllocation`).
+ * The new daily interval, if the form names one; a time left out keeps the current one. Leave
+ * keeps no interval: for leave only the dates change (contract `updateAllocation`).
  */
-const newRate = (current: Segment, input: AllocationChangeInput): Rate | undefined => {
-  if (input.rateMinutes === undefined && input.ratePeriod === undefined) return undefined;
-  const rate = rateOf(current);
-  if (rate.ratePeriod === 'full-day') return rate;
+const newTime = (current: Segment, input: AllocationChangeInput): SegmentTime | undefined => {
+  if (input.startsAtMinute === undefined && input.endsAtMinute === undefined) return undefined;
+  const time = timeOf(current);
+  if (time.startsAtMinute === null) return time;
   return {
-    ratePeriod: input.ratePeriod ?? rate.ratePeriod,
-    rateMinutes: input.rateMinutes ?? rate.rateMinutes,
+    startsAtMinute: input.startsAtMinute ?? time.startsAtMinute,
+    endsAtMinute: input.endsAtMinute ?? time.endsAtMinute,
   };
 };
 
 /**
- * Flow 5: changes an allocation's hours or dates from today (AC-09b).
+ * Flow 5: changes an allocation's daily interval or dates from today (AC-09b).
  *
  * - Missing `scheduling:edit-allocations` on this call's actor → `PermissionDenied` (AC-12, AC-14).
  * - Gone → `AllocationNotFound`; opened at an older version, or changed between the read and the
@@ -87,14 +88,14 @@ export const changeAllocation = (id: AllocationId, input: AllocationChangeInput)
         );
         const facts = yield* loadResource(allocation.employeeId, window);
 
-        const rate = newRate(currentSegment(allocation, today), input);
+        const time = newTime(currentSegment(allocation, today), input);
         const update = yield* changeFromToday(
           allocation,
           input.version,
           {
             ...(input.startsOn === undefined ? {} : { startsOn: input.startsOn }),
             ...(input.endsOn === undefined ? {} : { endsOn: input.endsOn }),
-            ...(rate === undefined ? {} : { rate }),
+            ...(time === undefined ? {} : { time }),
           },
           bookingContext(today, facts, project),
         );

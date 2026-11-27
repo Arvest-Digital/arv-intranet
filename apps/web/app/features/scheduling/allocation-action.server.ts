@@ -25,8 +25,8 @@ const ISSUE_FIELD: Record<string, AllocationField> = {
   projectId: 'projectId',
   startsOn: 'startsOn',
   endsOn: 'endsOn',
-  rateMinutes: 'rate',
-  ratePeriod: 'rate',
+  startsAtMinute: 'time',
+  endsAtMinute: 'time',
 };
 
 /**
@@ -84,8 +84,8 @@ export function allocationFailure(
               projectName: current.project?.name ?? 'Away',
               startsOn: first.startsOn,
               endsOn: last.endsOn,
-              rateMinutes: last.rateMinutes,
-              ratePeriod: last.ratePeriod,
+              startsAtMinute: last.startsAtMinute,
+              endsAtMinute: last.endsAtMinute,
             },
           };
         },

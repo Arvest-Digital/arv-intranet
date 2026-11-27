@@ -10,9 +10,10 @@ export type SegmentSeed = {
   startsOn: string;
   /** `YYYY-MM-DD`, inclusive. */
   endsOn: string;
-  /** Minutes per day / week; `null` only for `full-day` (leave). */
-  rateMinutes: number | null;
-  ratePeriod: 'day' | 'week' | 'full-day';
+  /** Daily start, minutes from midnight; `null` exactly for leave (with `endsAtMinute`). */
+  startsAtMinute: number | null;
+  /** Daily end, minutes from midnight, 1440 = 24:00; `null` exactly for leave. */
+  endsAtMinute: number | null;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -72,15 +73,15 @@ export async function seedAllocations(db: Executor, rows: ReadonlyArray<Allocati
             ${allocation.id}::uuid,
             ${s.startsOn}::date,
             ${s.endsOn}::date,
-            ${s.rateMinutes}::integer,
-            ${s.ratePeriod}
+            ${s.startsAtMinute}::integer,
+            ${s.endsAtMinute}::integer
           )`,
         ),
         sql`, `,
       );
       await db.execute(sql`
         INSERT INTO scheduling.allocation_segments
-          (allocation_id, starts_on, ends_on, rate_minutes, rate_period)
+          (allocation_id, starts_on, ends_on, starts_at_minute, ends_at_minute)
         VALUES ${values}
       `);
     }

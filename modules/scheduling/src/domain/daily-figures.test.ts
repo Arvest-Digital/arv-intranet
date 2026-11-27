@@ -1,7 +1,7 @@
 import { Option } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { EDIT_ALLOCATIONS } from '../permissions';
-import type { EmploymentTerms, Holidays, RateSegment } from './capacity';
+import type { BookedSegment, EmploymentTerms, Holidays } from './capacity';
 import { allocationBars, dayCells, dayRow } from './daily-figures';
 import { hoursToTicks } from './ticks';
 import { employmentEndView, type Viewer } from './visibility';
@@ -40,11 +40,18 @@ const work = (
   startsOn: string,
   endsOn: string,
 ): ScheduledAllocation => ({
-  segments: [{ startsOn, endsOn, rateMinutes: hours * 60, ratePeriod: period }],
+  segments: [
+    {
+      startsOn,
+      endsOn,
+      startsAtMinute: 540,
+      endsAtMinute: 540 + (period === 'week' ? (hours * 60) / 5 : hours * 60),
+    },
+  ],
 });
 
 const leave = (startsOn: string, endsOn: string): ScheduledAllocation => ({
-  segments: [{ startsOn, endsOn, rateMinutes: null, ratePeriod: 'full-day' } as RateSegment],
+  segments: [{ startsOn, endsOn, startsAtMinute: null, endsAtMinute: null } as BookedSegment],
 });
 
 type Row = {

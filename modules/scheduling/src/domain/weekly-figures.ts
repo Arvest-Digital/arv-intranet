@@ -1,14 +1,15 @@
 import { Option } from 'effect';
 import {
   allocatedOn,
+  type BookedSegment,
   dailyCapacity,
   type EmploymentTerms,
   eachDay,
   type Holidays,
   type IsoDate,
+  isFullDay,
   isoWeeksInRange,
   isWorkingDay,
-  type RateSegment,
   type WeekSlice,
 } from './capacity';
 import { addTicks, sumTicks, type Ticks, ZERO_TICKS } from './ticks';
@@ -30,9 +31,9 @@ export type CellState =
   | 'incomplete-record'
   | 'needs-attention';
 
-/** An allocation as the figures need it; its `full-day` segments are leave (AC-15). */
+/** An allocation as the figures need it; its `full-day` segments (no interval) are leave (AC-15). */
 export interface ScheduledAllocation {
-  readonly segments: ReadonlyArray<RateSegment>;
+  readonly segments: ReadonlyArray<BookedSegment>;
 }
 
 /** One resource: the employment terms `org` hands over and the resource's allocations. */
@@ -57,12 +58,12 @@ const isOutsideEmployment = (terms: EmploymentTerms, date: IsoDate): boolean =>
 
 /** `segment` books leave on `date`: a leave day on one of the resource's working days (AC-15). */
 export const isLeaveDayOf = (
-  segment: RateSegment,
+  segment: BookedSegment,
   terms: EmploymentTerms,
   holidays: Holidays,
   date: IsoDate,
 ): boolean =>
-  segment.ratePeriod === 'full-day' &&
+  isFullDay(segment) &&
   date >= segment.startsOn &&
   date <= segment.endsOn &&
   isWorkingDay(terms, holidays, date);

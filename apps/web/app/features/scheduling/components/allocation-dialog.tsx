@@ -1,4 +1,3 @@
-import type { WorkRatePeriod } from '@arv/contracts/scheduling';
 import {
   CalendarIcon,
   CircleAlertIcon,
@@ -44,6 +43,7 @@ import {
   type AllocationValues,
   allocationTerms,
   changedAtText,
+  clockText,
   dateErrors,
   dayBefore,
   type FieldErrors,
@@ -52,16 +52,15 @@ import {
   type OnLeave,
   type OverDay,
   type OverWeek,
-  parseRate,
+  parseClock,
+  parseTimes,
   prefilledDates,
-  rateHours,
-  rateText,
+  timeText,
   weekdayDate,
   worseText,
 } from '../allocation';
 import { allocationName, dayMonth, type FilterOption, isIsoDate, TYPE_LABEL } from '../board';
 import { Avatar } from './board-grid';
-import { segClass, segItemClass } from './board-toolbar';
 import { OverbookedDaysTable, OverbookedWeeksTable } from './overbooking-tables';
 
 /** Where the dialog's fetcher posts (ADR-0002: edits are route actions). */
@@ -168,9 +167,12 @@ type FormValues = {
   projectId: string;
   startsOn: string;
   endsOn: string;
-  rate: string;
-  ratePeriod: WorkRatePeriod;
+  /** The daily start and end, «HH:MM» (schedule-daily-view AC-23). */
+  startsAt: string;
+  endsAt: string;
 };
+
+const clockOrEmpty = (minute: number | null) => (minute === null ? '' : clockText(minute));
 
 function initialValues(state: Exclude<AllocationDialogState, { mode: 'remove' }>, today: string) {
   if (state.mode === 'create') {
@@ -178,8 +180,8 @@ function initialValues(state: Exclude<AllocationDialogState, { mode: 'remove' }>
       employeeId: state.employeeId ?? '',
       projectId: state.projectId ?? '',
       ...prefilledDates(state.startsOn, state.endsOn, today),
-      rate: '',
-      ratePeriod: 'week',
+      startsAt: '',
+      endsAt: '',
     } satisfies FormValues;
   }
   const terms = allocationTerms(state.target.allocation, today);
@@ -188,8 +190,8 @@ function initialValues(state: Exclude<AllocationDialogState, { mode: 'remove' }>
     projectId: state.target.allocation.project?.id ?? '',
     startsOn: terms.startsOn,
     endsOn: terms.endsOn,
-    rate: terms.rateMinutes === null ? '' : rateHours(terms.rateMinutes),
-    ratePeriod: terms.ratePeriod === 'day' ? 'day' : 'week',
+    startsAt: clockOrEmpty(terms.startsAtMinute),
+    endsAt: clockOrEmpty(terms.endsAtMinute),
   } satisfies FormValues;
 }
 
@@ -256,8 +258,8 @@ function FormBody({
   const send = (confirm: boolean, atVersion = version) => {
     const common = {
       endsOn: values.endsOn,
-      rate: values.rate,
-      ratePeriod: values.ratePeriod,
+      startsAt: values.startsAt,
+      endsAt: values.endsAt,
       projectName,
       ...(confirm ? { confirm: 'true' } : {}),
     };
@@ -283,13 +285,13 @@ function FormBody({
 
   /** Plain mistakes are shown before anything is sent (AC-09). */
   const submit = () => {
-    const rate = parseRate(values.rate, values.ratePeriod);
+    const time = parseTimes(values.startsAt, values.endsAt);
     const dates = dateErrors(startLocked ? values.endsOn : values.startsOn, values.endsOn);
     const errors: FieldErrors = {
       ...(editing || values.employeeId ? {} : { employeeId: [ALLOCATION_MESSAGE.employee] }),
       ...(editing || values.projectId ? {} : { projectId: [ALLOCATION_MESSAGE.project] }),
       ...(startLocked ? { ...(dates.endsOn ? { endsOn: dates.endsOn } : {}) } : dates),
-      ...(rate.ok ? {} : { rate: rate.errors }),
+      ...(time.ok ? {} : { time: time.errors }),
     };
     if (Object.keys(errors).length > 0) {
       setChecked(errors);
@@ -316,7 +318,7 @@ function FormBody({
         personName={resource?.fullName ?? ''}
         projectId={project?.id}
         projectName={projectName}
-        rate={`${values.rate.trim()}h / ${values.ratePeriod}`}
+        rate={timeText(parseClock(values.startsAt), parseClock(values.endsAt))}
         startsOn={startLocked ? today : values.startsOn}
         endsOn={values.endsOn}
         days={failure.days}
@@ -338,10 +340,8 @@ function FormBody({
           projectName,
           startsOn: values.startsOn,
           endsOn: values.endsOn,
-          rateMinutes: parseRate(values.rate, values.ratePeriod).ok
-            ? Math.round(Number(values.rate) * 60)
-            : null,
-          ratePeriod: values.ratePeriod,
+          startsAtMinute: parseClock(values.startsAt),
+          endsAtMinute: parseClock(values.endsAt),
         }}
         submitting={submitting}
         onUseCurrent={() => {
@@ -350,8 +350,8 @@ function FormBody({
           set({
             startsOn: current.startsOn,
             endsOn: current.endsOn,
-            rate: current.rateMinutes === null ? '' : rateHours(current.rateMinutes),
-            ratePeriod: current.ratePeriod === 'day' ? 'day' : 'week',
+            startsAt: clockOrEmpty(current.startsAtMinute),
+            endsAt: clockOrEmpty(current.endsAtMinute),
           });
           setView('form');
         }}
@@ -383,7 +383,7 @@ function FormBody({
       ? [
           {
             kind: 'info' as const,
-            text: `Changes apply from today (${dayMonth(today)}). Earlier weeks keep ${rateText(terms.rateMinutes, terms.ratePeriod).replace(' / ', '/')}.`,
+            text: `Changes apply from today (${dayMonth(today)}). Earlier days keep ${timeText(terms.startsAtMinute, terms.endsAtMinute)}.`,
           },
         ]
       : []),
@@ -402,7 +402,7 @@ function FormBody({
         <DialogTitle>{editing ? 'Edit allocation' : 'New allocation'}</DialogTitle>
         <DialogDescription>
           {editing && terms
-            ? `${editing.employeeName} · ${allocationName(editing.allocation)} · currently ${rateText(terms.rateMinutes, terms.ratePeriod)}`
+            ? `${editing.employeeName} · ${allocationName(editing.allocation)} · currently ${timeText(terms.startsAtMinute, terms.endsAtMinute)}`
             : 'Book hours for one person on one open project.'}
         </DialogDescription>
       </DialogHeader>
@@ -545,39 +545,35 @@ function FormBody({
         </FieldShell>
       </div>
 
+      {/* Minimal daily start and end (schedule-daily-view T16); T22 finishes the time-of-day UX. */}
       <FieldShell
-        label="Rate"
-        htmlFor={fid('rate')}
-        messageId={`${fid('rate')}-message`}
-        errors={errors.rate}
-        hint="Steps of 0.25h · up to 24h per day"
+        label="Time"
+        htmlFor={fid('time')}
+        messageId={`${fid('time')}-message`}
+        errors={errors.time}
+        hint="Every working day · HH:MM in 15-minute steps · ends by 24:00"
       >
         <div className="flex flex-wrap items-center gap-2">
           <Input
-            id={fid('rate')}
-            type="number"
-            inputMode="decimal"
-            step={0.25}
-            min={0.25}
-            value={values.rate}
-            onChange={(event) => set({ rate: event.target.value })}
+            id={fid('time')}
+            aria-label="Start time"
+            inputMode="numeric"
+            placeholder="09:00"
+            value={values.startsAt}
+            onChange={(event) => set({ startsAt: event.target.value })}
             className="num w-24"
-            {...describe('rate')}
+            {...describe('time')}
           />
-          <span className="text-[13px] text-muted-foreground">hours</span>
-          <fieldset aria-label="Rate unit" className={segClass}>
-            {(['day', 'week'] as const).map((unit) => (
-              <button
-                key={unit}
-                type="button"
-                aria-pressed={values.ratePeriod === unit}
-                onClick={() => set({ ratePeriod: unit })}
-                className={segItemClass(values.ratePeriod === unit)}
-              >
-                per {unit}
-              </button>
-            ))}
-          </fieldset>
+          <span className="text-[13px] text-muted-foreground">to</span>
+          <Input
+            aria-label="End time"
+            inputMode="numeric"
+            placeholder="17:00"
+            value={values.endsAt}
+            onChange={(event) => set({ endsAt: event.target.value })}
+            className="num w-24"
+            {...describe('time')}
+          />
         </div>
       </FieldShell>
 
@@ -718,7 +714,7 @@ const COMPARED = [
   ['Project', (v: AllocationValues) => v.projectName],
   ['Start', (v: AllocationValues) => v.startsOn],
   ['End', (v: AllocationValues) => v.endsOn],
-  ['Rate', (v: AllocationValues) => rateText(v.rateMinutes, v.ratePeriod)],
+  ['Time', (v: AllocationValues) => timeText(v.startsAtMinute, v.endsAtMinute)],
 ] as const;
 
 /**
@@ -910,7 +906,8 @@ function RemoveBody({
       <DialogHeader>
         <DialogTitle>Remove allocation?</DialogTitle>
         <DialogDescription>
-          {target.employeeName} · {name} · {rateText(terms.rateMinutes, terms.ratePeriod)} {since}
+          {target.employeeName} · {name} · {timeText(terms.startsAtMinute, terms.endsAtMinute)}{' '}
+          {since}
         </DialogDescription>
       </DialogHeader>
       {closed ? (

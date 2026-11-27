@@ -19,7 +19,7 @@ const allocationBody = (extra: Record<string, unknown> = {}) => ({
   project: ATLAS,
   away: false,
   segments: [
-    { startsOn: '2026-11-23', endsOn: '2026-12-04', rateMinutes: 1200, ratePeriod: 'week' },
+    { startsOn: '2026-11-23', endsOn: '2026-12-04', startsAtMinute: 540, endsAtMinute: 780 },
   ],
   needsAttention: false,
   version: 1,
@@ -53,8 +53,8 @@ const create = {
   projectName: ATLAS.name,
   startsOn: '2026-11-23',
   endsOn: '2026-12-04',
-  rate: '20',
-  ratePeriod: 'week',
+  startsAt: '09:00',
+  endsAt: '13:00',
 };
 
 const overbooking = () =>
@@ -81,7 +81,7 @@ const overbooking = () =>
   );
 
 describe('allocation action: create', () => {
-  it('sends the hours as minutes and answers the new id (AC-07)', async () => {
+  it('sends the daily times as minutes and answers the new id (AC-07, schedule-daily-view AC-23)', async () => {
     const api = fakeApi(() => json(allocationBody(), 201));
     const result = await submit(api, create);
     expect(result).toEqual({ ok: true, intent: 'create', allocationId: ALLOCATION });
@@ -93,8 +93,8 @@ describe('allocation action: create', () => {
       projectId: ATLAS.id,
       startsOn: '2026-11-23',
       endsOn: '2026-12-04',
-      rateMinutes: 1200,
-      ratePeriod: 'week',
+      startsAtMinute: 540,
+      endsAtMinute: 780,
     });
   });
 
@@ -132,8 +132,8 @@ describe('allocation action: create', () => {
       ...create,
       startsOn: '2027-01-04',
       endsOn: '2026-12-31',
-      rate: '26.1',
-      ratePeriod: 'day',
+      startsAt: '13:10',
+      endsAt: '09:00',
     });
     expect(status(result)).toBe(400);
     expect(body(result)).toEqual({
@@ -141,7 +141,7 @@ describe('allocation action: create', () => {
       kind: 'invalid',
       fieldErrors: {
         endsOn: ['End date is before start date'],
-        rate: ['Hours must be a multiple of 0.25', 'More than 24h per day'],
+        time: ['The end must be after the start', 'Times go in 15-minute steps'],
       },
     });
     expect(api.requests).toHaveLength(0);
@@ -154,7 +154,7 @@ describe('allocation action: create', () => {
         'scheduling.invalid_allocation',
         'The end date is before the start date',
         400,
-        { rules: ['end_before_start', 'hours_over_24_per_working_day', 'starts_before_today'] },
+        { rules: ['end_before_start', 'interval_end_not_after_start', 'starts_before_today'] },
       ),
     );
     expect(body(await submit(api, create))).toEqual({
@@ -162,7 +162,7 @@ describe('allocation action: create', () => {
       kind: 'invalid',
       fieldErrors: {
         endsOn: ['End date is before start date'],
-        rate: ['More than 24h for each working day of the week'],
+        time: ['The end must be after the start'],
         startsOn: ['Past plans are not rewritten — choose a start date from today.'],
       },
     });
@@ -221,8 +221,8 @@ describe('allocation action: change and remove', () => {
     version: '3',
     projectName: ATLAS.name,
     endsOn: '2027-02-05',
-    rate: '20',
-    ratePeriod: 'week',
+    startsAt: '09:00',
+    endsAt: '13:00',
   };
 
   it('sends the version it was opened at and keeps a started allocation’s start (AC-09b)', async () => {
@@ -238,8 +238,8 @@ describe('allocation action: change and remove', () => {
     expect(await sent.json()).toEqual({
       version: 3,
       endsOn: '2027-02-05',
-      rateMinutes: 1200,
-      ratePeriod: 'week',
+      startsAtMinute: 540,
+      endsAtMinute: 780,
     });
   });
 
@@ -257,8 +257,8 @@ describe('allocation action: change and remove', () => {
               {
                 startsOn: '2026-11-02',
                 endsOn: '2027-01-15',
-                rateMinutes: 960,
-                ratePeriod: 'week',
+                startsAtMinute: 600,
+                endsAtMinute: 960,
               },
             ],
           }),
@@ -276,8 +276,8 @@ describe('allocation action: change and remove', () => {
         projectName: 'Atlas CRM',
         startsOn: '2026-11-02',
         endsOn: '2027-01-15',
-        rateMinutes: 960,
-        ratePeriod: 'week',
+        startsAtMinute: 600,
+        endsAtMinute: 960,
       },
     });
   });
@@ -333,8 +333,8 @@ describe('allocation action: leave (AC-15)', () => {
         {
           startsOn: '2026-11-30',
           endsOn: '2026-12-02',
-          rateMinutes: null,
-          ratePeriod: 'full-day',
+          startsAtMinute: null,
+          endsAtMinute: null,
         },
       ],
     });

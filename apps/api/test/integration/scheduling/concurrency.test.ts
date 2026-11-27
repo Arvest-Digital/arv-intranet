@@ -84,7 +84,9 @@ const setup = () =>
         makeAllocation({
           employeeId: ann!.id,
           projectId: atlas!.id,
-          segments: [{ startsOn: day(14), endsOn: day(41), rateMinutes: 1200, ratePeriod: 'week' }],
+          segments: [
+            { startsOn: day(14), endsOn: day(41), startsAtMinute: 540, endsAtMinute: 780 },
+          ],
           lastChangedBy: users[0]!.id,
         }),
       ),
@@ -97,14 +99,15 @@ describe('concurrent saves of one allocation (AC-07b, QS-4)', () => {
   it('keeps exactly one of two simultaneous PATCHes and refuses the other with the current values', async () => {
     const { planners, allocations } = await setup();
     const [a, b] = planners as [(typeof planners)[0], (typeof planners)[0]];
-    const rate = { [a.id]: 960, [b.id]: 600 };
+    // Each planner sets a different daily end time.
+    const end = { [a.id]: 720, [b.id]: 660 };
 
     for (const id of allocations) {
       const path = `/scheduling/allocations/${id}`;
       // Both opened the allocation at version 1 and save at the same time.
       const [resA, resB] = await Promise.all([
-        patch(path, a.token, { version: 1, rateMinutes: rate[a.id] }),
-        patch(path, b.token, { version: 1, rateMinutes: rate[b.id] }),
+        patch(path, a.token, { version: 1, startsAtMinute: 540, endsAtMinute: end[a.id] }),
+        patch(path, b.token, { version: 1, startsAtMinute: 540, endsAtMinute: end[b.id] }),
       ]);
       expect([resA.status, resB.status].sort()).toEqual([200, 409]);
       const [winner, saved, refused] =
@@ -112,7 +115,7 @@ describe('concurrent saves of one allocation (AC-07b, QS-4)', () => {
 
       const kept = await decode(Allocation, saved);
       expect(kept).toMatchObject({ id, version: 2, lastChangedBy: { id: winner.id } });
-      expect(kept.segments.at(-1)?.rateMinutes).toBe(rate[winner.id]);
+      expect(kept.segments.at(-1)?.endsAtMinute).toBe(end[winner.id]);
 
       const { error } = await decode(ApiErrorBody, refused);
       expect(error).toMatchObject({
@@ -126,12 +129,12 @@ describe('concurrent saves of one allocation (AC-07b, QS-4)', () => {
         version: 2,
         lastChangedBy: { id: winner.id, name: winner.name },
       });
-      expect(current.segments.at(-1)?.rateMinutes).toBe(rate[winner.id]);
+      expect(current.segments.at(-1)?.endsAtMinute).toBe(end[winner.id]);
 
       // Nothing of the refused save was stored: the winner's values, one change in history.
       const stored = await decode(Allocation, await read(path, a.token));
       expect(stored).toMatchObject({ version: 2, lastChangedBy: { id: winner.id } });
-      expect(stored.segments.map((s) => s.rateMinutes)).toEqual([rate[winner.id]]);
+      expect(stored.segments.map((s) => s.endsAtMinute)).toEqual([end[winner.id]]);
       const history = await decode(AllocationHistoryPage, await read(`${path}/history`, a.token));
       const changes = history.items.filter((item) => item.changeKind === 'changed');
       expect(changes).toHaveLength(1);
@@ -144,13 +147,17 @@ describe('concurrent saves of one allocation (AC-07b, QS-4)', () => {
     const [a, b] = planners as [(typeof planners)[0], (typeof planners)[0]];
     const path = `/scheduling/allocations/${allocations[0]}`;
     const [resA, resB] = await Promise.all([
-      patch(path, a.token, { version: 1, rateMinutes: 960 }),
-      patch(path, b.token, { version: 1, rateMinutes: 600 }),
+      patch(path, a.token, { version: 1, startsAtMinute: 540, endsAtMinute: 720 }),
+      patch(path, b.token, { version: 1, startsAtMinute: 540, endsAtMinute: 660 }),
     ]);
     const loser = resA.status === 409 ? a : b;
     expect([resA.status, resB.status].sort()).toEqual([200, 409]);
 
-    const retried = await patch(path, loser.token, { version: 2, rateMinutes: 480 });
+    const retried = await patch(path, loser.token, {
+      version: 2,
+      startsAtMinute: 540,
+      endsAtMinute: 600,
+    });
     expect(retried.status).toBe(200);
     expect(await decode(Allocation, retried)).toMatchObject({
       version: 3,

@@ -1,4 +1,3 @@
-import type { WorkRatePeriod } from '@arv/contracts/scheduling';
 import { data } from 'react-router';
 import { foreignOriginResponse, isAllowedOrigin } from '~/shared/lib/origin-check.server';
 import { refusalResponse } from '~/shared/lib/refusal.server';
@@ -8,7 +7,7 @@ import {
   type AllocationActionResult,
   dateErrors,
   type FieldErrors,
-  parseRate,
+  parseTimes,
 } from '../allocation';
 import { allocationFailure } from '../allocation-action.server';
 import { isIsoDate } from '../board';
@@ -18,7 +17,6 @@ import type { Route } from './+types/board-actions';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const field = (form: FormData, name: string) => String(form.get(name) ?? '').trim();
-const period = (value: string): WorkRatePeriod => (value === 'day' ? 'day' : 'week');
 
 const invalid = (fieldErrors: FieldErrors, error?: string) =>
   data<AllocationActionResult>(
@@ -36,8 +34,8 @@ export function loader() {
  * (AC-09b), `remove` (AC-07a) and `leave` (AC-15), each sent first without `confirm`; an
  * overbooking or work-on-leave-days answer is
  * resent with `confirm=true` (AC-10, ADR-0010). Change and remove carry the `version` the
- * allocation was opened at, so a concurrent save is refused (AC-07b). The dates and hours are
- * checked here too, so plain mistakes never reach the api (AC-09).
+ * allocation was opened at, so a concurrent save is refused (AC-07b). The dates and the daily
+ * start and end time (schedule-daily-view AC-23, AC-24) are checked here too, so plain mistakes never reach the api (AC-09).
  */
 export async function action({ request, context }: Route.ActionArgs) {
   if (!isAllowedOrigin(request)) throw foreignOriginResponse();
@@ -59,22 +57,21 @@ export async function action({ request, context }: Route.ActionArgs) {
     const projectId = field(form, 'projectId');
     const startsOn = field(form, 'startsOn');
     const endsOn = field(form, 'endsOn');
-    const ratePeriod = period(field(form, 'ratePeriod'));
-    const rate = parseRate(field(form, 'rate'), ratePeriod);
+    const time = parseTimes(field(form, 'startsAt'), field(form, 'endsAt'));
     const fieldErrors: FieldErrors = {
       ...(UUID.test(employeeId) ? {} : { employeeId: [ALLOCATION_MESSAGE.employee] }),
       ...(UUID.test(projectId) ? {} : { projectId: [ALLOCATION_MESSAGE.project] }),
       ...dateErrors(startsOn, endsOn),
-      ...(rate.ok ? {} : { rate: rate.errors }),
+      ...(time.ok ? {} : { time: time.errors }),
     };
-    if (Object.keys(fieldErrors).length > 0 || !rate.ok) return invalid(fieldErrors);
+    if (Object.keys(fieldErrors).length > 0 || !time.ok) return invalid(fieldErrors);
     const result = await gateway.createAllocation({
       employeeId,
       projectId,
       startsOn,
       endsOn,
-      rateMinutes: rate.minutes,
-      ratePeriod,
+      startsAtMinute: time.startsAtMinute,
+      endsAtMinute: time.endsAtMinute,
       ...(confirm ? { confirm: true } : {}),
     });
     if (result.ok) {
@@ -128,23 +125,22 @@ export async function action({ request, context }: Route.ActionArgs) {
     // The start goes only when it may still change: a started allocation keeps its start (AC-09b).
     const startsOn = form.has('startsOn') ? field(form, 'startsOn') : null;
     const endsOn = field(form, 'endsOn');
-    const ratePeriod = period(field(form, 'ratePeriod'));
-    const rate = parseRate(field(form, 'rate'), ratePeriod);
+    const time = parseTimes(field(form, 'startsAt'), field(form, 'endsAt'));
     const fieldErrors: FieldErrors = {
       ...(startsOn === null
         ? isIsoDate(endsOn)
           ? {}
           : { endsOn: [ALLOCATION_MESSAGE.date] }
         : dateErrors(startsOn, endsOn)),
-      ...(rate.ok ? {} : { rate: rate.errors }),
+      ...(time.ok ? {} : { time: time.errors }),
     };
-    if (Object.keys(fieldErrors).length > 0 || !rate.ok) return invalid(fieldErrors);
+    if (Object.keys(fieldErrors).length > 0 || !time.ok) return invalid(fieldErrors);
     const result = await gateway.changeAllocation(allocationId, {
       version,
       ...(startsOn === null ? {} : { startsOn }),
       endsOn,
-      rateMinutes: rate.minutes,
-      ratePeriod,
+      startsAtMinute: time.startsAtMinute,
+      endsAtMinute: time.endsAtMinute,
       ...(confirm ? { confirm: true } : {}),
     });
     if (result.ok) {

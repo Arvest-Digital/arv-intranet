@@ -85,7 +85,6 @@ export const bookingContext = (
 ): BookingContext => ({
   today,
   employment: { startsOn: facts.terms.employmentStart, endsOn: facts.terms.employmentEnd },
-  workingDaysPerWeek: new Set(facts.terms.workingDays).size,
   projectCloseDate: project.closeDate,
 });
 

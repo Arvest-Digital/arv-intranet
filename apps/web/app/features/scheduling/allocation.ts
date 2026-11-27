@@ -1,11 +1,11 @@
-import type { AllocationRule, BoardAllocation, WorkRatePeriod } from '@arv/contracts/scheduling';
+import type { AllocationRule, BoardAllocation } from '@arv/contracts/scheduling';
 import { dayMonth, hours, isIsoDate, weekdayShort } from './board';
 
 // The allocation dialog's model (T41): what the board action answers, the field errors it maps the
 // api's rule violations to (AC-09, AC-09b, AC-13, AC-21b), and the values the form opens with.
 
 /** The fields a refusal can sit under. */
-export type AllocationField = 'employeeId' | 'projectId' | 'startsOn' | 'endsOn' | 'rate';
+export type AllocationField = 'employeeId' | 'projectId' | 'startsOn' | 'endsOn' | 'time';
 export type FieldErrors = Partial<Record<AllocationField, ReadonlyArray<string>>>;
 
 /** A day the save would overbook or make worse (schedule-daily-view AC-06), in exact minutes. */
@@ -40,9 +40,9 @@ export type AllocationValues = {
   readonly projectName: string;
   readonly startsOn: string;
   readonly endsOn: string;
-  /** Null for leave (`full-day`). */
-  readonly rateMinutes: number | null;
-  readonly ratePeriod: 'day' | 'week' | 'full-day';
+  /** The daily interval in minutes from midnight; both null for leave (schedule-daily-view AC-23). */
+  readonly startsAtMinute: number | null;
+  readonly endsAtMinute: number | null;
 };
 
 /** What the board's allocation action answers the dialog. */
@@ -91,14 +91,13 @@ export const ALLOCATION_MESSAGE = {
   project: 'Choose an open project',
   leaveType: 'Choose a leave type',
   date: 'Enter a date as YYYY-MM-DD',
-  rate: 'Enter the hours',
-  quarter: 'Hours must be a multiple of 0.25',
-  positive: 'Hours must be more than 0',
-  /** AC-09: the rules the input breaks, in the user's words. */
+  time: 'Enter the start and end time as HH:MM',
+  /** AC-09, schedule-daily-view AC-24: the rules the input breaks, in the user's words. */
   rules: {
     end_before_start: 'End date is before start date',
     hours_over_24_per_day: 'More than 24h per day',
-    hours_over_24_per_working_day: 'More than 24h for each working day of the week',
+    interval_end_not_after_start: 'The end must be after the start',
+    interval_off_quarter_hour: 'Times go in 15-minute steps',
     starts_before_today: 'Past plans are not rewritten — choose a start date from today.',
     ends_before_today: 'This allocation has ended. Past plans are not rewritten.',
     not_a_leave_project: 'Leave is booked with «Book leave».',
@@ -123,8 +122,9 @@ export const ALLOCATION_MESSAGE = {
 /** Where each broken rule is shown. */
 const RULE_FIELD: Record<AllocationRule, AllocationField> = {
   end_before_start: 'endsOn',
-  hours_over_24_per_day: 'rate',
-  hours_over_24_per_working_day: 'rate',
+  hours_over_24_per_day: 'time',
+  interval_end_not_after_start: 'time',
+  interval_off_quarter_hour: 'time',
   starts_before_today: 'startsOn',
   ends_before_today: 'endsOn',
   outside_employment_period: 'endsOn',
@@ -154,23 +154,41 @@ export function ruleErrors(
   return errors;
 }
 
-/** The form's hours, checked as the api will (AC-09); minutes when they pass. */
-export function parseRate(
-  raw: string,
-  period: WorkRatePeriod,
-): { ok: true; minutes: number } | { ok: false; errors: ReadonlyArray<string> } {
-  const text = raw.trim();
-  if (text === '') return { ok: false, errors: [ALLOCATION_MESSAGE.rate] };
-  const h = Number(text);
-  if (!Number.isFinite(h)) return { ok: false, errors: [ALLOCATION_MESSAGE.rate] };
-  const errors: string[] = [];
-  if (h <= 0) errors.push(ALLOCATION_MESSAGE.positive);
-  if (Math.abs(h * 4 - Math.round(h * 4)) > 1e-9) errors.push(ALLOCATION_MESSAGE.quarter);
-  if (period === 'day' && h > 24) errors.push(ALLOCATION_MESSAGE.rules.hours_over_24_per_day);
-  if (period === 'week' && h > 168) {
-    errors.push(ALLOCATION_MESSAGE.rules.hours_over_24_per_working_day);
+/** «09:00» → 540; «24:00» → 1440 (schedule-daily-view ADR-0002). Null when it is not a time. */
+export function parseClock(raw: string): number | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(raw.trim());
+  if (!match) return null;
+  const minute = Number(match[1]) * 60 + Number(match[2]);
+  return Number(match[2]) < 60 && minute <= 24 * 60 ? minute : null;
+}
+
+/** 540 → «09:00»; 1440 → «24:00». */
+export const clockText = (minute: number) =>
+  `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+
+/**
+ * The form's daily start and end, checked as the api will (schedule-daily-view AC-24); minutes
+ * from midnight when they pass.
+ */
+export function parseTimes(
+  start: string,
+  end: string,
+):
+  | { ok: true; startsAtMinute: number; endsAtMinute: number }
+  | { ok: false; errors: ReadonlyArray<string> } {
+  const startsAtMinute = parseClock(start);
+  const endsAtMinute = parseClock(end);
+  if (startsAtMinute === null || endsAtMinute === null) {
+    return { ok: false, errors: [ALLOCATION_MESSAGE.time] };
   }
-  return errors.length > 0 ? { ok: false, errors } : { ok: true, minutes: Math.round(h * 60) };
+  const errors: string[] = [];
+  if (endsAtMinute <= startsAtMinute) {
+    errors.push(ALLOCATION_MESSAGE.rules.interval_end_not_after_start);
+  }
+  if (startsAtMinute % 15 !== 0 || endsAtMinute % 15 !== 0) {
+    errors.push(ALLOCATION_MESSAGE.rules.interval_off_quarter_hour);
+  }
+  return errors.length > 0 ? { ok: false, errors } : { ok: true, startsAtMinute, endsAtMinute };
 }
 
 /** The dates, checked before they reach the api (AC-09). */
@@ -185,15 +203,12 @@ export function dateErrors(startsOn: string, endsOn: string): FieldErrors {
   };
 }
 
-/** «20h / week», «8h / day», «Full days». */
-export function rateText(rateMinutes: number | null, ratePeriod: AllocationValues['ratePeriod']) {
-  if (ratePeriod === 'full-day' || rateMinutes === null) return 'Full days';
-  const h = rateMinutes / 60;
-  return `${Number.isInteger(h) ? h : h.toFixed(2).replace(/0$/, '')}h / ${ratePeriod}`;
+/** «09:00–13:00 (4h/day)»; «Full days» for leave. */
+export function timeText(startsAtMinute: number | null, endsAtMinute: number | null) {
+  if (startsAtMinute === null || endsAtMinute === null) return 'Full days';
+  const perDay = Number(((endsAtMinute - startsAtMinute) / 60).toFixed(2));
+  return `${clockText(startsAtMinute)}–${clockText(endsAtMinute)} (${perDay}h/day)`;
 }
-
-/** Hours as the rate input shows them: «20», «7.5», «7.25». */
-export const rateHours = (rateMinutes: number) => String(rateMinutes / 60);
 
 /** «15 Dec 2026». */
 export const longDate = (iso: string) => `${dayMonth(iso)} ${iso.slice(0, 4)}`;
@@ -251,8 +266,8 @@ export function allocationTerms(allocation: BoardAllocation, today: string) {
   return {
     startsOn: first?.startsOn ?? today,
     endsOn: last?.endsOn ?? today,
-    rateMinutes: current?.rateMinutes ?? null,
-    ratePeriod: current?.ratePeriod ?? 'week',
+    startsAtMinute: current?.startsAtMinute ?? null,
+    endsAtMinute: current?.endsAtMinute ?? null,
     /** Started before today: the start can't change and a change applies from today (AC-09b). */
     started: (first?.startsOn ?? today) < today,
     /** Ended before today: nothing about it can change (AC-09b). */

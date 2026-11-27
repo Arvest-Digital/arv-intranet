@@ -23,13 +23,13 @@ import { DayPersonRows, DayTable } from './day-grid';
 /** Shown under the own schedule: it cannot be changed from here (AC-17, AC-12). */
 const READ_ONLY_NOTE = 'Your schedule is read-only. Ask a planner to change an allocation.';
 
-/** «8h / day», «40h / week», «Full working days» (leave, AC-15); «Varies» across segments. */
+/** «8h / day», «Full working days» (leave, AC-15); «Varies» across segments. */
 export function rateLabel(allocation: BoardAllocation): string {
   const labels = new Set(
     allocation.segments.map((segment) =>
-      segment.ratePeriod === 'full-day' || segment.rateMinutes === null
+      segment.startsAtMinute === null || segment.endsAtMinute === null
         ? 'Full working days'
-        : `${hours(segment.rateMinutes)}h / ${segment.ratePeriod}`,
+        : `${hours(segment.endsAtMinute - segment.startsAtMinute)}h / day`,
     ),
   );
   return labels.size === 1 ? ([...labels][0] ?? '') : 'Varies';
