@@ -1,3 +1,4 @@
+import { WORKING_DAY_START_RULE } from '@arv/contracts/org';
 import { describe, expect, it } from 'vitest';
 import { fakeApi, json } from '../../../test/fake-api';
 import { RULE_MESSAGE } from '../employee-record';
@@ -106,12 +107,13 @@ describe('employee records action', () => {
     ['workingDay', '1'],
     ['workingDay', '3'],
     ['workingDay', '2'],
+    ['workingDayStart', '08:00'],
     ['employmentStart', '2026-12-01'],
     ['employmentEnd', ''],
     ['userId', logins[1]!.id],
   ];
 
-  it('creates a record with hours as minutes and the ticked days (AC-19a, AC-19)', async () => {
+  it('creates a record with hours as minutes, the ticked days and the working-day start (AC-19a, AC-19, AC-27)', async () => {
     const api = fakeApi(() => json(encoded({ ...olena, fullName: 'Nadiia Moroz' }), 201));
     const result = await submit(api, createFields);
 
@@ -131,10 +133,32 @@ describe('employee records action', () => {
       teamId: platform.id,
       contractMinutes: 1440,
       workingDays: [1, 2, 3],
+      workingDayStartMinute: 480,
       employmentStart: '2026-12-01',
       employmentEnd: null,
       userId: logins[1]!.id,
     });
+  });
+
+  it('leaves the working-day start to the api when the form sends none (AC-27)', async () => {
+    const api = fakeApi(() => json(encoded(olena), 201));
+    await submit(
+      api,
+      createFields.filter(([k]) => k !== 'workingDayStart'),
+    );
+    expect(await api.requests[0]!.json()).not.toHaveProperty('workingDayStartMinute');
+  });
+
+  it('refuses a working-day start that is not a time without calling the api (AC-27b)', async () => {
+    const api = fakeApi(() => json({}));
+    const fields = createFields.map(([k, v]): [string, string] =>
+      k === 'workingDayStart' ? [k, '9am'] : [k, v],
+    );
+    expect(await submit(api, fields)).toMatchObject({
+      data: { kind: 'invalid', fieldErrors: { workingDayStart: WORKING_DAY_START_RULE } },
+      init: { status: 400 },
+    });
+    expect(api.requests).toHaveLength(0);
   });
 
   it('sends empty hours and «No team» / «Not linked» as null (an incomplete record, AC-06)', async () => {
@@ -226,19 +250,30 @@ describe('employee records action', () => {
     });
   });
 
-  it('shows a working-day start refusal on the form, not under the end date (AC-27b)', async () => {
+  it('puts a working-day start refusal under the start, not under the end date (AC-27b)', async () => {
     const api = fakeApi(() =>
       apiError('ValidationError', 'org.invalid_employee_record', 'x', 400, {
         rules: ['working_day_ends_after_midnight'],
       }),
     );
-    const result = await submit(api, createFields);
-    expect(result).toMatchObject({
-      data: {
-        kind: 'invalid',
-        fieldErrors: {},
-        error: 'The working day starts on a 15-minute step and must end by 24:00',
+    const result = (await submit(api, createFields)) as { data: Record<string, unknown> };
+    expect(result.data).toEqual({
+      ok: false,
+      kind: 'invalid',
+      fieldErrors: {
+        workingDayStart: 'The working day starts on a 15-minute step and must end by 24:00',
       },
+    });
+  });
+
+  it('puts an off-step start the contract refuses under the start (AC-27b)', async () => {
+    const api = fakeApi(() =>
+      apiError('ValidationError', 'platform.validation_failed', 'x', 400, {
+        issues: [{ path: 'workingDayStartMinute', message: WORKING_DAY_START_RULE }],
+      }),
+    );
+    expect(await submit(api, createFields)).toMatchObject({
+      data: { kind: 'invalid', fieldErrors: { workingDayStart: WORKING_DAY_START_RULE } },
     });
   });
 

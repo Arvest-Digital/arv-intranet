@@ -17,6 +17,8 @@ import {
 import { Input } from '~/shared/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~/shared/ui/select';
 import {
+  clockText,
+  DEFAULT_WORKING_DAY_START,
   type EmployeeRecordActionResult,
   type FieldErrors,
   hoursOf,
@@ -24,8 +26,11 @@ import {
   loginName,
   NONE,
   type OverbookedWeek,
+  parseClock,
   WEEKDAYS,
+  WORKING_DAY_STARTS,
   workingDaysText,
+  workingHoursText,
 } from '../employee-record';
 import { CapacityImpactTable } from './capacity-impact-table';
 
@@ -204,6 +209,7 @@ function RecordFields({
     record?.contractMinutes == null ? '' : hoursOf(record.contractMinutes),
   );
   const [days, setDays] = useState<ReadonlyArray<number>>(record?.workingDays ?? DEFAULT_DAYS);
+  const [start, setStart] = useState(record?.workingDayStartMinute ?? DEFAULT_WORKING_DAY_START);
   const teamItems = [
     { value: NONE, label: 'No team' },
     ...teams.map((team) => ({ value: team.id, label: team.name })),
@@ -261,6 +267,12 @@ function RecordFields({
         </Field>
       </div>
       <WorkingDaysField days={days} onChange={setDays} error={errors.workingDays} />
+      <WorkingDayStartField
+        start={start}
+        onChange={setStart}
+        moved={record !== undefined && record.workingDayStartMinute !== start}
+        error={errors.workingDayStart}
+      />
       <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
         <Field label="Employment start" error={errors.employmentStart}>
           {(props) => (
@@ -279,7 +291,7 @@ function RecordFields({
         </Field>
       </div>
       <LoginField record={record} logins={logins} error={errors.userId} />
-      <CapacityPreview hours={hours} days={days} />
+      <CapacityPreview hours={hours} days={days} start={start} />
     </div>
   );
 }
@@ -407,6 +419,58 @@ function WorkingDaysField({
   );
 }
 
+const START_ITEMS = WORKING_DAY_STARTS.map((minute) => ({
+  value: clockText(minute),
+  label: clockText(minute),
+}));
+
+/**
+ * «Working day starts»: a 15-minute step, 09:00 for a new record (schedule-daily-view AC-27). Posted
+ * as `workingDayStart` «HH:MM»; moving it moves the working hours, never an allocation.
+ */
+function WorkingDayStartField({
+  start,
+  onChange,
+  moved,
+  error,
+}: {
+  start: number;
+  onChange: (start: number) => void;
+  moved: boolean;
+  error?: string;
+}) {
+  return (
+    <Field
+      label="Working day starts"
+      error={error}
+      hint={moved ? 'Allocations are not moved.' : undefined}
+    >
+      {(props) => (
+        <Select
+          name="workingDayStart"
+          items={START_ITEMS}
+          value={clockText(start)}
+          onValueChange={(value) => {
+            const minute = typeof value === 'string' ? parseClock(value) : null;
+            if (minute !== null) onChange(minute);
+          }}
+        >
+          <SelectTrigger {...props} className="num w-28">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {START_ITEMS.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+    </Field>
+  );
+}
+
 /** The linked intranet login: one login belongs to one record (AC-19b). */
 function LoginField({
   record,
@@ -455,8 +519,19 @@ function LoginField({
   );
 }
 
-/** «Capacity: 8h per working day · 24h per full week», live as hours and days change (AC-19). */
-function CapacityPreview({ hours, days }: { hours: string; days: ReadonlyArray<number> }) {
+/**
+ * «Capacity: 8h per working day · 40h per full week · working hours 09:00–17:00», live as hours,
+ * days and the start change (AC-19; schedule-daily-view AC-27, AC-27b: the end is exact).
+ */
+function CapacityPreview({
+  hours,
+  days,
+  start,
+}: {
+  hours: string;
+  days: ReadonlyArray<number>;
+  start: number;
+}) {
   const weekly = Number(hours);
   const valid = hours.trim() !== '' && weekly > 0 && weekly <= 60 && days.length > 0;
   return (
@@ -470,7 +545,10 @@ function CapacityPreview({ hours, days }: { hours: string; days: ReadonlyArray<n
           <span className="num font-medium">{hoursOf((weekly * 60) / days.length)}h</span>
           <span className="text-muted-foreground">per working day ·</span>
           <span className="num font-medium">{hoursOf(weekly * 60)}h</span>
-          <span className="text-muted-foreground">per full week</span>
+          <span className="text-muted-foreground">per full week · working hours</span>
+          <span className="num font-medium">
+            {workingHoursText(start, (weekly * 60) / days.length)}
+          </span>
         </>
       ) : hours.trim() === '' ? (
         <span className="text-muted-foreground">
@@ -545,6 +623,15 @@ function ConflictNotice({
       current.contractMinutes === null ? '—' : `${hoursOf(current.contractMinutes)}h per week`,
     ],
     ['Working days', workingDaysText(current.workingDays)],
+    [
+      'Working hours',
+      current.workingDayEndMinute === null
+        ? `From ${clockText(current.workingDayStartMinute)}`
+        : workingHoursText(
+            current.workingDayStartMinute,
+            current.workingDayEndMinute - current.workingDayStartMinute,
+          ),
+    ],
     ['Employment', `${current.employmentStart ?? '—'} – ${current.employmentEnd ?? 'present'}`],
   ];
   return (
