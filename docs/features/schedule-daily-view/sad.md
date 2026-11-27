@@ -178,7 +178,7 @@ C4Context
    - At gesture start (pointer or keyboard), the web asks `scheduling` for every reachable position in the visible window: the resulting dates, weekly totals, the days and weeks made worse, the overlaps created or lengthened, or the reason a position is refused.
    - Each one-day step is a local lookup, which meets the 300 ms target.
    - The drop is the ordinary save with `version` and `confirm` (resource-scheduling ADR-0010), recomputed on fresh data and checked for permission at that moment (AC-17, AC-18).
-   - The drag-and-drop support itself (a new package needs approval) is PRD §8's open question, decided before stage 2 starts (§11).
+   - The drag-and-drop support itself is native Pointer Events plus own keyboard handling, with no new package ([ADR-0006](./adr/0006-build-the-gesture-island-on-native-pointer-events-without-a-drag-and-drop-package.md)). It only produces positions and steps.
 
 Each tactical decision in later sections should be traceable to one of these strategic seeds. Tactical decisions that *contradict* a strategic choice are red flags — surface them in §11 Risks.
 

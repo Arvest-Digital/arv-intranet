@@ -29,7 +29,7 @@ What the web app has today (`apps/web/package.json`): React 19.2.0, React Router
 
 ## Decision drivers
 
-- **Accessibility** (PRD §6, SAD §8, QS-7): the keyboard flow of AC-20 exactly, focus kept on the bar, and screen-reader announcements that state the domain result («Wed 10 – Fri 12 Dec, week 50: 44 / 40 h, overbooked»), not «item moved over target».
+- **Accessibility** (PRD §6, SAD §8, QS-7): the keyboard flow of AC-20 exactly, focus kept on the bar, and screen-reader announcements that state the domain result («Wed 9 – Fri 11 Dec, week 50: 44 / 40 h, overbooked»), not «item moved over target».
 - **300 ms per step** (PRD §6): the step must be a synchronous table lookup plus one render, with no work proportional to the board's 100 rows.
 - **Touch** on desktop-class touch screens, without fighting page scroll.
 - **SSR**: nothing may touch `window` or `document` during server render; the island stays off the phone and server paths (ADR-0001).
@@ -47,10 +47,10 @@ What the web app has today (`apps/web/package.json`): React 19.2.0, React Router
 
 **Chosen: Option 1, native Pointer Events plus our own keyboard handling. No package is added.**
 
-The libraries solve what this feature does not need: drop targets, collision detection, sortable lists, free 2D movement. They do not solve what it does need. Their snapping is in pixels, while our steps are working days taken from the outcome table. Their keyboard model is generic: dnd-kit picks up with Space and moves with arrows in pixels, and `useMove` moves on any arrow key with no mode. AC-20 needs its own mode (choose move, start or end), working-day steps, Enter to save through the ordinary action, and Escape to cancel. Their announcements would be rewritten anyway to state dates and weekly totals from the table. With a library we would still write the step mapping, the keyboard mode and the announcements, and we would add a dependency.
+The libraries solve what this feature does not need: drop targets, collision detection, sortable lists, free 2D movement. They do not solve what it does need. Their snapping is in pixels, while our steps are working days taken from the outcome table. Their keyboard model is generic: dnd-kit starts and ends a drag with Space or Enter (Tab also ends it) and moves 10 px per arrow press by default, and `useMove` moves on any arrow key with no mode. AC-20 needs its own mode (choose move, start or end), working-day steps, Enter to save through the ordinary action, and Escape to cancel. Their announcements would be rewritten anyway to state dates and weekly totals from the table. With a library we would still write the step mapping, the keyboard mode and the announcements, and we would add a dependency.
 
 Against the drivers:
-- **Accessibility:** the keyboard flow and announcements are written once to the AC-20 wording and tested directly (T32). The bar is a focusable `button` with an accessible name. Mode, keys and Escape are described through `aria-describedby`. The live region announces only the step result and any refusal reason.
+- **Accessibility:** the keyboard flow and announcements are written once to the AC-20 wording and tested directly (T32). The bar stays the focusable `button` it is in stage 1 (`day-bar.tsx`), whose Enter and Space already open the edit form (click-to-edit). Entering AC-20's mode choice therefore needs its own key or bar action, distinct from Enter and Space on an idle bar; Enter means «confirm» only while stepping. T32 fixes that key. Mode, keys and Escape are described through `aria-describedby`. The live region announces only the step result and any refusal reason.
 - **300 ms:** a step is an index lookup into an in-memory array and a state update on one bar and its preview. No sensor, collision pass or provider re-render touches the rest of the grid.
 - **Touch:** Pointer Events unify mouse, pen and touch. `touch-action: none` on the bar and handles only, so the page still scrolls everywhere else. `pointercancel` reverts like Escape.
 - **SSR:** the hook attaches listeners in effects and event handlers only, so nothing runs during server render. The island is rendered only for edit-allocations holders above the phone breakpoint (ADR-0001).
