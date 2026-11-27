@@ -22,7 +22,7 @@ import {
   expectNoAxeViolations,
   expectTextStates,
   fullDay,
-  hoursPer,
+  hoursPerDay,
   MY_DAY_TABLE,
   nextMonday,
   PLANNER_PERMISSIONS,
@@ -48,8 +48,8 @@ const nextThursday = addDays(nextMonday, 3);
 
 /**
  * A signed-in user holding `permissions`, and the plan of AC-01: «Test Resource A» (team «Test Team
- * Core», 40h Monday to Friday) on «Test Project Alpha» 20h a week from this Monday to next
- * Wednesday, on annual leave next Thursday, with a public holiday next Monday; «Test Resource B»
+ * Core», 40h Monday to Friday) on «Test Project Alpha» 09:00–13:00 (4h a day, 20h a week) from this
+ * Monday to next Wednesday, on annual leave next Thursday, with a public holiday next Monday; «Test Resource B»
  * (team «Test Team Other») free. «Test Project Beta» is open to plan on.
  */
 function seedDayView(
@@ -77,9 +77,9 @@ function seedDayView(
     const allocate = (projectId: string, segment: SegmentSeed) =>
       makeAllocation({ employeeId: a.id, projectId, segments: [segment], lastChangedBy: by });
     await seedAllocations(db, [
-      allocate(alpha.id, hoursPer('week', 20, thisMonday, nextWednesday)),
+      allocate(alpha.id, hoursPerDay(4, thisMonday, nextWednesday)),
       allocate(leave.id, fullDay(nextThursday)),
-      ...(overbooked ? [allocate(beta.id, hoursPer('day', 8, thisWednesday, thisWednesday))] : []),
+      ...(overbooked ? [allocate(beta.id, hoursPerDay(8, thisWednesday, thisWednesday))] : []),
     ]);
     return token;
   });
@@ -109,7 +109,7 @@ function seedPlanner() {
       makeAllocation({
         employeeId: a.id,
         projectId: alpha.id,
-        segments: [hoursPer('day', 8, nextMonday, nextWednesday)],
+        segments: [hoursPerDay(8, nextMonday, nextWednesday)],
         lastChangedBy: by,
       }),
     ]);
@@ -137,8 +137,8 @@ function seedResource() {
     const allocate = (projectId: string, segment: SegmentSeed) =>
       makeAllocation({ employeeId: me.id, projectId, segments: [segment], lastChangedBy: by });
     await seedAllocations(db, [
-      allocate(alpha.id, hoursPer('day', 8, nextMonday, nextWednesday)),
-      allocate(beta.id, hoursPer('day', 8, nextWednesday, nextWednesday)),
+      allocate(alpha.id, hoursPerDay(8, nextMonday, nextWednesday)),
+      allocate(beta.id, hoursPerDay(8, nextWednesday, nextWednesday)),
       allocate(leave.id, fullDay(nextThursday)),
     ]);
     return token;
@@ -191,7 +191,7 @@ test('a viewer switches the board to the day view and back, keeping the filters 
   await expect(days).toContainText('Test Resource A');
   await expect(days).not.toContainText('Test Resource B');
 
-  // Allocated against daily capacity: 20h a week is 4h of 8h a day.
+  // Allocated against daily capacity: 09:00–13:00 is 4h of 8h a day.
   const a = 'Test Resource A';
   const wednesday = stateOf(dayCell(days, a, addDays(thisMonday, 2)));
   await expect(wednesday).toHaveAttribute('data-state', 'partly-booked');
@@ -209,7 +209,7 @@ test('a viewer switches the board to the day view and back, keeping the filters 
   // own bar, «Away» for a viewer who may not see leave types.
   await expect(
     days.getByRole('button', {
-      name: `Test Project Alpha, Client, 20h/wk, ${dayName(thisMonday)} – ${dayName(nextWednesday)}. Open details`,
+      name: `Test Project Alpha, Client, 4h/day, ${dayName(thisMonday)} – ${dayName(nextWednesday)}. Open details`,
     }),
   ).toBeVisible();
   await expect(
@@ -255,12 +255,12 @@ test('a planner overbooks a day from the day view, is warned, and confirms (AC-0
   await menu.getByRole('button', { name: 'New allocation' }).click();
   await expect(dialog).toBeVisible();
   await expect(dialog.getByLabel('Resource')).toContainText(a);
-  await expect(dialog.getByLabel('Start')).toHaveValue(nextWednesday);
-  await expect(dialog.getByLabel('End')).toHaveValue(nextThursday);
+  await expect(dialog.getByLabel('Start', { exact: true })).toHaveValue(nextWednesday);
+  await expect(dialog.getByLabel('End', { exact: true })).toHaveValue(nextThursday);
   await dialog.getByLabel('Project').click();
   await page.getByRole('option', { name: 'Test Project Beta' }).click();
-  await dialog.getByLabel('Rate', { exact: true }).fill('8');
-  await dialog.getByRole('button', { name: 'per day' }).click();
+  await dialog.getByLabel('Start time', { exact: true }).fill('09:00');
+  await dialog.getByLabel('End time', { exact: true }).fill('17:00');
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
 
   // AC-06: 40h of 40h for the week, but Wednesday 16h of 8h — warned, nothing saved yet.
@@ -296,7 +296,7 @@ test('a planner overbooks a day from the day view, is warned, and confirms (AC-0
   const week = weekCell(page.getByRole('table', { name: BOARD_TABLE }), a, nextMonday);
   await expect(week).toContainText('Overbooked');
   await expect(week).toContainText('40/40');
-  await expect(week).toContainText(`Over on ${weekdayShort(nextWednesday)}`);
+  await expect(week).toContainText(`${weekdayShort(nextWednesday)} +8h`);
 });
 
 test('a planner selects days to open the allocation form filled in, and saves it (AC-09)', async ({
@@ -327,12 +327,12 @@ test('a planner selects days to open the allocation form filled in, and saves it
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('Filled from your selection');
   await expect(dialog.getByLabel('Resource')).toContainText(c);
-  await expect(dialog.getByLabel('Start')).toHaveValue(nextTuesday);
-  await expect(dialog.getByLabel('End')).toHaveValue(nextThursday);
+  await expect(dialog.getByLabel('Start', { exact: true })).toHaveValue(nextTuesday);
+  await expect(dialog.getByLabel('End', { exact: true })).toHaveValue(nextThursday);
   await dialog.getByLabel('Project').click();
   await page.getByRole('option', { name: 'Test Project Beta' }).click();
-  await dialog.getByLabel('Rate', { exact: true }).fill('4');
-  await dialog.getByRole('button', { name: 'per day' }).click();
+  await dialog.getByLabel('Start time', { exact: true }).fill('09:00');
+  await dialog.getByLabel('End time', { exact: true }).fill('13:00');
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
 
   // Within capacity: saved straight away, and the allocation shows on those days.
@@ -373,14 +373,14 @@ test('a viewer without edit-allocations gets the day view read only (AC-11)', as
   await tuesday.dragTo(dayCell(days, a, nextWednesday));
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
-  // Clicking the bar shows its details read only: project, dates, rate — no edit, no remove.
+  // Clicking the bar shows its details read only: project, dates, time — no edit, no remove.
   const bar = days.getByRole('button', {
-    name: `Test Project Alpha, Client, 20h/wk, ${dayName(thisMonday)} – ${dayName(nextWednesday)}. Open details`,
+    name: `Test Project Alpha, Client, 4h/day, ${dayName(thisMonday)} – ${dayName(nextWednesday)}. Open details`,
   });
   const details = page.getByRole('dialog', { name: 'Test Project Alpha' });
   await clickToOpen(bar, details);
   await expect(details).toContainText(`${thisMonday} – ${nextWednesday}`);
-  await expect(details).toContainText('20h / week');
+  await expect(details).toContainText('09:00–13:00 (4h/day)');
   await expect(details.getByRole('button', { name: 'Edit' })).toHaveCount(0);
   await expect(details.getByRole('button', { name: 'Remove' })).toHaveCount(0);
   await page.keyboard.press('Escape');

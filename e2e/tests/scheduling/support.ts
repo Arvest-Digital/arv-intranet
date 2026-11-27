@@ -121,20 +121,28 @@ export async function signIn(page: Page, baseURL: string | undefined, token: str
   await useSession(page.context(), baseURL, token);
 }
 
-/** An allocation segment of `hours` a day or a week, from `startsOn` to `endsOn` inclusive. */
-export const hoursPer = (
-  ratePeriod: 'day' | 'week',
+/**
+ * An allocation segment of `hours` a day, from `startsOn` to `endsOn` inclusive: the daily interval
+ * from `startsAt` (minutes from midnight, 09:00 by default) to `hours` later.
+ */
+export const hoursPerDay = (
   hours: number,
   startsOn: string,
   endsOn: string,
-): SegmentSeed => ({ startsOn, endsOn, rateMinutes: hours * 60, ratePeriod });
+  startsAt = 9 * 60,
+): SegmentSeed => ({
+  startsOn,
+  endsOn,
+  startsAtMinute: startsAt,
+  endsAtMinute: startsAt + hours * 60,
+});
 
-/** A full-day leave segment on `date`. */
+/** A full-day leave segment on `date`: leave has no daily interval. */
 export const fullDay = (date: string): SegmentSeed => ({
   startsOn: date,
   endsOn: date,
-  rateMinutes: null,
-  ratePeriod: 'full-day',
+  startsAtMinute: null,
+  endsAtMinute: null,
 });
 
 /** Switches the board or the own schedule between «Days» and «Weeks». */
