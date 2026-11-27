@@ -15,6 +15,11 @@ export {
   type EmployeeTermsInput,
   validateEmployeeTerms,
 } from './domain/employee-record';
-export type { DuplicateTeamName, ImportedRecordInvalid, OverbookedWeek } from './domain/errors';
+export type {
+  DayLossReason,
+  DuplicateTeamName,
+  ImportedRecordInvalid,
+  OverbookedWeek,
+} from './domain/errors';
 export { TeamId, TeamName } from './domain/team';
 export { MANAGE_EMPLOYEE_RECORDS, MANAGE_HOLIDAY_LIST, orgPermissions } from './permissions';

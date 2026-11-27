@@ -332,7 +332,16 @@ describe('public holidays (AC-27, AC-28)', () => {
   it('409 org.capacity_confirmation_required when the check reports impact; saved on confirm (AC-19c)', async () => {
     const { keeper, lead } = await setup();
     const weeks: OverbookedWeek[] = [
-      { employeeId: lead.id, weekStart: '2026-12-28', overMinutes: 480 },
+      {
+        employeeId: lead.id,
+        weekStart: '2026-12-28',
+        allocatedMinutes: 2400,
+        capacityMinutes: 1920,
+        overMinutes: 480,
+        overbookedDays: [],
+        daysOver: [],
+        daysLost: [],
+      },
     ];
 
     const warned = await callWithImpact(weeks, '/org/public-holidays', {
@@ -354,7 +363,12 @@ describe('public holidays (AC-27, AC-28)', () => {
               team: expect.objectContaining({ name: 'Platform' }),
             },
             weekStart: '2026-12-28',
+            allocatedMinutes: 2400,
+            capacityMinutes: 1920,
             overMinutes: 480,
+            overbookedDays: [],
+            daysOver: [],
+            daysLost: [],
           },
         ],
       },

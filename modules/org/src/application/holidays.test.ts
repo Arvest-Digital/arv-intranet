@@ -39,7 +39,16 @@ const monday = { holidayDate: '2026-12-07', name: holidayName('Company day') } a
 
 /** The full-timer's week that the Monday would overbook, as scheduling would report it. */
 const overbooked: ReadonlyArray<OverbookedWeek> = [
-  { employeeId: unknownId, weekStart: '2026-12-07', overMinutes: 240 },
+  {
+    employeeId: unknownId,
+    weekStart: '2026-12-07',
+    allocatedMinutes: 2160,
+    capacityMinutes: 1920,
+    overMinutes: 240,
+    overbookedDays: [],
+    daysOver: [],
+    daysLost: [],
+  },
 ];
 
 describe('public holidays (AC-27, AC-28)', () => {

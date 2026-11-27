@@ -110,7 +110,12 @@ const errorExamples = {
               team: null,
             },
             weekStart: '2026-11-09',
+            allocatedMinutes: 2400,
+            capacityMinutes: 1920,
             overMinutes: 480,
+            overbookedDays: [],
+            daysOver: [],
+            daysLost: [],
           },
         ],
       },
@@ -163,24 +168,53 @@ describe('capacity impact per day (schedule-daily-view AC-07)', () => {
     team: null,
   };
 
-  it('decodes a week named only for its overbooked day, and one without days (additive)', () => {
-    expect(
+  const dayOnly = {
+    employee,
+    weekStart: '2026-12-07',
+    allocatedMinutes: 1920,
+    capacityMinutes: 1920,
+    overMinutes: 0,
+    overbookedDays: ['2026-12-08'],
+    daysOver: [
+      { date: '2026-12-08', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 },
+    ],
+    daysLost: [{ date: '2026-12-11', reason: 'not_a_working_day', bookedMinutes: 480 }],
+  };
+  const byTotal = {
+    employee,
+    weekStart: '2026-12-14',
+    allocatedMinutes: 2400,
+    capacityMinutes: 1920,
+    overMinutes: 480,
+    overbookedDays: [],
+    daysOver: [],
+    daysLost: [],
+  };
+
+  it('decodes a week over by one day only and one over by its total (T34)', () => {
+    expect(decodes(CapacityImpact, { overbookedWeeks: [dayOnly, byTotal] })).toBe(true);
+  });
+
+  it('needs the overbooked days now that the web reads them (T34)', () => {
+    const { overbookedDays: _days, ...withoutDays } = byTotal;
+    expect(decodes(CapacityImpact, { overbookedWeeks: [withoutDays] })).toBe(false);
+  });
+
+  it('a lost day names why it stops being worked: a public holiday or a dropped weekday', () => {
+    const lost = dayOnly.daysLost[0];
+    const withReason = (reason: unknown) =>
       decodes(CapacityImpact, {
-        overbookedWeeks: [
-          { employee, weekStart: '2026-12-07', overMinutes: 0, overbookedDays: ['2026-12-07'] },
-          { employee, weekStart: '2026-12-14', overMinutes: 480 },
-        ],
-      }),
-    ).toBe(true);
+        overbookedWeeks: [{ ...dayOnly, daysLost: [{ ...lost, reason }] }],
+      });
+    expect(withReason('public_holiday')).toBe(true);
+    expect(withReason('not_a_working_day')).toBe(true);
+    expect(withReason('holiday')).toBe(false);
+    expect(withReason(null)).toBe(false);
   });
 
   it('refuses a malformed overbooked day', () => {
     expect(
-      decodes(CapacityImpact, {
-        overbookedWeeks: [
-          { employee, weekStart: '2026-12-07', overMinutes: 0, overbookedDays: ['Monday'] },
-        ],
-      }),
+      decodes(CapacityImpact, { overbookedWeeks: [{ ...dayOnly, overbookedDays: ['Monday'] }] }),
     ).toBe(false);
   });
 });

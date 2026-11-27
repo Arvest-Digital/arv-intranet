@@ -80,18 +80,42 @@ describe('CapacityImpactCheck.termsChange', () => {
         d.setUTCDate(d.getUTCDate() + i);
         return d.toISOString().slice(0, 10);
       });
+    // Thursday and Friday stop being worked; their hours (32 h ÷ 5 = 6.4 h, or 48 h ÷ 5 = 9.6 h)
+    // move onto Monday to Wednesday (design V3 «no longer a working day, 6.4h booked»).
+    const lost = (weekStart: string, bookedMinutes: number) =>
+      days(weekStart, 5)
+        .slice(3)
+        .map((date) => ({ date, reason: 'not_a_working_day', bookedMinutes }));
     expect(weeks).toEqual([
       ...['2026-11-02', '2026-11-09', '2026-11-16', '2026-11-23'].map((weekStart) => ({
         employeeId: resource.employeeId,
         weekStart,
+        allocatedMinutes: 32 * H,
+        capacityMinutes: 24 * H,
         overMinutes: 8 * H,
         overbookedDays: days(weekStart, 3),
+        daysOver: days(weekStart, 3).map((date) => ({
+          date,
+          capacityMinutes: 8 * H,
+          allocatedMinutes: 640,
+          overMinutes: 160,
+        })),
+        daysLost: lost(weekStart, 384),
       })),
       {
         employeeId: resource.employeeId,
         weekStart: '2026-11-30',
+        allocatedMinutes: 48 * H,
+        capacityMinutes: 24 * H,
         overMinutes: 24 * H,
         overbookedDays: days('2026-11-30', 3),
+        daysOver: days('2026-11-30', 3).map((date) => ({
+          date,
+          capacityMinutes: 8 * H,
+          allocatedMinutes: 16 * H,
+          overMinutes: 8 * H,
+        })),
+        daysLost: lost('2026-11-30', 576),
       },
     ]);
     expect(fakes.history()).toEqual([]);
@@ -165,12 +189,22 @@ describe('CapacityImpactCheck.termsChange — per day (schedule-daily-view AC-07
       }),
     );
 
+    const monToThu = ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05'];
     expect(weeks).toEqual([
       {
         employeeId: resource.employeeId,
         weekStart: '2026-11-02',
+        allocatedMinutes: 40 * H,
+        capacityMinutes: 40 * H,
         overMinutes: 0,
-        overbookedDays: ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05'],
+        overbookedDays: monToThu,
+        daysOver: monToThu.map((date) => ({
+          date,
+          capacityMinutes: 8 * H,
+          allocatedMinutes: 10 * H,
+          overMinutes: 2 * H,
+        })),
+        daysLost: [],
       },
     ]);
   });
@@ -229,16 +263,59 @@ describe('CapacityImpactCheck.holidayAdded', () => {
 
     // Already overbooked by day (10 of 8 hours Tuesday to Friday) at 40 of 40; the holiday puts the
     // week 8 hours over its 32, so it gets worse and is named with its days (AC-07).
+    const tueToFri = ['2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13'];
     expect(weeks).toEqual([
       {
         employeeId: fullTimer.employeeId,
         weekStart: '2026-11-09',
+        allocatedMinutes: 40 * H,
+        capacityMinutes: 32 * H,
         overMinutes: 8 * H,
-        overbookedDays: ['2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13'],
+        overbookedDays: tueToFri,
+        daysOver: tueToFri.map((date) => ({
+          date,
+          capacityMinutes: 8 * H,
+          allocatedMinutes: 10 * H,
+          overMinutes: 2 * H,
+        })),
+        // Nothing was booked on the Monday, so no day is named as lost.
+        daysLost: [],
       },
     ]);
     expect(fakes.history()).toEqual([]);
     expect(fakes.allocations()).toEqual(before);
+  });
+
+  it('names the booked day the holiday takes out of the week (design V3)', async () => {
+    const resource = fakes.seedResource({ contractMinutes: 40 * H });
+    // 4 hours on Monday and 10 a day Tuesday to Friday: 44 of 40. The Monday's 4 hours lapse with
+    // its 8 hours of capacity, so the week goes to 40 of 32: 8 hours over instead of 4.
+    const project = fakes.seedProject().id;
+    fakes.seedAllocation(
+      resource.employeeId,
+      project,
+      [day('2026-11-09', '2026-11-09', 4)],
+      planner(),
+    );
+    fakes.seedAllocation(
+      resource.employeeId,
+      project,
+      [day('2026-11-10', '2026-11-13', 10)],
+      planner(),
+    );
+
+    const weeks = await check((port) => port.holidayAdded('2026-11-09'));
+
+    expect(weeks).toMatchObject([
+      {
+        weekStart: '2026-11-09',
+        allocatedMinutes: 40 * H,
+        capacityMinutes: 32 * H,
+        overMinutes: 8 * H,
+        daysLost: [{ date: '2026-11-09', reason: 'public_holiday', bookedMinutes: 4 * H }],
+      },
+    ]);
+    expect(weeks[0]?.daysOver).toHaveLength(4);
   });
 
   it('lists nothing when hours on the holiday drop with the capacity', async () => {
