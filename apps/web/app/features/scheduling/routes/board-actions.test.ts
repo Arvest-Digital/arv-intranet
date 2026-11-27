@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fakeApi, json } from '../../../test/fake-api';
 import { ALLOCATION_MESSAGE } from '../allocation';
-import { ATLAS } from '../test-data';
+import { ATLAS, COBALT } from '../test-data';
 import { action } from './board-actions';
 
 const WEB = 'http://web.test';
@@ -124,10 +124,55 @@ describe('allocation action: create', () => {
         },
       ],
       onLeave: [],
+      overlaps: [],
     });
     const second = await submit(api, { ...create, confirm: 'true' });
     expect(second).toMatchObject({ ok: true, intent: 'create' });
     expect(await api.requests[1]!.json()).toMatchObject({ confirm: true });
+  });
+
+  it('names the time overlaps with both projects to confirm (schedule-daily-view AC-25)', async () => {
+    const api = fakeApi(() =>
+      apiError(
+        'ConfirmationRequired',
+        'scheduling.overbooking_confirmation_required',
+        'The resource will be booked twice on 1 day',
+        409,
+        {
+          overbookedDays: [],
+          overbookedWeeks: [],
+          workOnLeaveDays: [],
+          timeOverlaps: [
+            {
+              date: '2026-11-24',
+              startMinute: 660,
+              endMinute: 720,
+              allocations: [
+                { allocationId: ALLOCATION, project: ATLAS },
+                { allocationId: null, project: COBALT },
+              ],
+            },
+          ],
+        },
+      ),
+    );
+    const result = await submit(api, create);
+    expect(status(result)).toBe(409);
+    expect(body(result)).toEqual({
+      ok: false,
+      kind: 'confirm',
+      days: [],
+      weeks: [],
+      onLeave: [],
+      overlaps: [
+        {
+          date: '2026-11-24',
+          startMinute: 660,
+          endMinute: 720,
+          projects: [ATLAS.name, COBALT.name],
+        },
+      ],
+    });
   });
 
   it('refuses plain mistakes without calling the api (AC-09)', async () => {
@@ -387,6 +432,7 @@ describe('allocation action: leave (AC-15)', () => {
       onLeave: [
         { projectId: ATLAS.id, projectName: ATLAS.name, days: ['2026-11-30', '2026-12-01'] },
       ],
+      overlaps: [],
     });
     await submit(api, { ...leave, confirm: 'true' });
     expect(await api.requests[1]!.json()).toMatchObject({ confirm: true });

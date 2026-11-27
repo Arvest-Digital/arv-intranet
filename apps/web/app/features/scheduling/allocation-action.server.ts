@@ -31,7 +31,8 @@ const ISSUE_FIELD: Record<string, AllocationField> = {
 
 /**
  * A refused allocation write as the dialog shows it: rule errors under their fields (AC-09, AC-13),
- * the overbooked days and weeks to confirm (AC-10; schedule-daily-view AC-06), the other user's values (AC-07b), a closed project
+ * the overbooked days and weeks and the time overlaps to confirm (AC-10; schedule-daily-view AC-06,
+ * AC-25), the other user's values (AC-07b), a closed project
  * (AC-11) and the missing permission (AC-12). A 401 is the route's to turn into sign-in.
  */
 export function allocationFailure(
@@ -66,6 +67,12 @@ export function allocationFailure(
             projectId: w.project.id,
             projectName: w.project.name,
             days: [...w.days],
+          })),
+          overlaps: impact.timeOverlaps.map((o) => ({
+            date: o.date,
+            startMinute: o.startMinute,
+            endMinute: o.endMinute,
+            projects: [o.allocations[0].project.name, o.allocations[1].project.name] as const,
           })),
         }),
       });

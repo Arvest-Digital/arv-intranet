@@ -86,6 +86,7 @@ const overbooked: AllocationActionResult = {
     },
   ],
   onLeave: [],
+  overlaps: [],
 };
 
 /**
@@ -108,6 +109,7 @@ const overbookedOnWednesday: AllocationActionResult = {
     },
   ],
   onLeave: [],
+  overlaps: [],
 };
 
 describe('AllocationDialog: create', () => {
@@ -163,7 +165,46 @@ describe('AllocationDialog: create', () => {
       'The end must be after the startTimes go in 15-minute steps',
     ]);
     expect(within(dialog).getByLabelText('Start time').getAttribute('aria-invalid')).toBe('true');
+    // No hours per day for times the form refuses.
+    expect(within(dialog).queryByText(/per day/)).toBeNull();
     expect(forms).toHaveLength(0);
+  });
+
+  it('asks for the end after the start, without saving (schedule-daily-view AC-24)', async () => {
+    const { forms } = renderDialog(
+      { mode: 'create', employeeId: OLENA.id, startsOn: W48, endsOn: '2026-11-27' },
+      [],
+    );
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
+    await user.click(within(dialog).getByLabelText('Project'));
+    await user.click(await screen.findByRole('option', { name: 'Atlas CRM' }));
+    await user.type(within(dialog).getByLabelText('Start time'), '09:00');
+    await user.type(within(dialog).getByLabelText('End time'), '09:00');
+    await user.click(within(dialog).getByRole('button', { name: 'Create allocation' }));
+    expect(within(dialog).getByRole('alert').textContent).toBe('The end must be after the start');
+    expect(forms).toHaveLength(0);
+  });
+
+  it('offers the start and end in 15-minute steps and shows hours per day and in total, with no rate (schedule-daily-view AC-23)', async () => {
+    renderDialog({ mode: 'create', employeeId: OLENA.id, startsOn: W48, endsOn: '2026-12-04' }, []);
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
+    const start = within(dialog).getByLabelText('Start time');
+    const end = within(dialog).getByLabelText('End time');
+    const steps = (input: HTMLElement) =>
+      [
+        ...(document.getElementById(input.getAttribute('list') ?? '')?.querySelectorAll('option') ??
+          []),
+      ].map((o) => o.getAttribute('value'));
+    expect(steps(start)).toHaveLength(96);
+    expect(steps(start).slice(0, 2)).toEqual(['00:00', '00:15']);
+    expect(steps(end).at(-1)).toBe('24:00');
+
+    await user.type(start, '09:00');
+    await user.type(end, '13:00');
+    expect(within(dialog).getByText('4h per day · 10 weekdays · 40h in total')).toBeTruthy();
+    expect(dialog.textContent).not.toMatch(/per week|\brate\b/i);
   });
 
   it('says the permission is missing and nothing changed (AC-12)', async () => {
@@ -192,6 +233,9 @@ describe('AllocationDialog: edit', () => {
     // Started before today: the start is locked and the change applies from today (AC-09b).
     expect(within(dialog).getByLabelText('Start').hasAttribute('readonly')).toBe(true);
     expect(within(dialog).getByText(/Changes apply from today \(18 Nov\)/)).toBeTruthy();
+    expect(
+      within(dialog).getByText('8h per day · 8 weekdays from today · 64h in total'),
+    ).toBeTruthy();
     const end = within(dialog).getByLabelText('End time');
     await user.clear(end);
     await user.type(end, '19:00');
@@ -410,6 +454,78 @@ describe('AllocationDialog: overbooked days (schedule-daily-view AC-06)', () => 
     const confirm = await screen.findByRole('alertdialog', { name: 'Olena will be overbooked' });
     const chart = within(confirm).getByRole('list', { name: 'Availability · Olena Kovalenko' });
     expect(within(chart).getByText('W48: 32h booked, 16h this change, 48 of 40h')).toBeTruthy();
+  });
+});
+
+describe('AllocationDialog: booked twice (schedule-daily-view AC-25)', () => {
+  /** Olena has Atlas CRM 09:00–13:00 all next week; Cobalt billing on Tuesday 11:00–12:00 overlaps. */
+  const tuesday = {
+    date: '2026-11-24',
+    startMinute: 660,
+    endMinute: 720,
+    projects: ['Atlas CRM', 'Cobalt billing'],
+  } as const;
+  const bookedTwice: AllocationActionResult = {
+    ok: false,
+    kind: 'confirm',
+    days: [],
+    weeks: [],
+    onLeave: [],
+    overlaps: [tuesday],
+  };
+
+  it('names the day, the time and both projects, and saves only once confirmed', async () => {
+    const { forms, onDone } = renderDialog(
+      { mode: 'create', employeeId: OLENA.id, startsOn: '2026-11-24', endsOn: '2026-11-24' },
+      [bookedTwice, { ok: true, intent: 'create', allocationId: 'a1' }],
+    );
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
+    await user.click(within(dialog).getByLabelText('Project'));
+    await user.click(await screen.findByRole('option', { name: 'Cobalt billing' }));
+    await user.type(within(dialog).getByLabelText('Start time'), '11:00');
+    await user.type(within(dialog).getByLabelText('End time'), '12:00');
+    await user.click(within(dialog).getByRole('button', { name: 'Create allocation' }));
+
+    const confirm = await screen.findByRole('alertdialog', { name: 'Olena will be booked twice' });
+    expect(
+      within(confirm).getByText(
+        'Olena will be booked twice on 1 day. Only what this change makes worse is listed.',
+      ),
+    ).toBeTruthy();
+    const twice = within(confirm).getByRole('table', { name: 'Booked twice' });
+    expect(within(twice).getByRole('row', { name: /Tue 24 Nov/ }).textContent).toBe(
+      'Tue 24 Nov11:00–12:00Atlas CRM · Cobalt billing',
+    );
+    expect(within(confirm).queryByRole('table', { name: 'Overbooked days' })).toBeNull();
+    expect(forms[0]!.has('confirm')).toBe(false);
+
+    await user.click(within(confirm).getByRole('button', { name: 'Save anyway' }));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(forms[1]!.get('confirm')).toBe('true');
+  });
+
+  it('lists the overlap in the same warning as the overbooked days and weeks', async () => {
+    renderDialog(
+      { mode: 'create', employeeId: OLENA.id, startsOn: '2026-11-25', endsOn: '2026-11-26' },
+      [{ ...overbookedOnWednesday, overlaps: [tuesday] } as AllocationActionResult],
+    );
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
+    await user.click(within(dialog).getByLabelText('Project'));
+    await user.click(await screen.findByRole('option', { name: 'Cobalt billing' }));
+    await user.type(within(dialog).getByLabelText('Start time'), '09:00');
+    await user.type(within(dialog).getByLabelText('End time'), '17:00');
+    await user.click(within(dialog).getByRole('button', { name: 'Create allocation' }));
+
+    const confirm = await screen.findByRole('alertdialog', { name: 'Olena will be overbooked' });
+    expect(
+      within(confirm).getByText(
+        'This change makes 1 day and 1 week worse. Olena will be booked twice on 1 day. Only what this change makes worse is listed.',
+      ),
+    ).toBeTruthy();
+    expect(within(confirm).getByRole('table', { name: 'Overbooked days' })).toBeTruthy();
+    expect(within(confirm).getByRole('table', { name: 'Booked twice' })).toBeTruthy();
   });
 });
 

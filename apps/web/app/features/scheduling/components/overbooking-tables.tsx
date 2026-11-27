@@ -2,7 +2,9 @@ import { TriangleAlertIcon } from 'lucide-react';
 import { useId } from 'react';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import {
+  intervalText,
   type OverDay,
+  type Overlap,
   type OverWeek,
   weekdayDate,
   weekOverDays,
@@ -13,7 +15,7 @@ import { dayMonth, hours, isoWeek } from '../board';
 // The overbooking confirm's lists (schedule-daily-view AC-06, AC-08), shared by the allocation and
 // leave dialogs: the availability chart (design V3), the days the save makes worse, then the weeks
 // — a week within its capacity shows «—» for hours over and names its overbooked days instead,
-// never «+0h».
+// never «+0h» — and the times the save books the person twice (AC-25).
 
 /** «+8h» in the overload colour with the overbooked icon. */
 function OverHours({ text }: { text: string }) {
@@ -113,6 +115,40 @@ export function OverbookedWeeksTable({ weeks }: { weeks: ReadonlyArray<OverWeek>
                 </TableRow>
               );
             })}
+          </TableBody>
+        </Table>
+      )}
+    </Section>
+  );
+}
+
+/**
+ * «Booked twice» (schedule-daily-view AC-25): each day and time the save creates or lengthens an
+ * overlap, naming both projects.
+ */
+export function TimeOverlapsTable({ overlaps }: { overlaps: ReadonlyArray<Overlap> }) {
+  if (overlaps.length === 0) return null;
+  return (
+    <Section title="Booked twice">
+      {(id) => (
+        <Table aria-labelledby={id}>
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead>Day</TableHead>
+              <TableHead>Time</TableHead>
+              <TableHead>Projects</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {overlaps.map((overlap) => (
+              <TableRow key={`${overlap.date}-${overlap.startMinute}-${overlap.projects.join()}`}>
+                <TableCell className="num">{weekdayDate(overlap.date)}</TableCell>
+                <TableCell className="num">
+                  {intervalText(overlap.startMinute, overlap.endMinute)}
+                </TableCell>
+                <TableCell>{overlap.projects.join(' · ')}</TableCell>
+              </TableRow>
+            ))}
           </TableBody>
         </Table>
       )}
