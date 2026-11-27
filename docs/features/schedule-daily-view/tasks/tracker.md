@@ -23,7 +23,7 @@
 | [T16](./t16-migration-scheduling-time-interval.md) | Promote staged migration 120000: replace the rate with the daily time interval in scheduling storage, domain and contract | S3 | migration | TBD lead | L | T04, T05, T06, T12 | done |
 | [T17](./t17-migration-org-working-day-start.md) | Promote staged migration 120001: add org.employee_records.working_day_start_minute (one-shot DEFAULT 540, dropped) | S3 | migration | TBD lead | S | T14, T16 | done |
 | [T18](./t18-org-working-day-start-ports.md) | Expose the working-day start through @arv/contracts/org, the employee-record routes and OrgApi employment terms | S3 | ports | TBD lead | M | T17 | todo |
-| [T19](./t19-interval-rules-on-saves.md) | Validate the time interval on allocation saves, apply interval changes from today, and add time overlaps to the impact | S3 | app | TBD lead | M | T15, T16 | todo |
+| [T19](./t19-interval-rules-on-saves.md) | Validate the time interval on allocation saves, apply interval changes from today, and add time overlaps to the impact | S3 | app | TBD lead | M | T15, T16 | done |
 | [T20](./t20-timeline-reads.md) | Serve GET /scheduling/timeline and /scheduling/my-schedule/timeline, and mark overlaps on day-view cells | S3 | ports | TBD lead | L | T15, T16, T18 | todo |
 | [T21](./t21-import-time-per-row.md) | Accept a start and end time per import row and refuse rows with a weekly rate | S3 | app | TBD lead | M | T16 | todo |
 | [T22](./t22-allocation-dialog-times.md) | Finish the allocation dialog for time of day: 15-minute start/end, hours per day and total, errors, overlaps in the warning | S3 | ui | TBD lead | M | T19 | todo |
