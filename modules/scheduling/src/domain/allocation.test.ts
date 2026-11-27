@@ -65,6 +65,31 @@ const rulesOf = <A>(result: Either.Either<A, unknown>) => {
     : [(error as { _tag: string })._tag];
 };
 
+describe('Segment', () => {
+  it.each([
+    ['only a start', 540, null],
+    ['only an end', null, 780],
+  ])('refuses %s: the interval is both minutes or none (leave)', (_name, start, end) => {
+    expect(
+      () =>
+        new Segment({
+          startsOn: '2026-12-01',
+          endsOn: '2026-12-04',
+          startsAtMinute: start,
+          endsAtMinute: end,
+        }),
+    ).toThrow(/both null \(leave\) or both set/);
+  });
+
+  it('takes a daily interval, or none for leave', () => {
+    const at = { startsOn: '2026-12-01', endsOn: '2026-12-04' };
+    expect(new Segment({ ...at, startsAtMinute: 540, endsAtMinute: 780 }).endsAtMinute).toBe(780);
+    expect(new Segment({ ...at, startsAtMinute: null, endsAtMinute: null }).startsAtMinute).toBe(
+      null,
+    );
+  });
+});
+
 describe('addDays', () => {
   it.each([
     ['2026-10-28', -1, '2026-10-27'],

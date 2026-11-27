@@ -37,6 +37,14 @@ describe('history snapshots', () => {
     expect(decodeSnapshot(null)).toBeNull();
   });
 
+  it('refuses a half-set interval: it is neither work nor leave', () => {
+    expect(() =>
+      decodeSnapshot([
+        { startsOn: '2026-12-01', endsOn: '2026-12-04', startsAtMinute: 540, endsAtMinute: null },
+      ]),
+    ).toThrow();
+  });
+
   it('refuses a legacy work segment: those are deleted before the stage 3 migration', () => {
     expect(() =>
       decodeSnapshot([

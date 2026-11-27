@@ -50,14 +50,24 @@ export type SegmentTime =
 /** Leave's segment time: no interval of its own (AC-22). */
 export const FULL_DAY: SegmentTime = { startsAtMinute: null, endsAtMinute: null };
 
-/** One effective-dated stretch of an allocation, both dates inclusive (ADR-0008). */
-export class Segment extends Schema.Class<Segment>('AllocationSegment')({
-  startsOn: IsoDate,
-  endsOn: IsoDate,
-  /** Both null exactly for leave (kind `full-day`); otherwise a `DailyInterval`. */
-  startsAtMinute: Schema.NullOr(Schema.Int),
-  endsAtMinute: Schema.NullOr(Schema.Int),
-}) {}
+/**
+ * One effective-dated stretch of an allocation, both dates inclusive (ADR-0008). The two minutes
+ * are both null (leave) or both set (data-model invariant): a half-set interval is refused, so a
+ * stored row with one is a defect instead of being read as leave by one rule and as work by another.
+ */
+export class Segment extends Schema.Class<Segment>('AllocationSegment')(
+  Schema.Struct({
+    startsOn: IsoDate,
+    endsOn: IsoDate,
+    /** Both null exactly for leave (kind `full-day`); otherwise a `DailyInterval`. */
+    startsAtMinute: Schema.NullOr(Schema.Int),
+    endsAtMinute: Schema.NullOr(Schema.Int),
+  }).pipe(
+    Schema.filter((s) => (s.startsAtMinute === null) === (s.endsAtMinute === null), {
+      message: () => 'startsAtMinute and endsAtMinute are both null (leave) or both set',
+    }),
+  ),
+) {}
 
 /**
  * The aggregate root: one identity for history, version and «last changed by» (ADR-0008).
