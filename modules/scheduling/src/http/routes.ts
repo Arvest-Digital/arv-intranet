@@ -7,6 +7,7 @@ import {
   BoardQuery,
   DayViewQuery,
   FreeListQuery,
+  GestureOutcomesQuery,
   ImportUpload,
   LeaveBooking,
   MyDayViewQuery,
@@ -23,6 +24,7 @@ import { boardQueryFrom, getBoard } from '../application/board';
 import { getDayView } from '../application/day-view';
 import type { AllocationChangedMeanwhile } from '../application/errors';
 import { getFreeList } from '../application/free-list';
+import { getGestureOutcomes } from '../application/gesture-outcomes';
 import { type AllocationView, getAllocation, viewAllocation } from '../application/get-allocation';
 import { listAllocationHistory } from '../application/history';
 import { getImportStatus, importSpreadsheet } from '../application/import-commit';
@@ -49,6 +51,7 @@ import {
   presentAllocationRemoval,
   presentBoard,
   presentFreeList,
+  presentGestureOutcomes,
   presentImportResult,
   presentImportStatus,
   presentMySchedule,
@@ -204,6 +207,43 @@ export const schedulingRoutes = new Hono<HttpEnv>()
         mapSchedulingErrors,
       ),
     ),
+  )
+  // The gesture outcome table (schedule-daily-view S2, ADR-0004): fetched once per gesture.
+  .get(
+    '/scheduling/allocations/:allocationId/gesture-outcomes',
+    validate('param', AllocationIdPath),
+    validate('query', GestureOutcomesQuery),
+    (c) => {
+      const { kind, from, weeks } = c.req.valid('query');
+      return runEffect(
+        c,
+        getGestureOutcomes(AllocationId.make(c.req.valid('param').allocationId), {
+          kind,
+          ...(from === undefined ? {} : { from: from as IsoDate }),
+          ...(weeks === undefined ? {} : { weeks }),
+        }).pipe(
+          Effect.flatMap(
+            withRefs((table) => ({
+              projectIds: table.positions.flatMap((position) =>
+                position.impact === null
+                  ? []
+                  : [
+                      ...position.impact.workOnLeaveDays.map((c) => ProjectId.make(c.projectId)),
+                      ...position.impact.timeOverlaps.flatMap((o) =>
+                        o.allocations.map((a) => ProjectId.make(a.projectId)),
+                      ),
+                    ],
+              ),
+            })),
+          ),
+          Effect.map(presentGestureOutcomes),
+          Effect.catchTag('DayWindowOutOfRange', (error) =>
+            Effect.fail(dayWindowOutOfRange(error)),
+          ),
+          mapSchedulingErrors,
+        ),
+      );
+    },
   )
   .get('/scheduling/allocations/:allocationId', validate('param', AllocationIdPath), (c) =>
     runEffect(

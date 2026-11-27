@@ -1652,7 +1652,7 @@ components:
       properties:
         code:
           type: string
-          enum: [scheduling.past_not_rewritable, scheduling.outside_employment_period, scheduling.project_closed]
+          enum: [scheduling.past_not_rewritable, scheduling.outside_employment_period, scheduling.past_project_close_date, scheduling.project_closed]
         rules:
           type: array
           items:
@@ -1662,7 +1662,7 @@ components:
     GestureOutcome:
       description: One reachable position. Exactly one of `refusal` and `impact` is non-null.
       type: object
-      required: [steps, startsOn, endsOn, weeks, impact, refusal]
+      required: [steps, startsOn, endsOn, weeks, minutesPerWeek, impact, refusal]
       additionalProperties: false
       properties:
         steps:
@@ -1671,9 +1671,13 @@ components:
         startsOn: { type: string, format: date }
         endsOn: { type: string, format: date }
         weeks:
-          description: The resource's figures for each affected week at this position (AC-13, AC-19)
+          description: The resource's figures for each affected week at this position (AC-13, AC-19); empty when refused
           type: array
           items: { $ref: "#/components/schemas/BoardCell" }
+        minutesPerWeek:
+          description: The moved allocation's own minutes in each affected week (AC-19 «the following week gets 8 hours»); empty when refused
+          type: array
+          items: { $ref: "#/components/schemas/WeekMinutes" }
         impact:
           description: What letting go here would make worse; empty lists = saves without confirmation (AC-08)
           oneOf:
@@ -2148,13 +2152,16 @@ components:
             startsOn: "2026-11-27"
             endsOn: "2026-12-01"
             weeks: []
+            minutesPerWeek: []
             impact: null
             refusal: { code: scheduling.past_not_rewritable, rules: [starts_before_today], lastBookableDate: null }
           - steps: 2
             startsOn: "2026-12-02"
             endsOn: "2026-12-04"
             weeks:
-              - { weekStart: "2026-11-30", state: partly-booked, allocatedMinutes: 1680, capacityMinutes: 2400, leaveDays: 0, overbookedDays: [] }
+              - { weekStart: "2026-11-30", state: partly-booked, allocatedMinutes: 1680, capacityMinutes: 2400, leaveDays: 0, overbookedDays: [], daysOver: [] }
+            minutesPerWeek:
+              - { weekStart: "2026-11-30", minutes: 720 }
             impact: { overbookedDays: [], overbookedWeeks: [], workOnLeaveDays: [], timeOverlaps: [] }
             refusal: null
     ImportResult:

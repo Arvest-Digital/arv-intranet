@@ -116,6 +116,63 @@ export const loadSchedule = (
     return schedule;
   });
 
+/** An impact's lists as the confirmation error and the gesture outcome table name them, in exact ticks. */
+export interface ImpactDetails {
+  readonly overbookedDays: ReadonlyArray<OverbookedDay>;
+  readonly overbookedWeeks: ReadonlyArray<OverbookedWeekOfSave>;
+  readonly workOnLeaveDays: ReadonlyArray<WorkOnLeaveDays>;
+  readonly timeOverlaps: ReadonlyArray<TimeOverlapOfSave>;
+}
+
+/** The impact with each allocation named by id and project (AC-10, AC-15, schedule-daily-view AC-06, AC-25). */
+export const impactDetails = (
+  impact: AllocationImpact<Pick<PlannedAllocation, 'id' | 'projectId' | 'segments'>>,
+): ImpactDetails => ({
+  overbookedDays: impact.overbookedDays.map(
+    (day): OverbookedDay => ({
+      date: day.date,
+      capacity: day.capacity,
+      allocated: day.allocated,
+      over: day.over,
+    }),
+  ),
+  overbookedWeeks: impact.overbookedWeeks.map(
+    (week): OverbookedWeekOfSave => ({
+      weekStart: week.weekStart,
+      capacity: week.capacity,
+      allocated: week.allocated,
+      over: week.over,
+      overbookedDays: week.overbookedDays,
+      change: week.change,
+    }),
+  ),
+  workOnLeaveDays: impact.workOnLeaveDays.map(
+    ({ allocation, days }): WorkOnLeaveDays => ({
+      allocationId: allocation.id,
+      projectId: allocation.projectId,
+      days: days as [IsoDate, ...IsoDate[]],
+    }),
+  ),
+  timeOverlaps: impact.timeOverlaps.map(
+    (overlap): TimeOverlapOfSave => ({
+      date: overlap.date,
+      startMinute: overlap.startMinute,
+      endMinute: overlap.endMinute,
+      allocations: [
+        { allocationId: overlap.allocations[0].id, projectId: overlap.allocations[0].projectId },
+        { allocationId: overlap.allocations[1].id, projectId: overlap.allocations[1].projectId },
+      ],
+    }),
+  ),
+});
+
+/** Nothing made worse: saves without a confirmation (AC-08). */
+export const isEmptyImpact = (impact: AllocationImpact<PlannedAllocation>): boolean =>
+  impact.overbookedDays.length === 0 &&
+  impact.overbookedWeeks.length === 0 &&
+  impact.workOnLeaveDays.length === 0 &&
+  impact.timeOverlaps.length === 0;
+
 /**
  * AC-10, AC-15, schedule-daily-view AC-06, AC-25: fails `OverbookingConfirmationRequired` when the
  * impact is not empty, unless the user confirmed — also when only a day is made worse while its
@@ -124,54 +181,7 @@ export const loadSchedule = (
 export const requireConfirmation = (
   impact: AllocationImpact<PlannedAllocation>,
   confirm: boolean | undefined,
-): Effect.Effect<void, OverbookingConfirmationRequired> => {
-  if (confirm === true) return Effect.void;
-  if (
-    impact.overbookedDays.length === 0 &&
-    impact.overbookedWeeks.length === 0 &&
-    impact.workOnLeaveDays.length === 0 &&
-    impact.timeOverlaps.length === 0
-  ) {
-    return Effect.void;
-  }
-  const overbookedDays: ReadonlyArray<OverbookedDay> = impact.overbookedDays.map((day) => ({
-    date: day.date,
-    capacity: day.capacity,
-    allocated: day.allocated,
-    over: day.over,
-  }));
-  const overbookedWeeks: ReadonlyArray<OverbookedWeekOfSave> = impact.overbookedWeeks.map(
-    (week) => ({
-      weekStart: week.weekStart,
-      capacity: week.capacity,
-      allocated: week.allocated,
-      over: week.over,
-      overbookedDays: week.overbookedDays,
-      change: week.change,
-    }),
-  );
-  const workOnLeaveDays: ReadonlyArray<WorkOnLeaveDays> = impact.workOnLeaveDays.map(
-    ({ allocation, days }) => ({
-      allocationId: allocation.id,
-      projectId: allocation.projectId,
-      days: days as [IsoDate, ...IsoDate[]],
-    }),
-  );
-  const timeOverlaps: ReadonlyArray<TimeOverlapOfSave> = impact.timeOverlaps.map((overlap) => ({
-    date: overlap.date,
-    startMinute: overlap.startMinute,
-    endMinute: overlap.endMinute,
-    allocations: [
-      { allocationId: overlap.allocations[0].id, projectId: overlap.allocations[0].projectId },
-      { allocationId: overlap.allocations[1].id, projectId: overlap.allocations[1].projectId },
-    ],
-  }));
-  return Effect.fail(
-    new OverbookingConfirmationRequired({
-      overbookedDays,
-      overbookedWeeks,
-      workOnLeaveDays,
-      timeOverlaps,
-    }),
-  );
-};
+): Effect.Effect<void, OverbookingConfirmationRequired> =>
+  confirm === true || isEmptyImpact(impact)
+    ? Effect.void
+    : Effect.fail(new OverbookingConfirmationRequired(impactDetails(impact)));

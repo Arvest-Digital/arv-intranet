@@ -8,6 +8,8 @@ import {
   Board as BoardDto,
   type AllocationRule as ContractAllocationRule,
   FreeList as FreeListDto,
+  GestureOutcomeTable as GestureOutcomeTableDto,
+  type GestureRefusal,
   ImportCompletedDetails,
   type ImportCompletedDetailsEncoded,
   ImportPreview as ImportPreviewDto,
@@ -24,8 +26,10 @@ import { ConfirmationRequired, Conflict, Invalid, NotFound, Refused } from '@arv
 import type { ProjectId } from '@arv/kernel';
 import { Effect, Option, Schema } from 'effect';
 import type { AllocationRemoved } from '../application/allocations';
+import type { ImpactDetails } from '../application/allocations/context';
 import type { Board, BoardAllocation, BoardCell, BoardRow } from '../application/board';
 import type { FreeListResource } from '../application/free-list';
+import type { GestureOutcomeTable } from '../application/gesture-outcomes';
 import type { AllocationView } from '../application/get-allocation';
 import type { AllocationHistoryItem } from '../application/history';
 import type { MySchedule } from '../application/my-schedule';
@@ -232,22 +236,13 @@ export const allocationVersionConflict = (current: WithRefs<AllocationView>) => 
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-/**
- * AC-10, AC-15, schedule-daily-view AC-06, AC-25: the overbooked days, the overbooked weeks naming
- * their overbooked days, the work on leave days and the time overlaps, with the projects named;
- * nothing was saved until the request is re-sent with `confirm: true` (ADR-0010).
- */
-export const overbookingConfirmationRequired = ({
-  value: impact,
-  refs,
-}: WithRefs<OverbookingConfirmationRequired>) => {
-  const overlapSide = (
-    side: OverbookingConfirmationRequired['timeOverlaps'][number]['allocations'][number],
-  ) => ({
+/** OpenAPI `AllocationImpact`, the projects named (AC-10, AC-15, schedule-daily-view AC-06, AC-25). */
+const impactDto = (refs: Refs, impact: ImpactDetails): AllocationImpact => {
+  const overlapSide = (side: ImpactDetails['timeOverlaps'][number]['allocations'][number]) => ({
     allocationId: side.allocationId,
     project: workProjectRef(refs.project(side.projectId as ProjectId)),
   });
-  const details: AllocationImpact = {
+  return {
     overbookedDays: impact.overbookedDays.map((day) => ({
       date: day.date,
       capacityMinutes: minutes(day.capacity as Ticks),
@@ -275,6 +270,18 @@ export const overbookingConfirmationRequired = ({
       allocations: [overlapSide(overlap.allocations[0]), overlapSide(overlap.allocations[1])],
     })),
   };
+};
+
+/**
+ * AC-10, AC-15, schedule-daily-view AC-06, AC-25: the overbooked days, the overbooked weeks naming
+ * their overbooked days, the work on leave days and the time overlaps, with the projects named;
+ * nothing was saved until the request is re-sent with `confirm: true` (ADR-0010).
+ */
+export const overbookingConfirmationRequired = ({
+  value: impact,
+  refs,
+}: WithRefs<OverbookingConfirmationRequired>) => {
+  const details = impactDto(refs, impact);
   const days = impact.overbookedDays.length;
   const weeks = impact.overbookedWeeks.length;
   const onLeave = impact.workOnLeaveDays.length;
@@ -540,6 +547,50 @@ export const presentImportStatus = ({
       onSome: (completed) => ({ completed: true, run: importResultOf(completed, refs) }),
     }),
   );
+
+/** The code a broken rule answers with: the first entry of `RULE_CODES` naming one of the rules. */
+const ruleCodeOf = (rules: ReadonlyArray<AllocationRule>) =>
+  (
+    RULE_CODES.find((entry) =>
+      (entry.rules as ReadonlyArray<AllocationRule>).some((r) => rules.includes(r)),
+    ) ?? RULE_CODES[1]
+  ).code;
+
+/**
+ * OpenAPI `GestureRefusal`: the code and rules the drop would answer here (AC-14, AC-16). A
+ * reachable position keeps the stored interval and at least one working day, so only the past,
+ * employment and close-date rules can break; any other is a defect, which encoding rejects.
+ */
+const gestureRefusalDto = (reason: AllocationRulesBroken | ProjectClosed): GestureRefusal =>
+  reason._tag === 'ProjectClosed'
+    ? { code: SchedulingErrorCodes.projectClosed, rules: [], lastBookableDate: null }
+    : {
+        code: ruleCodeOf(reason.rules) as GestureRefusal['code'],
+        rules: reason.rules as GestureRefusal['rules'],
+        lastBookableDate: reason.lastBookableDate,
+      };
+
+/** OpenAPI `GestureOutcomeTable` (schedule-daily-view AC-13–AC-16, AC-19; ADR-0004). */
+export const presentGestureOutcomes = ({ value: table, refs }: WithRefs<GestureOutcomeTable>) =>
+  Schema.encodeSync(GestureOutcomeTableDto)({
+    allocationId: table.allocationId,
+    version: table.version,
+    kind: table.kind,
+    from: table.from,
+    to: table.to,
+    positions: table.positions.map((position) => ({
+      steps: position.steps,
+      startsOn: position.startsOn,
+      endsOn: position.endsOn,
+      weeks: position.weeks.map(cellDto),
+      minutesPerWeek: position.weeks.map((week) => ({
+        weekStart: week.weekStart,
+        minutes: minutes(week.change),
+      })),
+      impact: position.impact === null ? null : impactDto(refs, position.impact),
+      refusal: position.refusal === null ? null : gestureRefusalDto(position.refusal),
+    })),
+  });
 
 /**
  * Maps scheduling's domain failures to contract errors and lets every other failure through (the

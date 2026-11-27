@@ -116,13 +116,13 @@ describe('AC-13: a move steps by working days and keeps the working-day count', 
       }),
     ]);
     expect(o.impact).toEqual(noImpact);
-    expect(o.weeks).toEqual([
+    expect(o.weeks).toMatchObject([
       {
         weekStart: '2026-12-07',
+        state: 'partly-booked',
         capacity: Option.some(h(40)),
         allocated: h(12),
         change: h(12),
-        overbooked: false,
         overbookedDays: [],
       },
     ]);
@@ -254,14 +254,15 @@ describe('AC-15: positions carry what they make worse', () => {
     expect(o.impact.timeOverlaps).toMatchObject([
       { date: '2026-12-09', startMinute: NINE, endMinute: NINE + 240 },
     ]);
-    expect(o.weeks).toEqual([
+    expect(o.weeks).toMatchObject([
       {
         weekStart: '2026-12-07',
+        state: 'overbooked',
         capacity: Option.some(h(40)),
         allocated: h(12),
         change: h(4),
-        overbooked: true,
         overbookedDays: ['2026-12-09'],
+        daysOver: [{ date: '2026-12-09', capacity: h(8), allocated: h(12), over: h(4) }],
       },
     ]);
   });
@@ -335,13 +336,13 @@ describe('AC-19: an edge drag keeps the interval and hours per day', () => {
         endsAtMinute: NINE + 240,
       }),
     ]);
-    expect(o.weeks).toEqual([
+    expect(o.weeks).toMatchObject([
       {
         weekStart: '2026-12-21',
+        state: 'partly-booked',
         capacity: Option.some(h(40)),
         allocated: h(8),
         change: h(8),
-        overbooked: false,
         overbookedDays: [],
       },
     ]);
