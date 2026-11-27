@@ -4,7 +4,7 @@ import { createRoutesStub } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
 import { addDays } from '../board';
 import MyScheduleRoute from '../routes/my-schedule';
-import { dayCell, dayViewFixture, W47 } from '../test-data';
+import { dayCell, dayViewFixture, myTimelineFixture, W47 } from '../test-data';
 import { MyDayCards, MyDayGrid } from './my-schedule';
 
 afterEach(cleanup);
@@ -42,11 +42,29 @@ function renderAt(element: React.ReactNode) {
 
 const day = (name: string) => screen.getByRole('cell', { name: new RegExp(`^${name}:`) });
 
-/** Nothing to act on: no buttons, links or form fields (AC-12, read only). */
+/**
+ * Nothing to act on: no buttons or form fields (AC-12, read only); the only links open a day of
+ * the own timeline (AC-30).
+ */
 function expectReadOnly(element: HTMLElement) {
   expect(within(element).queryAllByRole('button')).toEqual([]);
-  expect(within(element).queryAllByRole('link')).toEqual([]);
   expect(within(element).queryAllByRole('textbox')).toEqual([]);
+  for (const link of within(element).queryAllByRole('link')) {
+    expect(link.getAttribute('href')).toMatch(/^\/schedule\/mine\?zoom=timeline&date=/);
+  }
+}
+
+/** The own day view with a time overlap on Tue 17 Nov (AC-25). */
+function withOverlap(view: MyDayView): MyDayView {
+  return {
+    ...view,
+    row: {
+      ...view.row,
+      days: view.row.days.map((cell) =>
+        cell.date === '2026-11-17' ? { ...cell, timeOverlap: true } : cell,
+      ),
+    },
+  };
 }
 
 describe('own day grid, desktop (AC-12)', () => {
@@ -73,6 +91,22 @@ describe('own day grid, desktop (AC-12)', () => {
   it('offers no edit affordance: bars are plain blocks, not buttons', () => {
     renderAt(<MyDayGrid view={myDayView()} today={TODAY} />);
     expectReadOnly(screen.getByRole('table'));
+  });
+
+  it('opens a day of the own timeline from its header (AC-30)', () => {
+    renderAt(<MyDayGrid view={myDayView()} today={TODAY} />);
+    const header = screen.getByRole('link', { name: 'Tue 17 Nov, open the timeline' });
+    expect(header.getAttribute('href')).toBe('/schedule/mine?zoom=timeline&date=2026-11-17');
+  });
+
+  it('marks a day with a time overlap «Booked twice» (AC-25)', () => {
+    renderAt(<MyDayGrid view={withOverlap(myDayView())} today={TODAY} />);
+    const twice = day('Taras Melnyk, Tue 17 Nov');
+    expect(twice.getAttribute('aria-label')).toContain('booked twice');
+    const mark = twice.querySelector('[data-mark="booked-twice"]');
+    expect(mark?.textContent).toBe('Booked twice');
+    expect(mark?.querySelector('svg.lucide')).not.toBeNull();
+    expect(day('Taras Melnyk, Mon 16 Nov').querySelector('[data-mark="booked-twice"]')).toBeNull();
   });
 
   it.each([1, 2, 3, 4] as const)('draws a %i-week window day by day', (weeks) => {
@@ -108,6 +142,20 @@ describe('own day cards, phone (AC-12, sad §8)', () => {
     expect(within(list).getByRole('listitem', { name: /^Sat 21 Nov:/ }).textContent).toContain(
       'Non-working',
     );
+  });
+
+  it('marks a day with a time overlap «Booked twice» and opens a day’s timeline (AC-25, AC-30)', () => {
+    renderAt(<MyDayCards view={withOverlap(myDayView(1))} today={TODAY} />);
+    const tuesday = screen.getByRole('listitem', { name: /^Tue 17 Nov:/ });
+    expect(tuesday.getAttribute('aria-label')).toContain('booked twice');
+    const mark = tuesday.querySelector('[data-mark="booked-twice"]');
+    expect(mark?.textContent).toBe('Booked twice');
+    expect(mark?.querySelector('svg.lucide')).not.toBeNull();
+    expect(
+      within(tuesday)
+        .getByRole('link', { name: 'Tue 17 Nov, open the timeline' })
+        .getAttribute('href'),
+    ).toBe('/schedule/mine?zoom=timeline&date=2026-11-17');
   });
 
   it('is read only', () => {
@@ -158,9 +206,109 @@ describe('my schedule page, day zoom', () => {
     }
   });
 
+  it('offers the own timeline from the zoom, on today when the window shows it (AC-30)', () => {
+    page({
+      kind: 'days',
+      params: { from: null, weeks: null },
+      weeks: 2,
+      today: TODAY,
+      view: myDayView(2),
+    });
+    const zoom = screen.getByRole('navigation', { name: 'Zoom level' });
+    expect(within(zoom).getByRole('link', { name: 'Day' }).getAttribute('href')).toBe(
+      `/schedule/mine?zoom=timeline&date=${TODAY}`,
+    );
+  });
+
   it('tells a user who is not a resource they have no schedule (AC-04)', () => {
     page({ kind: 'not-set-up' });
     screen.getByText(/You’re not set up as a resource yet/);
     expect(screen.queryByRole('table')).toBeNull();
+  });
+});
+
+describe('my schedule page, own timeline (AC-30)', () => {
+  type PageProps = React.ComponentProps<typeof MyScheduleRoute>;
+  const page = (loaderData: unknown) => {
+    const props = { loaderData, params: {}, matches: [] } as unknown as PageProps;
+    renderAt(<MyScheduleRoute {...props} />);
+  };
+  const timeline = (who: 'iryna' | 'taras' = 'iryna') =>
+    page({ kind: 'timeline', today: '2026-11-20', timeline: myTimelineFixture(who) });
+
+  it('shows the day on the time axis on a desktop: working hours, timed blocks, overlap', () => {
+    timeline();
+    const desktop = screen.getByRole('table', { name: 'My timeline for Tue 24 Nov 2026' });
+    expect(desktop.closest('.max-sm\\:hidden')).not.toBeNull();
+    const row = within(desktop).getByRole('rowheader', { name: /^Iryna Bondar/ });
+    expect(row.textContent).toContain('09:00–17:00');
+    expect(
+      within(desktop).getByRole('button', { name: /^Atlas CRM, 4h, 09:00–13:00, booked twice/ }),
+    ).toBeTruthy();
+    expect(desktop.querySelector('[data-mark="booked-twice"]')?.textContent).toContain(
+      'Booked twice 11:00–12:00',
+    );
+    // The legend says what each mark means.
+    expect(screen.getAllByText('Outside working hours').length).toBeGreaterThan(0);
+  });
+
+  it('shows the own leave type and the work on it overbooked', () => {
+    timeline('taras');
+    const desktop = screen.getByRole('table', { name: 'My timeline for Tue 24 Nov 2026' });
+    expect(
+      within(desktop).getByRole('button', { name: /^Sick leave, 8h, 09:00–17:00/ }),
+    ).toBeTruthy();
+    expect(
+      within(desktop).getByRole('button', { name: /^Cobalt billing, 2h, 10:00–12:00, overbooked/ }),
+    ).toBeTruthy();
+  });
+
+  it('lays the day out as a vertical list of time blocks on a phone (390 px)', () => {
+    timeline();
+    const phone = screen.getByRole('list', { name: 'Tue 24 Nov 2026, by time of day' });
+    // Only the phone layout shows below the `sm` breakpoint; the axis hides there.
+    expect(phone.closest('.sm\\:hidden')).not.toBeNull();
+    expect(phone.closest('.max-sm\\:hidden')).toBeNull();
+    expect(within(phone).getAllByRole('listitem')[0]?.getAttribute('aria-label')).toBe(
+      '09:00–13:00: Atlas CRM, 4h, booked twice',
+    );
+  });
+
+  it('steps one day at a time and switches zoom, with no edit control', () => {
+    timeline();
+    expect(screen.getByRole('link', { name: 'Previous day' }).getAttribute('href')).toBe(
+      '/schedule/mine?zoom=timeline&date=2026-11-23',
+    );
+    expect(screen.getByRole('link', { name: 'Next day' }).getAttribute('href')).toBe(
+      '/schedule/mine?zoom=timeline&date=2026-11-25',
+    );
+    expect(screen.getByRole('link', { name: 'Today' }).getAttribute('href')).toBe(
+      '/schedule/mine?zoom=timeline',
+    );
+    const zoom = screen.getByRole('navigation', { name: 'Zoom level' });
+    expect(within(zoom).getByRole('link', { name: 'Day' }).getAttribute('aria-current')).toBe(
+      'true',
+    );
+    expect(within(zoom).getByRole('link', { name: 'Days' }).getAttribute('href')).toBe(
+      '/schedule/mine?zoom=day&from=2026-11-23',
+    );
+    expect(within(zoom).getByRole('link', { name: 'Weeks' }).getAttribute('href')).toBe(
+      '/schedule/mine?from=2026-11-23',
+    );
+    for (const name of [/edit/i, /remove/i, /new allocation/i, /book leave/i, /move/i]) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+    screen.getAllByText('Your schedule is read-only. Ask a planner to change an allocation.');
+  });
+
+  it('explains a day outside the limits, as the day view does (AC-03)', () => {
+    page({ kind: 'timeline-out-of-range', message: 'The schedule shows up to 52 weeks ahead' });
+    screen.getByText('The schedule shows up to 52 weeks ahead');
+    expect(screen.getByRole('link', { name: 'Open today’s timeline' }).getAttribute('href')).toBe(
+      '/schedule/mine?zoom=timeline',
+    );
+    expect(screen.getByRole('link', { name: 'Back to the day view' }).getAttribute('href')).toBe(
+      '/schedule/mine?zoom=day',
+    );
   });
 });

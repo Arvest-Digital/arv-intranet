@@ -250,4 +250,49 @@ describe('legend', () => {
     expect(within(legend).getByText('16/8')).toBeTruthy();
     expect(within(legend).queryByText('Past, view only')).toBeNull();
   });
+
+  it('explains the time-overlap mark in the day zoom only (schedule-daily-view AC-25)', () => {
+    renderAt(<BoardLegend showAttention={false} zoom="day" />);
+    const [item] = within(screen.getByRole('contentinfo')).getAllByText('Booked twice', {
+      selector: 'span',
+    });
+    expect(item?.querySelector('svg.lucide')).not.toBeNull();
+    cleanup();
+    renderAt(<BoardLegend showAttention={false} />);
+    expect(screen.queryByText('Booked twice')).toBeNull();
+  });
+});
+
+describe('time overlaps on the day view (schedule-daily-view AC-25)', () => {
+  /** Iryna's Wed 18 Nov: Atlas and Cobalt at the same time, booked twice. */
+  function withOverlap() {
+    const fixture = dayViewFixture();
+    return {
+      ...fixture,
+      rows: fixture.rows.map((row) => ({
+        ...row,
+        days: row.days.map((cell) =>
+          row.employee.fullName === 'Iryna Bondar' && cell.date === '2026-11-18'
+            ? { ...cell, timeOverlap: true }
+            : cell,
+        ),
+      })),
+    };
+  }
+
+  it('marks a day with a time overlap «Booked twice», with text and icon', () => {
+    renderAt(<PeopleDayGrid data={withOverlap()} today={TODAY} />);
+    const twice = day('Iryna Bondar, Wed 18 Nov');
+    expect(twice.getAttribute('aria-label')).toContain('booked twice');
+    const mark = twice.querySelector('[data-mark="booked-twice"]');
+    expect(mark?.textContent).toBe('Booked twice');
+    expect(mark?.querySelector('svg.lucide')).not.toBeNull();
+    expect(day('Iryna Bondar, Tue 17 Nov').querySelector('[data-mark="booked-twice"]')).toBeNull();
+  });
+
+  it('marks it on the day view by project too', () => {
+    renderAt(<ProjectDayGrid data={withOverlap()} today={TODAY} />);
+    const marks = document.querySelectorAll('[data-mark="booked-twice"]');
+    expect(marks.length).toBeGreaterThan(0);
+  });
 });

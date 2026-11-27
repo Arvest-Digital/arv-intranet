@@ -1,4 +1,4 @@
-import { PlaneIcon } from 'lucide-react';
+import { Layers2Icon, PlaneIcon } from 'lucide-react';
 import { cn } from '~/shared/lib/utils';
 import type { DayCellView } from '../day-view';
 import { StateIcon } from './board-cell';
@@ -10,7 +10,8 @@ const quiet = (view: DayCellView) =>
  * One resource-day on the day view (AC-01): the state icon and figure («4/8», «Away», «—»), and
  * the note under it («+8h over»). The state's text label is in the cell's text (sr-only) and in its
  * tooltip; a leave day that also carries work shows «Away · 4h» with the overbooked icon and the
- * plane (AC-01). Never colour alone (sad §8).
+ * plane (AC-01); a day with a time overlap carries «Booked twice» (schedule-daily-view AC-25).
+ * Never colour alone (sad §8).
  */
 export function DayCellContent({ view }: { view: DayCellView }) {
   return (
@@ -41,6 +42,7 @@ export function DayCellContent({ view }: { view: DayCellView }) {
         >
           {view.figure}
         </span>
+        <BookedTwice view={view} />
       </span>
       {view.note ? (
         <span
@@ -83,6 +85,21 @@ export function DayFigure({ view }: { view: DayCellView }) {
       <StateIcon kind={view.kind} className="size-3" />
       <span className="sr-only">{view.label}</span>
       <span className="num truncate">{view.figure}</span>
+      <BookedTwice view={view} />
+    </span>
+  );
+}
+
+/**
+ * The time-overlap mark on a day (schedule-daily-view AC-25): the icon, its label for screen
+ * readers and in the cell's tooltip (the day columns are too narrow for the words).
+ */
+function BookedTwice({ view }: { view: DayCellView }) {
+  if (!view.timeOverlap) return null;
+  return (
+    <span data-mark="booked-twice" className="ml-auto inline-flex shrink-0">
+      <Layers2Icon aria-hidden="true" className="size-3" />
+      <span className="sr-only">Booked twice</span>
     </span>
   );
 }

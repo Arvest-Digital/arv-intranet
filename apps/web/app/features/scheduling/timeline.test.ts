@@ -3,6 +3,8 @@ import { ATLAS, TEAM_DELIVERY, timelineBlock, timelineFixture } from './test-dat
 import {
   blockLanes,
   dayNav,
+  myTimelineHref,
+  myTimelineItems,
   outsideParts,
   parseTimelineParams,
   timelineAxis,
@@ -39,6 +41,41 @@ describe('timelineHref', () => {
       '/schedule/timeline?date=2026-11-25',
     );
     expect(timelineHref({ date: null, team: null, project: null })).toBe('/schedule/timeline');
+  });
+});
+
+describe('myTimelineHref (AC-30)', () => {
+  it('links the own timeline on the own schedule page, today staying out of the URL', () => {
+    expect(myTimelineHref('2026-11-24')).toBe('/schedule/mine?zoom=timeline&date=2026-11-24');
+    expect(myTimelineHref(null)).toBe('/schedule/mine?zoom=timeline');
+  });
+});
+
+describe('myTimelineItems (AC-30: the day as a vertical list)', () => {
+  it('lists blocks, overlaps and free time by start, a block before what starts with it', () => {
+    const iryna = timelineFixture().rows[2];
+    if (!iryna) throw new Error('fixture');
+    expect(
+      myTimelineItems(iryna).map((item) =>
+        item.kind === 'block'
+          ? `block ${item.block.project?.name} ${timeSpanText(item.block.span)}`
+          : `${item.kind} ${timeSpanText(item.span)}`,
+      ),
+    ).toEqual([
+      'block Atlas CRM 09:00–13:00',
+      'block Cobalt billing 11:00–12:00',
+      'overlap 11:00–12:00',
+      'free 13:00–17:00',
+    ]);
+  });
+
+  it('puts the leave first and the work on it after (AC-22)', () => {
+    const taras = timelineFixture().rows[1];
+    if (!taras) throw new Error('fixture');
+    expect(myTimelineItems(taras).map((item) => item.kind === 'block' && item.block.away)).toEqual([
+      true,
+      false,
+    ]);
   });
 });
 

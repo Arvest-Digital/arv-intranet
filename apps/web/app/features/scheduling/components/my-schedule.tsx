@@ -1,5 +1,6 @@
 import type { BoardAllocation, MyDayView, MySchedule } from '@arv/contracts/scheduling';
-import { ClockIcon, LockIcon, PlaneIcon, UserXIcon } from 'lucide-react';
+import { ClockIcon, Layers2Icon, LockIcon, PlaneIcon, UserXIcon } from 'lucide-react';
+import { Link } from 'react-router';
 import { cn } from '~/shared/lib/utils';
 import { Badge } from '~/shared/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
@@ -17,12 +18,13 @@ import {
   weekRange,
 } from '../board';
 import { type DayGridData, dayCellView, dayName, halfHours, minutesPerDay } from '../day-view';
+import { myTimelineHref } from '../timeline';
 import { AllocationBlock, cellTone, StateIcon, TypeChip, WeekCell } from './board-cell';
 import { currentTint, weekWhen } from './board-grid';
 import { DayPersonRows, DayTable } from './day-grid';
 
 /** Shown under the own schedule: it cannot be changed from here (AC-17, AC-12). */
-const READ_ONLY_NOTE = 'Your schedule is read-only. Ask a planner to change an allocation.';
+export const READ_ONLY_NOTE = 'Your schedule is read-only. Ask a planner to change an allocation.';
 
 /** «8h / day», «Full working days» (leave, AC-15); «Varies» across segments. */
 export function hoursPerDayLabel(allocation: BoardAllocation): string {
@@ -310,6 +312,7 @@ const gridOf = (view: MyDayView): DayGridData => ({
 /**
  * Desktop: the own schedule by day (schedule-daily-view AC-12), the board's day grid with the one
  * row. Read only: no allocation editing context is provided, so bars are plain blocks, not buttons.
+ * Each day header opens that day on the own timeline (AC-30), as the board's day view does (AC-21).
  */
 export function MyDayGrid({ view, today }: { view: MyDayView; today: string }) {
   const data = gridOf(view);
@@ -320,6 +323,7 @@ export function MyDayGrid({ view, today }: { view: MyDayView; today: string }) {
       label="My schedule, one column per day"
       title="Days"
       count={view.days.length}
+      dayHref={myTimelineHref}
     >
       <TableBody className="[&_tr:last-child]:border-b-0">
         <DayPersonRows row={view.row} data={data} today={today} />
@@ -337,8 +341,9 @@ function leaveOn(view: MyDayView, date: string): BoardAllocation | undefined {
 
 /**
  * Phone (390 px): one card per day, top to bottom (PRD §6 Device support, AC-12): the day's state
- * and figure against its capacity, the own leave type, «+4h over» on an overbooked day and the
- * day's allocations with their hours. Read only.
+ * and figure against its capacity, the own leave type, «+4h over» on an overbooked day, «Booked
+ * twice» on a day with a time overlap (schedule-daily-view AC-25) and the day's allocations with
+ * their hours. Read only; the day's name opens it on the own timeline (AC-30).
  */
 export function MyDayCards({ view, today }: { view: MyDayView; today: string }) {
   const work = view.row.allocations
@@ -379,7 +384,13 @@ export function MyDayCards({ view, today }: { view: MyDayView; today: string }) 
               )}
             >
               <div className="flex items-center gap-2 text-[13px] leading-5">
-                <span className="num font-semibold">{dayName(date)}</span>
+                <Link
+                  to={myTimelineHref(date)}
+                  aria-label={`${dayName(date)}, open the timeline`}
+                  className="num rounded-sm font-semibold underline-offset-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/30"
+                >
+                  {dayName(date)}
+                </Link>
                 {date === today ? (
                   <Badge>Today</Badge>
                 ) : date < today ? (
@@ -401,6 +412,15 @@ export function MyDayCards({ view, today }: { view: MyDayView; today: string }) 
                   <span className="num ml-auto text-xs font-medium">{day.note}</span>
                 ) : null}
               </div>
+              {day.timeOverlap ? (
+                <div
+                  data-mark="booked-twice"
+                  className="mt-1 flex items-center gap-1.5 text-[13px] leading-5 font-medium"
+                >
+                  <Layers2Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                  Booked twice
+                </div>
+              ) : null}
               {day.away && day.kind !== 'away' ? (
                 <div className="mt-1 flex items-center gap-1.5 text-[13px] leading-5">
                   <PlaneIcon aria-hidden="true" className="size-3.5 shrink-0" />

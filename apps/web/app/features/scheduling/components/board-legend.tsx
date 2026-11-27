@@ -1,4 +1,4 @@
-import { LockIcon, PlaneIcon } from 'lucide-react';
+import { Layers2Icon, LockIcon, PlaneIcon } from 'lucide-react';
 import type { StateKind } from '../board';
 import { STATE_LABEL } from '../board';
 import { StateIcon } from './board-cell';
@@ -63,12 +63,19 @@ export function BoardLegend({
           </span>
         </>
       ) : (
-        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-          <StateIcon kind="overbooked" />
-          <PlaneIcon aria-hidden="true" className="size-3.5" />
-          Work on a leave day
-          <span className="num text-muted-foreground">Away · 4h</span>
-        </span>
+        <>
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <StateIcon kind="overbooked" />
+            <PlaneIcon aria-hidden="true" className="size-3.5" />
+            Work on a leave day
+            <span className="num text-muted-foreground">Away · 4h</span>
+          </span>
+          {/* schedule-daily-view AC-25: two allocations at the same time of day. */}
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <Layers2Icon aria-hidden="true" className="size-3.5" />
+            Booked twice
+          </span>
+        </>
       )}
     </footer>
   );

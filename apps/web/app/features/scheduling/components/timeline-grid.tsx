@@ -60,7 +60,7 @@ export const TIMELINE_MARK_ICON: Record<TimelineMark, LucideIcon> = {
   'outside-working-hours': ClockFadingIcon,
 };
 
-function MarkIcon({ mark, className }: { mark: TimelineMark; className?: string }) {
+export function MarkIcon({ mark, className }: { mark: TimelineMark; className?: string }) {
   const Icon = TIMELINE_MARK_ICON[mark];
   return (
     <Icon
@@ -96,15 +96,16 @@ const gridLines = (axis: TimelineAxis, quarters: boolean): React.CSSProperties =
  * The one-day timeline (AC-21): a sticky name column with each person's working hours, a time
  * axis of at least 08:00–18:00 widened to fit, and per person their working hours as a quiet band,
  * their free time, their allocations as blocks at their times, overlaps and the day's figure
- * («6/8») at the row end. Always one row per person. View only.
+ * («6/8») at the row end. Always one row per person. View only. The own timeline (AC-30) draws
+ * its one row under its own `label`.
  */
-export function TimelineGrid({ data }: { data: Timeline }) {
+export function TimelineGrid({ data, label }: { data: Timeline; label?: string }) {
   const axis = timelineAxis(data.rows);
   const trackWidth = ((axis.endMinute - axis.startMinute) / 60) * HOUR_WIDTH;
   const range = `${clockOf(axis.startMinute)}–${clockOf(axis.endMinute)}`;
   return (
     <table
-      aria-label={`Timeline for ${timelineDayName(data.date)}, one row per person`}
+      aria-label={label ?? `Timeline for ${timelineDayName(data.date)}, one row per person`}
       className="w-full table-fixed border-separate border-spacing-0 text-sm"
       style={{ minWidth: `calc(var(--namew) + ${trackWidth + FIGURE_WIDTH}px)` }}
     >

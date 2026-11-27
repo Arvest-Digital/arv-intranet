@@ -23,6 +23,18 @@ describe('dayCellView', () => {
     const view = dayCellView(dayCell('2026-11-26', 'partly-booked', 8, 8, true));
     expect(view).toMatchObject({ kind: 'away', figure: 'Away', note: null });
   });
+
+  it('marks a day with a time overlap as booked twice, in words too (AC-25)', () => {
+    const plain = dayCellView(dayCell('2026-11-24', 'partly-booked', 5, 8));
+    expect(plain.timeOverlap).toBe(false);
+    expect(plain.description).not.toContain('booked twice');
+    const view = dayCellView({
+      ...dayCell('2026-11-24', 'partly-booked', 5, 8),
+      timeOverlap: true,
+    });
+    expect(view).toMatchObject({ kind: 'partly-booked', figure: '5/8', timeOverlap: true });
+    expect(view.description).toBe('Partly booked · 5h of 8h · booked twice');
+  });
 });
 
 describe('minutesPerDay', () => {

@@ -1,11 +1,11 @@
-import { MyDayView, MySchedule } from '@arv/contracts/scheduling';
+import { MyDayView, MySchedule, MyTimeline } from '@arv/contracts/scheduling';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { Schema } from 'effect';
 import { createElement } from 'react';
 import { createRoutesStub } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
 import { fakeApi, json } from '../../../test/fake-api';
-import { dayViewFixture, mySchedule } from '../test-data';
+import { dayViewFixture, mySchedule, myTimelineFixture } from '../test-data';
 import MyScheduleRoute, { loader } from './my-schedule';
 
 const WEB = 'http://web.test';
@@ -173,6 +173,58 @@ describe('my schedule loader, day zoom (schedule-daily-view AC-12)', () => {
   });
 });
 
+describe('my schedule loader, own timeline (schedule-daily-view AC-30, flow 10)', () => {
+  const timelineAnswer = () => json(Schema.encodeSync(MyTimeline)(myTimelineFixture('taras')));
+
+  it('reads the own timeline for the day in the URL and returns it read only', async () => {
+    const { fake, result } = load(timelineAnswer, '?zoom=timeline&date=2026-11-24');
+    expect(body(await result)).toMatchObject({
+      kind: 'timeline',
+      timeline: {
+        date: '2026-11-24',
+        row: {
+          employee: { fullName: 'Taras Melnyk' },
+          // The own leave keeps its type (AC-30).
+          blocks: [{ away: true, project: { name: 'Sick leave' } }, { away: false }],
+        },
+      },
+    });
+    expect(dayCall(fake)).toEqual({
+      path: '/scheduling/my-schedule/timeline',
+      query: { date: '2026-11-24' },
+    });
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('opens on today without a date, or with one that cannot be right', async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    for (const query of ['?zoom=timeline', '?zoom=timeline&date=2026-02-30']) {
+      const { fake, result } = load(timelineAnswer, query);
+      await result;
+      expect(dayCall(fake).query).toEqual({ date: today });
+    }
+  });
+
+  it('explains a day outside the limits with the api’s message (AC-03)', async () => {
+    const message = 'The timeline shows a day within 12 months back and 52 weeks ahead';
+    const { result } = load(
+      () =>
+        json(
+          { error: { _tag: 'ValidationError', code: 'scheduling.window_out_of_range', message } },
+          400,
+        ),
+      '?zoom=timeline&date=2028-11-24',
+    );
+    expect(body(await result)).toEqual({ kind: 'timeline-out-of-range', message });
+  });
+
+  it('tells a login with no employee record it has no schedule (AC-04)', async () => {
+    const { fake, result } = load(notAResource, '?zoom=timeline&date=2026-11-24');
+    expect(body(await result)).toEqual({ kind: 'not-set-up' });
+    expect(dayCall(fake).path).toBe('/scheduling/my-schedule/timeline');
+  });
+});
+
 describe('my schedule links near the 52-weeks-ahead limit (AC-03)', () => {
   afterEach(cleanup);
 
@@ -201,6 +253,8 @@ describe('my schedule links near the 52-weeks-ahead limit (AC-03)', () => {
       // Twelve weeks must start by 30 Aug 2027.
       ['Weeks', '/my-schedule?from=2027-08-30'],
       ['Days', '/my-schedule?zoom=day&from=2027-11-08'],
+      // The own timeline opens on the window's first day when today is not in it (AC-30).
+      ['Day', '/schedule/mine?zoom=timeline&date=2027-11-08'],
     ]);
     expect(await hrefs('Zoom: number of week columns')).toEqual([
       ['1 week', '/my-schedule?zoom=day&from=2027-11-08&weeks=1'],
@@ -217,6 +271,7 @@ describe('my schedule links near the 52-weeks-ahead limit (AC-03)', () => {
     expect(await hrefs('Zoom level')).toEqual([
       ['Weeks', '/my-schedule?from=2027-08-30'],
       ['Days', '/my-schedule?zoom=day&from=2027-11-08'],
+      ['Day', '/schedule/mine?zoom=timeline&date=2027-11-15'],
     ]);
   });
 });
