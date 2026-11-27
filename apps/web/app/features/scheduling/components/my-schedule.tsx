@@ -398,14 +398,7 @@ export function MyDayCards({ view, today }: { view: MyDayView; today: string }) 
                 <StateIcon kind={day.kind} className="size-4" />
                 <span className="font-medium">{state}</span>
                 {day.note ? (
-                  <span
-                    className={cn(
-                      'num ml-auto text-xs font-medium',
-                      day.kind === 'overbooked' && 'text-overload',
-                    )}
-                  >
-                    {day.note}
-                  </span>
+                  <span className="num ml-auto text-xs font-medium">{day.note}</span>
                 ) : null}
               </div>
               {day.away && day.kind !== 'away' ? (

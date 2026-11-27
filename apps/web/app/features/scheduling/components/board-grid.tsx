@@ -403,8 +403,8 @@ function TeamRows({
             <span className="flex items-center gap-1.5">
               <span className="num">{total.figure}</span>
               {total.over > 0 ? (
-                <span className="inline-flex items-center gap-0.5 font-medium text-overload">
-                  <TriangleAlertIcon aria-hidden="true" className="size-3" />
+                <span className="inline-flex items-center gap-0.5 font-medium">
+                  <TriangleAlertIcon aria-hidden="true" className="size-3 text-overload" />
                   {total.over} over
                 </span>
               ) : null}

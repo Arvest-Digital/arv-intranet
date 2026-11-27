@@ -240,8 +240,8 @@ function DayTeamRows({
             <span className="flex min-w-0 flex-col">
               <span className="num truncate">{total.figure}</span>
               {total.over > 0 ? (
-                <span className="inline-flex items-center gap-0.5 font-medium text-overload">
-                  <TriangleAlertIcon aria-hidden="true" className="size-3 shrink-0" />
+                <span className="inline-flex items-center gap-0.5 font-medium">
+                  <TriangleAlertIcon aria-hidden="true" className="size-3 shrink-0 text-overload" />
                   {total.over} over
                 </span>
               ) : null}
