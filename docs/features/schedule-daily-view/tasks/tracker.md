@@ -33,7 +33,7 @@
 | [T26](./t26-s3-e2e.md) | Add stage 3 e2e: timeline spec with an axe audit, booking with a time and an overlap warning, working-day start | S3 | tests | TBD lead | M | T22, T23, T24, T25 | done |
 | [T27](./t27-s3-release-runbook-and-docs.md) | Write the stage 3 release runbook (ADR-0003 guard, QG-4 count check) and fold the S3 delta into the base contract and ARCHITECTURE.md | S3 | docs | TBD lead | S | T16, T17, T20 | review |
 | [T28](./t28-decide-drag-and-drop-support.md) | Decide the drag-and-drop support for the gesture island and record it as an ADR | S2 | docs | TBD lead | S | — | done |
-| [T29](./t29-gesture-outcomes-domain.md) | Compute every reachable move and edge position of a gesture by working days in gesture-outcomes.ts | S2 | domain | TBD lead | L | T01, T15, T16 | todo |
+| [T29](./t29-gesture-outcomes-domain.md) | Compute every reachable move and edge position of a gesture by working days in gesture-outcomes.ts | S2 | domain | TBD lead | L | T01, T15, T16 | done |
 | [T30](./t30-gesture-outcomes-read-and-drop.md) | Serve GET /scheduling/allocations/{id}/gesture-outcomes and harden the gesture drop on PATCH (version, confirm, permission at drop) | S2 | ports | TBD lead | M | T29, T19 | todo |
 | [T31](./t31-pointer-gesture-island.md) | Build the pointer gesture island over the day grid: move and edge drags with a live preview, drop to save, confirm or revert | S2 | ui | TBD lead | L | T28, T30, T10 | todo |
 | [T32](./t32-keyboard-gestures.md) | Add keyboard move and stretch to the gesture island (arrow keys, confirm, Escape to cancel) | S2 | ui | TBD lead | M | T31 | todo |
