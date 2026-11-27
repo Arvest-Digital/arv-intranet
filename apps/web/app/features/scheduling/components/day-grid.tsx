@@ -1,5 +1,5 @@
 import type { DayViewRow } from '@arv/contracts/scheduling';
-import { ClockIcon, PlaneIcon, TriangleAlertIcon } from 'lucide-react';
+import { ClockIcon, PlaneIcon } from 'lucide-react';
 import { useState } from 'react';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
@@ -20,7 +20,7 @@ import {
   weekMark,
 } from '../day-view';
 import { Swatch } from './board-by-project';
-import { cellTone, TypeChip } from './board-cell';
+import { cellTone, OverCount, TypeChip } from './board-cell';
 import {
   currentTint,
   ExpandToggle,
@@ -239,12 +239,7 @@ function DayTeamRows({
           >
             <span className="flex min-w-0 flex-col">
               <span className="num truncate">{total.figure}</span>
-              {total.over > 0 ? (
-                <span className="inline-flex items-center gap-0.5 font-medium">
-                  <TriangleAlertIcon aria-hidden="true" className="size-3 shrink-0 text-overload" />
-                  {total.over} over
-                </span>
-              ) : null}
+              {total.over > 0 ? <OverCount over={total.over} /> : null}
             </span>
           </TableCell>
         ))}

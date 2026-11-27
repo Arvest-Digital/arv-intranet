@@ -22,12 +22,13 @@ export function DayBar({
   row: Pick<DayViewRow, 'employee' | 'employmentEnd' | 'weeks'>;
 }) {
   const range = dayRangeName(bar.from, bar.to);
-  const text = `${bar.name}${bar.rate ? `, ${bar.rate}` : ''}, ${range}`;
+  const tail = `${bar.rate ? `, ${bar.rate}` : ''}, ${range}`;
+  const text = `${bar.name}${tail}`;
   // The type chip shows on bars wider than two days.
   const type =
     bar.allocation.project && bar.span > 2 ? TYPE_LABEL[bar.allocation.project.type] : null;
   // The accessible name starts with the words the bar shows, in their order (WCAG 2.5.3).
-  const name = `${bar.name}${type ? `, ${type}` : ''}${bar.rate ? `, ${bar.rate}` : ''}, ${range}`;
+  const name = `${bar.name}${type ? `, ${type}` : ''}${tail}`;
   const week = mondayOf(bar.from);
   const cell: BoardCell | undefined = row.weeks.find((w) => w.weekStart === week);
   const editing = useAllocationEditing();

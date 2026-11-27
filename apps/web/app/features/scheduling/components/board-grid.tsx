@@ -1,5 +1,5 @@
 import type { Board, BoardAllocation, BoardRow } from '@arv/contracts/scheduling';
-import { ChevronDownIcon, ClockIcon, LockIcon, TriangleAlertIcon } from 'lucide-react';
+import { ChevronDownIcon, ClockIcon, LockIcon } from 'lucide-react';
 import { useState } from 'react';
 import { cn } from '~/shared/lib/utils';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
@@ -17,7 +17,14 @@ import {
   weekRange,
 } from '../board';
 import { AllocationPopover, NewAllocationCellButton } from './allocation-popover';
-import { AllocationBlock, cellTone, TypeChip, WeekCell, WeekDetailCell } from './board-cell';
+import {
+  AllocationBlock,
+  cellTone,
+  OverCount,
+  TypeChip,
+  WeekCell,
+  WeekDetailCell,
+} from './board-cell';
 
 /** Where a week sits relative to today, for its tint and «view only» (AC-01). */
 export const weekWhen = (week: string, currentMonday: string) =>
@@ -402,12 +409,7 @@ function TeamRows({
           <TableCell key={board.weeks[i]} title={total.title} className={groupCellClass}>
             <span className="flex items-center gap-1.5">
               <span className="num">{total.figure}</span>
-              {total.over > 0 ? (
-                <span className="inline-flex items-center gap-0.5 font-medium">
-                  <TriangleAlertIcon aria-hidden="true" className="size-3 text-overload" />
-                  {total.over} over
-                </span>
-              ) : null}
+              {total.over > 0 ? <OverCount over={total.over} /> : null}
             </span>
           </TableCell>
         ))}
