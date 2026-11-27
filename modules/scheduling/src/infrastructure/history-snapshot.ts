@@ -41,5 +41,5 @@ const StoredSnapshot = Schema.NullOr(Schema.Array(Schema.Union(Segment, LegacyLe
 export const encodeSnapshot = Schema.encodeSync(Snapshot);
 
 /** Reads a stored snapshot, in the current or the legacy leave shape; anything else is a defect. */
-export const decodeSnapshot = (stored: unknown): ReadonlyArray<Segment> | null =>
-  Schema.decodeUnknownSync(StoredSnapshot)(stored);
+export const decodeSnapshot: (stored: unknown) => ReadonlyArray<Segment> | null =
+  Schema.decodeUnknownSync(StoredSnapshot);

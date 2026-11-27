@@ -10,7 +10,7 @@ export const TICKS_PER_MINUTE = 420;
 export const MINUTES_PER_HOUR = 60;
 export const TICKS_PER_HOUR = TICKS_PER_MINUTE * MINUTES_PER_HOUR;
 
-/** A stored amount: whole minutes (contract minutes, allocation rate minutes). */
+/** A stored amount: whole minutes (contract minutes, interval minutes). */
 export const Minutes = Schema.Int.pipe(Schema.brand('Minutes'));
 export type Minutes = typeof Minutes.Type;
 

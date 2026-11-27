@@ -80,8 +80,7 @@ describe('createAllocation', () => {
           projectId: project.id,
           startsOn: '2026-11-02',
           endsOn: '2026-11-27',
-          startsAtMinute: 540,
-          endsAtMinute: 540 + (20 * H) / 5,
+          ...weekly(20),
         }),
       ),
     );
@@ -139,8 +138,7 @@ describe('createAllocation', () => {
           projectId: project.id,
           startsOn: '2026-10-26',
           endsOn: '2026-11-06',
-          startsAtMinute: 540,
-          endsAtMinute: 540 + (20 * H) / 5,
+          ...weekly(20),
         }),
       ),
     );
@@ -209,8 +207,7 @@ describe('createAllocation', () => {
           projectId: project.id,
           startsOn: '2026-11-02',
           endsOn: '2026-11-06',
-          startsAtMinute: 540,
-          endsAtMinute: 540 + (40 * H) / 5,
+          ...weekly(40),
         }),
       ),
     );
@@ -227,8 +224,7 @@ describe('createAllocation', () => {
           projectId: project.id,
           startsOn: '2026-11-02',
           endsOn: '2026-11-06',
-          startsAtMinute: 540,
-          endsAtMinute: 540 + (8 * H) / 5,
+          ...weekly(8),
         }),
       ),
     );
@@ -248,8 +244,7 @@ describe('createAllocation', () => {
           projectId: project.id,
           startsOn: '2026-11-02',
           endsOn: '2026-11-30',
-          startsAtMinute: 540,
-          endsAtMinute: 540 + (20 * H) / 5,
+          ...weekly(20),
         }),
       ),
     );
@@ -273,8 +268,7 @@ describe('createAllocation', () => {
           projectId: project.id,
           startsOn: '2026-11-02',
           endsOn: '2026-11-06',
-          startsAtMinute: 540,
-          endsAtMinute: 540 + (8 * H) / 5,
+          ...weekly(8),
         }),
       ),
     );
@@ -604,8 +598,7 @@ describe('permissions (AC-12, AC-14)', () => {
           projectId: project.id,
           startsOn: '2026-11-02',
           endsOn: '2026-11-06',
-          startsAtMinute: 540,
-          endsAtMinute: 540 + (8 * H) / 5,
+          ...weekly(8),
         }),
         viewer,
       ),
@@ -628,8 +621,7 @@ describe('permissions (AC-12, AC-14)', () => {
       projectId: project.id,
       startsOn: '2026-11-02',
       endsOn: '2026-11-06',
-      startsAtMinute: 540,
-      endsAtMinute: 540 + (10 * H) / 5,
+      ...weekly(10),
     };
 
     const saved = right(await as(createAllocation(input), planner));

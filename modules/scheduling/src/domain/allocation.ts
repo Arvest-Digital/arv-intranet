@@ -1,6 +1,6 @@
 import { EmployeeId, ProjectId } from '@arv/kernel';
 import { Array as Arr, Either, Option, Schema } from 'effect';
-import { addDays, isFullDay } from './capacity';
+import { addDays } from './capacity';
 import {
   type AllocationRule,
   AllocationRulesBroken,
@@ -15,7 +15,7 @@ export const IsoDate = Schema.String.pipe(Schema.pattern(/^\d{4}-\d{2}-\d{2}$/))
 export type IsoDate = typeof IsoDate.Type;
 
 /** `date` shifted by `days` calendar days: the calendar arithmetic lives in `capacity.ts` (T18). */
-export { addDays, isFullDay };
+export { addDays };
 
 const minDate = (a: IsoDate | null, b: IsoDate | null): IsoDate | null =>
   a === null ? b : b === null ? a : a < b ? a : b;
@@ -151,10 +151,6 @@ export const intervalRules = (time: SegmentTime): AllocationRule[] => {
   if (start < 0 || end > MINUTES_PER_DAY) rules.push('hours_over_24_per_day');
   return rules;
 };
-
-/** Hours per day a work segment books: its interval's length (ADR-0002); 0 for leave. */
-export const intervalMinutes = (segment: SegmentTime): number =>
-  segment.startsAtMinute === null ? 0 : segment.endsAtMinute - segment.startsAtMinute;
 
 /**
  * The rules a booked stretch `[startsOn, endsOn]` must meet: end not before start, inside the

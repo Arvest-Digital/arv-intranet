@@ -178,12 +178,12 @@ describe('property: a full week sums to the contract exactly', () => {
   });
 });
 
-describe('rate → per-day spread', () => {
+describe('interval → per-day spread', () => {
   it.each([
-    { name: 'week rate on a working day', s: weekly(40), date: MON, expected: hours(8) },
-    { name: 'week rate on a weekend day', s: weekly(40), date: SUN, expected: hours(0) },
+    { name: 'an interval on a working day', s: weekly(40), date: MON, expected: hours(8) },
+    { name: 'an interval on a weekend day', s: weekly(40), date: SUN, expected: hours(0) },
     {
-      name: 'week rate on a holiday',
+      name: 'an interval on a holiday',
       s: weekly(40),
       date: THU,
       holidays: [THU],
@@ -192,7 +192,7 @@ describe('rate → per-day spread', () => {
     { name: 'before the segment', s: weekly(40, TUE), date: MON, expected: hours(0) },
     { name: 'after the segment', s: weekly(40, MON, TUE), date: WED, expected: hours(0) },
     {
-      name: 'day rate',
+      name: 'a 4-hour interval',
       s: { startsOn: MON, endsOn: FRI, startsAtMinute: 540, endsAtMinute: 540 + 4 * 60 } as const,
       date: TUE,
       expected: hours(4),
