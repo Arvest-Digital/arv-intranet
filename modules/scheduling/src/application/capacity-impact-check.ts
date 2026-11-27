@@ -19,7 +19,7 @@ import {
   isWorkingDay,
 } from '../domain/capacity';
 import { madeWorse, overbookingOf } from '../domain/overbooking';
-import { TICKS_PER_MINUTE, type Ticks } from '../domain/ticks';
+import { TICKS_PER_MINUTE, type Ticks, ZERO_TICKS } from '../domain/ticks';
 import { dailyFigures, type ScheduledAllocation } from '../domain/weekly-figures';
 import { termsOf } from './allocations/context';
 import { AllocationRepository } from './ports';
@@ -42,6 +42,9 @@ const dayLossReason = (before: Side, after: Side, date: IsoDate): Option.Option<
 
 /** Exact ticks → exact minutes, possibly fractional; the web rounds for display. */
 const exactMinutes = (ticks: Ticks) => ticks / TICKS_PER_MINUTE;
+
+/** Whole minutes for the warning; rounded up so a sliver over never reads as 0. */
+const minutesOverUp = (ticks: Ticks) => Math.ceil(ticks / TICKS_PER_MINUTE);
 
 /**
  * The weeks of `from`…`to` that `after` makes worse than `before`, judged per day and per week like
@@ -75,8 +78,7 @@ const madeOverbooked = (
     weekStart: week.weekStart,
     allocatedMinutes: exactMinutes(week.allocated),
     capacityMinutes: exactMinutes(week.capacity),
-    // Whole minutes for the warning; rounded up so a sliver over never reads as 0.
-    overMinutes: Math.ceil(week.over / TICKS_PER_MINUTE),
+    overMinutes: minutesOverUp(week.over),
     overbookedDays: week.overbookedDays,
     daysOver: week.overbookedDays.flatMap((date) => {
       const day = daysAfter.get(date);
@@ -86,18 +88,19 @@ const madeOverbooked = (
           date,
           capacityMinutes: exactMinutes(day.capacity),
           allocatedMinutes: exactMinutes(day.allocated),
-          overMinutes: Math.ceil(day.over / TICKS_PER_MINUTE),
+          overMinutes: minutesOverUp(day.over),
         },
       ];
     }),
     // Booked days from today on that the change takes out of the working week (design V3).
     daysLost: eachDay(week.weekStart, addDays(week.weekStart, 6)).flatMap((date) => {
-      const booked = bookedBefore.get(date) ?? 0;
+      const booked = bookedBefore.get(date) ?? ZERO_TICKS;
       if (date < today || booked <= 0) return [];
-      return Option.match(dayLossReason(before, after, date), {
-        onNone: () => [],
-        onSome: (reason) => [{ date, reason, bookedMinutes: exactMinutes(booked as Ticks) }],
-      });
+      return Option.toArray(dayLossReason(before, after, date)).map((reason) => ({
+        date,
+        reason,
+        bookedMinutes: exactMinutes(booked),
+      }));
     }),
   }));
 };
