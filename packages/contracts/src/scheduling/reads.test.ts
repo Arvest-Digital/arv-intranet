@@ -434,6 +434,7 @@ const overbookedWeekCell = {
   capacityMinutes: 2400,
   leaveDays: 0,
   overbookedDays: ['2026-12-02'],
+  daysOver: [{ date: '2026-12-02', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 }],
 };
 // DayOverbookingConfirmationRequired and LeaveConfirmationRequired details, without `timeOverlaps`.
 const dayImpact = {
@@ -447,6 +448,8 @@ const dayImpact = {
       allocatedMinutes: 2400,
       overMinutes: 0,
       overbookedDays: ['2026-12-02'],
+      existingMinutes: 1440,
+      changeMinutes: 960,
     },
   ],
   workOnLeaveDays: [],
@@ -462,6 +465,8 @@ const leaveImpact = {
       allocatedMinutes: 2640,
       overMinutes: 240,
       overbookedDays: ['2026-12-03'],
+      existingMinutes: 2400,
+      changeMinutes: 240,
     },
   ],
   workOnLeaveDays: [
@@ -506,14 +511,32 @@ describe('schedule-daily-view stage 1 contracts round-trip the OpenAPI examples'
 });
 
 describe('schedule-daily-view stage 1 shapes are additive', () => {
-  it('week cells still decode without overbookedDays', () => {
-    const { overbookedDays: _cellDays, ...weekCell } = overbookedWeekCell;
+  it('week cells still decode without overbookedDays and daysOver', () => {
+    const { overbookedDays: _cellDays, daysOver: _daysOver, ...weekCell } = overbookedWeekCell;
     expect(roundTrips(BoardCell, weekCell)).toEqual(weekCell);
   });
 
   it('the impact of every save names its overbooked days (T04)', () => {
     const { overbookedDays: _impactDays, ...weekImpact } = dayImpact;
     expect(decodes(AllocationImpact, { ...weekImpact, overbookedWeeks: [] })).toBe(false);
+  });
+
+  it('a week of the impact splits its hours into existing and this change (T34)', () => {
+    const week = dayImpact.overbookedWeeks[0];
+    expect(week && week.existingMinutes + week.changeMinutes).toBe(week?.allocatedMinutes);
+    const { changeMinutes: _change, ...withoutSplit } = week ?? {};
+    expect(decodes(WeekOver, withoutSplit)).toBe(false);
+  });
+
+  it('a cell names the hours over of each overbooked day (T34)', () => {
+    expect(
+      decodes(BoardCell, {
+        ...overbookedWeekCell,
+        daysOver: [
+          { date: 'Wednesday', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 },
+        ],
+      }),
+    ).toBe(false);
   });
 
   it('day views keep the rate segment until stage 3 (D-5)', () => {

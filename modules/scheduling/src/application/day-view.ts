@@ -6,6 +6,7 @@ import type { IsoDate } from '../domain/allocation';
 import { eachDay, type Holidays } from '../domain/capacity';
 import { type DayCell, dayCells } from '../domain/daily-figures';
 import { DayWindowOutOfRange } from '../domain/errors';
+import { type DayOver, overbookedDays as daysOverOf } from '../domain/overbooking';
 import { employmentEndView, type Viewer } from '../domain/visibility';
 import { type WeekFigures, weeksOfDays } from '../domain/weekly-figures';
 import { termsOf } from './allocations/context';
@@ -62,6 +63,8 @@ export const dayWindow = (
 export interface DayViewWeek extends WeekFigures {
   /** Its overbooked days, in date order (schedule-daily-view AC-06, AC-07). */
   readonly overbookedDays: ReadonlyArray<IsoDate>;
+  /** The same days with their figures, for «Wed +8h» (design V3). */
+  readonly daysOver: ReadonlyArray<DayOver>;
 }
 
 /** One resource row of the day view, already redacted for the viewer. */
@@ -87,6 +90,7 @@ const dayViewWeek = (week: WeekFigures, days: ReadonlyArray<DayCell>): DayViewWe
     ...week,
     state: week.state === 'partly-booked' && overbookedDays.length > 0 ? 'overbooked' : week.state,
     overbookedDays,
+    daysOver: daysOverOf(days),
   };
 };
 

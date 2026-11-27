@@ -168,6 +168,8 @@ describe('createAllocation', () => {
         allocated: 40 * TICKS_PER_HOUR,
         over: 8 * TICKS_PER_HOUR,
         overbookedDays: monToThu,
+        // 24 h existing + 16 h of this allocation (design V3 availability chart).
+        change: 16 * TICKS_PER_HOUR,
       },
     ]);
     // 10 hours on each of the 4 working days against 8 (schedule-daily-view AC-06).
@@ -400,6 +402,8 @@ describe('changeAllocation', () => {
         allocated: 50 * TICKS_PER_HOUR,
         over: 10 * TICKS_PER_HOUR,
         overbookedDays: ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06'],
+        // The changed allocation's new 20 h; the other 30 h are existing.
+        change: 20 * TICKS_PER_HOUR,
       },
     ]);
     expect((warning as OverbookingConfirmationRequired).overbookedDays).toHaveLength(5);

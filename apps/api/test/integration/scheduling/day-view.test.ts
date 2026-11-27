@@ -218,6 +218,7 @@ describe('GET /scheduling/day-view (AC-01, AC-03, AC-04)', () => {
         capacityMinutes: 2400,
         leaveDays: 0,
         overbookedDays: [],
+        daysOver: [],
       },
       {
         weekStart: NEXT_MONDAY(),
@@ -226,6 +227,7 @@ describe('GET /scheduling/day-view (AC-01, AC-03, AC-04)', () => {
         capacityMinutes: 1920,
         leaveDays: 1,
         overbookedDays: [],
+        daysOver: [],
       },
     ]);
     // The allocation as one bar (its segment), the leave as «away» with no type for this viewer.

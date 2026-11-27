@@ -82,11 +82,13 @@ export type OverbookedDay = typeof OverbookedDay.Type;
 
 /**
  * A week a save would overbook, naming its overbooked days (schedule-daily-view AC-06); `over` is
- * zero when only its days are overbooked («40/40»).
+ * zero when only its days are overbooked («40/40»). `change` is the saved allocation's share of
+ * `allocated`; the rest is the resource's other allocations (design V3 availability chart).
  */
 export const OverbookedWeekOfSave = Schema.Struct({
   ...OverbookedWeek.fields,
   overbookedDays: Schema.Array(Schema.String),
+  change: Schema.Number,
 });
 export type OverbookedWeekOfSave = typeof OverbookedWeekOfSave.Type;
 

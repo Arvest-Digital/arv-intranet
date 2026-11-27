@@ -9,7 +9,7 @@ import {
   isoWeekStart,
   isoWeeksInRange,
 } from './capacity';
-import { subtractTicks, type Ticks, ZERO_TICKS } from './ticks';
+import { subtractTicks, sumTicks, type Ticks, ZERO_TICKS } from './ticks';
 import {
   type DayFigures,
   dailyFigures,
@@ -208,12 +208,46 @@ export const workOnLeaveDays = <A extends ScheduledAllocation>(
 const isLeave = (allocation: ScheduledAllocation): boolean =>
   allocation.segments.some((segment) => segment.ratePeriod === 'full-day');
 
+/**
+ * A week a save makes worse, with the part of its allocated ticks the saved allocation brings
+ * (`change`); the rest is the resource's other allocations (design V3 availability chart).
+ */
+export interface WeekOverOfSave extends WeekOver {
+  /** The saved allocation's own ticks in the whole week; at most `allocated`. */
+  readonly change: Ticks;
+}
+
+/**
+ * `weeks` with the ticks `proposed` alone allocates in each of them, judged over the whole week
+ * like the weeks themselves, so `allocated − change` is what the other allocations hold.
+ */
+const withChange = (
+  weeks: ReadonlyArray<WeekOver>,
+  proposed: ScheduledAllocation,
+  terms: EmploymentTerms,
+  holidays: Holidays,
+): ReadonlyArray<WeekOverOfSave> =>
+  weeks.map((week) => ({
+    ...week,
+    change: sumTicks(
+      dailyFigures(
+        { terms, allocations: [proposed] },
+        holidays,
+        week.weekStart,
+        addDays(week.weekStart, 6),
+      ).map((day) => day.allocated),
+    ),
+  }));
+
 /** What saving `proposed` would cause, as the overbooking warning lists it (AC-06, AC-10, AC-15). */
 export interface AllocationImpact<A extends ScheduledAllocation> {
   /** The days the save makes worse (AC-06, AC-08). */
   readonly overbookedDays: ReadonlyArray<DayOver>;
-  /** The weeks the save makes worse, each naming all of its overbooked days (AC-06, AC-08). */
-  readonly overbookedWeeks: ReadonlyArray<WeekOver>;
+  /**
+   * The weeks the save makes worse, each naming all of its overbooked days (AC-06, AC-08) and the
+   * saved allocation's share of the week's hours.
+   */
+  readonly overbookedWeeks: ReadonlyArray<WeekOverOfSave>;
   /** Leave proposed: the existing work on its days; work proposed: itself on existing leave days. */
   readonly workOnLeaveDays: ReadonlyArray<WorkOnLeave<A>>;
 }
@@ -301,7 +335,11 @@ export const allocationImpact = <A extends ScheduledAllocation>(
         from,
         to,
       );
-  return { ...worse, workOnLeaveDays: conflicts };
+  return {
+    overbookedDays: worse.overbookedDays,
+    overbookedWeeks: withChange(worse.overbookedWeeks, proposed, schedule.terms, holidays),
+    workOnLeaveDays: conflicts,
+  };
 };
 
 /**
@@ -333,7 +371,8 @@ export const changeImpact = <A extends ScheduledAllocation>(
   const daysBefore = new Map(before.workOnLeaveDays.map((c) => [keyOf(c.allocation), c.days]));
 
   return {
-    ...worse,
+    overbookedDays: worse.overbookedDays,
+    overbookedWeeks: withChange(worse.overbookedWeeks, proposed, schedule.terms, holidays),
     workOnLeaveDays: after.workOnLeaveDays.flatMap((conflict) => {
       const known = new Set(daysBefore.get(keyOf(conflict.allocation)) ?? []);
       const days = conflict.days.filter((day) => !known.has(day));

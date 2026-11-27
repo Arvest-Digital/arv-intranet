@@ -386,6 +386,7 @@ type Cell = {
   allocatedMinutes: number;
   capacityMinutes: number | null;
   overbookedDays?: string[];
+  daysOver?: { date: string; overMinutes: number }[];
 };
 
 describe('a pre-existing daily overload on the weekly reads (schedule-daily-view AC-07)', () => {
@@ -400,6 +401,10 @@ describe('a pre-existing daily overload on the weekly reads (schedule-daily-view
       capacityMinutes: 40 * H,
       leaveDays: 0,
       overbookedDays: [WEDNESDAY],
+      // design V3 «Wed +8h» (T34).
+      daysOver: [
+        { date: WEDNESDAY, capacityMinutes: 8 * H, allocatedMinutes: 16 * H, overMinutes: 8 * H },
+      ],
     };
 
     const board = await send('GET', `/scheduling/board?from=${MONDAY}&weeks=2`, token);
@@ -417,6 +422,7 @@ describe('a pre-existing daily overload on the weekly reads (schedule-daily-view
         capacityMinutes: 40 * H,
         leaveDays: 0,
         overbookedDays: [],
+        daysOver: [],
       },
     ]);
 
@@ -471,8 +477,18 @@ describe('employee-record, holiday and project-close checks per day (schedule-da
           {
             employee: { id: s.ann.id, fullName: 'Ann Resource' },
             weekStart: MONDAY,
+            allocatedMinutes: 32 * H,
+            capacityMinutes: 32 * H,
             overMinutes: 0,
             overbookedDays: [0, 1, 2, 3].map((n) => addDays(MONDAY, n)),
+            // 8 h booked against 6.4 h each (design V3, T34); no day stops being worked.
+            daysOver: [0, 1, 2, 3].map((n) => ({
+              date: addDays(MONDAY, n),
+              capacityMinutes: 384,
+              allocatedMinutes: 480,
+              overMinutes: 96,
+            })),
+            daysLost: [],
           },
         ],
       },
@@ -500,8 +516,20 @@ describe('employee-record, holiday and project-close checks per day (schedule-da
           {
             employee: { id: s.ann.id },
             weekStart: MONDAY,
+            allocatedMinutes: 40 * H,
+            capacityMinutes: 32 * H,
             overMinutes: 8 * H,
             overbookedDays: [WEDNESDAY],
+            daysOver: [
+              {
+                date: WEDNESDAY,
+                capacityMinutes: 8 * H,
+                allocatedMinutes: 16 * H,
+                overMinutes: 8 * H,
+              },
+            ],
+            // Nothing was booked on the Friday, so it is not named as lost.
+            daysLost: [],
           },
         ],
       },

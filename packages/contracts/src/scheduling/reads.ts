@@ -47,6 +47,18 @@ export const CellState = Schema.Literal(
 export type CellState = typeof CellState.Type;
 
 /**
+ * OpenAPI `CellDayOver`: an overbooked day of a week cell, in exact minutes (schedule-daily-view
+ * AC-07, design V3 «Wed +8h»). Computed from the same redacted day figures as the cell (QG-2).
+ */
+export const CellDayOver = Schema.Struct({
+  date: IsoDate,
+  capacityMinutes: Minutes,
+  allocatedMinutes: Minutes,
+  overMinutes: Minutes,
+});
+export type CellDayOver = typeof CellDayOver.Type;
+
+/**
  * OpenAPI `BoardCell`; `capacityMinutes` is null for an incomplete record (AC-06). From the day view
  * (schedule-daily-view S1) a week is overbooked when its hours exceed capacity or it contains an
  * overbooked day, and `overbookedDays` names those days. Optional until every read sends it.
@@ -58,6 +70,11 @@ export const BoardCell = Schema.Struct({
   capacityMinutes: Schema.NullOr(Minutes),
   leaveDays: Schema.Int.pipe(Schema.between(0, 7)),
   overbookedDays: Schema.optional(Schema.Array(IsoDate)),
+  /**
+   * The same days with their figures in exact minutes, for «Wed +8h» (design V3). Optional like
+   * `overbookedDays`.
+   */
+  daysOver: Schema.optional(Schema.Array(CellDayOver)),
 });
 export type BoardCell = typeof BoardCell.Type;
 

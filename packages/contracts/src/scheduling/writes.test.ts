@@ -104,6 +104,8 @@ const errorExamples = {
           allocatedMinutes: 2400,
           overMinutes: 480,
           overbookedDays: ['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12'],
+          existingMinutes: 1200,
+          changeMinutes: 1200,
         },
       ],
       workOnLeaveDays: [],
