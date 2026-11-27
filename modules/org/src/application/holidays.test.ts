@@ -68,7 +68,18 @@ describe('public holidays (AC-27, AC-28)', () => {
 
     const warned = await run(fakes, actor, addPublicHoliday(monday));
     expect(warned).toEqual(
-      Either.left(new CapacityConfirmationRequired({ overbookedWeeks: [overbooked[0]!] })),
+      Either.left(
+        new CapacityConfirmationRequired({
+          overbookedWeeks: [
+            {
+              employeeId: unknownId,
+              weekStart: '2026-12-07',
+              overMinutes: 240,
+              overbookedDays: [],
+            },
+          ],
+        }),
+      ),
     );
     expect(fakes.listsSnapshot().holidays).toEqual([]);
 
@@ -78,6 +89,70 @@ describe('public holidays (AC-27, AC-28)', () => {
     expect(Either.getOrThrow(saved).holidayDate).toBe('2026-12-07');
     expect(fakes.impact.calls).toBe(callsBefore);
     expect(fakes.listsSnapshot().holidays).toHaveLength(1);
+  });
+
+  describe('the figures behind the warning (QG-2, AC-22)', () => {
+    /** A full-timer whose employment ends on Wednesday: 16 of 40 hours left, Wednesday over. */
+    const figured: ReadonlyArray<OverbookedWeek> = [
+      {
+        employeeId: unknownId,
+        weekStart: '2026-12-07',
+        allocatedMinutes: 1200,
+        capacityMinutes: 960,
+        overMinutes: 240,
+        overbookedDays: ['2026-12-09'],
+        daysOver: [
+          { date: '2026-12-09', capacityMinutes: 480, allocatedMinutes: 720, overMinutes: 240 },
+        ],
+        daysLost: [{ date: '2026-12-07', reason: 'public_holiday', bookedMinutes: 480 }],
+      },
+    ];
+
+    it('withholds allocated, capacity, per-day hours and lost days from a holiday keeper alone', async () => {
+      const { fakes, actor } = setup();
+      fakes.impact.weeks = figured;
+
+      const warned = await run(fakes, actor, addPublicHoliday(monday));
+      expect(warned).toEqual(
+        Either.left(
+          new CapacityConfirmationRequired({
+            overbookedWeeks: [
+              {
+                employeeId: unknownId,
+                weekStart: '2026-12-07',
+                overMinutes: 240,
+                overbookedDays: ['2026-12-09'],
+              },
+            ],
+          }),
+        ),
+      );
+      // `toEqual` ignores undefined keys; the fields must be absent, not undefined.
+      const [week] =
+        Either.isLeft(warned) && 'overbookedWeeks' in warned.left
+          ? warned.left.overbookedWeeks
+          : [];
+      expect(Object.keys(week ?? {}).sort()).toEqual([
+        'employeeId',
+        'overMinutes',
+        'overbookedDays',
+        'weekStart',
+      ]);
+    });
+
+    it('sends them to a holiday keeper who also manages employee records', async () => {
+      const { fakes } = setup();
+      fakes.impact.weeks = figured;
+      const actor = Actor.User({
+        id: fakes.seedLogin(),
+        permissions: new Set([MANAGE_HOLIDAY_LIST, MANAGE_EMPLOYEE_RECORDS]),
+      });
+
+      const warned = await run(fakes, actor, addPublicHoliday(monday));
+      expect(warned).toEqual(
+        Either.left(new CapacityConfirmationRequired({ overbookedWeeks: [figured[0]!] })),
+      );
+    });
   });
 
   it('refuses a date already on the list before any warning', async () => {

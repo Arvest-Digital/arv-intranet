@@ -686,6 +686,8 @@ paths:
       description: |
         CHANGED by AC-07 (flow 5). Unchanged body, permission (`org:manage-holiday-list`) and errors;
         the confirmation impact gains the overbooked days.
+        Its figures (`ResourceWeekOver.allocatedMinutes`, `capacityMinutes`, `daysOver`, `daysLost`)
+        are sent only when the caller also holds `org:manage-employee-records` (QG-2).
       operationId: createPublicHoliday
       requestBody:
         required: true
@@ -1020,8 +1022,13 @@ components:
       description: |
         A resource-week after the change: allocated and capacity minutes (design V3 «32/32»), its
         own minutes over (0 when only its days are), its overbooked days and their figures (T34).
+        `allocatedMinutes`, `capacityMinutes`, `daysOver` and `daysLost` are present only for a
+        caller holding `org:manage-employee-records` (always, on `updateEmployeeRecord`); on
+        `createPublicHoliday` without it they are absent (all four together), since a lower capacity
+        reveals an employment end (AC-22, QG-2) — the week carries its `overMinutes` and
+        `overbookedDays` only.
       type: object
-      required: [employee, weekStart, allocatedMinutes, capacityMinutes, overMinutes, overbookedDays, daysOver, daysLost]
+      required: [employee, weekStart, overMinutes, overbookedDays]
       additionalProperties: false
       properties:
         employee: { $ref: "#/components/schemas/EmployeeRef" }

@@ -80,21 +80,23 @@ export const ResourceWeekDayLost = Schema.Struct({
 export type ResourceWeekDayLost = typeof ResourceWeekDayLost.Type;
 
 /**
- * OpenAPI `ResourceWeekOver`: a resource's week after the change — allocated and capacity minutes,
- * how many minutes it would be over (0 when only its days are), the days that would become
- * overbooked (schedule-daily-view AC-07) and their figures, and the booked days it stops working
- * (design V3).
+ * OpenAPI `ResourceWeekOver`: a resource's week after the change — how many minutes it would be
+ * over (0 when only its days are) and the days that would become overbooked (schedule-daily-view
+ * AC-07). The figures behind them — allocated and capacity minutes, each overbooked day's figures
+ * and the booked days it stops working (design V3) — come only to a caller who may see employment
+ * ends (`org:manage-employee-records`): a lower capacity would reveal one (QG-2). They are all
+ * present or all absent.
  */
 export const ResourceWeekOver = Schema.Struct({
   employee: EmployeeRef,
   /** Monday of the ISO week. */
   weekStart: IsoDate,
-  allocatedMinutes: NonNegativeMinutes,
-  capacityMinutes: NonNegativeMinutes,
+  allocatedMinutes: Schema.optional(NonNegativeMinutes),
+  capacityMinutes: Schema.optional(NonNegativeMinutes),
   overMinutes: NonNegativeMinutes,
   overbookedDays: Schema.Array(IsoDate),
-  daysOver: Schema.Array(ResourceWeekDayOver),
-  daysLost: Schema.Array(ResourceWeekDayLost),
+  daysOver: Schema.optional(Schema.Array(ResourceWeekDayOver)),
+  daysLost: Schema.optional(Schema.Array(ResourceWeekDayLost)),
 });
 export type ResourceWeekOver = typeof ResourceWeekOver.Type;
 

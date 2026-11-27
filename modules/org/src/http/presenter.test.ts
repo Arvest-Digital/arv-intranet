@@ -214,6 +214,31 @@ describe('employee-record errors', () => {
     });
   });
 
+  it('sends a week without its figures as just the minutes over and the days (QG-2)', () => {
+    const ref = { id: ids.record, fullName: 'Test User 1', team: null };
+    const weeks = [
+      {
+        employeeId: ids.record,
+        weekStart: '2026-11-30',
+        overMinutes: 240,
+        overbookedDays: ['2026-12-02'],
+      },
+    ];
+    const { body: raw } = toHttpError(
+      capacityConfirmationRequired(weeks, new Map([[ids.record, ref]])),
+    );
+    expect(JSON.parse(JSON.stringify(raw)).error.details).toEqual({
+      overbookedWeeks: [
+        {
+          employee: ref,
+          weekStart: '2026-11-30',
+          overMinutes: 240,
+          overbookedDays: ['2026-12-02'],
+        },
+      ],
+    });
+  });
+
   it('new overbooked weeks → 409 ConfirmationRequired listing each resource-week (AC-19c)', () => {
     const ref = { id: ids.record, fullName: 'Test User 1', team: null };
     const weeks = [

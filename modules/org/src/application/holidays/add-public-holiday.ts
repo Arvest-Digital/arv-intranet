@@ -1,9 +1,14 @@
 import { requirePermission, UnitOfWork } from '@arv/kernel';
 import { Array as Arr, Effect } from 'effect';
 import type { CalendarDate } from '../../domain/calendar';
-import { CapacityConfirmationRequired, DuplicateHolidayDate } from '../../domain/errors';
+import {
+  CapacityConfirmationRequired,
+  DuplicateHolidayDate,
+  withoutFigures,
+} from '../../domain/errors';
 import type { HolidayName } from '../../domain/public-holiday';
-import { MANAGE_HOLIDAY_LIST } from '../../permissions';
+import { MANAGE_EMPLOYEE_RECORDS, MANAGE_HOLIDAY_LIST } from '../../permissions';
+import { holdsPermission } from '../access';
 import { CapacityImpactCheck, PublicHolidayRepository } from '../ports';
 
 export interface AddPublicHolidayInput {
@@ -20,7 +25,11 @@ export interface AddPublicHolidayInput {
  * - The date is already on the list → `DuplicateHolidayDate`, checked before the warning so the
  *   user is never asked to confirm a holiday that can't be saved.
  * - The holiday would overbook a coming week of a resource who works that weekday →
- *   `CapacityConfirmationRequired` listing the weeks, unless `confirm` (AC-19c).
+ *   `CapacityConfirmationRequired` listing the weeks, unless `confirm` (AC-19c). Their figures
+ *   (allocated and capacity minutes, per-day hours, lost days) go only to a caller who also holds
+ *   `org:manage-employee-records`: managing the holiday list alone does not entitle anyone to
+ *   employment ends, which a lower capacity reveals (AC-22, QG-2). Everyone else gets the minutes
+ *   over and the overbooked days.
  * - Allocations are never touched, so no allocation history is written.
  */
 export const addPublicHoliday = (input: AddPublicHolidayInput) =>
@@ -40,7 +49,12 @@ export const addPublicHoliday = (input: AddPublicHolidayInput) =>
         if (input.confirm !== true) {
           const overbookedWeeks = yield* impact.holidayAdded(input.holidayDate);
           if (Arr.isNonEmptyReadonlyArray(overbookedWeeks)) {
-            return yield* new CapacityConfirmationRequired({ overbookedWeeks });
+            const withFigures = yield* holdsPermission(MANAGE_EMPLOYEE_RECORDS);
+            return yield* new CapacityConfirmationRequired({
+              overbookedWeeks: withFigures
+                ? overbookedWeeks
+                : Arr.map(overbookedWeeks, withoutFigures),
+            });
           }
         }
 

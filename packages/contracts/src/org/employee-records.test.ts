@@ -200,6 +200,24 @@ describe('capacity impact per day (schedule-daily-view AC-07)', () => {
     expect(decodes(CapacityImpact, { overbookedWeeks: [withoutDays] })).toBe(false);
   });
 
+  it('decodes a week without its figures, as the holiday confirm sends one to a caller who may not see employment ends (QG-2)', () => {
+    const {
+      allocatedMinutes: _allocated,
+      capacityMinutes: _capacity,
+      daysOver: _daysOver,
+      daysLost: _daysLost,
+      ...bare
+    } = dayOnly;
+    expect(decodes(CapacityImpact, { overbookedWeeks: [bare] })).toBe(true);
+    // Still the over-hours and the days, as before T34.
+    const { overMinutes: _over, ...withoutOver } = bare;
+    expect(decodes(CapacityImpact, { overbookedWeeks: [withoutOver] })).toBe(false);
+    // Absent, never null.
+    expect(decodes(CapacityImpact, { overbookedWeeks: [{ ...bare, capacityMinutes: null }] })).toBe(
+      false,
+    );
+  });
+
   it('a lost day names why it stops being worked: a public holiday or a dropped weekday', () => {
     const lost = dayOnly.daysLost[0];
     const withReason = (reason: unknown) =>

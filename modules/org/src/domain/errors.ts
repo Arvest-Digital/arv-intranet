@@ -148,25 +148,37 @@ export type LostDayOfWeek = typeof LostDayOfWeek.Type;
 
 /**
  * A resource's week that a capacity change would overbook (AC-19c), judged per day and per week
- * (schedule-daily-view AC-07): its allocated and capacity minutes after the change, its own
- * minutes over (0 when only its days are), the days that would become overbooked and their
- * figures, and the booked days it stops working (design V3).
+ * (schedule-daily-view AC-07): its own minutes over (0 when only its days are), the days that would
+ * become overbooked and — unless withheld, see `withoutFigures` — its allocated and capacity minutes
+ * after the change, those days' figures and the booked days it stops working (design V3).
  */
 export const OverbookedWeek = Schema.Struct({
   employeeId: Schema.String,
   /** The Monday of the week, `YYYY-MM-DD`. */
   weekStart: Schema.String,
-  allocatedMinutes: NonNegative,
-  capacityMinutes: NonNegative,
+  allocatedMinutes: Schema.optional(NonNegative),
+  capacityMinutes: Schema.optional(NonNegative),
   overMinutes: NonNegative,
   /** `YYYY-MM-DD`, in date order. */
   overbookedDays: Schema.Array(Schema.String),
   /** The same days with their figures, in date order. */
-  daysOver: Schema.Array(OverbookedDayOfWeek),
+  daysOver: Schema.optional(Schema.Array(OverbookedDayOfWeek)),
   /** Booked days the change takes out of the working week, in date order. */
-  daysLost: Schema.Array(LostDayOfWeek),
+  daysLost: Schema.optional(Schema.Array(LostDayOfWeek)),
 });
 export type OverbookedWeek = typeof OverbookedWeek.Type;
+
+/**
+ * The week without the figures behind its verdict — only its minutes over and its overbooked
+ * days, as before schedule-daily-view T34. A week's capacity and booked hours reveal an employment
+ * end (a full-timer at 16 of 40 hours) to whoever may not see one (AC-22, QG-2).
+ */
+export const withoutFigures = ({
+  employeeId,
+  weekStart,
+  overMinutes,
+  overbookedDays,
+}: OverbookedWeek): OverbookedWeek => ({ employeeId, weekStart, overMinutes, overbookedDays });
 
 /**
  * `org.capacity_confirmation_required`: a change to contract hours, working days or the holiday
