@@ -50,6 +50,13 @@
       "when": 1795799030014,
       "tag": "0006_scheduling_time_interval",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795804051833,
+      "tag": "0007_org_working_day_start",
+      "breakpoints": true
     }
   ]
 }
