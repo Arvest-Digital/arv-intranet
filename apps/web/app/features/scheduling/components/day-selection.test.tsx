@@ -274,7 +274,7 @@ describe('clicking a bar (AC-10)', () => {
     const user = renderGrid(value, people());
     await user.click(
       screen.getByRole('button', {
-        name: 'Atlas CRM, 20h/wk, Mon 16 Nov – Wed 25 Nov. Edit allocation',
+        name: 'Atlas CRM, Client, 20h/wk, Mon 16 Nov – Wed 25 Nov. Edit allocation',
       }),
     );
     expect(value.open).toHaveBeenCalledWith({
@@ -309,7 +309,7 @@ describe('a viewer without edit-allocations (AC-11)', () => {
 
     await user.click(
       screen.getByRole('button', {
-        name: 'Atlas CRM, 20h/wk, Mon 16 Nov – Wed 25 Nov. Open details',
+        name: 'Atlas CRM, Client, 20h/wk, Mon 16 Nov – Wed 25 Nov. Open details',
       }),
     );
     const details = await screen.findByRole('dialog', { name: 'Atlas CRM' });

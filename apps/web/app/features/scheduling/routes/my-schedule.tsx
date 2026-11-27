@@ -261,7 +261,14 @@ export default function MyScheduleRoute({ loaderData }: Route.ComponentProps) {
           />
         </div>
         <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:hidden">
-          <section aria-label="My days" className="overflow-x-auto">
+          {/* Read only, so nothing inside takes the focus: the region itself is the tab stop
+              that lets the keyboard scroll it (WCAG 2.1.1). */}
+          <section
+            aria-label="My days"
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region needs a tab stop
+            tabIndex={0}
+            className="overflow-x-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
+          >
             <MyDayGrid view={view} today={today} />
           </section>
           <BoardLegend showAttention={false} zoom="day" />

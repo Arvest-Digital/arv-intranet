@@ -23,6 +23,11 @@ export function DayBar({
 }) {
   const range = dayRangeName(bar.from, bar.to);
   const text = `${bar.name}${bar.rate ? `, ${bar.rate}` : ''}, ${range}`;
+  // The type chip shows on bars wider than two days.
+  const type =
+    bar.allocation.project && bar.span > 2 ? TYPE_LABEL[bar.allocation.project.type] : null;
+  // The accessible name starts with the words the bar shows, in their order (WCAG 2.5.3).
+  const name = `${bar.name}${type ? `, ${type}` : ''}${bar.rate ? `, ${bar.rate}` : ''}, ${range}`;
   const week = mondayOf(bar.from);
   const cell: BoardCell | undefined = row.weeks.find((w) => w.weekStart === week);
   const editing = useAllocationEditing();
@@ -34,10 +39,10 @@ export function DayBar({
         className="flex min-w-0 flex-1 items-center gap-1.5"
       >
         {bar.leave ? <PlaneIcon aria-hidden="true" className="size-3 shrink-0" /> : null}
-        <span className="truncate">{bar.name}</span>
-        {bar.allocation.project && bar.span > 2 ? (
-          <TypeChip leave={bar.leave}>{TYPE_LABEL[bar.allocation.project.type]}</TypeChip>
-        ) : null}
+        {/* Spaces between the pieces keep their words apart in the text (WCAG 2.5.3); a flex row
+            does not show them. */}
+        <span className="truncate">{bar.name}</span>{' '}
+        {type ? <TypeChip leave={bar.leave}>{type}</TypeChip> : null}{' '}
         {bar.rate ? <span className="num shrink-0">{bar.rate}</span> : null}
       </span>
     </AllocationBlock>
@@ -52,7 +57,7 @@ export function DayBar({
       <button
         type="button"
         aria-haspopup="dialog"
-        aria-label={`${text}. Edit allocation`}
+        aria-label={`${name}. Edit allocation`}
         onClick={() => editing.open({ mode: 'edit', target })}
         className="block w-full min-w-0 cursor-pointer rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
       >
@@ -67,7 +72,7 @@ export function DayBar({
       employmentEnd={row.employmentEnd}
       week={week}
       cell={cell}
-      label={`${text}. Open details`}
+      label={`${name}. Open details`}
       triggerClassName="block w-full"
     >
       {block}
