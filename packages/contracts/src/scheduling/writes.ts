@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { IsoDate, strict } from '../org/values';
-import { Allocation, Minutes, ProjectRef } from './reads';
+import { Allocation, DayOver, Minutes, ProjectRef } from './reads';
 
 // The scheduling write bodies and their error details (openapi.yaml `createAllocation`,
 // `updateAllocation`, `removeAllocation`, `bookLeave`; ADR-0010). A save that overbooks answers
@@ -93,15 +93,6 @@ export const AllocationRuleViolations = Schema.Struct({
   lastBookableDate: Schema.optional(Schema.NullOr(IsoDate)),
 });
 export type AllocationRuleViolations = typeof AllocationRuleViolations.Type;
-
-/** OpenAPI `DayOver`: a day the save would overbook, in exact minutes (schedule-daily-view AC-06). */
-export const DayOver = Schema.Struct({
-  date: IsoDate,
-  capacityMinutes: Minutes,
-  allocatedMinutes: Minutes,
-  overMinutes: Minutes,
-});
-export type DayOver = typeof DayOver.Type;
 
 /**
  * OpenAPI `WeekOver`: a week the save would overbook, in exact minutes (AC-10). From the day view
