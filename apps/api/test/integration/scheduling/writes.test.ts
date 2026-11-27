@@ -375,7 +375,7 @@ describe('POST /scheduling/allocations (AC-07, AC-09, AC-10, AC-11, AC-12, AC-13
       'POST',
       '/scheduling/allocations',
       s.plannerToken,
-      annOnAtlas(s, { startsAtMinute: 545 }),
+      annOnAtlas(s, { endsAtMinute: 1455 }),
     );
     expect(res.status).toBe(400);
     expect((await errorOf(res)).code).toBe('platform.validation_failed');

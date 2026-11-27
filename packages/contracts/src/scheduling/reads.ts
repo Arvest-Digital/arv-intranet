@@ -19,10 +19,11 @@ export const ProjectRef = Schema.Struct({
 export type ProjectRef = typeof ProjectRef.Type;
 
 /**
- * OpenAPI `MinuteOfDay`: a stored time of day, minutes from midnight in the company time zone, on
- * a 15-minute step; 1440 = 24:00 (schedule-daily-view ADR-0002).
+ * OpenAPI `MinuteOfDay`: a time of day, minutes from midnight in the company time zone; 1440 =
+ * 24:00 (schedule-daily-view ADR-0002). The 15-minute step is a domain rule, not a schema one: an
+ * off-step time answers `scheduling.invalid_allocation` with `interval_off_quarter_hour` (AC-24).
  */
-export const MinuteOfDay = Schema.Int.pipe(Schema.between(0, 1440), Schema.multipleOf(15));
+export const MinuteOfDay = Schema.Int.pipe(Schema.between(0, 1440));
 
 /**
  * OpenAPI `AllocationSegment` (schedule-daily-view S3): both minutes are null exactly for leave;

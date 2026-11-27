@@ -194,11 +194,14 @@ describe('AC-24: the interval rules refuse a save as Invalid', () => {
       annOn(s, s.atlas.id, { startsAtMinute: 9 * H + 10 }),
     );
     expect(created.status).toBe(400);
-    // `MinuteOfDay` is on a 15-minute step, so the schema refuses it before the domain does.
-    expect(await errorOf(created)).toMatchObject({
+    const createError = await errorOf(created);
+    expect(createError).toMatchObject({
       _tag: 'ValidationError',
-      code: 'platform.validation_failed',
+      code: 'scheduling.invalid_allocation',
     });
+    expect(detailsOf(AllocationRuleViolations, createError).rules).toEqual([
+      'interval_off_quarter_hour',
+    ]);
 
     const seeded = await seedAnn(s, s.atlas.id, {
       startsOn: MONDAY,
@@ -212,10 +215,14 @@ describe('AC-24: the interval rules refuse a save as Invalid', () => {
       endsAtMinute: 13 * H + 5,
     });
     expect(changed.status).toBe(400);
-    expect(await errorOf(changed)).toMatchObject({
+    const changeError = await errorOf(changed);
+    expect(changeError).toMatchObject({
       _tag: 'ValidationError',
-      code: 'platform.validation_failed',
+      code: 'scheduling.invalid_allocation',
     });
+    expect(detailsOf(AllocationRuleViolations, changeError).rules).toEqual([
+      'interval_off_quarter_hour',
+    ]);
 
     const read = await send('GET', `/scheduling/allocations/${seeded.id}`, s.token);
     expect((await body(Allocation, read)).version).toBe(1);

@@ -170,8 +170,8 @@ describe('scheduling write bodies refuse what the contract forbids', () => {
     expect(decodes(AllocationChange, { version: 1, rateMinutes: 600 })).toBe(false);
   });
 
-  it('a time off the 15-minute step or outside 00:00–24:00 (AC-24)', () => {
-    expect(decodes(AllocationCreate, { ...allocationCreate, startsAtMinute: 545 })).toBe(false);
+  it('a time outside 00:00–24:00; an off-step time decodes, the domain refuses it (AC-24)', () => {
+    expect(decodes(AllocationCreate, { ...allocationCreate, startsAtMinute: 545 })).toBe(true);
     expect(decodes(AllocationCreate, { ...allocationCreate, endsAtMinute: 1455 })).toBe(false);
     expect(decodes(AllocationCreate, { ...allocationCreate, startsAtMinute: -15 })).toBe(false);
     expect(decodes(AllocationCreate, { ...allocationCreate, endsAtMinute: 1440 })).toBe(true);

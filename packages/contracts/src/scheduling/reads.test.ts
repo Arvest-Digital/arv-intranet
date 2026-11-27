@@ -268,10 +268,7 @@ describe('scheduling read responses refuse what the contract forbids', () => {
     expect(decodes(Allocation, { ...allocation, segments: [] })).toBe(false);
   });
 
-  it('a time that is not on a quarter hour, or past 24:00', () => {
-    expect(
-      decodes(Allocation, { ...allocation, segments: [{ ...workSegment, endsAtMinute: 785 }] }),
-    ).toBe(false);
+  it('a time past 24:00', () => {
     expect(
       decodes(Allocation, { ...allocation, segments: [{ ...workSegment, endsAtMinute: 1455 }] }),
     ).toBe(false);

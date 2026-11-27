@@ -1524,11 +1524,10 @@ components:
         - "scheduling:see-leave-reasons"
     MinuteOfDay:
       x-stage: schedule-daily-view S3
-      description: A stored time of day, minutes from midnight in the company time zone, on a 15-minute step; 1440 = 24:00 (schedule-daily-view ADR-0002)
+      description: A time of day, minutes from midnight in the company time zone; 1440 = 24:00 (schedule-daily-view ADR-0002). The 15-minute step is a domain rule — an off-step time answers `scheduling.invalid_allocation` with `interval_off_quarter_hour` (AC-24).
       type: integer
       minimum: 0
       maximum: 1440
-      multipleOf: 15
     Minutes:
       description: Exact computed minutes (ADR-0009); may carry a fraction of a minute. Round to the nearest half hour only for display.
       type: number

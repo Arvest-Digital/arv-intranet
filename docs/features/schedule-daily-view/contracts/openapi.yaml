@@ -366,10 +366,9 @@ paths:
         accepted silently (AC-26). A save that makes a day or week overbooked or worse, or a time
         overlap worse, answers `scheduling.overbooking_confirmation_required` with the impact until
         re-sent with `confirm: true`; nothing made worse saves directly (AC-08). An end not after the
-        start answers `scheduling.invalid_allocation` with `details.rules`
-        `[interval_end_not_after_start]` (AC-24); a time off the 15-minute step is refused by
-        `MinuteOfDay` as `platform.validation_failed` (the domain's `interval_off_quarter_hour` guards
-        every other caller). An interval on a leave-type project answers
+        start, or a time off the 15-minute step, answers `scheduling.invalid_allocation` with
+        `details.rules` `[interval_end_not_after_start]` or `[interval_off_quarter_hour]` (AC-24). An
+        interval on a leave-type project answers
         `scheduling.invalid_allocation` with `interval_on_leave`: leave is booked through
         `/scheduling/leave`, with no time. Other rules unchanged: past not rewritten, closed project,
         employment period.
@@ -1094,11 +1093,10 @@ components:
       minimum: 0
     MinuteOfDay:
       x-stage: S3
-      description: A stored time of day, minutes from midnight in the company time zone, on a 15-minute step; 1440 = 24:00 (ADR-0002)
+      description: A time of day, minutes from midnight in the company time zone; 1440 = 24:00 (ADR-0002). The 15-minute step is a domain rule — an off-step time answers `scheduling.invalid_allocation` with `interval_off_quarter_hour` (AC-24).
       type: integer
       minimum: 0
       maximum: 1440
-      multipleOf: 15
     WorkingDays:
       type: array
       minItems: 1
