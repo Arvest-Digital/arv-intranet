@@ -81,6 +81,8 @@ const overbooked: AllocationActionResult = {
       allocatedMinutes: 2880,
       overMinutes: 480,
       overbookedDays: [],
+      existingMinutes: 1920,
+      changeMinutes: 960,
     },
   ],
   onLeave: [],
@@ -101,6 +103,8 @@ const overbookedOnWednesday: AllocationActionResult = {
       allocatedMinutes: 2400,
       overMinutes: 0,
       overbookedDays: ['2026-11-25'],
+      existingMinutes: 1440,
+      changeMinutes: 960,
     },
   ],
   onLeave: [],
@@ -376,9 +380,33 @@ describe('AllocationDialog: overbooked days (schedule-daily-view AC-06)', () => 
     expect(confirm.textContent).not.toContain('+0h');
     expect(forms[0]!.has('confirm')).toBe(false);
 
+    // design V3: the availability chart keeps the hours already booked and this change's apart,
+    // and marks the week's overbooked day.
+    const chart = within(confirm).getByRole('list', { name: 'Availability · Olena Kovalenko' });
+    expect(within(chart).getAllByRole('listitem')).toHaveLength(1);
+    expect(
+      within(chart).getByText('W48: 24h booked, 16h this change, 40 of 40h, overbooked on Wed'),
+    ).toBeTruthy();
+
     await user.click(within(confirm).getByRole('button', { name: 'Save anyway' }));
     await waitFor(() => expect(onDone).toHaveBeenCalled());
     expect(forms[1]!.get('confirm')).toBe('true');
+  });
+
+  it('charts a week over by its total: booked and this change apart, no day marked (design V3)', async () => {
+    renderDialog({ mode: 'create', employeeId: OLENA.id, startsOn: W48, endsOn: '2026-11-29' }, [
+      overbooked,
+    ]);
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
+    await user.click(within(dialog).getByLabelText('Project'));
+    await user.click(await screen.findByRole('option', { name: 'Cobalt billing' }));
+    await user.type(within(dialog).getByLabelText('Rate'), '16');
+    await user.click(within(dialog).getByRole('button', { name: 'Create allocation' }));
+
+    const confirm = await screen.findByRole('alertdialog', { name: 'Olena will be overbooked' });
+    const chart = within(confirm).getByRole('list', { name: 'Availability · Olena Kovalenko' });
+    expect(within(chart).getByText('W48: 32h booked, 16h this change, 48 of 40h')).toBeTruthy();
   });
 });
 

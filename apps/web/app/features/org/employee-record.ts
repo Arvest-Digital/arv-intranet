@@ -21,17 +21,38 @@ export type RecordField =
 
 export type FieldErrors = Partial<Record<RecordField, string>>;
 
+/** An overbooked day of a listed week after the change, in minutes («Thu 24 Dec (+4h)»). */
+export type OverbookedDay = {
+  readonly date: string;
+  readonly capacityMinutes: number;
+  readonly allocatedMinutes: number;
+  readonly overMinutes: number;
+};
+
+/** A booked day the change takes out of a listed week («Fri 27 Nov — no longer a working day»). */
+export type LostDay = {
+  readonly date: string;
+  readonly reason: 'public_holiday' | 'not_a_working_day';
+  /** Booked on it before the change. */
+  readonly bookedMinutes: number;
+};
+
 /**
  * A resource-week the change would overbook or make worse (AC-19c; schedule-daily-view AC-07), ready
- * to list. `overMinutes` is 0 when only its days are over; `overbookedDays` names them.
+ * to list (design V3): allocated of capacity after the change, its own hours over (0 when only its
+ * days are), its overbooked days with their figures and the booked days it stops working.
  */
 export type OverbookedWeek = {
   /** Two employees may share a name; the id tells their rows apart. */
   readonly employeeId: string;
   readonly employeeName: string;
   readonly weekStart: string;
+  readonly allocatedMinutes: number;
+  readonly capacityMinutes: number;
   readonly overMinutes: number;
-  readonly overbookedDays?: ReadonlyArray<string>;
+  readonly overbookedDays: ReadonlyArray<string>;
+  readonly daysOver: ReadonlyArray<OverbookedDay>;
+  readonly daysLost: ReadonlyArray<LostDay>;
 };
 
 /** What the employee-record action answers the dialog. */
@@ -125,13 +146,55 @@ export function weekLabel(monday: string): string {
 export const weekOverHours = (week: OverbookedWeek): string | null =>
   week.overMinutes > 0 ? `+${hoursOf(week.overMinutes)}h` : null;
 
-/** A listed week's days that would become overbooked: «Fri 27 Nov», «Thu 24 Dec». */
-export const weekOverDays = (week: OverbookedWeek): ReadonlyArray<string> =>
-  (week.overbookedDays ?? []).map((iso) => {
-    const date = new Date(`${iso}T00:00:00Z`);
-    const weekday = WEEKDAYS[(date.getUTCDay() + 6) % 7]?.short ?? '';
-    return `${weekday} ${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}`;
-  });
+/** «Fri 27 Nov». */
+const dayText = (iso: string) => {
+  const date = new Date(`${iso}T00:00:00Z`);
+  const weekday = WEEKDAYS[(date.getUTCDay() + 6) % 7]?.short ?? '';
+  return `${weekday} ${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}`;
+};
+
+/** A listed week's allocated of capacity after the change: «36/32» (design V3). */
+export const weekAllocatedText = (week: OverbookedWeek): string =>
+  `${hoursOf(week.allocatedMinutes)}/${hoursOf(week.capacityMinutes)}`;
+
+/** One line under «Overbooked days»: a day over, or a booked day the change takes away. */
+export type DayNote = {
+  readonly date: string;
+  readonly kind: 'over' | 'lost';
+  readonly text: string;
+};
+
+const LOST_REASON: Record<LostDay['reason'], string> = {
+  public_holiday: 'public holiday',
+  not_a_working_day: 'no longer a working day',
+};
+
+/**
+ * A listed week's per-day notes in date order (design V3 EmployeeImpactDay, HolidayImpactDay):
+ * «Thu 24 Dec (+4h)» for a day that would become overbooked, and «Fri 27 Nov — no longer a working
+ * day, 8h booked» for a booked day the change takes out of the week.
+ */
+export const weekDayNotes = (week: OverbookedWeek): ReadonlyArray<DayNote> => {
+  const over = new Map(week.daysOver.map((day) => [day.date, day.overMinutes]));
+  const notes: DayNote[] = [
+    ...week.overbookedDays.map((date): DayNote => {
+      const minutes = over.get(date);
+      return {
+        date,
+        kind: 'over',
+        text: minutes === undefined ? dayText(date) : `${dayText(date)} (+${hoursOf(minutes)}h)`,
+      };
+    }),
+    ...week.daysLost.map(
+      (day): DayNote => ({
+        date: day.date,
+        kind: 'lost',
+        text: `${dayText(day.date)} — ${LOST_REASON[day.reason]}, ${hoursOf(day.bookedMinutes)}h booked`,
+      }),
+    ),
+  ];
+  return notes.sort((a, b) => a.date.localeCompare(b.date));
+};
 
 /** A business date for reading: «2026-12-15» → «15 Dec 2026». */
 export function dateText(iso: string): string {

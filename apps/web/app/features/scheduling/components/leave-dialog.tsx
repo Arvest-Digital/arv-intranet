@@ -43,7 +43,7 @@ import {
   type Resource,
 } from './allocation-dialog';
 import { Avatar } from './board-grid';
-import { OverbookedDaysTable, OverbookedWeeksTable } from './overbooking-tables';
+import { AvailabilityChart, OverbookedDaysTable, OverbookedWeeksTable } from './overbooking-tables';
 
 /**
  * «Book leave» is open, for this person when one is chosen already; a day-view selection also
@@ -489,6 +489,7 @@ function LeaveConflictView({
           </ul>
         </div>
       ) : null}
+      <AvailabilityChart personName={personName} weeks={weeks} />
       <OverbookedDaysTable days={overDays} />
       <OverbookedWeeksTable weeks={weeks} />
       <Alert role="note" className="bg-muted/50">

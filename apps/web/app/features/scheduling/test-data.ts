@@ -412,7 +412,13 @@ export function dayViewFixture({ leaveReasons = true } = {}): DayView {
       '2026-11-20': ['overbooked', 12, true],
     }),
     [
-      { ...cell(W47, 'overbooked', 28, 40, 1), overbookedDays: ['2026-11-20'] },
+      {
+        ...cell(W47, 'overbooked', 28, 40, 1),
+        overbookedDays: ['2026-11-20'],
+        daysOver: [
+          { date: '2026-11-20', capacityMinutes: 480, allocatedMinutes: 720, overMinutes: 240 },
+        ],
+      },
       cell(W48, 'free', 0, 32),
     ],
     [
@@ -430,7 +436,13 @@ export function dayViewFixture({ leaveReasons = true } = {}): DayView {
       '2026-11-19': ['partly-booked', 8],
     }),
     [
-      { ...cell(W47, 'overbooked', 40, 40), overbookedDays: ['2026-11-18'] },
+      {
+        ...cell(W47, 'overbooked', 40, 40),
+        overbookedDays: ['2026-11-18'],
+        daysOver: [
+          { date: '2026-11-18', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 },
+        ],
+      },
       cell(W48, 'free', 0, 32),
     ],
     [

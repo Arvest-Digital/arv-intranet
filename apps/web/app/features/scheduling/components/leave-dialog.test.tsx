@@ -84,6 +84,8 @@ const workOnLeave: AllocationActionResult = {
       allocatedMinutes: 3360,
       overMinutes: 960,
       overbookedDays: [],
+      existingMinutes: 2400,
+      changeMinutes: 960,
     },
   ],
   onLeave: [
@@ -164,6 +166,8 @@ describe('LeaveDialog (AC-15)', () => {
             allocatedMinutes: 2400,
             overMinutes: 0,
             overbookedDays: ['2026-12-02'],
+            existingMinutes: 1920,
+            changeMinutes: 480,
           },
         ],
         onLeave: [],
@@ -182,6 +186,11 @@ describe('LeaveDialog (AC-15)', () => {
       'W49 · 30 Nov40/40—Wed',
     );
     expect(confirm.textContent).not.toContain('+0h');
+    // design V3: the leave's own hours apart from what was booked.
+    const chart = within(confirm).getByRole('list', { name: /^Availability · / });
+    expect(
+      within(chart).getByText('W49: 32h booked, 8h this change, 40 of 40h, overbooked on Wed'),
+    ).toBeTruthy();
   });
 
   it('goes back to the form from the confirm, keeping the values', async () => {

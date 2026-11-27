@@ -54,12 +54,18 @@ describe('board by people', () => {
     expect(cells[7]?.textContent).toContain('Capacity unknown');
   });
 
-  it('shows a week overbooked only by its days as «40/40», naming the day (schedule-daily-view AC-07)', () => {
+  it('shows a week overbooked only by its days as «40/40», naming the day and its hours over «Wed +8h» (schedule-daily-view AC-07, design V3)', () => {
     const b = board(
       [
         row(1, 'Olena Kovalenko', [
           // Wednesday 18 Nov booked 16h of 8h; the week totals 40 of 40.
-          { ...cell(W47, 'overbooked', 40, 40), overbookedDays: ['2026-11-18'] },
+          {
+            ...cell(W47, 'overbooked', 40, 40),
+            overbookedDays: ['2026-11-18'],
+            daysOver: [
+              { date: '2026-11-18', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 },
+            ],
+          },
           cell(W48, 'free', 0, 40),
         ]),
       ],
@@ -71,7 +77,7 @@ describe('board by people', () => {
       .querySelector('[data-state="overbooked"]');
     expect(over?.textContent).toContain('Overbooked');
     expect(over?.textContent).toContain('40/40');
-    expect(over?.textContent).toContain('Over on Wed');
+    expect(over?.textContent).toContain('Wed +8h');
     expect(over?.textContent).not.toContain('+0h');
   });
 

@@ -62,7 +62,7 @@ import {
 import { allocationName, dayMonth, type FilterOption, isIsoDate, TYPE_LABEL } from '../board';
 import { Avatar } from './board-grid';
 import { segClass, segItemClass } from './board-toolbar';
-import { OverbookedDaysTable, OverbookedWeeksTable } from './overbooking-tables';
+import { AvailabilityChart, OverbookedDaysTable, OverbookedWeeksTable } from './overbooking-tables';
 
 /** Where the dialog's fetcher posts (ADR-0002: edits are route actions). */
 export const ALLOCATION_ACTION = PATHS.allocations;
@@ -682,6 +682,7 @@ function OverbookingView({
           {projectName} · {rate} · {range(startsOn)} – {range(endsOn)} · {personName}
         </span>
       </p>
+      <AvailabilityChart personName={personName} weeks={weeks} />
       <OverbookedDaysTable days={days} />
       <OverbookedWeeksTable weeks={weeks} />
       {onLeave.length > 0 ? (

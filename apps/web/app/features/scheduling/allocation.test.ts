@@ -14,6 +14,8 @@ const week = (overMinutes: number, overbookedDays: ReadonlyArray<string>): OverW
   allocatedMinutes: 2400 + overMinutes,
   overMinutes,
   overbookedDays,
+  existingMinutes: 1600,
+  changeMinutes: 800 + overMinutes,
 });
 
 describe('overbooking confirm text (schedule-daily-view AC-06)', () => {

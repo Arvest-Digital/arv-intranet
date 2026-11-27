@@ -1,13 +1,21 @@
-import { TriangleAlertIcon } from 'lucide-react';
+import { CalendarXIcon, TriangleAlertIcon } from 'lucide-react';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
-import { type OverbookedWeek, weekLabel, weekOverDays, weekOverHours } from '../employee-record';
+import {
+  type OverbookedWeek,
+  weekAllocatedText,
+  weekDayNotes,
+  weekLabel,
+  weekOverHours,
+} from '../employee-record';
 
 const Dash = () => <span className="text-muted-foreground">—</span>;
 
 /**
  * The weeks an employee-record or holiday change would overbook or make worse (AC-19c, AC-27;
- * schedule-daily-view AC-07): each week's own hours over — «—» when it stays within capacity — and
- * the days that would become overbooked, never «+0h».
+ * schedule-daily-view AC-07; design V3 EmployeeImpactDay, HolidayImpactDay): each week's allocated
+ * of capacity after the change, its own hours over — «—» when it stays within capacity, never
+ * «+0h» — and per-day notes: the days that would become overbooked with their hours over, and the
+ * booked days the change takes out of the week.
  */
 export function CapacityImpactTable({ weeks }: { weeks: ReadonlyArray<OverbookedWeek> }) {
   return (
@@ -16,6 +24,7 @@ export function CapacityImpactTable({ weeks }: { weeks: ReadonlyArray<Overbooked
         <TableRow className="hover:bg-transparent">
           <TableHead>Resource</TableHead>
           <TableHead>Week</TableHead>
+          <TableHead className="text-right">Allocated / capacity</TableHead>
           <TableHead className="text-right">Over</TableHead>
           <TableHead>Overbooked days</TableHead>
         </TableRow>
@@ -23,11 +32,12 @@ export function CapacityImpactTable({ weeks }: { weeks: ReadonlyArray<Overbooked
       <TableBody>
         {weeks.map((week) => {
           const over = weekOverHours(week);
-          const days = weekOverDays(week);
+          const notes = weekDayNotes(week);
           return (
             <TableRow key={`${week.employeeId}-${week.weekStart}`}>
               <TableCell>{week.employeeName}</TableCell>
               <TableCell className="num whitespace-nowrap">{weekLabel(week.weekStart)}</TableCell>
+              <TableCell className="num text-right">{weekAllocatedText(week)}</TableCell>
               <TableCell className="num text-right">
                 {over ? (
                   <span className="inline-flex items-center gap-1 font-medium text-overload">
@@ -39,15 +49,26 @@ export function CapacityImpactTable({ weeks }: { weeks: ReadonlyArray<Overbooked
                 )}
               </TableCell>
               <TableCell>
-                {days.length > 0 ? (
+                {notes.length > 0 ? (
                   <ul className="flex flex-col">
-                    {days.map((day) => (
-                      <li key={day} className="inline-flex items-center gap-1 font-medium">
-                        <TriangleAlertIcon
-                          aria-hidden="true"
-                          className="size-3.5 shrink-0 text-overload"
-                        />
-                        <span className="num">{day}</span>
+                    {notes.map((note) => (
+                      <li
+                        key={`${note.kind}-${note.date}`}
+                        className={
+                          note.kind === 'over'
+                            ? 'inline-flex items-center gap-1 font-medium'
+                            : 'inline-flex items-center gap-1 text-muted-foreground'
+                        }
+                      >
+                        {note.kind === 'over' ? (
+                          <TriangleAlertIcon
+                            aria-hidden="true"
+                            className="size-3.5 shrink-0 text-overload"
+                          />
+                        ) : (
+                          <CalendarXIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                        )}
+                        <span className="num">{note.text}</span>
                       </li>
                     ))}
                   </ul>

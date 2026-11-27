@@ -124,21 +124,38 @@ describe('EmployeeRecordDialog', () => {
             employeeId: olena.id,
             employeeName: olena.fullName,
             weekStart: '2026-11-23',
+            allocatedMinutes: 1920,
+            capacityMinutes: 1440,
             overMinutes: 480,
+            overbookedDays: [],
+            daysOver: [],
+            daysLost: [],
           },
           {
             employeeId: olena.id,
             employeeName: olena.fullName,
             weekStart: '2026-11-30',
+            allocatedMinutes: 1560,
+            capacityMinutes: 1440,
             overMinutes: 120,
+            overbookedDays: [],
+            daysOver: [],
+            daysLost: [],
           },
-          // Only its Friday over, the week within capacity (schedule-daily-view AC-07).
+          // Only its Thursday over, the week within capacity (schedule-daily-view AC-07); the
+          // Friday is no longer worked (design V3).
           {
             employeeId: olena.id,
             employeeName: olena.fullName,
             weekStart: '2026-12-07',
+            allocatedMinutes: 1440,
+            capacityMinutes: 1440,
             overMinutes: 0,
-            overbookedDays: ['2026-12-11'],
+            overbookedDays: ['2026-12-10'],
+            daysOver: [
+              { date: '2026-12-10', capacityMinutes: 360, allocatedMinutes: 480, overMinutes: 120 },
+            ],
+            daysLost: [{ date: '2026-12-11', reason: 'not_a_working_day', bookedMinutes: 480 }],
           },
         ],
       },
@@ -163,9 +180,9 @@ describe('EmployeeRecordDialog', () => {
       .map((row) => row.textContent);
     // Each week's own hours over, «—» when within capacity, and the days named (schedule-daily-view AC-07).
     expect(rows).toEqual([
-      'Olena KovalenkoW48 · 23 Nov+8h—',
-      'Olena KovalenkoW49 · 30 Nov+2h—',
-      'Olena KovalenkoW50 · 7 Dec—Fri 11 Dec',
+      'Olena KovalenkoW48 · 23 Nov32/24+8h—',
+      'Olena KovalenkoW49 · 30 Nov26/24+2h—',
+      'Olena KovalenkoW50 · 7 Dec24/24—Thu 10 Dec (+2h)Fri 11 Dec — no longer a working day, 8h booked',
     ]);
     expect(dialog.textContent).not.toContain('+0h');
     expect(within(dialog).getByText('Allocations are not changed.')).toBeTruthy();
@@ -189,7 +206,12 @@ describe('EmployeeRecordDialog', () => {
           employeeId: olena.id,
           employeeName: olena.fullName,
           weekStart: '2026-11-23',
+          allocatedMinutes: 1920,
+          capacityMinutes: 1440,
           overMinutes: 480,
+          overbookedDays: [],
+          daysOver: [],
+          daysLost: [],
         },
       ],
     });

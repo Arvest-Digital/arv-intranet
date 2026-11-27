@@ -139,8 +139,12 @@ export function recordFailure(failed: ApiFailure): EmployeeRecordActionResult {
             employeeId: week.employee.id,
             employeeName: week.employee.fullName,
             weekStart: week.weekStart,
+            allocatedMinutes: week.allocatedMinutes,
+            capacityMinutes: week.capacityMinutes,
             overMinutes: week.overMinutes,
             overbookedDays: week.overbookedDays,
+            daysOver: week.daysOver,
+            daysLost: week.daysLost,
           })),
         }),
       });
