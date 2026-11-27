@@ -105,6 +105,7 @@ export const ALLOCATION_MESSAGE = {
     starts_before_today: 'Past plans are not rewritten — choose a start date from today.',
     ends_before_today: 'This allocation has ended. Past plans are not rewritten.',
     not_a_leave_project: 'Leave is booked with «Book leave».',
+    interval_on_leave: 'Leave takes no time of day — book it with «Book leave».',
   } satisfies Partial<Record<AllocationRule, string>>,
   /** AC-13: naming the last date the resource can be allocated. */
   outsideEmployment: (last: string | null) =>
@@ -135,6 +136,7 @@ const RULE_FIELD: Record<AllocationRule, AllocationField> = {
   past_project_close_date: 'endsOn',
   close_date_before_today: 'endsOn',
   not_a_leave_project: 'projectId',
+  interval_on_leave: 'projectId',
 };
 
 /** Every broken rule under its field, with the last bookable date where it names one (AC-09, AC-13). */

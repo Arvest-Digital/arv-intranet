@@ -11,6 +11,7 @@ import {
   isoWeeksInRange,
 } from './capacity';
 import { subtractTicks, sumTicks, type Ticks, ZERO_TICKS } from './ticks';
+import { overlapImpact, type TimeOverlap, timeOverlapsOf } from './time-overlap';
 import {
   type DayFigures,
   dailyFigures,
@@ -249,7 +250,71 @@ export interface AllocationImpact<A extends ScheduledAllocation> {
   readonly overbookedWeeks: ReadonlyArray<WeekOverOfSave>;
   /** Leave proposed: the existing work on its days; work proposed: itself on existing leave days. */
   readonly workOnLeaveDays: ReadonlyArray<WorkOnLeave<A>>;
+  /**
+   * The time overlaps on every day the save makes worse (schedule-daily-view AC-25); always empty
+   * for leave, which has no interval.
+   */
+  readonly timeOverlaps: ReadonlyArray<OverlapOfSave<A>>;
 }
+
+/** Two allocations booked at the same time on a day, both sides named (AC-25). */
+export interface OverlapOfSave<A extends ScheduledAllocation> {
+  readonly date: IsoDate;
+  readonly startMinute: number;
+  readonly endMinute: number;
+  /** The other allocation first and the saved one second, or both others in schedule order. */
+  readonly allocations: readonly [A, A];
+}
+
+const NO_IMPACT = {
+  overbookedDays: [],
+  overbookedWeeks: [],
+  workOnLeaveDays: [],
+  timeOverlaps: [],
+} as const;
+
+/**
+ * The time overlaps `proposed` makes worse than `current` (or than nothing, for a new allocation)
+ * next to the other allocations over `span` (AC-25, judged like `madeWorse`): a day that gains an
+ * overlapping pair or whose overlapping time grows. Overlaps can only get worse on the days
+ * `proposed` books, so its span is the only one to judge. Leave takes no part (AC-22).
+ */
+const worseOverlaps = <A extends ScheduledAllocation>(
+  schedule: ResourceSchedule<A>,
+  current: Option.Option<A>,
+  proposed: A,
+  holidays: Holidays,
+  span: { readonly from: IsoDate; readonly to: IsoDate },
+  today: IsoDate,
+): ReadonlyArray<OverlapOfSave<A>> => {
+  if (isLeave(proposed)) return [];
+  // The overlap check pairs allocations by id; the saved one keeps one id before and after.
+  type Keyed = { readonly id: string; readonly segments: A['segments']; readonly allocation: A };
+  const others: ReadonlyArray<Keyed> = schedule.allocations.map((allocation, i) => ({
+    id: `other:${i}`,
+    segments: allocation.segments,
+    allocation,
+  }));
+  const self = (allocation: A): Keyed => ({
+    id: 'self',
+    segments: allocation.segments,
+    allocation,
+  });
+  const overlaps = (allocations: ReadonlyArray<Keyed>) =>
+    timeOverlapsOf({ terms: schedule.terms, allocations }, holidays, span.from, span.to);
+  const before = overlaps(
+    Option.match(current, { onNone: () => others, onSome: (c) => [...others, self(c)] }),
+  );
+  const after = overlaps([...others, self(proposed)]);
+  return overlapImpact(before, after, today).map(
+    (overlap: TimeOverlap<Keyed>): OverlapOfSave<A> => ({
+      date: overlap.date,
+      startMinute: overlap.startMinute,
+      endMinute: overlap.endMinute,
+      allocations: [overlap.allocations[0].allocation, overlap.allocations[1].allocation],
+    }),
+  );
+};
 
 /**
  * The overbooking `proposed` makes worse than `current` (or than nothing, for a new allocation)
@@ -306,7 +371,7 @@ export const allocationImpact = <A extends ScheduledAllocation>(
   rule: OverbookingRule = 'per-day',
 ): AllocationImpact<A> => {
   const span = spanFrom(proposed.segments, today);
-  if (Option.isNone(span)) return { overbookedDays: [], overbookedWeeks: [], workOnLeaveDays: [] };
+  if (Option.isNone(span)) return NO_IMPACT;
   const { from, to } = span.value;
   const worse = worseOverbooking(
     schedule,
@@ -338,6 +403,7 @@ export const allocationImpact = <A extends ScheduledAllocation>(
     overbookedDays: worse.overbookedDays,
     overbookedWeeks: withChange(worse.overbookedWeeks, proposed, schedule.terms, holidays),
     workOnLeaveDays: conflicts,
+    timeOverlaps: worseOverlaps(schedule, Option.none(), proposed, holidays, span.value, today),
   };
 };
 
@@ -345,7 +411,8 @@ export const allocationImpact = <A extends ScheduledAllocation>(
  * The impact of replacing `current` with `proposed` (flow 5): only what the change makes worse, so
  * shrinking or moving hours never asks for a confirmation (AC-08, AC-10 «growing hours»). A day
  * counts when its hours over grow; a week when its hours over grow or it gains an overbooked day; a
- * work-on-leave day when it was not one before. `schedule` holds the resource's other allocations,
+ * work-on-leave day when it was not one before; a day's overlaps when it gains an overlapping pair
+ * or its overlapping time grows (schedule-daily-view AC-25). `schedule` holds the resource's other allocations,
  * without `current`.
  */
 export const changeImpact = <A extends ScheduledAllocation>(
@@ -358,7 +425,8 @@ export const changeImpact = <A extends ScheduledAllocation>(
 ): AllocationImpact<A> => {
   const after = allocationImpact(schedule, proposed, holidays, today, rule);
   const before = allocationImpact(schedule, current, holidays, today, rule);
-  const worse = Option.match(spanFrom(proposed.segments, today), {
+  const span = spanFrom(proposed.segments, today);
+  const worse = Option.match(span, {
     onNone: (): Overbooking => ({ overbookedDays: [], overbookedWeeks: [] }),
     onSome: (span) =>
       worseOverbooking(schedule, Option.some(current), proposed, holidays, span, today, rule),
@@ -376,6 +444,11 @@ export const changeImpact = <A extends ScheduledAllocation>(
       const known = new Set(daysBefore.get(keyOf(conflict.allocation)) ?? []);
       const days = conflict.days.filter((day) => !known.has(day));
       return days.length > 0 ? [{ allocation: conflict.allocation, days }] : [];
+    }),
+    timeOverlaps: Option.match(span, {
+      onNone: () => [],
+      onSome: (span) =>
+        worseOverlaps(schedule, Option.some(current), proposed, holidays, span, today),
     }),
   };
 };

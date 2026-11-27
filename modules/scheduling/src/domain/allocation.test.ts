@@ -9,6 +9,7 @@ import {
   bookLeave,
   changeFromToday,
   createAllocation,
+  createWorkAllocation,
   type NewAllocationTerms,
   removeFromToday,
   Segment,
@@ -230,6 +231,37 @@ describe('createAllocation', () => {
   });
 });
 
+describe('createWorkAllocation (schedule-daily-view AC-23, AC-24)', () => {
+  const terms = timed(9 * H, 13 * H, '2026-11-09', '2026-11-13');
+
+  it('creates a work allocation with its daily interval on a work project', () => {
+    const update = Either.getOrThrow(createWorkAllocation(projectId, false, terms, ctx));
+    expect(update.segments).toEqual([new Segment(terms)]);
+  });
+
+  it('refuses a daily interval on a leave-type project: leave takes no time (interval_on_leave)', () => {
+    expect(rulesOf(createWorkAllocation(projectId, true, terms, ctx))).toEqual([
+      'interval_on_leave',
+    ]);
+  });
+
+  it('lists interval_on_leave with the other broken rules', () => {
+    const broken = timed(13 * H, 9 * H, '2026-10-27', '2026-11-13');
+    expect(rulesOf(createWorkAllocation(projectId, true, broken, ctx))).toEqual([
+      'starts_before_today',
+      'interval_end_not_after_start',
+      'interval_on_leave',
+    ]);
+  });
+
+  it('keeps a closed project ProjectClosed (AC-11)', () => {
+    const closed = { ...ctx, projectCloseDate: '2026-10-27' };
+    expect(rulesOf(createWorkAllocation(projectId, true, terms, closed))).toEqual([
+      'ProjectClosed',
+    ]);
+  });
+});
+
 describe('bookLeave (AC-15)', () => {
   const period = { startsOn: '2026-11-09', endsOn: '2026-11-13' };
 
@@ -274,6 +306,58 @@ describe('changeFromToday (AC-09b)', () => {
       effectiveFrom: today,
       before: octToNov.segments,
       after: result.segments,
+    });
+  });
+
+  it('applies a new interval from today on a started allocation, the past keeping its own (AC-23)', () => {
+    const afternoons = { startsAtMinute: 14 * H, endsAtMinute: 16 * H };
+    const result = Either.getOrThrow(changeFromToday(octToNov, 1, { time: afternoons }, ctx));
+    expect(result.segments).toEqual([
+      seg('2026-10-01', '2026-10-27', 20),
+      new Segment({ startsOn: today, endsOn: '2026-11-30', ...afternoons }),
+    ]);
+  });
+
+  it.each([
+    [
+      'an end not after the start',
+      { startsAtMinute: 13 * H, endsAtMinute: 13 * H },
+      'interval_end_not_after_start',
+    ],
+    [
+      'a time off the quarter hour',
+      { startsAtMinute: 9 * H + 5, endsAtMinute: 13 * H },
+      'interval_off_quarter_hour',
+    ],
+  ])('refuses %s (AC-24)', (_name, time, rule) => {
+    expect(rulesOf(changeFromToday(octToNov, 1, { time }, ctx))).toEqual([rule]);
+  });
+
+  describe('leave (no time of day)', () => {
+    const leave = allocation([
+      new Segment({
+        startsOn: '2026-11-09',
+        endsOn: '2026-11-13',
+        startsAtMinute: null,
+        endsAtMinute: null,
+      }),
+    ]);
+
+    it('refuses a daily interval for leave (interval_on_leave)', () => {
+      const time = { startsAtMinute: 9 * H, endsAtMinute: 13 * H };
+      expect(rulesOf(changeFromToday(leave, 1, { time }, ctx))).toEqual(['interval_on_leave']);
+    });
+
+    it('changes its dates and keeps it without an interval', () => {
+      const result = Either.getOrThrow(changeFromToday(leave, 1, { endsOn: '2026-11-20' }, ctx));
+      expect(result.segments).toEqual([
+        new Segment({
+          startsOn: '2026-11-09',
+          endsOn: '2026-11-20',
+          startsAtMinute: null,
+          endsAtMinute: null,
+        }),
+      ]);
     });
   });
 

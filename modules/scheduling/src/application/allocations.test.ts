@@ -293,7 +293,7 @@ describe('changeAllocation', () => {
     const editor = fakes.user([EDIT_ALLOCATIONS]);
 
     const saved = right(
-      await as(changeAllocation(allocation.id, { version: 1, ...weekly(10) }), editor),
+      await as(changeAllocation(allocation.id, { version: 1, time: weekly(10) }), editor),
     );
 
     expect(saved.allocation.version).toBe(2);
@@ -340,9 +340,9 @@ describe('changeAllocation', () => {
     const first = fakes.user([EDIT_ALLOCATIONS]);
     const second = fakes.user([EDIT_ALLOCATIONS]);
 
-    right(await as(changeAllocation(allocation.id, { version: 1, ...weekly(10) }), first));
+    right(await as(changeAllocation(allocation.id, { version: 1, time: weekly(10) }), first));
     const error = left(
-      await as(changeAllocation(allocation.id, { version: 1, ...weekly(30) }), second),
+      await as(changeAllocation(allocation.id, { version: 1, time: weekly(30) }), second),
     );
 
     expect(error).toBeInstanceOf(AllocationChangedMeanwhile);
@@ -371,7 +371,7 @@ describe('changeAllocation', () => {
       once = false;
     };
 
-    const error = left(await as(changeAllocation(allocation.id, { version: 1, ...weekly(10) })));
+    const error = left(await as(changeAllocation(allocation.id, { version: 1, time: weekly(10) })));
 
     expect(error).toBeInstanceOf(AllocationChangedMeanwhile);
     expect((error as AllocationChangedMeanwhile).current.lastChangedBy).toBe(otherId);
@@ -395,7 +395,9 @@ describe('changeAllocation', () => {
       plannerId,
     );
 
-    const warning = left(await as(changeAllocation(allocation.id, { version: 1, ...weekly(20) })));
+    const warning = left(
+      await as(changeAllocation(allocation.id, { version: 1, time: weekly(20) })),
+    );
     expect((warning as OverbookingConfirmationRequired).overbookedWeeks).toEqual([
       {
         weekStart: '2026-11-02',
@@ -410,7 +412,9 @@ describe('changeAllocation', () => {
     expect((warning as OverbookingConfirmationRequired).overbookedDays).toHaveLength(5);
     expect(fakes.allocation(allocation.id)?.allocation.version).toBe(1);
 
-    right(await as(changeAllocation(allocation.id, { version: 1, ...weekly(20), confirm: true })));
+    right(
+      await as(changeAllocation(allocation.id, { version: 1, time: weekly(20), confirm: true })),
+    );
     expect(fakes.allocation(allocation.id)?.allocation.version).toBe(2);
   });
 
@@ -431,7 +435,7 @@ describe('changeAllocation', () => {
       plannerId,
     );
 
-    right(await as(changeAllocation(allocation.id, { version: 1, ...weekly(10) })));
+    right(await as(changeAllocation(allocation.id, { version: 1, time: weekly(10) })));
   });
 
   it('refuses changes to an allocation of a closed project (AC-11)', async () => {
@@ -445,7 +449,7 @@ describe('changeAllocation', () => {
     );
     fakes.setCloseDate(project.id, '2026-10-27');
 
-    const error = left(await as(changeAllocation(allocation.id, { version: 1, ...weekly(10) })));
+    const error = left(await as(changeAllocation(allocation.id, { version: 1, time: weekly(10) })));
 
     expect(error).toBeInstanceOf(ProjectClosed);
     expect(fakes.allocation(allocation.id)?.allocation.version).toBe(1);
@@ -473,7 +477,9 @@ describe('changeAllocation', () => {
 
     it('refuses a change that leaves it running past the end date (AC-13)', async () => {
       const allocation = setUp();
-      const error = left(await as(changeAllocation(allocation.id, { version: 1, ...weekly(10) })));
+      const error = left(
+        await as(changeAllocation(allocation.id, { version: 1, time: weekly(10) })),
+      );
       expect(error).toMatchObject({
         _tag: 'AllocationRulesBroken',
         rules: ['outside_employment_period'],
@@ -606,7 +612,7 @@ describe('permissions (AC-12, AC-14)', () => {
         }),
         viewer,
       ),
-      await as(changeAllocation(allocation.id, { version: 1, ...weekly(10) }), viewer),
+      await as(changeAllocation(allocation.id, { version: 1, time: weekly(10) }), viewer),
       await as(removeAllocation(allocation.id, 1), viewer),
     ];
 
@@ -632,7 +638,7 @@ describe('permissions (AC-12, AC-14)', () => {
     // Same user, same session; the role lost edit-allocations in the meantime.
     const revoked = fakes.user([VIEW_WHOLE_BOARD], plannerId);
     const error = left(
-      await as(changeAllocation(saved.allocation.id, { version: 1, ...weekly(4) }), revoked),
+      await as(changeAllocation(saved.allocation.id, { version: 1, time: weekly(4) }), revoked),
     );
 
     expect(error).toBeInstanceOf(PermissionDenied);
@@ -738,7 +744,9 @@ describe('per-day overbooking on saves (schedule-daily-view AC-06, AC-08)', () =
       plannerId,
     );
 
-    const warning = left(await as(changeAllocation(allocation.id, { version: 1, ...perDay(10) })));
+    const warning = left(
+      await as(changeAllocation(allocation.id, { version: 1, time: perDay(10) })),
+    );
     expect(warning).toBeInstanceOf(OverbookingConfirmationRequired);
     expect(warning as OverbookingConfirmationRequired).toMatchObject({
       overbookedDays: [
@@ -754,7 +762,157 @@ describe('per-day overbooking on saves (schedule-daily-view AC-06, AC-08)', () =
     });
     expect(fakes.allocation(allocation.id)?.allocation.version).toBe(1);
 
-    right(await as(changeAllocation(allocation.id, { version: 1, ...perDay(10), confirm: true })));
+    right(
+      await as(changeAllocation(allocation.id, { version: 1, time: perDay(10), confirm: true })),
+    );
     expect(fakes.allocation(allocation.id)?.allocation.version).toBe(2);
+  });
+});
+
+describe('time interval on saves (schedule-daily-view AC-23 – AC-26)', () => {
+  const MON = '2026-11-02';
+  const TUE = '2026-11-03';
+  const FRI = '2026-11-06';
+  const at = (startsOn: string, endsOn: string, from: number, to: number) =>
+    new Segment({ startsOn, endsOn, startsAtMinute: from * H, endsAtMinute: to * H });
+
+  /** AC-25: 09:00–13:00 every working day next week on one project. */
+  const seedMornings = () => {
+    const resource = fakes.seedResource();
+    const mornings = fakes.seedProject({ name: 'Atlas' });
+    const project = fakes.seedProject({ name: 'Beacon' });
+    const { allocation } = fakes.seedAllocation(
+      resource.employeeId,
+      mornings.id,
+      [at(MON, FRI, 9, 13)],
+      plannerId,
+    );
+    return { resource, mornings, project, existing: allocation };
+  };
+
+  it('warns of Tuesday booked twice 11:00–12:00 naming both, then saves on confirm (AC-25)', async () => {
+    const { resource, mornings, project, existing } = seedMornings();
+    const input = {
+      employeeId: resource.employeeId,
+      projectId: project.id,
+      startsOn: TUE,
+      endsOn: TUE,
+      startsAtMinute: 11 * H,
+      endsAtMinute: 12 * H,
+    };
+
+    const warning = left(await as(createAllocation(input)));
+    expect(warning).toBeInstanceOf(OverbookingConfirmationRequired);
+    expect(warning as OverbookingConfirmationRequired).toMatchObject({
+      overbookedDays: [],
+      overbookedWeeks: [],
+      workOnLeaveDays: [],
+      timeOverlaps: [
+        {
+          date: TUE,
+          startMinute: 11 * H,
+          endMinute: 12 * H,
+          allocations: [
+            { allocationId: existing.id, projectId: mornings.id },
+            { allocationId: null, projectId: project.id },
+          ],
+        },
+      ],
+    });
+    expect(fakes.allocations()).toHaveLength(1);
+
+    right(await as(createAllocation({ ...input, confirm: true })));
+    expect(fakes.allocations()).toHaveLength(2);
+  });
+
+  it('saves 17:00–19:00 outside working hours without a warning (AC-26)', async () => {
+    const { resource, project } = seedMornings();
+    right(
+      await as(
+        createAllocation({
+          employeeId: resource.employeeId,
+          projectId: project.id,
+          startsOn: TUE,
+          endsOn: TUE,
+          startsAtMinute: 17 * H,
+          endsAtMinute: 19 * H,
+        }),
+      ),
+    );
+    expect(fakes.allocations()).toHaveLength(2);
+  });
+
+  it('warns when a change lengthens an overlap, naming the allocation by its id', async () => {
+    const { resource, project, existing } = seedMornings();
+    const { allocation } = fakes.seedAllocation(
+      resource.employeeId,
+      project.id,
+      [at(TUE, TUE, 13, 14)],
+      plannerId,
+    );
+    const warning = left(
+      await as(
+        changeAllocation(allocation.id, {
+          version: 1,
+          time: { startsAtMinute: 12 * H, endsAtMinute: 14 * H },
+        }),
+      ),
+    );
+    expect((warning as OverbookingConfirmationRequired).timeOverlaps).toEqual([
+      {
+        date: TUE,
+        startMinute: 12 * H,
+        endMinute: 13 * H,
+        allocations: [
+          { allocationId: existing.id, projectId: existing.projectId },
+          { allocationId: allocation.id, projectId: project.id },
+        ],
+      },
+    ]);
+  });
+
+  it('refuses a daily interval on a leave-type project (interval_on_leave)', async () => {
+    const resource = fakes.seedResource();
+    const sick = fakes.seedProject({ type: 'leave' });
+    const error = left(
+      await as(
+        createAllocation({
+          employeeId: resource.employeeId,
+          projectId: sick.id,
+          startsOn: TUE,
+          endsOn: TUE,
+          startsAtMinute: 9 * H,
+          endsAtMinute: 13 * H,
+        }),
+      ),
+    );
+    expect(error).toEqual(
+      new AllocationRulesBroken({ rules: ['interval_on_leave'], lastBookableDate: null }),
+    );
+    expect(fakes.allocations()).toHaveLength(0);
+  });
+
+  it('refuses a daily interval for leave on a change (interval_on_leave)', async () => {
+    const resource = fakes.seedResource();
+    const sick = fakes.seedProject({ type: 'leave' });
+    const leave = new Segment({
+      startsOn: TUE,
+      endsOn: TUE,
+      startsAtMinute: null,
+      endsAtMinute: null,
+    });
+    const { allocation } = fakes.seedAllocation(resource.employeeId, sick.id, [leave], plannerId);
+    const error = left(
+      await as(
+        changeAllocation(allocation.id, {
+          version: 1,
+          time: { startsAtMinute: 9 * H, endsAtMinute: 13 * H },
+        }),
+      ),
+    );
+    expect(error).toEqual(
+      new AllocationRulesBroken({ rules: ['interval_on_leave'], lastBookableDate: null }),
+    );
+    expect(fakes.allocation(allocation.id)?.allocation.version).toBe(1);
   });
 });

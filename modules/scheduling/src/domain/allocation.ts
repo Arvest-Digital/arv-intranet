@@ -278,6 +278,35 @@ export const createAllocation = (
     };
   });
 
+/** What a new work allocation is created from: dates and a daily interval (AC-23). */
+export type NewWorkTerms = {
+  readonly startsOn: IsoDate;
+  readonly endsOn: IsoDate;
+} & DailyInterval;
+
+/**
+ * Creates a work allocation (AC-07, schedule-daily-view AC-23, AC-24): `createAllocation` with a
+ * daily interval, plus `interval_on_leave` when the project is of the `leave` type, whose
+ * allocations take no time of day (data-model invariant: the interval is null exactly for leave;
+ * leave is booked with `bookLeave`). Every broken rule is listed.
+ */
+export const createWorkAllocation = (
+  projectId: ProjectId,
+  isLeaveProject: boolean,
+  terms: NewWorkTerms,
+  ctx: BookingContext,
+): Either.Either<AllocationUpdate, AllocationRulesBroken | ProjectClosed> => {
+  const created = createAllocation(projectId, terms, ctx);
+  if (!isLeaveProject) return created;
+  return Either.match(created, {
+    onRight: () => broken(['interval_on_leave']),
+    onLeft: (error) =>
+      error._tag === 'AllocationRulesBroken'
+        ? broken([...error.rules, 'interval_on_leave'], error.lastBookableDate)
+        : Either.left(error),
+  });
+};
+
 /** The whole working days a leave booking covers, both dates inclusive (AC-15). */
 export interface LeavePeriod {
   readonly startsOn: IsoDate;
@@ -308,19 +337,23 @@ export const bookLeave = (
   });
 };
 
-/** A change from today; fields left out keep their current value (contract `AllocationChange`). */
+/**
+ * A change from today; fields left out keep their current value (contract `AllocationChange`).
+ * Only a work allocation has a daily interval to change: leave takes none (`interval_on_leave`).
+ */
 export interface AllocationChangeTerms {
   readonly startsOn?: IsoDate;
   readonly endsOn?: IsoDate;
-  readonly time?: SegmentTime;
+  readonly time?: DailyInterval;
 }
 
 /**
- * Changes an allocation from today (AC-09b): segments before today keep their hours, the current
- * segment ends yesterday and the new terms run from today. An allocation that has not started yet
- * is replaced whole and may move its start, but not before today. The new terms must meet the
- * AC-09 rules, stay inside the employment period (AC-13: a change that leaves it running past the
- * end date is refused, AC-21b) and not run past the project's close date.
+ * Changes an allocation from today (AC-09b; schedule-daily-view AC-23): segments before today keep
+ * their hours and interval, the current segment ends yesterday and the new terms run from today.
+ * An allocation that has not started yet is replaced whole and may move its start, but not before
+ * today. The new terms must meet the AC-09 and AC-24 rules, stay inside the employment period
+ * (AC-13: a change that leaves it running past the end date is refused, AC-21b) and not run past
+ * the project's close date; a time named for leave is `interval_on_leave`.
  */
 export const changeFromToday = (
   allocation: Allocation,
@@ -339,7 +372,10 @@ export const changeFromToday = (
     // A finished allocation has nothing from today on to change.
     if (lastDay(allocation) < today) return yield* broken(['ends_before_today']);
 
-    const time = change.time ?? timeOf(currentSegment(allocation, today));
+    const kept = timeOf(currentSegment(allocation, today));
+    // Leave keeps no interval: a time named for it is refused, never stored (data-model invariant).
+    const isLeave = kept.startsAtMinute === null;
+    const time = isLeave ? kept : (change.time ?? kept);
     const endsOn = change.endsOn ?? lastDay(allocation);
     const started = firstDay(allocation) < today;
     const startsOn = started ? today : (change.startsOn ?? firstDay(allocation));
@@ -353,6 +389,7 @@ export const changeFromToday = (
     const period = periodRules(startsOn, endsOn, ctx);
     // A running allocation's new end before today is already reported as ends_before_today.
     rules.push(...period.rules.filter((r) => !(started && r === 'end_before_start')));
+    if (isLeave && change.time !== undefined) rules.push('interval_on_leave');
     rules.push(...intervalRules(time));
     if (rules.length > 0) return yield* broken(rules, period.lastBookableDate);
 

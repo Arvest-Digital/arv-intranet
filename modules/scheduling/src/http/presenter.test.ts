@@ -39,6 +39,7 @@ describe('overbookingConfirmationRequired (design V3 availability chart)', () =>
           },
         ],
         workOnLeaveDays: [],
+        timeOverlaps: [],
       }),
     );
     expect(impact.overbookedWeeks).toEqual([
@@ -69,6 +70,7 @@ describe('overbookingConfirmationRequired (design V3 availability chart)', () =>
           },
         ],
         workOnLeaveDays: [],
+        timeOverlaps: [],
       }),
     );
     expect(impact.overbookedDays).toEqual([
@@ -123,5 +125,53 @@ describe('cellDto (design V3 «Wed +8h»)', () => {
   it('a week over by its total with no day over carries no days', () => {
     const dto = cellDto(cell({ allocated: h(48) }));
     expect(dto).toMatchObject({ allocatedMinutes: 2880, overbookedDays: [], daysOver: [] });
+  });
+});
+
+describe('overbookingConfirmationRequired (schedule-daily-view AC-25 time overlaps)', () => {
+  const ATLAS = '01933b8e-0000-7000-8000-000000000501';
+  const BEACON = '01933b8e-0000-7000-8000-000000000503';
+  const EXISTING = '01933b8e-0000-7000-8000-000000000601';
+  const TUE = '2026-12-01';
+  const named = {
+    project: (id: string) => ({
+      id,
+      name: id === ATLAS ? 'Atlas' : 'Beacon',
+      type: 'client' as const,
+    }),
+  } as unknown as Refs;
+
+  it('names the day, the shared time and both projects, the new allocation with a null id', () => {
+    const error = overbookingConfirmationRequired({
+      value: new OverbookingConfirmationRequired({
+        overbookedDays: [],
+        overbookedWeeks: [],
+        workOnLeaveDays: [],
+        timeOverlaps: [
+          {
+            date: TUE,
+            startMinute: 660,
+            endMinute: 720,
+            allocations: [
+              { allocationId: EXISTING, projectId: ATLAS },
+              { allocationId: null, projectId: BEACON },
+            ],
+          },
+        ],
+      }),
+      refs: named,
+    });
+    expect(error.message).toBe('The resource will be booked twice on 1 day');
+    expect(Schema.decodeUnknownSync(ImpactDto)(error.details).timeOverlaps).toEqual([
+      {
+        date: TUE,
+        startMinute: 660,
+        endMinute: 720,
+        allocations: [
+          { allocationId: EXISTING, project: { id: ATLAS, name: 'Atlas', type: 'client' } },
+          { allocationId: null, project: { id: BEACON, name: 'Beacon', type: 'client' } },
+        ],
+      },
+    ]);
   });
 });

@@ -1344,7 +1344,10 @@ components:
               path: { type: string, description: "Dotted path of the offending field, e.g. `rateMinutes`" }
               message: { type: string }
     RuleViolations:
-      description: Domain rules the input breaks (AC-09, AC-09b, AC-13, AC-20, AC-25, AC-01)
+      description: |
+        Domain rules the input breaks (AC-09, AC-09b, AC-13, AC-20, AC-25, AC-01). From
+        schedule-daily-view S3: `interval_end_not_after_start`, `interval_off_quarter_hour` (AC-24) and
+        `interval_on_leave` (a daily interval named for leave, which takes no time of day).
       type: object
       required: [rules]
       additionalProperties: false
@@ -1365,6 +1368,9 @@ components:
               - not_a_leave_project
               - close_date_before_today
               - window_out_of_range
+              - interval_end_not_after_start
+              - interval_off_quarter_hour
+              - interval_on_leave
         lastBookableDate:
           type: [string, "null"]
           format: date
@@ -1417,10 +1423,10 @@ components:
           type: array
           items: { $ref: "#/components/schemas/ResourceWeekOver" }
     AllocationImpact:
-      x-stage: S1 (schedule-daily-view `overbookedDays`, `overbookedWeeks[].overbookedDays`)
-      description: "`scheduling.overbooking_confirmation_required` (AC-10, AC-15; schedule-daily-view AC-06)"
+      x-stage: S1 (schedule-daily-view `overbookedDays`, `overbookedWeeks[].overbookedDays`) · S3 (`timeOverlaps`)
+      description: "`scheduling.overbooking_confirmation_required` (AC-10, AC-15; schedule-daily-view AC-06, AC-25)"
       type: object
-      required: [overbookedDays, overbookedWeeks, workOnLeaveDays]
+      required: [overbookedDays, overbookedWeeks, workOnLeaveDays, timeOverlaps]
       additionalProperties: false
       properties:
         overbookedDays:
@@ -1435,6 +1441,12 @@ components:
           description: AC-15 — work allocations whose hours fall on a leave day, even when the week stays within capacity
           type: array
           items: { $ref: "#/components/schemas/WorkOnLeaveDays" }
+        timeOverlaps:
+          description: |
+            schedule-daily-view AC-25 — the overlaps on every day the change makes worse (a day that
+            gains an overlapping pair or whose overlapping time grows); always empty for leave
+          type: array
+          items: { $ref: "#/components/schemas/TimeOverlap" }
     ProjectClosingImpact:
       description: "`projects.closing_confirmation_required` (AC-25)"
       type: object
@@ -1510,6 +1522,13 @@ components:
         - "scheduling:view-whole-board"
         - "scheduling:edit-allocations"
         - "scheduling:see-leave-reasons"
+    MinuteOfDay:
+      x-stage: schedule-daily-view S3
+      description: A stored time of day, minutes from midnight in the company time zone, on a 15-minute step; 1440 = 24:00 (schedule-daily-view ADR-0002)
+      type: integer
+      minimum: 0
+      maximum: 1440
+      multipleOf: 15
     Minutes:
       description: Exact computed minutes (ADR-0009); may carry a fraction of a minute. Round to the nearest half hour only for display.
       type: number
@@ -1665,6 +1684,32 @@ components:
         days:
           type: array
           items: { type: string, format: date }
+    TimeOverlap:
+      x-stage: schedule-daily-view S3
+      description: Two non-leave allocations of one resource booked at the same time on a day (schedule-daily-view AC-25)
+      type: object
+      required: [date, startMinute, endMinute, allocations]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        startMinute: { $ref: "#/components/schemas/MinuteOfDay" }
+        endMinute: { $ref: "#/components/schemas/MinuteOfDay" }
+        allocations:
+          description: Both sides, naming both projects
+          type: array
+          minItems: 2
+          maxItems: 2
+          items: { $ref: "#/components/schemas/OverlapSide" }
+    OverlapSide:
+      type: object
+      required: [allocationId, project]
+      additionalProperties: false
+      properties:
+        allocationId:
+          type: [string, "null"]
+          format: uuid
+          description: null for the allocation being created
+        project: { $ref: "#/components/schemas/ProjectRef" }
     ClosingAllocation:
       type: object
       required: [allocationId, employee, startsOn, endsOn]
@@ -2754,6 +2799,7 @@ components:
             overbookedWeeks:
               - { weekStart: "2026-11-09", capacityMinutes: 1920, allocatedMinutes: 2400, overMinutes: 480, overbookedDays: ["2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12"], existingMinutes: 1200, changeMinutes: 1200 }
             workOnLeaveDays: []
+            timeOverlaps: []
     DayOverbookingConfirmationRequired:
       summary: schedule-daily-view AC-06 — Wednesday over by 8 h while the week stays at 40/40
       value:
@@ -2767,6 +2813,7 @@ components:
             overbookedWeeks:
               - { weekStart: "2026-11-30", capacityMinutes: 2400, allocatedMinutes: 2400, overMinutes: 0, overbookedDays: ["2026-12-02"], existingMinutes: 1440, changeMinutes: 960 }
             workOnLeaveDays: []
+            timeOverlaps: []
     LeaveConfirmationRequired:
       value:
         error:
@@ -2780,6 +2827,7 @@ components:
               - allocationId: 01933b8e-0000-7000-8000-000000000601
                 project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
                 days: ["2026-11-06"]
+            timeOverlaps: []
     AllocationVersionConflict:
       value:
         error:
