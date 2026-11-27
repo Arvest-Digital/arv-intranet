@@ -35,7 +35,8 @@ export const blockName = (block: TimelineBlock) => block.project?.name ?? 'Away'
  * AC-29). Work on a leave day carries the overbooked mark (AC-22); the part outside the working
  * hours is dotted and marked, with no warning (AC-26). Opens its details read only: the timeline
  * is view-only (the board's popover needs the allocation's segments and versions, which the
- * timeline read does not carry). Narrow blocks truncate; the full text is in the accessible name.
+ * timeline read does not carry). Narrow blocks drop their hours, then truncate the name; the full
+ * text is in the accessible name.
  */
 export function TimelineBlockView({
   block,
@@ -85,7 +86,8 @@ export function TimelineBlockView({
         <PopoverTrigger
           aria-label={`${label}. Open details`}
           title={label}
-          className="block size-full min-w-0 cursor-pointer rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
+          // A size container: a short block drops its hours before it cuts the name short.
+          className="@container block size-full min-w-0 cursor-pointer rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
         >
           <span
             className={cn(
@@ -120,7 +122,9 @@ export function TimelineBlockView({
             ) : (
               <span className="relative truncate">{name}</span>
             )}{' '}
-            <span className="num relative shrink-0">{hours}</span>
+            <span data-block-hours className="num relative shrink-0 @max-[5rem]:hidden">
+              {hours}
+            </span>
             {outside.length > 0 ? (
               <span data-mark="outside-working-hours" className="relative inline-flex shrink-0">
                 <ClockFadingIcon aria-hidden="true" className="size-3.5" />

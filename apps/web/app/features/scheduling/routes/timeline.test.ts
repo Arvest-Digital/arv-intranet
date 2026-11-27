@@ -180,6 +180,13 @@ describe('timeline route (AC-21)', () => {
     expect(screen.getByRole('link', { name: 'Today' }).getAttribute('href')).toBe(
       `${PATHS.timeline}?${filters}`,
     );
+    // One group that never wraps apart on a phone (390 px).
+    const group = screen
+      .getByRole('link', { name: 'Previous day' })
+      .closest('[data-day-steps]') as HTMLElement;
+    expect(group.className).not.toContain('flex-wrap');
+    expect(within(group).getByRole('link', { name: 'Next day' })).toBeTruthy();
+    expect(within(group).getByText('Tue 24 Nov 2026')).toBeTruthy();
   });
 
   it('switches to the day view or the weeks of the same week, with the same filters', async () => {

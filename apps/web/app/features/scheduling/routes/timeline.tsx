@@ -139,7 +139,8 @@ function TimelineScreen({
             ]}
           />
           <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />
-          <div className="flex flex-wrap items-center gap-1">
+          {/* One group that never splits: previous, today, next and the day they step. */}
+          <div data-day-steps className="flex items-center gap-1">
             <NavStep
               to={nav.prev === null ? null : timelineHref(params, { date: nav.prev })}
               label="Previous day"

@@ -68,6 +68,23 @@ describe('timeline grid (AC-21)', () => {
     expect(Number.parseFloat(box.style.width)).toBeCloseTo((4 / 11) * 100, 5);
   });
 
+  it('keeps the day figure in view: sticky on the right from `sm` up, opaque', () => {
+    renderAt(<TimelineGrid data={timelineFixture()} />);
+    const header = screen.getByRole('columnheader', { name: 'Day' });
+    expect(header.className).toMatch(/\bsm:right-0\b/);
+    const figure = rowOf('Olena Kovalenko').querySelector('td[data-day-figure]') as HTMLElement;
+    expect(figure.className).toMatch(/\bsm:sticky\b/);
+    expect(figure.className).toMatch(/\bsm:right-0\b/);
+    expect(figure.className).toContain('bg-background');
+    expect(within(figure).getByText('6/8')).toBeTruthy();
+  });
+
+  it('lets the axis shrink to the space left, down to 48px an hour', () => {
+    renderAt(<TimelineGrid data={timelineFixture()} />);
+    // 08:00–19:00 is 11 hours: the table scrolls only below 11 × 48px of axis.
+    expect(screen.getByRole('table').style.minWidth).toBe('calc(var(--namew) + 624px)');
+  });
+
   it('keeps the minimum axis when everything fits', () => {
     renderAt(<TimelineGrid data={timelineHolidayFixture()} />);
     expect(screen.getByRole('columnheader', { name: /^Time of day 08:00–18:00/ })).toBeTruthy();
@@ -118,6 +135,36 @@ describe('overlaps and work outside working hours (AC-25, AC-26)', () => {
     expect(twice?.getAttribute('title')).toBe(
       'Booked twice 11:00–12:00: Atlas CRM and Cobalt billing',
     );
+  });
+
+  it('draws the overlap hatch under the blocks, never over their labels', () => {
+    renderAt(<TimelineGrid data={timelineFixture()} />);
+    const iryna = rowOf('Iryna Bondar');
+    const hatch = iryna.querySelector('[data-overlap-hatch]') as HTMLElement;
+    expect(hatch.className).toContain('z-[1]');
+    expect(hatch.className).not.toMatch(/\bopacity-/);
+    const blocks = [...iryna.querySelectorAll<HTMLElement>('[data-block]')];
+    expect(blocks.length).toBeGreaterThan(1);
+    for (const block of blocks) {
+      expect(Number(block.style.zIndex)).toBeGreaterThan(1);
+      // Painted after the hatch too, so ties never put the hatch on top.
+      expect(hatch.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    // The overlap's time is carried in full by a band in the gap under the track.
+    const band = iryna.querySelector('[data-overlap-band]') as HTMLElement;
+    expect(band.style.left).toBe(hatch.style.left);
+    expect(band.style.width).toBe(hatch.style.width);
+    // The track is its own stacking context: blocks never rise over the sticky columns.
+    expect(hatch.closest('td')?.className).toContain('isolate');
+  });
+
+  it('lets a short block drop its hours before it cuts the name, keeping both in its name', () => {
+    renderAt(<TimelineGrid data={timelineFixture()} />);
+    const atlas = within(rowOf('Olena Kovalenko')).getByRole('button', { name: /^Atlas CRM, 4h/ });
+    expect(atlas.className).toContain('@container');
+    const hours = atlas.querySelector('[data-block-hours]') as HTMLElement;
+    expect(hours.textContent).toBe('4h');
+    expect(hours.className).toContain('@max-[5rem]:hidden');
   });
 
   it('marks the part outside working hours, with no warning', () => {

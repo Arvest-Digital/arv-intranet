@@ -67,6 +67,16 @@ function withOverlap(view: MyDayView): MyDayView {
   };
 }
 
+/** Previous, today, next and the date sit in one group that never wraps apart (390 px). */
+function expectStepsTogether(date: string) {
+  const prev = screen.getByRole('link', { name: 'Previous day' });
+  const group = prev.closest('[data-day-steps]') as HTMLElement;
+  expect(group.className).not.toContain('flex-wrap');
+  expect(within(group).getByRole('link', { name: 'Today' })).toBeTruthy();
+  expect(within(group).getByRole('link', { name: 'Next day' })).toBeTruthy();
+  expect(within(group).getByText(date)).toBeTruthy();
+}
+
 describe('own day grid, desktop (AC-12)', () => {
   it('shows the own days against daily capacity, the overbooked day and the own leave type', () => {
     renderAt(<MyDayGrid view={myDayView()} today={TODAY} />);
@@ -285,6 +295,7 @@ describe('my schedule page, own timeline (AC-30)', () => {
     expect(screen.getByRole('link', { name: 'Today' }).getAttribute('href')).toBe(
       '/schedule/mine?zoom=timeline',
     );
+    expectStepsTogether('Tue 24 Nov 2026');
     const zoom = screen.getByRole('navigation', { name: 'Zoom level' });
     expect(within(zoom).getByRole('link', { name: 'Day' }).getAttribute('aria-current')).toBe(
       'true',
