@@ -30,11 +30,6 @@ import { AllocationHistoryRepository } from '../../../../../modules/scheduling/s
 import { makeAppLayer } from '../../../src/composition';
 import { api, resetDb, withDb } from '../../helpers';
 
-// Stage 3 (schedule-daily-view ADR-0002) refuses import rows with a rate until the import reads a
-// start and end time per row (T21). The tests below upload work rows with a rate: they are skipped
-// until T21 moves them to the new row format.
-const itUntilT21 = it.skip;
-
 /**
  * T35 — the one-time import (openapi.yaml `getImportStatus`, `importSpreadsheet`; flow 13, AC-30–
  * AC-33, ADR-0010) through the real Worker and Postgres. Every body is decoded with its contract
@@ -44,7 +39,7 @@ const itUntilT21 = it.skip;
 beforeEach(resetDb);
 
 const HEADER =
-  'Employee,Team,Contract hours,Working days,Employment start,Employment end,Project,Project type,Start,End,Hours,Per';
+  'Employee,Team,Contract hours,Working days,Employment start,Employment end,Project,Project type,Start,End,Start time,End time';
 const line = (...cells: string[]) => cells.join(',');
 const csv = (...rows: string[]) => [HEADER, ...rows].join('\n');
 
@@ -61,8 +56,8 @@ const CLEAN = csv(
     'client',
     '2026-01-05',
     '2026-01-30',
-    '48',
-    'week',
+    '08:00',
+    '18:00',
   ),
   line(
     'Test Ada',
@@ -75,8 +70,8 @@ const CLEAN = csv(
     '',
     '2026-02-02',
     '2026-02-27',
-    '8',
-    'day',
+    '09:00',
+    '17:00',
   ),
   line(
     'Test Grace',
@@ -89,8 +84,8 @@ const CLEAN = csv(
     '',
     '2026-01-05',
     '2026-01-30',
-    '4',
-    'day',
+    '09:00',
+    '13:00',
   ),
   line(
     'Test Alan',
@@ -186,104 +181,98 @@ const NOTHING = {
 };
 
 describe('POST /scheduling/import', () => {
-  itUntilT21(
-    'an unconfirmed upload → 409 ConfirmationRequired with the preview; nothing created (AC-30)',
-    async () => {
-      const s = await setup();
-      const res = await upload(s.importerToken, CLEAN);
+  it('an unconfirmed upload → 409 ConfirmationRequired with the preview; nothing created (AC-30)', async () => {
+    const s = await setup();
+    const res = await upload(s.importerToken, CLEAN);
 
-      expect(res.status).toBe(409);
-      const error = await errorOf(res);
-      expect(error).toMatchObject({
-        _tag: 'ConfirmationRequired',
-        code: 'scheduling.import_confirmation_required',
-        message: 'Review the import before confirming',
-      });
-      expect(Schema.decodeUnknownSync(ImportPreview)(error.details)).toEqual({
-        employeeRecordsToCreate: 3,
-        projectsToCreate: 2,
-        allocationsToCreate: 4,
-        incompleteRecords: 1,
-        // Test Ada: 48 h a week on 40 in each week of January.
-        overbookedWeeks: ['2026-01-05', '2026-01-12', '2026-01-19', '2026-01-26'].map(
-          (weekStart) => ({ fullName: 'Test Ada', weekStart, overMinutes: 480 }),
-        ),
-      });
-      expect(await everything()).toEqual(NOTHING);
-    },
-  );
+    expect(res.status).toBe(409);
+    const error = await errorOf(res);
+    expect(error).toMatchObject({
+      _tag: 'ConfirmationRequired',
+      code: 'scheduling.import_confirmation_required',
+      message: 'Review the import before confirming',
+    });
+    expect(Schema.decodeUnknownSync(ImportPreview)(error.details)).toEqual({
+      employeeRecordsToCreate: 3,
+      projectsToCreate: 2,
+      allocationsToCreate: 4,
+      incompleteRecords: 1,
+      // Test Ada: 10 h a day, 50 h a week on 40 → 10 h over in each week of January.
+      overbookedWeeks: ['2026-01-05', '2026-01-12', '2026-01-19', '2026-01-26'].map(
+        (weekStart) => ({ fullName: 'Test Ada', weekStart, overMinutes: 600 }),
+      ),
+    });
+    expect(await everything()).toEqual(NOTHING);
+  });
 
-  itUntilT21(
-    'a confirmed upload → 201 and everything created, stamped with the importer (AC-30)',
-    async () => {
-      const s = await setup();
-      const res = await upload(s.importerToken, CLEAN, true);
+  it('a confirmed upload → 201 and everything created, stamped with the importer (AC-30)', async () => {
+    const s = await setup();
+    const res = await upload(s.importerToken, CLEAN, true);
 
-      expect(res.status).toBe(201);
-      const result = await body(ImportResult, res);
-      expect(result).toMatchObject({
-        importedBy: { id: s.importer.id, name: 'Test Importer' },
-        employeeRecordsCreated: 3,
-        projectsCreated: 2,
-        allocationsCreated: 4,
-      });
+    expect(res.status).toBe(201);
+    const result = await body(ImportResult, res);
+    expect(result).toMatchObject({
+      importedBy: { id: s.importer.id, name: 'Test Importer' },
+      employeeRecordsCreated: 3,
+      projectsCreated: 2,
+      allocationsCreated: 4,
+    });
 
-      expect(await everything()).toEqual({
-        records: 3,
-        teams: 1,
-        projects: 3,
-        allocations: 4,
-        segments: 4,
-        history: 4,
-        runs: 1,
-      });
-      expect(
-        await select(
-          `SELECT DISTINCT change_kind, effective_from, before_values, changed_by
+    expect(await everything()).toEqual({
+      records: 3,
+      teams: 1,
+      projects: 3,
+      allocations: 4,
+      segments: 4,
+      history: 4,
+      runs: 1,
+    });
+    expect(
+      await select(
+        `SELECT DISTINCT change_kind, effective_from, before_values, changed_by
            FROM scheduling.allocation_history`,
-        ),
-      ).toEqual([
-        {
-          change_kind: 'imported',
-          effective_from: null,
-          before_values: null,
-          changed_by: s.importer.id,
-        },
-      ]);
-      expect(
-        await select(
-          `SELECT r.full_name, p.name AS project, s.starts_on::text, s.ends_on::text, s.rate_minutes, s.rate_period,
+      ),
+    ).toEqual([
+      {
+        change_kind: 'imported',
+        effective_from: null,
+        before_values: null,
+        changed_by: s.importer.id,
+      },
+    ]);
+    expect(
+      await select(
+        `SELECT r.full_name, p.name AS project, s.starts_on::text, s.ends_on::text, s.starts_at_minute, s.ends_at_minute,
                 a.version, a.last_changed_by
            FROM scheduling.allocations a
            JOIN scheduling.allocation_segments s ON s.allocation_id = a.id
            JOIN org.employee_records r ON r.id = a.employee_id
            JOIN projects.projects p ON p.id = a.project_id
           ORDER BY r.full_name, s.starts_on`,
-        ),
-      ).toEqual(
-        [
-          ['Test Ada', 'Test Atlas', '2026-01-05', '2026-01-30', 2880, 'week'],
-          ['Test Ada', 'Test Orion', '2026-02-02', '2026-02-27', 480, 'day'],
-          ['Test Alan', 'Test Annual leave', '2026-12-21', '2026-12-24', null, 'full-day'],
-          ['Test Grace', 'Test Atlas', '2026-01-05', '2026-01-30', 240, 'day'],
-        ].map(([full_name, project, starts_on, ends_on, rate_minutes, rate_period]) => ({
-          full_name,
-          project,
-          starts_on,
-          ends_on,
-          rate_minutes,
-          rate_period,
-          version: 1,
-          last_changed_by: s.importer.id,
-        })),
-      );
+      ),
+    ).toEqual(
+      [
+        ['Test Ada', 'Test Atlas', '2026-01-05', '2026-01-30', 480, 1080],
+        ['Test Ada', 'Test Orion', '2026-02-02', '2026-02-27', 540, 1020],
+        ['Test Alan', 'Test Annual leave', '2026-12-21', '2026-12-24', null, null],
+        ['Test Grace', 'Test Atlas', '2026-01-05', '2026-01-30', 540, 780],
+      ].map(([full_name, project, starts_on, ends_on, starts_at_minute, ends_at_minute]) => ({
+        full_name,
+        project,
+        starts_on,
+        ends_on,
+        starts_at_minute,
+        ends_at_minute,
+        version: 1,
+        last_changed_by: s.importer.id,
+      })),
+    );
 
-      const after = await body(ImportStatus, await status(s.importerToken));
-      expect(after).toEqual({ completed: true, run: result });
-    },
-  );
+    const after = await body(ImportStatus, await status(s.importerToken));
+    expect(after).toEqual({ completed: true, run: result });
+  });
 
-  itUntilT21('a second import → 409 with the one-time message (AC-32)', async () => {
+  it('a second import → 409 with the one-time message (AC-32)', async () => {
     const s = await setup();
     const first = await body(ImportResult, await upload(s.importerToken, CLEAN, true));
 
@@ -302,69 +291,66 @@ describe('POST /scheduling/import', () => {
     expect(await count('scheduling.import_runs')).toBe(1);
   });
 
-  itUntilT21(
-    'problem rows → 400 import_problem_rows listing each, nothing created (AC-31)',
-    async () => {
-      const s = await setup();
-      await withDb((db) =>
-        seedEmployeeRecords(db, [
-          makeEmployeeRecord({ fullName: 'Test Ada', lastChangedBy: s.importer.id }),
-        ]),
-      );
-      const res = await upload(
-        s.importerToken,
-        csv(
-          line(
-            'Test Ada',
-            '',
-            '40',
-            '',
-            '2025-01-06',
-            '',
-            'Test Atlas',
-            '',
-            '2026-01-05',
-            '2026-01-30',
-            '8',
-            'day',
-          ),
-          line(
-            'Test Bob',
-            '',
-            '40',
-            '',
-            '2025-01-06',
-            '',
-            'Test Atlas',
-            '',
-            '2026-01-05',
-            '2026-01-30',
-            '',
-            'day',
-          ),
+  it('problem rows → 400 import_problem_rows listing each, nothing created (AC-31)', async () => {
+    const s = await setup();
+    await withDb((db) =>
+      seedEmployeeRecords(db, [
+        makeEmployeeRecord({ fullName: 'Test Ada', lastChangedBy: s.importer.id }),
+      ]),
+    );
+    const res = await upload(
+      s.importerToken,
+      csv(
+        line(
+          'Test Ada',
+          '',
+          '40',
+          '',
+          '2025-01-06',
+          '',
+          'Test Atlas',
+          '',
+          '2026-01-05',
+          '2026-01-30',
+          '09:00',
+          '17:00',
         ),
-        true,
-      );
+        line(
+          'Test Bob',
+          '',
+          '40',
+          '',
+          '2025-01-06',
+          '',
+          'Test Atlas',
+          '',
+          '2026-01-05',
+          '2026-01-30',
+          '',
+          '',
+        ),
+      ),
+      true,
+    );
 
-      expect(res.status).toBe(400);
-      const error = await errorOf(res);
-      expect(error).toMatchObject({
-        _tag: 'ValidationError',
-        code: 'scheduling.import_problem_rows',
-        message: '2 rows need fixing; nothing was imported',
-      });
-      expect(Schema.decodeUnknownSync(ImportProblemRowsDetails)(error.details).rows).toEqual([
-        {
-          row: 2,
-          reason: 'similar_name',
-          message: '«Test Ada» already has an employee record; the import only creates new ones',
-        },
-        { row: 3, reason: 'empty_hours', message: 'Hours are empty' },
-      ]);
-      expect(await count('scheduling.allocations')).toBe(0);
-      expect(await count('org.employee_records')).toBe(1);
-    },
-  );
+    expect(res.status).toBe(400);
+    const error = await errorOf(res);
+    expect(error).toMatchObject({
+      _tag: 'ValidationError',
+      code: 'scheduling.import_problem_rows',
+      message: '2 rows need fixing; nothing was imported',
+    });
+    expect(Schema.decodeUnknownSync(ImportProblemRowsDetails)(error.details).rows).toEqual([
+      {
+        row: 2,
+        reason: 'similar_name',
+        message: '«Test Ada» already has an employee record; the import only creates new ones',
+      },
+      { row: 3, reason: 'empty_hours', message: 'Start time and End time are empty' },
+    ]);
+    expect(await count('scheduling.allocations')).toBe(0);
+    expect(await count('org.employee_records')).toBe(1);
+  });
 
   it('a file that is not the planning spreadsheet → 400 platform.validation_failed', async () => {
     const s = await setup();

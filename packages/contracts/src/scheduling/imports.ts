@@ -3,7 +3,9 @@ import { IsoDate, UserRef } from '../org/values';
 import { Minutes } from './reads';
 
 // The one-time import (openapi.yaml `getImportStatus`, `importSpreadsheet`; US-11, AC-30–AC-33).
-// The spreadsheet's format is still open (PRD §8): the upload takes any file and the api reads it.
+// The upload takes any file and the api reads it as CSV, one row per allocation. Since stage 3 a
+// work row gives a daily `Start time` and `End time` (HH:MM, 15-minute steps); a row giving the
+// retired rate (`Hours` / `Per`) is a problem row (schedule-daily-view PRD §8, AC-23).
 
 /** A file part of a multipart form, as `hono`'s form validator hands it over (a `File`). */
 export interface UploadedFile {

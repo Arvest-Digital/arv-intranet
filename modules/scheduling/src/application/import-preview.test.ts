@@ -12,13 +12,8 @@ import { EDIT_ALLOCATIONS } from '../permissions';
 import { planImport, previewImport } from './import-preview';
 import { makeSchedulingFakes, type SchedulingFakes } from './testing';
 
-// Stage 3 (schedule-daily-view ADR-0002) refuses import rows with a rate until the import reads a
-// start and end time per row (T21). The tests below import work rows with a rate: they are skipped
-// until T21 moves them to the new row format.
-const itUntilT21 = it.skip;
-
 const HEADER =
-  'Employee,Team,Contract hours,Working days,Employment start,Employment end,Project,Project type,Start,End,Hours,Per';
+  'Employee,Team,Contract hours,Working days,Employment start,Employment end,Project,Project type,Start,End,Start time,End time';
 
 const line = (...cells: string[]) => cells.join(',');
 const csv = (...rows: string[]) => [HEADER, ...rows].join('\n');
@@ -66,8 +61,8 @@ const CLEAN = csv(
     'client',
     '2026-11-02',
     '2026-11-27',
-    '24',
-    'week',
+    '09:00',
+    '14:00',
   ),
   line(
     'Ada Lovelace',
@@ -80,8 +75,8 @@ const CLEAN = csv(
     '',
     '2026-11-02',
     '2026-11-27',
-    '24',
-    'week',
+    '14:00',
+    '18:00',
   ),
   line(
     'Grace Hopper',
@@ -94,8 +89,8 @@ const CLEAN = csv(
     '',
     '2026-11-02',
     '2026-11-27',
-    '4',
-    'day',
+    '09:00',
+    '13:00',
   ),
   line(
     'Alan Turing',
@@ -138,49 +133,50 @@ describe('previewImport — permissions (AC-33)', () => {
 });
 
 describe('previewImport — a clean file (AC-30)', () => {
-  itUntilT21(
-    'counts records, projects and allocations, incomplete records and overbooked weeks',
-    async () => {
-      fakes.seedProject({ name: 'Orion', type: 'internal' });
+  it('counts records, projects and allocations, incomplete records and overbooked weeks', async () => {
+    fakes.seedProject({ name: 'Orion', type: 'internal' });
 
-      const preview = right(await run(previewImport(CLEAN)));
+    const preview = right(await run(previewImport(CLEAN)));
 
-      expect(preview).toEqual({
-        employeeRecordsToCreate: 3,
-        // Orion is open already and reused (AC-24).
-        projectsToCreate: 2,
-        allocationsToCreate: 4,
-        // Grace Hopper has no contract hours and no start (AC-06).
-        incompleteRecords: 1,
-        // Ada: 48 h a week on 40 → 8 h over in each of the 4 weeks.
-        overbookedWeeks: ['2026-11-02', '2026-11-09', '2026-11-16', '2026-11-23'].map(
-          (weekStart) => ({ fullName: 'Ada Lovelace', weekStart, overMinutes: 480 }),
-        ),
-      });
-    },
-  );
+    expect(preview).toEqual({
+      employeeRecordsToCreate: 3,
+      // Orion is open already and reused (AC-24).
+      projectsToCreate: 2,
+      allocationsToCreate: 4,
+      // Grace Hopper has no contract hours and no start (AC-06).
+      incompleteRecords: 1,
+      // Ada: 5 h + 4 h a day = 45 h a week on 40 → 5 h over in each of the 4 weeks.
+      overbookedWeeks: ['2026-11-02', '2026-11-09', '2026-11-16', '2026-11-23'].map(
+        (weekStart) => ({ fullName: 'Ada Lovelace', weekStart, overMinutes: 300 }),
+      ),
+    });
+  });
 
-  itUntilT21(
-    'hands the commit checked inputs for the org and projects import commands',
-    async () => {
-      const planned = right(await run(planImport(CLEAN)));
-      expect(
-        planned.records.map((r) => [r.fullName, r.teamName, r.contractMinutes, r.workingDays]),
-      ).toEqual([
-        ['Ada Lovelace', 'Platform', 2400, [1, 2, 3, 4, 5]],
-        ['Grace Hopper', 'Platform', null, [1, 2, 3, 4, 5]],
-        ['Alan Turing', null, 1920, [1, 2, 3, 4]],
-      ]);
-      expect(planned.projects).toEqual([
-        { name: 'Atlas', type: 'client' },
-        { name: 'Orion', type: 'client' },
-        { name: 'Annual leave', type: 'leave' },
-      ]);
-      expect(planned.allocations).toHaveLength(4);
-    },
-  );
+  it('hands the commit checked inputs for the org and projects import commands', async () => {
+    const planned = right(await run(planImport(CLEAN)));
+    expect(
+      planned.records.map((r) => [r.fullName, r.teamName, r.contractMinutes, r.workingDays]),
+    ).toEqual([
+      ['Ada Lovelace', 'Platform', 2400, [1, 2, 3, 4, 5]],
+      ['Grace Hopper', 'Platform', null, [1, 2, 3, 4, 5]],
+      ['Alan Turing', null, 1920, [1, 2, 3, 4]],
+    ]);
+    expect(planned.projects).toEqual([
+      { name: 'Atlas', type: 'client' },
+      { name: 'Orion', type: 'client' },
+      { name: 'Annual leave', type: 'leave' },
+    ]);
+    expect(
+      planned.allocations.map((a) => [a.segment.startsAtMinute, a.segment.endsAtMinute]),
+    ).toEqual([
+      [540, 840],
+      [840, 1080],
+      [540, 780],
+      [null, null],
+    ]);
+  });
 
-  itUntilT21('subtracts public holidays from capacity', async () => {
+  it('subtracts public holidays from capacity', async () => {
     fakes.seedHoliday('2026-11-04');
     const preview = right(
       await run(
@@ -197,8 +193,8 @@ describe('previewImport — a clean file (AC-30)', () => {
               '',
               '2026-11-02',
               '2026-11-06',
-              '8',
-              'day',
+              '09:00',
+              '17:00',
             ),
           ),
         ),
@@ -210,7 +206,7 @@ describe('previewImport — a clean file (AC-30)', () => {
 });
 
 describe('previewImport — problem rows (AC-31)', () => {
-  itUntilT21('checks each record against the employee-record rules (AC-20)', async () => {
+  it('checks each record against the employee-record rules (AC-20)', async () => {
     const problems = left(
       await run(
         previewImport(
@@ -226,8 +222,8 @@ describe('previewImport — problem rows (AC-31)', () => {
               '',
               '2026-11-02',
               '2026-11-06',
-              '8',
-              '',
+              '09:00',
+              '17:00',
             ),
             line(
               'Grace Hopper',
@@ -240,8 +236,8 @@ describe('previewImport — problem rows (AC-31)', () => {
               '',
               '2026-11-02',
               '2026-11-06',
-              '8',
-              '',
+              '09:00',
+              '17:00',
             ),
           ),
         ),
@@ -264,7 +260,7 @@ describe('previewImport — problem rows (AC-31)', () => {
     );
   });
 
-  itUntilT21('matches names against existing employee records and open projects', async () => {
+  it('matches names against existing employee records and open projects', async () => {
     fakes.seedResource({ fullName: 'Ada Lovelace' });
     fakes.seedProject({ name: 'Atlas Web' });
     fakes.seedProject({ name: 'Old Atlas', closeDate: '2026-01-31' });
@@ -284,8 +280,8 @@ describe('previewImport — problem rows (AC-31)', () => {
               '',
               '2026-11-02',
               '2026-11-06',
-              '8',
-              '',
+              '09:00',
+              '17:00',
             ),
             // A closed project's name is free (AC-24): no look-alike there.
             line(
@@ -299,8 +295,8 @@ describe('previewImport — problem rows (AC-31)', () => {
               '',
               '2026-11-02',
               '2026-11-06',
-              '8',
-              '',
+              '09:00',
+              '17:00',
             ),
           ),
         ),
@@ -324,70 +320,96 @@ describe('previewImport — problem rows (AC-31)', () => {
     expect(left(await run(previewImport('Name,Hours\nAda,8')))).toBeInstanceOf(ImportFileInvalid);
   });
 
-  itUntilT21(
-    'keeps formula-like cells as text: they reach the plan unchanged (PRD §6.1)',
-    async () => {
-      const planned = right(
-        await run(
-          planImport(
-            csv(
-              line(
-                '=1+1',
-                '',
-                '40',
-                '',
-                '2025-01-06',
-                '',
-                '@SUM(A1)',
-                '',
-                '2026-11-02',
-                '2026-11-06',
-                '8',
-                '',
-              ),
+  it('refuses rows giving the retired rate and times off the interval rules, explaining each (PRD §8, AC-24)', async () => {
+    const problems = left(
+      await run(
+        previewImport(
+          [
+            'Employee,Contract hours,Employment start,Project,Start,End,Start time,End time,Hours,Per',
+            'Ada Lovelace,40,2025-01-06,Atlas,2026-11-02,2026-11-06,,,20,week',
+            'Grace Hopper,40,2025-01-06,Atlas,2026-11-02,2026-11-06,09:10,13:00,,',
+            'Alan Turing,40,2025-01-06,Atlas,2026-11-02,2026-11-06,13:00,09:00,,',
+          ].join('\n'),
+        ),
+      ),
+    ) as ImportProblemRows;
+    expect(problems.rows).toEqual([
+      {
+        row: 2,
+        reason: 'invalid_allocation',
+        message:
+          'Hours per day or week can no longer be imported: give the allocation a daily Start time and End time instead, e.g. 09:00 and 13:00',
+      },
+      {
+        row: 3,
+        reason: 'invalid_allocation',
+        message: 'Start time 09:10 and end time 13:00: times go in 15-minute steps',
+      },
+      {
+        row: 4,
+        reason: 'invalid_allocation',
+        message: 'Start time 13:00 and end time 09:00: the end must be after the start',
+      },
+    ]);
+  });
+
+  it('keeps formula-like cells as text: they reach the plan unchanged (PRD §6.1)', async () => {
+    const planned = right(
+      await run(
+        planImport(
+          csv(
+            line(
+              '=1+1',
+              '',
+              '40',
+              '',
+              '2025-01-06',
+              '',
+              '@SUM(A1)',
+              '',
+              '2026-11-02',
+              '2026-11-06',
+              '09:00',
+              '17:00',
             ),
           ),
         ),
-      );
-      expect(planned.records[0]?.fullName).toBe('=1+1');
-      expect(planned.projects[0]?.name).toBe('@SUM(A1)');
-    },
-  );
+      ),
+    );
+    expect(planned.records[0]?.fullName).toBe('=1+1');
+    expect(planned.projects[0]?.name).toBe('@SUM(A1)');
+  });
 });
 
 describe('previewImport — QS-8 smoke', () => {
-  itUntilT21(
-    'previews a 2,000-row file in well under 10 s',
-    async () => {
-      const rows: string[] = [];
-      for (let i = 0; i < 2000; i++) {
-        const person = `Person ${String.fromCharCode(65 + (i % 26))}${Math.floor(i / 26) % 3} Resource`;
-        const month = String(1 + (i % 12)).padStart(2, '0');
-        rows.push(
-          line(
-            person,
-            `Team ${(i % 26) % 5}`,
-            '40',
-            'Mon-Fri',
-            '2024-01-01',
-            '',
-            `Project ${i % 150}x`,
-            '',
-            `2026-${month}-01`,
-            `2026-${month}-25`,
-            '2',
-            'day',
-          ),
-        );
-      }
-      const started = performance.now();
-      const preview = right(await run(previewImport(csv(...rows))));
-      const elapsed = performance.now() - started;
+  it('previews a 2,000-row file in well under 10 s', async () => {
+    const rows: string[] = [];
+    for (let i = 0; i < 2000; i++) {
+      const person = `Person ${String.fromCharCode(65 + (i % 26))}${Math.floor(i / 26) % 3} Resource`;
+      const month = String(1 + (i % 12)).padStart(2, '0');
+      rows.push(
+        line(
+          person,
+          `Team ${(i % 26) % 5}`,
+          '40',
+          'Mon-Fri',
+          '2024-01-01',
+          '',
+          `Project ${i % 150}x`,
+          '',
+          `2026-${month}-01`,
+          `2026-${month}-25`,
+          '09:00',
+          '11:00',
+        ),
+      );
+    }
+    const started = performance.now();
+    const preview = right(await run(previewImport(csv(...rows))));
+    const elapsed = performance.now() - started;
 
-      expect(preview.allocationsToCreate).toBe(2000);
-      expect(preview.employeeRecordsToCreate).toBe(78);
-      expect(elapsed).toBeLessThan(10_000);
-    },
-    20_000,
-  );
+    expect(preview.allocationsToCreate).toBe(2000);
+    expect(preview.employeeRecordsToCreate).toBe(78);
+    expect(elapsed).toBeLessThan(10_000);
+  }, 20_000);
 });

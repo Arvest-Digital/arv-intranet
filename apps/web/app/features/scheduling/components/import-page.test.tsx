@@ -107,7 +107,7 @@ describe('ImportPage', () => {
       {
         kind: 'problems',
         rows: [
-          { row: 8, reason: 'empty_hours', message: 'Hours are empty' },
+          { row: 8, reason: 'empty_hours', message: 'Start time and End time are empty' },
           {
             row: 27,
             reason: 'similar_name',
@@ -122,13 +122,40 @@ describe('ImportPage', () => {
     const table = await screen.findByRole('table', { name: 'Problem rows' });
     const rows = within(table).getAllByRole('row').slice(1);
     expect(rows.map((r) => within(r).getAllByRole('cell')[0]?.textContent)).toEqual(['8', '27']);
-    expect(within(rows[0]!).getByText('Empty hours')).toBeTruthy();
+    expect(within(rows[0]!).getByText('Missing time')).toBeTruthy();
     expect(within(rows[1]!).getByText(/same person as row 12/)).toBeTruthy();
     expect(screen.getByText('Nothing was imported.')).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'Fix the spreadsheet and upload again' }));
     expect(await screen.findByText('Drop the planning spreadsheet here')).toBeTruthy();
     expect(screen.queryByText('planning-2026.csv')).toBeNull();
+  });
+
+  it('helps with the columns: a daily start and end time per row, no rate (PRD §8)', async () => {
+    renderPage(OPEN);
+    const help = await screen.findByRole('table', { name: 'Spreadsheet columns' });
+    const columns = within(help)
+      .getAllByRole('row')
+      .slice(1)
+      .map((r) => within(r).getAllByRole('cell')[0]?.textContent);
+    expect(columns).toEqual([
+      'Employee',
+      'Team',
+      'Contract hours',
+      'Working days',
+      'Employment start',
+      'Employment end',
+      'Project',
+      'Project type',
+      'Start',
+      'End',
+      'Start time',
+      'End time',
+    ]);
+    expect(within(help).getByText(/HH:MM in 15-minute steps, e.g. 09:00/)).toBeTruthy();
+    expect(
+      screen.getByText(/Rows with Hours or Per \(hours per day or week\) are refused/),
+    ).toBeTruthy();
   });
 
   it('shows why a file can’t be read, on the upload', async () => {

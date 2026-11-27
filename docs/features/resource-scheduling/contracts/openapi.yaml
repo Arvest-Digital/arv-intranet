@@ -1246,9 +1246,21 @@ paths:
         `confirm=false`) the file is checked and answered with either
         `scheduling.import_problem_rows` or `scheduling.import_confirmation_required` (the preview).
         Confirming uploads the same file again; the preview is recomputed and everything is created
-        in one unit of work. The file is never stored. How a row states its time of day once the
-        weekly rate is gone is an open PRD §8 question (schedule-daily-view api-sync D-3, task T21);
-        the request and response shapes here do not depend on it.
+        in one unit of work. The file is never stored.
+
+        **Row format from stage 3** (PRD §8, AC-23; api-sync D-3). The file is a CSV export with a
+        header row and one row per allocation; header names are matched ignoring case and extra
+        spaces, columns may come in any order and unknown columns are ignored. Required columns:
+        `Employee`, `Project`, `Start`, `End` (dates `YYYY-MM-DD`). Optional: `Team`,
+        `Contract hours`, `Working days`, `Employment start`, `Employment end`, `Project type`.
+        A work row gives its daily time in `Start time` and `End time` (`HH:MM`, minutes from
+        midnight 00:00–24:00 as in `MinuteOfDay`), checked by the same rules as the allocation form
+        (AC-24): 15-minute steps, end after start, by 24:00. A row missing either time is
+        `empty_hours`; an off-step or reversed interval is `invalid_allocation`. A work row with a
+        value in the retired `Hours` or `Per` column (the rate per day or week) is refused as
+        `invalid_allocation` with an explanation, never converted. Leave rows (a project of type
+        `leave`) take whole working days and leave both times empty (a time there is
+        `invalid_allocation`); their `Hours` / `Per` cells are ignored.
       operationId: importSpreadsheet
       requestBody:
         required: true
@@ -2526,7 +2538,7 @@ components:
         file:
           type: string
           format: binary
-          description: The planning spreadsheet (format still open, PRD §8); cells are read as plain text
+          description: The planning spreadsheet as CSV, one row per allocation with a daily `Start time` and `End time` (see `importSpreadsheet`); cells are read as plain text
         confirm: { type: boolean, default: false }
     ImportResult:
       type: object
@@ -3262,10 +3274,11 @@ components:
         error:
           _tag: ValidationError
           code: scheduling.import_problem_rows
-          message: 2 rows need fixing; nothing was imported
+          message: 3 rows need fixing; nothing was imported
           details:
             rows:
-              - { row: 14, reason: empty_hours, message: Hours are empty }
+              - { row: 14, reason: empty_hours, message: Start time and End time are empty }
+              - { row: 21, reason: invalid_allocation, message: "Hours per day or week can no longer be imported: give the allocation a daily Start time and End time instead, e.g. 09:00 and 13:00" }
               - { row: 27, reason: similar_name, message: «Test User 1» and «T. User 1» look like the same person }
     ImportAlreadyCompleted:
       value:

@@ -1,8 +1,22 @@
 import { Either, Option } from 'effect';
-import { type BookingContext, FULL_DAY, type IsoDate, periodRules, Segment } from './allocation';
+import {
+  type BookingContext,
+  type DailyInterval,
+  FULL_DAY,
+  type IsoDate,
+  intervalRules,
+  MINUTES_PER_DAY,
+  periodRules,
+  Segment,
+} from './allocation';
 import { addDays, type EmploymentTerms, type Holidays, isoWeekStart } from './capacity';
 import { parseCsv } from './csv';
-import { ImportFileInvalid, type ImportProblemReason, type ImportProblemRow } from './errors';
+import {
+  type AllocationRule,
+  ImportFileInvalid,
+  type ImportProblemReason,
+  type ImportProblemRow,
+} from './errors';
 import { overbookedWeeks } from './overbooking';
 import { looksLikeSameName, spelling } from './similar-name';
 import { TICKS_PER_MINUTE } from './ticks';
@@ -29,11 +43,15 @@ import { weeklyFigures } from './weekly-figures';
  * | Project type     |          | client, internal, bench, training or leave; empty = client      |
  * | Start            | yes      | `YYYY-MM-DD`                                                    |
  * | End              | yes      | `YYYY-MM-DD`                                                    |
- * | Hours            | yes¹     | hours per day or week, quarter hours, e.g. `8` or `7.75`        |
- * | Per              |          | `day` or `week`; empty = week                                   |
+ * | Start time       | ¹        | daily start, `HH:MM` in 15-minute steps, e.g. `09:00`           |
+ * | End time         | ¹        | daily end, `HH:MM` in 15-minute steps, after the start, ≤ `24:00` |
+ * | Hours, Per       | ²        | the retired rate (hours per day or week): must stay empty       |
  *
- * ¹ Leave rows (a project of type leave) take whole working days (AC-15), so their hours are not
- *   read.
+ * ¹ Required on work rows: the allocation books that time on every working day it covers
+ *   (schedule-daily-view AC-23, PRD §8). Leave rows (a project of type leave) take whole working
+ *   days (AC-15) and must leave both empty.
+ * ² Stage 3 removed the rate (ADR-0002): a work row with an `Hours` or `Per` value is refused with
+ *   an explanation (PRD §8). Leave rows never read them, as before.
  *
  * Within one employee's rows (same spelling) the first non-empty value of each employee column
  * wins; a different non-empty value on a later row is a problem. The same holds for a project's type.
@@ -52,7 +70,9 @@ const COLUMNS = {
   projectType: { header: 'Project type', aliases: ['project type', 'type'], required: false },
   startsOn: { header: 'Start', aliases: ['start', 'start date', 'from'], required: true },
   endsOn: { header: 'End', aliases: ['end', 'end date', 'to'], required: true },
-  hours: { header: 'Hours', aliases: ['hours'], required: true },
+  startTime: { header: 'Start time', aliases: ['start time', 'time from'], required: false },
+  endTime: { header: 'End time', aliases: ['end time', 'time to'], required: false },
+  hours: { header: 'Hours', aliases: ['hours'], required: false },
   per: { header: 'Per', aliases: ['per', 'period'], required: false },
 } as const;
 
@@ -130,11 +150,23 @@ const readProjectType = (cell: string, header: string): Cell<ImportProjectType> 
     : Either.left(`${header} «${cell}» is not one of ${IMPORT_PROJECT_TYPES.join(', ')}`);
 };
 
-const readPer = (cell: string, header: string): Cell<'day' | 'week'> => {
-  const per = cell.toLowerCase();
-  if (per === 'day' || per === 'week') return Either.right(per);
-  return Either.left(`${header} «${cell}» is not «day» or «week»`);
+/**
+ * A time of day `H:MM` or `HH:MM` (seconds `:00` allowed, as spreadsheets export them) as minutes
+ * from midnight, 00:00–24:00. The 15-minute step and the end after the start are the interval
+ * rules (`intervalRules`), checked once both times are read.
+ */
+const readTime = (cell: string, header: string): Cell<number> => {
+  const match = /^(\d{1,2}):(\d{2})(?::00)?$/.exec(cell);
+  if (match !== null) {
+    const minutes = Number(match[1]) * 60 + Number(match[2]);
+    if (Number(match[2]) < 60 && minutes <= MINUTES_PER_DAY) return Either.right(minutes);
+  }
+  return Either.left(`${header} «${cell}» is not a time of day between 00:00 and 24:00 (HH:MM)`);
 };
+
+/** Minutes from midnight as `HH:MM`. */
+const clock = (minutes: number): string =>
+  `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 
 // ─── Reading the file ────────────────────────────────────────────────────────────────────────
 
@@ -161,11 +193,14 @@ export interface ImportRow {
   readonly projectType: ImportProjectType | null;
   readonly startsOn: IsoDate | null;
   readonly endsOn: IsoDate | null;
-  /** Minutes per `per`; `null` when the cell is empty or unreadable. */
-  readonly hoursMinutes: number | null;
-  /** The hours cell was empty (AC-31 `empty_hours`), as opposed to unreadable. */
-  readonly hoursEmpty: boolean;
-  readonly per: 'day' | 'week';
+  /** Minutes from midnight; `null` when the cell is empty or unreadable. */
+  readonly startsAtMinute: number | null;
+  readonly endsAtMinute: number | null;
+  /** The time cells were empty (AC-31 `empty_hours` on a work row), as opposed to unreadable. */
+  readonly startTimeEmpty: boolean;
+  readonly endTimeEmpty: boolean;
+  /** The row gives the retired rate (an `Hours` or `Per` value): refused on work rows (PRD §8). */
+  readonly givesRate: boolean;
 }
 
 export interface ReadImport {
@@ -283,9 +318,8 @@ export const readImportFile = (text: string): Either.Either<ReadImport, ImportFi
       if (cell('startsOn') === '')
         problems.push(problem(row, 'invalid_allocation', 'Start is empty'));
       if (cell('endsOn') === '') problems.push(problem(row, 'invalid_allocation', 'End is empty'));
-      const hoursEmpty = cell('hours') === '';
-      const hoursMinutes = read('hours', readHoursAsMinutes, 'invalid_allocation') ?? null;
-      const per = read('per', readPer, 'invalid_allocation') ?? 'week';
+      const startsAtMinute = read('startTime', readTime, 'invalid_allocation') ?? null;
+      const endsAtMinute = read('endTime', readTime, 'invalid_allocation') ?? null;
 
       if (employee === '' || project === '') continue;
       rows.push({
@@ -296,9 +330,11 @@ export const readImportFile = (text: string): Either.Either<ReadImport, ImportFi
         projectType,
         startsOn,
         endsOn,
-        hoursMinutes,
-        hoursEmpty,
-        per,
+        startsAtMinute,
+        endsAtMinute,
+        startTimeEmpty: cell('startTime') === '',
+        endTimeEmpty: cell('endTime') === '',
+        givesRate: cell('hours') !== '' || cell('per') !== '',
       });
     }
     return { rows, problems };
@@ -520,15 +556,68 @@ const collectProjects = (
   return projects;
 };
 
-/** AC-09, AC-13, AC-25 on one row, as manual entry checks them; the past may be imported. */
+/** PRD §8: the retired rate is refused with what to give instead. */
+export const RATE_ROW_MESSAGE =
+  'Hours per day or week can no longer be imported: give the allocation a daily Start time and End time instead, e.g. 09:00 and 13:00';
+
+/** Leave books whole working days (AC-15): a time on a leave row is refused, as in the leave form. */
+export const LEAVE_TIME_MESSAGE =
+  'Leave takes whole working days: leave Start time and End time empty';
+
+/** The manual-entry interval rules (AC-24), worded for a row; the wording follows the form's. */
+const intervalMessage = (rule: AllocationRule, { startsAtMinute, endsAtMinute }: DailyInterval) => {
+  const times = `Start time ${clock(startsAtMinute)} and end time ${clock(endsAtMinute)}`;
+  switch (rule) {
+    case 'interval_off_quarter_hour':
+      return `${times}: times go in 15-minute steps`;
+    case 'interval_end_not_after_start':
+      return `${times}: the end must be after the start`;
+    default:
+      return `${times}: the interval must lie within one day, 00:00 to 24:00`;
+  }
+};
+
+/**
+ * The daily interval of a work row (AC-23, AC-24, PRD §8): the rate refused, both times given and
+ * read, then the same interval rules manual entry applies (`intervalRules`).
+ */
+const workTimeProblems = (
+  row: ImportRow,
+): { problems: ImportProblemRow[]; time: DailyInterval | null } => {
+  if (row.givesRate) {
+    return { problems: [problem(row.row, 'invalid_allocation', RATE_ROW_MESSAGE)], time: null };
+  }
+  const problems: ImportProblemRow[] = [];
+  if (row.startTimeEmpty && row.endTimeEmpty) {
+    problems.push(problem(row.row, 'empty_hours', 'Start time and End time are empty'));
+  } else if (row.startTimeEmpty) {
+    problems.push(problem(row.row, 'empty_hours', 'Start time is empty'));
+  } else if (row.endTimeEmpty) {
+    problems.push(problem(row.row, 'empty_hours', 'End time is empty'));
+  }
+  if (row.startsAtMinute === null || row.endsAtMinute === null) return { problems, time: null };
+  const time: DailyInterval = {
+    startsAtMinute: row.startsAtMinute,
+    endsAtMinute: row.endsAtMinute,
+  };
+  for (const rule of intervalRules(time)) {
+    problems.push(problem(row.row, 'invalid_allocation', intervalMessage(rule, time)));
+  }
+  return { problems, time: problems.length === 0 ? time : null };
+};
+
+/** AC-09, AC-13, AC-24, AC-25 on one row, as manual entry checks them; the past may be imported. */
 const allocationProblems = (
   row: ImportRow,
   resource: ImportResource,
   project: ImportProject,
 ): { problems: ImportProblemRow[]; segment: Segment | null } => {
-  const problems: ImportProblemRow[] = [];
   const isLeave = project.type === 'leave';
-  if (!isLeave && row.hoursEmpty) problems.push(problem(row.row, 'empty_hours', 'Hours are empty'));
+  const work = isLeave ? { problems: [], time: null } : workTimeProblems(row);
+  const problems: ImportProblemRow[] = [...work.problems];
+  if (isLeave && !(row.startTimeEmpty && row.endTimeEmpty)) {
+    problems.push(problem(row.row, 'invalid_allocation', LEAVE_TIME_MESSAGE));
+  }
   if (row.startsOn === null || row.endsOn === null) return { problems, segment: null };
 
   const ctx: BookingContext = {
@@ -561,21 +650,10 @@ const allocationProblems = (
     }
   }
 
-  // Stage 3 (ADR-0002): work allocations take a daily start and end time, and the rate is gone.
-  // Until the import reads times per row (schedule-daily-view T21), a work row is refused.
-  if (!isLeave && row.hoursMinutes !== null) {
-    problems.push(
-      problem(
-        row.row,
-        'invalid_allocation',
-        'Rows with hours per day or week are no longer imported: allocations now take a daily start and end time',
-      ),
-    );
-  }
+  if (problems.length > 0) return { problems, segment: null };
+  const time = isLeave ? FULL_DAY : work.time;
   const segment =
-    problems.length === 0 && isLeave
-      ? new Segment({ startsOn: row.startsOn, endsOn: row.endsOn, ...FULL_DAY })
-      : null;
+    time === null ? null : new Segment({ startsOn: row.startsOn, endsOn: row.endsOn, ...time });
   return { problems, segment };
 };
 
