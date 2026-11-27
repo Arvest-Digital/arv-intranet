@@ -28,6 +28,7 @@ Files: `docs/features/schedule-daily-view/release-stage-3.md`, `docs/features/re
 ## Definition of Done
 
 - [ ] The runbook lists SAD §7 steps 0–5 with the data-model SQL (non-test count guard that stops production, delete test allocations, migrate, deploy api then web, QG-4 counts all 0, re-seed), the base openapi shows the interval-shaped AllocationSegment and timeOverlaps, and ARCHITECTURE.md records the impact list and the new reads.
+- [ ] The runbook's step 1 also clears (or confirms there are none) legacy work snapshots in `scheduling.allocation_history` — history of removed work allocations still carrying `rateMinutes`/`ratePeriod`. The migration 0006 guard checks only `allocation_segments`, and `decodeSnapshot` refuses legacy work shapes, so a leftover snapshot turns a history read into a 500. Include the SQL count for it.
 - [ ] Tech Lead reviews the runbook
 - [ ] Base contract and ARCHITECTURE.md updated in the same PR
 - [ ] `pnpm lint && pnpm typecheck && pnpm test` clean
