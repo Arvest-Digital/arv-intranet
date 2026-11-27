@@ -124,6 +124,13 @@ export function OverbookedWeeksTable({ weeks }: { weeks: ReadonlyArray<OverWeek>
 const pct = (minutes: number, scale: number) =>
   `${scale > 0 ? Math.min(100, (Math.max(0, minutes) / scale) * 100) : 0}%`;
 
+/** The chart's legend: swatch class and words. */
+const LEGEND = [
+  ['bg-muted-foreground/40', 'Booked'],
+  ['bg-primary', 'This change'],
+  ['bg-overload', 'Over'],
+] as const;
+
 /**
  * «Availability · <name>» (design V3 OverDay, OverDayWeek): one bar per listed week, the hours
  * already booked and this change's hours apart, a tick at capacity, the hours past it in the
@@ -147,18 +154,12 @@ export function AvailabilityChart({
           {title}
         </h3>
         <div aria-hidden="true" className="flex items-center gap-3 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1">
-            <span className="size-2 rounded-[2px] bg-muted-foreground/40" />
-            Booked
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="size-2 rounded-[2px] bg-primary" />
-            This change
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="size-2 rounded-[2px] bg-overload" />
-            Over
-          </span>
+          {LEGEND.map(([swatch, text]) => (
+            <span key={text} className="inline-flex items-center gap-1">
+              <span className={`size-2 rounded-[2px] ${swatch}`} />
+              {text}
+            </span>
+          ))}
         </div>
       </div>
       <ul aria-labelledby={id} className="flex flex-col gap-2">

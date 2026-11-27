@@ -1,6 +1,7 @@
 import { CapacityImpact, OrgErrorCodes, TeamMembersDetails } from '@arv/contracts/org';
 import { Option, Schema } from 'effect';
 import type { ApiFailure } from '~/shared/lib/api.server';
+import { overbookedWeekOf } from './employee-record';
 import { HOLIDAY_MESSAGE, type HolidayActionResult, type HolidayField } from './holiday';
 import { TEAM_MESSAGE, type TeamActionResult, type TeamField } from './team';
 
@@ -102,17 +103,7 @@ export function holidayFailure(failed: ApiFailure, holidayDate: string): Holiday
         onSome: ({ overbookedWeeks }) => ({
           ok: false,
           kind: 'confirm',
-          weeks: overbookedWeeks.map((week) => ({
-            employeeId: week.employee.id,
-            employeeName: week.employee.fullName,
-            weekStart: week.weekStart,
-            allocatedMinutes: week.allocatedMinutes,
-            capacityMinutes: week.capacityMinutes,
-            overMinutes: week.overMinutes,
-            overbookedDays: week.overbookedDays,
-            daysOver: week.daysOver,
-            daysLost: week.daysLost,
-          })),
+          weeks: overbookedWeeks.map(overbookedWeekOf),
         }),
       });
     case OrgErrorCodes.holidayNotFound:

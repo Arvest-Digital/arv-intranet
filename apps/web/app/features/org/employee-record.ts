@@ -1,4 +1,4 @@
-import type { EmployeeRecord } from '@arv/contracts/org';
+import type { EmployeeRecord, ResourceWeekOver } from '@arv/contracts/org';
 
 /** The permission that shows «People» in the navigation and opens the employee records (AC-22). */
 export const MANAGE_EMPLOYEE_RECORDS = 'org:manage-employee-records';
@@ -54,6 +54,13 @@ export type OverbookedWeek = {
   readonly daysOver: ReadonlyArray<OverbookedDay>;
   readonly daysLost: ReadonlyArray<LostDay>;
 };
+
+/** A week of the api's capacity impact as the confirm lists it (AC-19c, AC-27). */
+export const overbookedWeekOf = ({ employee, ...week }: ResourceWeekOver): OverbookedWeek => ({
+  employeeId: employee.id,
+  employeeName: employee.fullName,
+  ...week,
+});
 
 /** What the employee-record action answers the dialog. */
 export type EmployeeRecordActionResult =

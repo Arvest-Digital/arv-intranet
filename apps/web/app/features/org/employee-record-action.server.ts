@@ -11,6 +11,7 @@ import {
   type EmployeeRecordActionResult,
   type FieldErrors,
   NONE,
+  overbookedWeekOf,
   type RecordField,
   RULE_MESSAGE,
 } from './employee-record';
@@ -135,17 +136,7 @@ export function recordFailure(failed: ApiFailure): EmployeeRecordActionResult {
         onSome: ({ overbookedWeeks }) => ({
           ok: false,
           kind: 'confirm',
-          weeks: overbookedWeeks.map((week) => ({
-            employeeId: week.employee.id,
-            employeeName: week.employee.fullName,
-            weekStart: week.weekStart,
-            allocatedMinutes: week.allocatedMinutes,
-            capacityMinutes: week.capacityMinutes,
-            overMinutes: week.overMinutes,
-            overbookedDays: week.overbookedDays,
-            daysOver: week.daysOver,
-            daysLost: week.daysLost,
-          })),
+          weeks: overbookedWeeks.map(overbookedWeekOf),
         }),
       });
     case OrgErrorCodes.versionConflict:

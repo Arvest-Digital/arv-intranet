@@ -305,15 +305,15 @@ export type CellView = {
   readonly description: string;
 };
 
+/** A day's hours over, rounded up to the tenth so a sliver over never reads «+0h». */
+const hoursOverText = (minutes: number) => hours(Math.ceil(minutes / 6) * 6);
+
 /**
  * The note of a week overbooked only by its days (schedule-daily-view AC-06): its own hours are
  * within capacity, so it names the days and their hours over instead (design V3): «Wed +8h»,
  * «Wed +8h, Fri +2h», «Over on 3 days». Without the days' hours (an older read) it names the days
  * alone: «Over on Wed».
  */
-/** A day's hours over, rounded up to the tenth so a sliver over never reads «+0h». */
-const hoursOverText = (minutes: number) => hours(Math.ceil(minutes / 6) * 6);
-
 const overOnDays = (cell: BoardCell): string | null => {
   const days = cell.overbookedDays ?? [];
   if (days.length === 0) return null;

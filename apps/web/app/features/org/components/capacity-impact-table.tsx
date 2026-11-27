@@ -1,4 +1,5 @@
 import { CalendarXIcon, TriangleAlertIcon } from 'lucide-react';
+import { cn } from '~/shared/lib/utils';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import {
   type OverbookedWeek,
@@ -54,11 +55,10 @@ export function CapacityImpactTable({ weeks }: { weeks: ReadonlyArray<Overbooked
                     {notes.map((note) => (
                       <li
                         key={`${note.kind}-${note.date}`}
-                        className={
-                          note.kind === 'over'
-                            ? 'inline-flex items-center gap-1 font-medium'
-                            : 'inline-flex items-center gap-1 text-muted-foreground'
-                        }
+                        className={cn(
+                          'inline-flex items-center gap-1',
+                          note.kind === 'over' ? 'font-medium' : 'text-muted-foreground',
+                        )}
                       >
                         {note.kind === 'over' ? (
                           <TriangleAlertIcon
