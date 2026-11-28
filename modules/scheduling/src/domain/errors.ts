@@ -40,6 +40,37 @@ export class AllocationRulesBroken extends Schema.TaggedError<AllocationRulesBro
   },
 ) {}
 
+/**
+ * A rule a start + estimate work save breaks (schedule-effort-allocations ADR-0001, T05). The first
+ * four match the contract's `AllocationTermsRule`. The rest are domain-only: the contract schema
+ * already refuses a non-positive estimate and an empty or over-long title before the domain sees
+ * them, and a leave-type project is refused for work (`work_on_leave_project`, mapped by T08).
+ * There is no past rule: the past is confirmed, not refused (BRIEF D-09).
+ */
+export const AllocationTermsRule = Schema.Literal(
+  'start_off_quarter_hour',
+  'estimate_off_quarter_hour',
+  'outside_employment_period',
+  'past_project_close_date',
+  'estimate_not_positive',
+  'title_blank',
+  'title_too_long',
+  'work_on_leave_project',
+);
+export type AllocationTermsRule = typeof AllocationTermsRule.Type;
+
+/**
+ * A start + estimate work save breaks one or more rules; nothing is saved. `lastBookableDate` is
+ * the employment end or the project close date when one of the period rules is among them.
+ */
+export class AllocationTermsRulesBroken extends Schema.TaggedError<AllocationTermsRulesBroken>()(
+  'AllocationTermsRulesBroken',
+  {
+    rules: Schema.NonEmptyArray(AllocationTermsRule),
+    lastBookableDate: Schema.NullOr(Schema.String),
+  },
+) {}
+
 /** The project's close date has passed: no new, changed or removed allocations (AC-11). */
 export class ProjectClosed extends Schema.TaggedError<ProjectClosed>()('ProjectClosed', {
   projectId: Schema.String,
