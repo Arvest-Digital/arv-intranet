@@ -165,6 +165,8 @@ Traceability:
 **Then** the system does not save the allocation and tells the user which of these rules the input breaks
 
 ### AC-09b (US-03) — domain invariant
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-03, D-09: the past is editable with confirmation and segments are the stored layout ([ADR-0001](../schedule-effort-allocations/adr/0001-lay-out-allocations-from-start-and-estimate-in-a-per-person-queue.md)) (BRIEF §5).
+
 **Given** an allocation running from 1 October to 30 November, and today is 28 October
 **When** a user with the edit-allocations permission changes its hours from 20 to 10 per week, or removes it
 **Then** the change applies only from today: 1 to 27 October keep 20 hours per week (or stay booked, for a removal), and the history shows the change taking effect today; a new allocation, or a changed start date, before today is refused with the explanation that past plans are not rewritten; the same rule applies to leave
