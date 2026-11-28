@@ -839,6 +839,31 @@ components:
         positions:
           type: array
           items: { $ref: "#/components/schemas/GestureStepOutcome" }
+    ReflowPreview:
+      description: |
+        CHANGED (T09, D-07). What a public-holiday or employee-terms change would move: «N
+        allocations of M people will move». Counts only, so nothing reveals an employment end.
+      type: object
+      required: [allocations, people]
+      additionalProperties: false
+      properties:
+        allocations: { type: integer, minimum: 1 }
+        people: { type: integer, minimum: 1 }
+    CapacityImpact:
+      description: |
+        CHANGED (T09). `details` of `org.capacity_confirmation_required` on `createPublicHoliday` and
+        `updateEmployeeRecord`. The api now sends `reflow` with `overbookedWeeks` empty (the
+        overbooking warning is gone, D-16); the org dialogs read `reflow` from T21. Saved on
+        re-send with `confirm: true`; the save then reflows the affected work (`reflowed`) and a new
+        employment end trims it (`trimmed`). Deleting a holiday asks nothing and reflows too.
+      type: object
+      required: [overbookedWeeks]
+      additionalProperties: false
+      properties:
+        overbookedWeeks:
+          type: array
+          items: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/ResourceWeekOver" }
+        reflow: { $ref: "#/components/schemas/ReflowPreview" }
 
   examples:
     AllocationTerms:

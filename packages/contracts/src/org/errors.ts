@@ -111,8 +111,25 @@ export const ResourceWeekOver = Schema.Struct({
 });
 export type ResourceWeekOver = typeof ResourceWeekOver.Type;
 
-/** `details` of `org.capacity_confirmation_required` (OpenAPI `CapacityImpact`; AC-19c, AC-27). */
-export const CapacityImpact = Schema.Struct({ overbookedWeeks: Schema.Array(ResourceWeekOver) });
+/**
+ * What a holiday or terms change would move (schedule-effort-allocations D-07, T09): «N
+ * allocations of M people will move». Counts only, so nothing reveals an employment end (QG-2).
+ */
+export const ReflowPreview = Schema.Struct({
+  allocations: Schema.Int.pipe(Schema.positive()),
+  people: Schema.Int.pipe(Schema.positive()),
+});
+export type ReflowPreview = typeof ReflowPreview.Type;
+
+/**
+ * `details` of `org.capacity_confirmation_required` (OpenAPI `CapacityImpact`; AC-19c, AC-27).
+ * Since schedule-effort-allocations T09 the api sends `reflow` with `overbookedWeeks` empty: the
+ * overbooking warning is gone (D-16), the dialogs show what will move instead (T21).
+ */
+export const CapacityImpact = Schema.Struct({
+  overbookedWeeks: Schema.Array(ResourceWeekOver),
+  reflow: Schema.optional(ReflowPreview),
+});
 export type CapacityImpact = typeof CapacityImpact.Type;
 
 /** `details` of `org.team_has_members` (AC-19d). */

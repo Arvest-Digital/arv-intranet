@@ -20,15 +20,14 @@ import type { EmployeeRecordView, EmployeeRef, Page } from '../application/emplo
 import type { TeamView } from '../application/teams';
 import type { EmployeeRecordVersionConflict } from '../domain/employee-record';
 import type {
-  CapacityConfirmationRequired,
   DuplicateHolidayDate,
   DuplicateTeamName,
   EmployeeRecordNotFound,
   EmployeeRecordRuleViolation,
   InvalidEmployeeRecord,
   LoginAlreadyLinked,
-  OverbookedWeek,
   PublicHolidayNotFound,
+  ReflowConfirmationRequired,
   TeamHasMembers,
   TeamLeadNotFound,
   TeamNotFound,
@@ -109,13 +108,11 @@ export type OrgError =
   | DuplicateTeamName
   | TeamHasMembers
   | DuplicateHolidayDate
-  | PublicHolidayNotFound;
+  | PublicHolidayNotFound
+  | ReflowConfirmationRequired;
 
 /** The org failures whose contract body names more than the error carries. */
-export type DescribedOrgError =
-  | LoginAlreadyLinked
-  | EmployeeRecordVersionConflict
-  | CapacityConfirmationRequired;
+export type DescribedOrgError = LoginAlreadyLinked | EmployeeRecordVersionConflict;
 
 const ORG_ERROR_TAGS: ReadonlySet<string> = new Set<OrgError['_tag']>([
   'InvalidEmployeeRecord',
@@ -127,12 +124,12 @@ const ORG_ERROR_TAGS: ReadonlySet<string> = new Set<OrgError['_tag']>([
   'TeamHasMembers',
   'DuplicateHolidayDate',
   'PublicHolidayNotFound',
+  'ReflowConfirmationRequired',
 ]);
 
 const DESCRIBED_ERROR_TAGS: ReadonlySet<string> = new Set<DescribedOrgError['_tag']>([
   'LoginAlreadyLinked',
   'EmployeeRecordVersionConflict',
-  'CapacityConfirmationRequired',
 ]);
 
 export const isOrgError = (error: { readonly _tag: string }): error is OrgError =>
@@ -244,6 +241,8 @@ export const toOrgContractError = (error: OrgError) => {
         id: error.id,
         code: OrgErrorCodes.holidayNotFound,
       });
+    case 'ReflowConfirmationRequired':
+      return reflowConfirmationRequired(error);
   }
 };
 
@@ -267,28 +266,16 @@ export const employeeRecordVersionConflict = (current: EmployeeRecordView) =>
     }),
   });
 
-/** AC-19c, AC-27: every resource-week that would become overbooked; nothing was saved. */
-export const capacityConfirmationRequired = (
-  weeks: ReadonlyArray<OverbookedWeek>,
-  employees: ReadonlyMap<string, EmployeeRef>,
-) => {
-  const details: CapacityImpact = {
-    overbookedWeeks: weeks.map((week) => ({
-      // The check reports resources it just read from org, so the ref is there; the fallback
-      // only covers one removed in between.
-      employee: employees.get(week.employeeId) ?? { id: week.employeeId, fullName: '', team: null },
-      weekStart: week.weekStart,
-      allocatedMinutes: week.allocatedMinutes,
-      capacityMinutes: week.capacityMinutes,
-      overMinutes: week.overMinutes,
-      overbookedDays: week.overbookedDays,
-      daysOver: week.daysOver,
-      daysLost: week.daysLost,
-    })),
-  };
-  const count = weeks.length;
+/**
+ * schedule-effort-allocations T09: what a holiday or terms change would move; nothing was saved.
+ * The overbooked weeks stay in the body, empty, until the dialogs read `reflow` (T21).
+ */
+export const reflowConfirmationRequired = ({ allocations, people }: ReflowConfirmationRequired) => {
+  const details: CapacityImpact = { overbookedWeeks: [], reflow: { allocations, people } };
   return new ConfirmationRequired({
-    message: `${count} resource-week${count === 1 ? '' : 's'} would become overbooked`,
+    message: `${allocations} allocation${allocations === 1 ? '' : 's'} of ${people} ${
+      people === 1 ? 'person' : 'people'
+    } will move`,
     code: OrgErrorCodes.capacityConfirmationRequired,
     details,
   });

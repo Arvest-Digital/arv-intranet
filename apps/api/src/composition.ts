@@ -8,8 +8,8 @@ import { projectsPermissions } from '@arv/projects';
 import { ProjectsModuleLive } from '@arv/projects/layer';
 import { schedulingPermissions } from '@arv/scheduling';
 import {
-  CapacityImpactCheckLive,
   ProjectClosingHookLive,
+  ScheduleReflowHookLive,
   SchedulingModuleLive,
 } from '@arv/scheduling/layer';
 import { Layer } from 'effect';
@@ -53,10 +53,11 @@ const IdentityLive = (env: Bindings) =>
  */
 const ModulesLive = (env: Bindings) =>
   Layer.empty.pipe(
-    // org's capacity-impact and projects' closing ports, implemented by scheduling (ADR-0007).
-    // Built from scheduling's repositories, `OrgApi` and `Today`; org's and projects' use cases
-    // read them per call, so no Layer cycle. Never the modules' no-op defaults here.
-    Layer.provideMerge(Layer.merge(CapacityImpactCheckLive, ProjectClosingHookLive)),
+    // org's schedule-reflow and projects' closing ports, implemented by scheduling (ADR-0007).
+    // Built from scheduling's repositories, `OrgApi`, `ProjectsApi` and `Today`; org's and
+    // projects' use cases read them per call, so no Layer cycle. Never the modules' no-op
+    // defaults here.
+    Layer.provideMerge(Layer.merge(ScheduleReflowHookLive, ProjectClosingHookLive)),
     Layer.provideMerge(SchedulingModuleLive), // calls identity, org, projects
     Layer.provideMerge(ProjectsModuleLive), // calls no module
     Layer.provideMerge(OrgModuleLive), // calls identity

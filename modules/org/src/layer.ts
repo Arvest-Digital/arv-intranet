@@ -4,7 +4,7 @@ import { DrizzleEmployeeRecordRepositoryLive } from './infrastructure/drizzle-em
 import { DrizzlePublicHolidayRepositoryLive } from './infrastructure/drizzle-public-holiday-repository';
 import { DrizzleTeamRepositoryLive } from './infrastructure/drizzle-team-repository';
 
-export { CapacityImpactCheckNoop } from './application/ports';
+export { ScheduleReflowHookNoop } from './application/ports';
 
 const RepositoriesLive = Layer.mergeAll(
   DrizzleEmployeeRecordRepositoryLive,
@@ -15,6 +15,6 @@ const RepositoriesLive = Layer.mergeAll(
 /**
  * Everything the org module provides: the facade and its Drizzle repositories. Requires
  * `Database`; the host also provides `UnitOfWork`, `IdentityApi` (login lookups) and a
- * `CapacityImpactCheck` — scheduling's, or `CapacityImpactCheckNoop` when composed without it (ADR-0007).
+ * `ScheduleReflowHook` — scheduling's, or `ScheduleReflowHookNoop` when composed without it (ADR-0007).
  */
 export const OrgModuleLive = OrgApiLive.pipe(Layer.provideMerge(RepositoriesLive));

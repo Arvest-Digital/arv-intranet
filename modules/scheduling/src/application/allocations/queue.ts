@@ -57,7 +57,7 @@ export interface PersonQueue {
   readonly leaveContext: (project: ProjectInfo) => LeaveContext;
 }
 
-const leaveDaysOf = (leave: ReadonlyArray<LeaveAllocation>): ReadonlySet<IsoDate> => {
+export const leaveDaysOf = (leave: ReadonlyArray<LeaveAllocation>): ReadonlySet<IsoDate> => {
   const days = new Set<IsoDate>();
   for (const l of leave) {
     for (let d = l.startsOn; d <= l.endsOn; d = addDays(d, 1)) days.add(d);
@@ -220,8 +220,8 @@ export const storeWrites = (
 /**
  * `storeWrites` for a save that creates the allocation it is about (create, book leave): no
  * version was sent, and the person's queue was read under their lock, so a guarded write that
- * misses is a defect. (The date range model's writers — project-closing hook, import — take no lock
- * yet; T09 / T11 move them onto it.)
+ * misses is a defect. (The import, still on the date range model, takes no lock yet; T11 moves it
+ * onto it.)
  */
 export const storeNewWrites = (
   queue: Pick<PersonQueue, 'employeeId'>,

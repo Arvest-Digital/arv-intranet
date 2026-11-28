@@ -164,6 +164,17 @@ describe('employee-record contract examples', () => {
   });
 });
 
+describe('what a holiday or terms change moves (schedule-effort-allocations T09)', () => {
+  it('decodes the reflow counts beside an empty week list, and still the weeks alone', () => {
+    const reflow = { allocations: 5, people: 2 };
+    expect(decodes(CapacityImpact, { overbookedWeeks: [], reflow })).toBe(true);
+    expect(decodes(CapacityImpact, { overbookedWeeks: [] })).toBe(true);
+    expect(
+      decodes(CapacityImpact, { overbookedWeeks: [], reflow: { allocations: 0, people: 0 } }),
+    ).toBe(false);
+  });
+});
+
 describe('capacity impact per day (schedule-daily-view AC-07)', () => {
   const employee = {
     id: '01933b8e-0000-7000-8000-000000000301',
