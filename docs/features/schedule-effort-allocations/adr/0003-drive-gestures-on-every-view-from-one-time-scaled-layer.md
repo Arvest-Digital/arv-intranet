@@ -73,6 +73,11 @@ The table covers the visible window only. A drag beyond it stops at the last pos
 
 The scale's steps are steps of the person's working time, not of wall-clock time. ADR-0001 lays work out over working time only (D-02), so a start placed in non-working time would lay out exactly like the next working instant and adds no distinct outcome. This is what keeps the hour scale near 160 positions over 4 weeks rather than 672 wall-clock hours. Contracts well above 40 h a week raise the week-view count proportionally.
 
+**Step rules** (proposed in T10, accepted by the owner on 2026-11-28):
+- Steps are anchored on the current position. `week` keeps the start's (or, for `end`, the end's) minute of day and moves it to another working day. `day` and `quarter` add 60 and 15 working minutes.
+- Positions are rounded down to the 15-minute grid. Positions that round to the same instant are listed once. The current position is not listed; `step` counts the listed positions from it.
+- A `move` lists every start whose bar shows in the window, including starts before the window. An `end` lists only ends inside the window, so on the one-day timeline an allocation that ends at the day's end can only shrink there.
+
 ### Gestures
 
 - **`move`** (AC-09): the start moves by the view's step. The estimate is kept and the end is the layout's result. Vertical pointer movement is ignored.
@@ -112,7 +117,7 @@ What leaves the table: weekly figures per step, overbooking and overlap impact (
 ### Drop
 
 - The drop is the ordinary allocation save with the version the bar was shown at, not the table's version (the 2026-11-28 amendment to schedule-daily-view ADR-0004 still holds). A stale version is refused with the current values and the bar reverts (AC-17).
-- A drop whose position has `touchesPast` opens the past-change confirmation listing every allocation that moves (T14). Nothing changes on cancel (AC-06).
+- A drop whose position has `touchesPast` opens the past-change confirmation listing every allocation that moves (T14). Nothing changes on cancel (AC-06). This holds for leave as well as work: the owner decided on 2026-11-28 that a leave booking, change or removal that changes days before today is confirmed like a work save (`scheduling.past_change_needs_confirmation`, re-sent with `confirmPast: true`), from the leave dialog and from a leave drag.
 - A drop at a position with a refusal reverts with the server's message.
 - No dialog otherwise (AC-09).
 
