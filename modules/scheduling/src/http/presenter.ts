@@ -1,7 +1,6 @@
 import {
   AllocationDetail as AllocationDetailDto,
   AllocationHistoryPage,
-  type AllocationImpact,
   type AllocationMoveEncoded,
   type AllocationMoveKind,
   AllocationRemovalResult as AllocationRemovalResultDto,
@@ -14,8 +13,8 @@ import {
   BoardByPerson,
   type AllocationRule as ContractAllocationRule,
   FreeList as FreeListDto,
-  GestureOutcomeTable as GestureOutcomeTableDto,
-  type GestureRefusal,
+  type GestureStepRefusal,
+  GestureStepTable as GestureStepTableDto,
   ImportCompletedDetails,
   type ImportCompletedDetailsEncoded,
   ImportPreview as ImportPreviewDto,
@@ -33,7 +32,6 @@ import { ConfirmationRequired, Conflict, Invalid, NotFound, Refused } from '@arv
 import type { ProjectId } from '@arv/kernel';
 import { Effect, Option, Schema } from 'effect';
 import type { AllocationRemoved } from '../application/allocations';
-import type { ImpactDetails } from '../application/allocations/context';
 import type {
   AllocationBar,
   Board,
@@ -73,6 +71,7 @@ import type {
   ProjectNotFound,
 } from '../domain/errors';
 import type { FreeList } from '../domain/free-list';
+import type { GestureRefusal } from '../domain/gesture-outcomes';
 import type { DayOver } from '../domain/overbooking';
 import { TICKS_PER_MINUTE, type Ticks } from '../domain/ticks';
 
@@ -429,42 +428,6 @@ export const allocationVersionConflict = (current: WithRefs<AllocationView>) => 
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-/** OpenAPI `AllocationImpact`, the projects named (AC-10, AC-15, schedule-daily-view AC-06, AC-25). */
-const impactDto = (refs: Refs, impact: ImpactDetails): AllocationImpact => {
-  const overlapSide = (side: ImpactDetails['timeOverlaps'][number]['allocations'][number]) => ({
-    allocationId: side.allocationId,
-    project: workProjectRef(refs.project(side.projectId as ProjectId)),
-  });
-  return {
-    overbookedDays: impact.overbookedDays.map((day) => ({
-      date: day.date,
-      capacityMinutes: minutes(day.capacity as Ticks),
-      allocatedMinutes: minutes(day.allocated as Ticks),
-      overMinutes: minutes(day.over as Ticks),
-    })),
-    overbookedWeeks: impact.overbookedWeeks.map((week) => ({
-      weekStart: week.weekStart,
-      capacityMinutes: minutes(week.capacity as Ticks),
-      allocatedMinutes: minutes(week.allocated as Ticks),
-      overMinutes: minutes(week.over as Ticks),
-      overbookedDays: week.overbookedDays,
-      existingMinutes: minutes((week.allocated - week.change) as Ticks),
-      changeMinutes: minutes(week.change as Ticks),
-    })),
-    workOnLeaveDays: impact.workOnLeaveDays.map((conflict) => ({
-      allocationId: conflict.allocationId,
-      project: workProjectRef(refs.project(conflict.projectId as ProjectId)),
-      days: conflict.days,
-    })),
-    timeOverlaps: impact.timeOverlaps.map((overlap) => ({
-      date: overlap.date,
-      startMinute: overlap.startMinute,
-      endMinute: overlap.endMinute,
-      allocations: [overlapSide(overlap.allocations[0]), overlapSide(overlap.allocations[1])],
-    })),
-  };
-};
-
 /** Every scheduling failure that maps without looking anything up. */
 export type SchedulingError =
   | BoardWindowOutOfRange
@@ -761,49 +724,52 @@ export const presentImportStatus = ({
     }),
   );
 
-/** The code a broken rule answers with: the first entry of `RULE_CODES` naming one of the rules. */
-const ruleCodeOf = (rules: ReadonlyArray<AllocationRule>) =>
-  (
-    RULE_CODES.find((entry) =>
-      (entry.rules as ReadonlyArray<AllocationRule>).some((r) => rules.includes(r)),
-    ) ?? RULE_CODES[1]
-  ).code;
+/**
+ * OpenAPI `GestureStepRefusal`: what the drop would answer at this step. Only a closed project and
+ * the period rules of the edited start (or the leave's days) refuse a listed position.
+ */
+const gestureRefusalDto = (reason: GestureRefusal): GestureStepRefusal => {
+  if (reason._tag === 'ProjectClosed') {
+    return { code: SchedulingErrorCodes.projectClosed, rules: [], lastBookableDate: null };
+  }
+  const rules = reason.rules as ReadonlyArray<GestureStepRefusal['rules'][number]>;
+  return {
+    code: rules.includes('outside_employment_period')
+      ? SchedulingErrorCodes.outsideEmploymentPeriod
+      : SchedulingErrorCodes.pastProjectCloseDate,
+    rules,
+    lastBookableDate: reason.lastBookableDate,
+  };
+};
 
 /**
- * OpenAPI `GestureRefusal`: the code and rules the drop would answer here (AC-14, AC-16). A
- * reachable position keeps the stored interval and at least one working day, so only the past,
- * employment and close-date rules can break; any other is a defect, which encoding rejects.
+ * OpenAPI `GestureStepTable` (ADR-0003; AC-06, AC-08–AC-10). `shifted` is what the save would
+ * answer, except that a part a split would create has no id yet (`allocationId` null).
  */
-const gestureRefusalDto = (reason: AllocationRulesBroken | ProjectClosed): GestureRefusal =>
-  reason._tag === 'ProjectClosed'
-    ? { code: SchedulingErrorCodes.projectClosed, rules: [], lastBookableDate: null }
-    : {
-        code: ruleCodeOf(reason.rules) as GestureRefusal['code'],
-        rules: reason.rules as GestureRefusal['rules'],
-        lastBookableDate: reason.lastBookableDate,
-      };
-
-/** OpenAPI `GestureOutcomeTable` (schedule-daily-view AC-13–AC-16, AC-19; ADR-0004). */
-export const presentGestureOutcomes = ({ value: table, refs }: WithRefs<GestureOutcomeTable>) =>
-  Schema.encodeSync(GestureOutcomeTableDto)({
+export const presentGestureOutcomes = ({ value: table, refs }: WithRefs<GestureOutcomeTable>) => {
+  const move = moveDto(refs);
+  return Schema.encodeSync(GestureStepTableDto)({
     allocationId: table.allocationId,
     version: table.version,
     kind: table.kind,
+    scale: table.scale,
     from: table.from,
     to: table.to,
     positions: table.positions.map((position) => ({
       steps: position.steps,
-      startsOn: position.startsOn,
-      endsOn: position.endsOn,
-      weeks: position.weeks.map(cellDto),
-      minutesPerWeek: position.weeks.map((week) => ({
-        weekStart: week.weekStart,
-        minutes: minutes(week.change),
+      startsAt: position.start,
+      endsAt: position.end,
+      estimateMinutes: position.estimateMinutes,
+      shifted: position.shifted.map((w) => ({
+        ...move(w),
+        allocationId: w.before === null ? null : w.allocationId,
       })),
-      impact: position.impact === null ? null : impactDto(refs, position.impact),
+      touchesPast: position.touchesPast,
+      overflow: position.overflow,
       refusal: position.refusal === null ? null : gestureRefusalDto(position.refusal),
     })),
   });
+};
 
 /**
  * Maps scheduling's domain failures to contract errors and lets every other failure through (the

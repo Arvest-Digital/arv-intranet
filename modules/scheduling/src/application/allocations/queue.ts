@@ -66,10 +66,8 @@ const leaveDaysOf = (leave: ReadonlyArray<LeaveAllocation>): ReadonlySet<IsoDate
 };
 
 /**
- * Takes the person's lock, then reads their queue, their terms and the public holidays from the
- * earliest date the queue or the save touches (`dates`) to two years past the latest, and the close
- * dates of the queue's projects and of `projects`. Unknown person → `EmployeeRecordNotFound`. Must
- * run inside the save's `UnitOfWork`, so the lock holds until it commits or rolls back.
+ * Takes the person's lock, then reads their queue as `readQueue` does. Must run inside the save's
+ * `UnitOfWork`, so the lock holds until it commits or rolls back.
  */
 export const loadQueue = (
   employeeId: EmployeeId,
@@ -77,9 +75,24 @@ export const loadQueue = (
   dates: ReadonlyArray<IsoDate>,
   projects: ReadonlyArray<ProjectInfo> = [],
 ) =>
+  Effect.flatMap(AllocationRepository, (repository) => repository.lockEmployee(employeeId)).pipe(
+    Effect.zipRight(readQueue(employeeId, today, dates, projects)),
+  );
+
+/**
+ * Reads the person's queue, their terms and the public holidays from the earliest date the queue
+ * or the save touches (`dates`) to two years past the latest, and the close dates of the queue's
+ * projects and of `projects`. Unknown person → `EmployeeRecordNotFound`. Takes no lock: a read
+ * that only predicts saves (the gesture outcome table, T10) uses it directly.
+ */
+export const readQueue = (
+  employeeId: EmployeeId,
+  today: IsoDate,
+  dates: ReadonlyArray<IsoDate>,
+  projects: ReadonlyArray<ProjectInfo> = [],
+) =>
   Effect.gen(function* () {
     const repository = yield* AllocationRepository;
-    yield* repository.lockEmployee(employeeId);
     const all = yield* repository.listForEmployee(employeeId);
     const work = all.filter((a): a is WorkAllocation => a.kind === 'work');
     const leave = all.filter((a): a is LeaveAllocation => a.kind === 'leave');

@@ -7,7 +7,7 @@ import {
   BoardQuery,
   DayViewQuery,
   FreeListQuery,
-  GestureOutcomesQuery,
+  GestureStepsQuery,
   ImportUpload,
   LeaveBooking,
   MyDayViewQuery,
@@ -233,32 +233,25 @@ export const schedulingRoutes = new Hono<HttpEnv>()
       ),
     ),
   )
-  // The gesture outcome table (schedule-daily-view S2, ADR-0004): fetched once per gesture.
+  // The gesture outcome table with the ripple, per view scale (schedule-effort-allocations
+  // ADR-0003, T10): fetched once per gesture.
   .get(
     '/scheduling/allocations/:allocationId/gesture-outcomes',
     validate('param', AllocationIdPath),
-    validate('query', GestureOutcomesQuery),
+    validate('query', GestureStepsQuery),
     (c) => {
-      const { kind, from, weeks } = c.req.valid('query');
+      const { kind, scale, from, weeks } = c.req.valid('query');
       return runEffect(
         c,
         getGestureOutcomes(AllocationId.make(c.req.valid('param').allocationId), {
           kind,
+          scale,
           ...(from === undefined ? {} : { from: from as IsoDate }),
           ...(weeks === undefined ? {} : { weeks }),
         }).pipe(
           Effect.flatMap(
             withRefs((table) => ({
-              projectIds: table.positions.flatMap((position) =>
-                position.impact === null
-                  ? []
-                  : [
-                      ...position.impact.workOnLeaveDays.map((c) => ProjectId.make(c.projectId)),
-                      ...position.impact.timeOverlaps.flatMap((o) =>
-                        o.allocations.map((a) => ProjectId.make(a.projectId)),
-                      ),
-                    ],
-              ),
+              projectIds: table.positions.flatMap((position) => projectsOfWrites(position.shifted)),
             })),
           ),
           Effect.map(presentGestureOutcomes),

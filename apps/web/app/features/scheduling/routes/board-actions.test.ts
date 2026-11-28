@@ -523,7 +523,31 @@ describe('allocation action: leave (AC-15)', () => {
 
 // schedule-daily-view T31: the gesture island's table read and its drop (critical flow 3, flow 9).
 
+/** The api's table (schedule-effort-allocations T10): `week` scale, one working day per step. */
 const table = (extra: Record<string, unknown> = {}) => ({
+  allocationId: ALLOCATION,
+  version: 3,
+  kind: 'move',
+  scale: 'week',
+  from: '2026-11-30',
+  to: '2026-12-13',
+  positions: [
+    {
+      steps: 1,
+      startsAt: { date: '2026-12-01', minute: 540 },
+      endsAt: { date: '2026-12-03', minute: 780 },
+      estimateMinutes: 1200,
+      shifted: [],
+      touchesPast: false,
+      overflow: { pastEmploymentEnd: false, pastProjectClose: false },
+      refusal: null,
+    },
+  ],
+  ...extra,
+});
+
+/** What the island still reads until T15: the stage 2 shape the gateway adapts the table to. */
+const stage2Table = {
   allocationId: ALLOCATION,
   version: 3,
   kind: 'move',
@@ -534,22 +558,13 @@ const table = (extra: Record<string, unknown> = {}) => ({
       steps: 1,
       startsOn: '2026-12-01',
       endsOn: '2026-12-03',
-      weeks: [
-        {
-          weekStart: '2026-11-30',
-          state: 'partly-booked',
-          allocatedMinutes: 720,
-          capacityMinutes: 2400,
-          leaveDays: 0,
-        },
-      ],
-      minutesPerWeek: [{ weekStart: '2026-11-30', minutes: 720 }],
+      weeks: [],
+      minutesPerWeek: [],
       impact: { overbookedDays: [], overbookedWeeks: [], workOnLeaveDays: [], timeOverlaps: [] },
       refusal: null,
     },
   ],
-  ...extra,
-});
+};
 
 const readTable = (api: ReturnType<typeof fakeApi>, query: string) =>
   loader(
@@ -562,16 +577,17 @@ const readTable = (api: ReturnType<typeof fakeApi>, query: string) =>
 describe('gesture outcome table (ADR-0004)', () => {
   const query = `gesture=move&allocationId=${ALLOCATION}&from=2026-11-30&weeks=2`;
 
-  it('asks the api once for the kind and the day window, and answers the table as JSON', async () => {
+  it('asks the api once for the kind, the week scale and the day window, and answers the table as JSON', async () => {
     const api = fakeApi(() => json(table()));
     const res = await readTable(api, query);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, table: table() });
+    expect(await res.json()).toEqual({ ok: true, table: stage2Table });
     expect(api.requests).toHaveLength(1);
     const url = new URL(api.requests[0]!.url);
     expect(url.pathname).toBe(`/scheduling/allocations/${ALLOCATION}/gesture-outcomes`);
     expect(Object.fromEntries(url.searchParams)).toEqual({
       kind: 'move',
+      scale: 'week',
       from: '2026-11-30',
       weeks: '2',
     });

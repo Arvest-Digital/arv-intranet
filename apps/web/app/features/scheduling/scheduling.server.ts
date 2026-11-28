@@ -14,7 +14,8 @@ import {
   DayViewByPerson,
   FreeList,
   type GestureKind,
-  GestureOutcomeTable,
+  type GestureOutcomeTable,
+  GestureStepTable,
   ImportResult,
   ImportStatus,
   type LeaveBooking,
@@ -55,7 +56,45 @@ const decodeMySchedule = (json: unknown): MySchedule =>
   myScheduleFromPersonRows(Schema.decodeUnknownSync(MyScheduleByPerson)(json));
 const decodeSaveResult = Schema.decodeUnknownSync(AllocationSaveResult);
 const decodeRemoval = Schema.decodeUnknownSync(AllocationRemovalResult);
-const decodeGestureOutcomes = Schema.decodeUnknownSync(GestureOutcomeTable);
+const decodeGestureSteps = Schema.decodeUnknownSync(GestureStepTable);
+
+const NO_IMPACT = {
+  overbookedDays: [],
+  overbookedWeeks: [],
+  workOnLeaveDays: [],
+  timeOverlaps: [],
+};
+
+/**
+ * Until the shared gesture layer reads the new table (schedule-effort-allocations T15), the day
+ * view's island keeps its stage 2 shape: the `week` scale (one working day per step) gives its
+ * dates, and the ripple, `touchesPast` and overflow are not shown yet.
+ */
+const asStage2Table = (table: GestureStepTable, kind: GestureKind): GestureOutcomeTable => ({
+  allocationId: table.allocationId,
+  version: table.version,
+  kind,
+  from: table.from,
+  to: table.to,
+  positions: table.positions.map((p): GestureOutcomeTable['positions'][number] => ({
+    steps: p.steps,
+    startsOn: p.startsAt.date,
+    endsOn: p.endsAt.date,
+    weeks: [],
+    minutesPerWeek: [],
+    impact: p.refusal === null ? NO_IMPACT : null,
+    refusal:
+      p.refusal === null
+        ? null
+        : {
+            code: p.refusal.code,
+            rules: p.refusal.rules.flatMap((r) =>
+              r === 'outside_employment_period' || r === 'past_project_close_date' ? [r] : [],
+            ),
+            lastBookableDate: p.refusal.lastBookableDate,
+          },
+  })),
+});
 const decodeHistoryPage = Schema.decodeUnknownSync(AllocationHistoryPage);
 const decodeImportStatus = Schema.decodeUnknownSync(ImportStatus);
 const decodeImportResult = Schema.decodeUnknownSync(ImportResult);
@@ -222,14 +261,23 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
       allocationId: string,
       query: { readonly kind: GestureKind; readonly from: string; readonly weeks: number },
     ): Promise<ApiResult<GestureOutcomeTable>> {
+      // The start edge has no handle any more (D-14); T15 removes it from the island.
+      if (query.kind === 'start-edge') {
+        return { ok: false, status: 400, message: 'The start moves only with the whole bar' };
+      }
       const res = await scheduling.scheduling.allocations[':allocationId']['gesture-outcomes'].$get(
         {
           param: { allocationId },
-          query: { kind: query.kind, from: query.from, weeks: query.weeks },
+          query: {
+            kind: query.kind === 'end-edge' ? 'end' : 'move',
+            scale: 'week',
+            from: query.from,
+            weeks: query.weeks,
+          },
         },
       );
       if (!res.ok) return failure(res, 'Could not work out where the allocation can go');
-      return { ok: true, value: decodeGestureOutcomes(await res.json()) };
+      return { ok: true, value: asStage2Table(decodeGestureSteps(await res.json()), query.kind) };
     },
 
     /** Removes an allocation whole; the chain behind it is pulled back (AC-05, AC-06). */

@@ -12,7 +12,7 @@ import {
   type BoardPersonRow,
   DayViewByPerson as DayView,
   FreeList,
-  GestureOutcomeTable,
+  GestureStepTable,
   ImportStatus,
   MyDayViewByPerson as MyDayView,
   MyScheduleByPerson as MySchedule,
@@ -606,14 +606,17 @@ const MATRIX: Record<string, ReadCheck> = {
     }
   },
 
-  // schedule-daily-view AC-13–AC-19 (ADR-0004): edit-allocations only, which sees employment ends;
-  // a leave type never shows, since only work allocations are named (AC-29).
+  // schedule-effort-allocations ADR-0003 (T10): edit-allocations only, which sees employment ends;
+  // a leave type never shows, since the steps name only the work allocations they move (AC-21).
   async getGestureOutcomes(v) {
     for (const r of [v.own, f.other]) {
       for (const id of [r.work, r.late, r.leave]) {
-        for (const kind of ['move', 'end-edge']) {
+        for (const [kind, scale] of [
+          ['move', 'week'],
+          ['end', 'day'],
+        ] as const) {
           const res = await get(
-            `/scheduling/allocations/${id}/gesture-outcomes?kind=${kind}&from=${LEAVE_MONDAY}&weeks=4`,
+            `/scheduling/allocations/${id}/gesture-outcomes?kind=${kind}&scale=${scale}&from=${LEAVE_MONDAY}&weeks=4`,
             v,
           );
           expectNoSickLeave(v, res.text);
@@ -622,16 +625,11 @@ const MATRIX: Record<string, ReadCheck> = {
             continue;
           }
           expectStatus(res, 200);
-          const outcomes = decode(GestureOutcomeTable, res.text);
-          expect(outcomes).toMatchObject({ allocationId: id, kind, from: LEAVE_MONDAY });
-          // Only work allocations are named, so no leave project ever appears.
+          const outcomes = decode(GestureStepTable, res.text);
+          expect(outcomes).toMatchObject({ allocationId: id, kind, scale, from: LEAVE_MONDAY });
+          // Only work allocations move, so no leave project is ever named.
           for (const position of outcomes.positions) {
-            for (const conflict of position.impact?.workOnLeaveDays ?? []) {
-              expect(conflict.project.type).not.toBe('leave');
-            }
-            for (const overlap of position.impact?.timeOverlaps ?? []) {
-              for (const side of overlap.allocations) expect(side.project.type).not.toBe('leave');
-            }
+            for (const moved of position.shifted) expect(moved.project.type).not.toBe('leave');
           }
         }
       }

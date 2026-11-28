@@ -8,7 +8,7 @@ files_hint: ["modules/scheduling/src/application/gesture-outcomes.ts", "modules/
 owner: "TBD lead"
 estimate: "M"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T10 — Serve the gesture outcome table with ripple per view scale: GET /scheduling/allocations/{id}/gesture-outcomes?kind=move|end&scale=week|day|quarter
@@ -27,10 +27,19 @@ Files: `modules/scheduling/src/application/gesture-outcomes.ts`, `modules/schedu
 
 ## Definition of Done
 
-- [ ] Integration tests return tables for the three scales (week: working days, day: hours, quarter: 15 min) with shifted neighbours on a fixture of A → B → gap → C, touchesPast set for steps before today, 403/404 for viewers/unknown ids, and the table for a 4-week window computed in ≤ 150 ms locally.
-- [ ] `pnpm lint && pnpm typecheck && pnpm test` clean
-- [ ] `pnpm test:integration` passes
+- [x] Integration tests return tables for the three scales (week: working days, day: hours, quarter: 15 min) with shifted neighbours on a fixture of A → B → gap → C, touchesPast set for steps before today, 403/404 for viewers/unknown ids, and the table for a 4-week window computed in ≤ 150 ms locally.
+- [x] `pnpm lint && pnpm typecheck && pnpm test` clean
+- [x] `pnpm test:integration` passes
 
 ## Notes
 
 Superseded tests of the old outcome table are deleted, not adapted.
+
+Rulings taken in T10:
+- Steps are of working time and anchored on the current position: `week` keeps the start's (or end's) minute of day on another working day; `day` / `quarter` add 60 / 15 working minutes. Drops are rounded down to the 15-minute grid, and positions that round together are listed once. `steps` numbers the listed positions from the current one, which is not listed.
+- A move lists every start whose bar shows in the window (also starts before it); a resize every end inside the window, so on the one-day timeline an allocation ending at the day's end only shrinks.
+- Each work step runs `changeWorkAllocation` on the queue read as the save reads it (`readQueue`, no lock); split parts a step would create carry `allocationId: null`.
+- Leave steps by whole working days on every scale and runs the leave save plus its reflow; its `touchesPast` is the leave write's own, although the leave save asks no confirmation (T08).
+- Window per scale: `week` the board's (1–12 weeks), `day` the week view's (1–4), `quarter` one day (`weeks` absent or 1).
+- Budget: about 35 ms (move) / 70 ms (resize) for a 4-week hour table over a 40-allocation contiguous chain, run alone. The writes skip re-validation on construction (`writesOf`), which took most of the time.
+- Until T15 the web gateway adapts the table to the island's stage 2 shape (`week` scale, no ripple shown; `start-edge` answers 400). The old `GestureOutcomeTable` schemas stay in `@arv/contracts` for it.

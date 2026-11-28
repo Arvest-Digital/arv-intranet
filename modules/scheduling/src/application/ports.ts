@@ -102,7 +102,8 @@ export interface WorkInWindow {
  *   no start, estimate or title.
  * - the rest: the date range + daily interval aggregate (`allocation.ts`), its segments stored as
  *   given and start, estimate and title left null. Still read and written by the project-closing
- *   hook (T09), the gesture table (T10), the import (T11) and the window reads (T12).
+ *   hook (T09), the import (T11) and the window reads (T12). The gesture table reads the first set
+ *   since T10.
  */
 export class AllocationRepository extends Context.Tag('scheduling/AllocationRepository')<
   AllocationRepository,
