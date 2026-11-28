@@ -13,20 +13,29 @@ const apiError = (_tag: string, code: string, message: string, status: number, d
 const EMPLOYEE = '01933b8e-0000-7000-8000-000000000301';
 const ALLOCATION = '01933b8e-0000-7000-8000-000000000701';
 
+/** A work allocation by start + estimate (schedule-effort-allocations `WorkAllocationDetail`). */
 const allocationBody = (extra: Record<string, unknown> = {}) => ({
   id: ALLOCATION,
   employee: { id: EMPLOYEE, fullName: 'Olena Kovalenko', team: null },
   project: ATLAS,
   away: false,
-  segments: [
-    { startsOn: '2026-11-23', endsOn: '2026-12-04', startsAtMinute: 540, endsAtMinute: 780 },
-  ],
+  title: null,
+  startsAt: { date: '2026-11-23', minute: 540 },
+  endsAt: { date: '2026-11-23', minute: 780 },
+  estimateMinutes: 240,
+  pieces: [{ date: '2026-11-23', startMinute: 540, endMinute: 780 }],
   needsAttention: false,
   version: 1,
   lastChangedBy: { id: '01933b8e-0000-7000-8000-000000000201', name: 'Marko Ivanov' },
   lastChangedAt: '2026-11-18T14:32:00.000Z',
   createdAt: '2026-11-10T09:00:00.000Z',
   ...extra,
+});
+
+/** A save's answer (`AllocationSaveResult`): the saved allocation and nothing else moved. */
+const saved = (allocation: Record<string, unknown> = allocationBody()) => ({
+  allocation,
+  shifted: [],
 });
 
 /** The result an action returned with `data()` carries its body in `.data`. */
@@ -83,8 +92,8 @@ const overbooking = () =>
   );
 
 describe('allocation action: create', () => {
-  it('sends the daily times as minutes and answers the new id (AC-07, schedule-daily-view AC-23)', async () => {
-    const api = fakeApi(() => json(allocationBody(), 201));
+  it('sends the start time and the daily hours over the weekdays as the estimate (until T14)', async () => {
+    const api = fakeApi(() => json(saved(), 201));
     const result = await submit(api, create);
     expect(result).toEqual({ ok: true, intent: 'create', allocationId: ALLOCATION });
     const sent = api.requests[0]!;
@@ -94,9 +103,9 @@ describe('allocation action: create', () => {
       employeeId: EMPLOYEE,
       projectId: ATLAS.id,
       startsOn: '2026-11-23',
-      endsOn: '2026-12-04',
       startsAtMinute: 540,
-      endsAtMinute: 780,
+      // 4 h on each of the 10 weekdays from 23 Nov to 4 Dec.
+      estimateMinutes: 2400,
     });
   });
 
@@ -104,7 +113,7 @@ describe('allocation action: create', () => {
     let calls = 0;
     const api = fakeApi(() => {
       calls += 1;
-      return calls === 1 ? overbooking() : json(allocationBody(), 201);
+      return calls === 1 ? overbooking() : json(saved(), 201);
     });
     const first = await submit(api, create);
     expect(status(first)).toBe(409);
@@ -128,7 +137,35 @@ describe('allocation action: create', () => {
     });
     const second = await submit(api, { ...create, confirm: 'true' });
     expect(second).toMatchObject({ ok: true, intent: 'create' });
-    expect(await api.requests[1]!.json()).toMatchObject({ confirm: true });
+    expect(await api.requests[1]!.json()).toMatchObject({ confirmPast: true });
+  });
+
+  it('asks to confirm a past change, then resends it with confirmPast (schedule-effort-allocations AC-06)', async () => {
+    let calls = 0;
+    const api = fakeApi(() => {
+      calls += 1;
+      return calls === 1
+        ? apiError(
+            'ConfirmationRequired',
+            'scheduling.past_change_needs_confirmation',
+            'This change touches days before today; confirm to save it',
+            409,
+            { affected: [] },
+          )
+        : json(saved(), 201);
+    });
+    const first = await submit(api, create);
+    expect(status(first)).toBe(409);
+    expect(body(first)).toEqual({
+      ok: false,
+      kind: 'confirm',
+      days: [],
+      weeks: [],
+      onLeave: [],
+      overlaps: [],
+    });
+    await submit(api, { ...create, confirm: 'true' });
+    expect(await api.requests[1]!.json()).toMatchObject({ confirmPast: true });
   });
 
   it('names the time overlaps with both projects to confirm (schedule-daily-view AC-25)', async () => {
@@ -274,9 +311,9 @@ describe('allocation action: change and remove', () => {
     endsAt: '13:00',
   };
 
-  it('sends the version it was opened at and keeps a started allocation’s start (AC-09b)', async () => {
-    const api = fakeApi(() => json(allocationBody({ version: 4 })));
-    expect(await submit(api, change)).toEqual({
+  it('sends the version it was opened at with the start and the estimate (AC-17, until T14)', async () => {
+    const api = fakeApi(() => json(saved(allocationBody({ version: 4 }))));
+    expect(await submit(api, { ...change, startsOn: '2027-01-04' })).toEqual({
       ok: true,
       intent: 'change',
       allocationId: ALLOCATION,
@@ -286,10 +323,24 @@ describe('allocation action: change and remove', () => {
     expect(new URL(sent.url).pathname).toBe(`/scheduling/allocations/${ALLOCATION}`);
     expect(await sent.json()).toEqual({
       version: 3,
-      endsOn: '2027-02-05',
+      startsOn: '2027-01-04',
       startsAtMinute: 540,
-      endsAtMinute: 780,
+      // 4 h on each of the 25 weekdays from 4 Jan to 5 Feb.
+      estimateMinutes: 6000,
     });
+  });
+
+  it('does not change a started allocation without its start until the start + estimate form (T14)', async () => {
+    const api = fakeApi(() => json(saved()));
+    const result = await submit(api, change);
+    expect(status(result)).toBe(400);
+    expect(body(result)).toEqual({
+      ok: false,
+      kind: 'invalid',
+      fieldErrors: {},
+      error: ALLOCATION_MESSAGE.startedNotEditable,
+    });
+    expect(api.requests).toHaveLength(0);
   });
 
   it('shows the other user’s current values on a conflict (AC-07b)', async () => {
@@ -302,19 +353,13 @@ describe('allocation action: change and remove', () => {
         {
           current: allocationBody({
             version: 4,
-            segments: [
-              {
-                startsOn: '2026-11-02',
-                endsOn: '2027-01-15',
-                startsAtMinute: 600,
-                endsAtMinute: 960,
-              },
-            ],
+            startsAt: { date: '2026-11-02', minute: 600 },
+            endsAt: { date: '2027-01-15', minute: 960 },
           }),
         },
       ),
     );
-    expect(body(await submit(api, change))).toEqual({
+    expect(body(await submit(api, { ...change, startsOn: '2027-01-04' }))).toEqual({
       ok: false,
       kind: 'conflict',
       message: 'Marko Ivanov changed this allocation meanwhile',
@@ -331,16 +376,14 @@ describe('allocation action: change and remove', () => {
     });
   });
 
-  it('removes at the opened version and says how it ended (AC-07a)', async () => {
-    const api = fakeApi(() =>
-      json({ allocationId: ALLOCATION, outcome: 'ended', endsOn: '2026-11-17' }),
-    );
+  it('removes at the opened version; the whole allocation goes (AC-07a, D-09)', async () => {
+    const api = fakeApi(() => json({ allocationId: ALLOCATION, shifted: [] }));
     const result = await submit(api, {
       intent: 'remove',
       allocationId: ALLOCATION,
       version: '2',
     });
-    expect(result).toEqual({ ok: true, intent: 'remove', outcome: 'ended', endsOn: '2026-11-17' });
+    expect(result).toEqual({ ok: true, intent: 'remove', outcome: 'deleted', endsOn: null });
     const sent = api.requests[0]!;
     expect(sent.method).toBe('DELETE');
     expect(new URL(sent.url).searchParams.get('version')).toBe('2');
@@ -374,19 +417,23 @@ describe('allocation action: leave (AC-15)', () => {
     startsOn: '2026-11-30',
     endsOn: '2026-12-02',
   };
-  const leaveBody = () =>
-    allocationBody({
+  const leaveBody = () => {
+    const {
+      title: _t,
+      startsAt: _s,
+      endsAt: _e,
+      estimateMinutes: _m,
+      pieces: _p,
+      ...common
+    } = allocationBody();
+    return saved({
+      ...common,
       project: { id: SICK_LEAVE, name: 'Sick leave', type: 'leave' },
       away: true,
-      segments: [
-        {
-          startsOn: '2026-11-30',
-          endsOn: '2026-12-02',
-          startsAtMinute: null,
-          endsAtMinute: null,
-        },
-      ],
+      startsOn: '2026-11-30',
+      endsOn: '2026-12-02',
     });
+  };
 
   it('books whole days on the leave project, with no hours', async () => {
     const api = fakeApi(() => json(leaveBody(), 201));
@@ -434,8 +481,9 @@ describe('allocation action: leave (AC-15)', () => {
       ],
       overlaps: [],
     });
+    // Work flows around leave now (D-11): the resend carries no confirmation.
     await submit(api, { ...leave, confirm: 'true' });
-    expect(await api.requests[1]!.json()).toMatchObject({ confirm: true });
+    expect(await api.requests[1]!.json()).not.toHaveProperty('confirm');
   });
 
   it('checks the person, leave type and dates before calling the api', async () => {
@@ -562,8 +610,8 @@ describe('allocation action: gesture drop (AC-13–AC-19)', () => {
     endsOn: '2026-12-04',
   };
 
-  it('saves a move through the ordinary change with the table’s version, dates only', async () => {
-    const api = fakeApi(() => json(allocationBody({ version: 4 })));
+  it('saves a move as a new start with the table’s version, keeping the estimate', async () => {
+    const api = fakeApi(() => json(saved(allocationBody({ version: 4 }))));
     expect(await submit(api, drop)).toEqual({
       ok: true,
       intent: 'change',
@@ -572,11 +620,11 @@ describe('allocation action: gesture drop (AC-13–AC-19)', () => {
     const sent = api.requests[0]!;
     expect(sent.method).toBe('PATCH');
     expect(new URL(sent.url).pathname).toBe(`/scheduling/allocations/${ALLOCATION}`);
-    expect(await sent.json()).toEqual({ version: 3, startsOn: '2026-12-02', endsOn: '2026-12-04' });
+    expect(await sent.json()).toEqual({ version: 3, startsOn: '2026-12-02' });
   });
 
-  it('sends only the end for an end edge, so a started allocation keeps its start (AC-14, AC-19)', async () => {
-    const api = fakeApi(() => json(allocationBody({ version: 4 })));
+  it('sends only the end for an end edge, which the api refuses for work until T10 / T15', async () => {
+    const api = fakeApi(() => json(saved(allocationBody({ version: 4 }))));
     await submit(api, { ...drop, kind: 'end-edge' });
     expect(await api.requests[0]!.json()).toEqual({ version: 3, endsOn: '2026-12-04' });
   });
@@ -586,7 +634,7 @@ describe('allocation action: gesture drop (AC-13–AC-19)', () => {
     const first = body(await submit(api, drop)) as { kind: string };
     expect(first.kind).toBe('confirm');
     await submit(api, { ...drop, confirm: 'true' });
-    expect(await api.requests[1]!.json()).toMatchObject({ version: 3, confirm: true });
+    expect(await api.requests[1]!.json()).toMatchObject({ version: 3, confirmPast: true });
   });
 
   it('answers the server’s refusals as the dialog gets them (AC-16, AC-18)', async () => {
@@ -609,7 +657,7 @@ describe('allocation action: gesture drop (AC-13–AC-19)', () => {
   });
 
   it('checks the kind and dates before calling the api', async () => {
-    const api = fakeApi(() => json(allocationBody()));
+    const api = fakeApi(() => json(saved()));
     const result = body(await submit(api, { ...drop, kind: 'resize', endsOn: 'soon' })) as {
       kind: string;
     };

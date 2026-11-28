@@ -41,10 +41,10 @@ export class AllocationRulesBroken extends Schema.TaggedError<AllocationRulesBro
 ) {}
 
 /**
- * A rule a start + estimate work save breaks (schedule-effort-allocations ADR-0001, T05). The first
- * four match the contract's `AllocationTermsRule`. The rest are domain-only: the contract schema
- * already refuses a non-positive estimate and an empty or over-long title before the domain sees
- * them, and a leave-type project is refused for work (`work_on_leave_project`, mapped by T08).
+ * A rule a start + estimate work save breaks (schedule-effort-allocations ADR-0001, T05, T08); the
+ * names are the contract's `AllocationTermsRule`. The contract schema already refuses a
+ * non-positive estimate and an empty or over-long title before the domain sees them (the import
+ * can still break them), and a leave-type project is refused for work (`work_on_leave_project`).
  * There is no past rule: the past is confirmed, not refused (BRIEF D-09).
  */
 export const AllocationTermsRule = Schema.Literal(
@@ -56,6 +56,8 @@ export const AllocationTermsRule = Schema.Literal(
   'title_blank',
   'title_too_long',
   'work_on_leave_project',
+  // T08: an end date sent for work, whose end is computed (the change body takes it for leave)
+  'end_date_on_work',
 );
 export type AllocationTermsRule = typeof AllocationTermsRule.Type;
 
@@ -155,23 +157,6 @@ export const TimeOverlapOfSave = Schema.Struct({
   allocations: Schema.Tuple(OverlapSide, OverlapSide),
 });
 export type TimeOverlapOfSave = typeof TimeOverlapOfSave.Type;
-
-/**
- * `scheduling.overbooking_confirmation_required`: the save would overbook these days or weeks,
- * put work on leave days or create or lengthen time overlaps; nothing was saved until the request
- * is re-sent with `confirm` (AC-10, AC-15, schedule-daily-view AC-06, AC-25, ADR-0010). At least
- * one of the lists is non-empty.
- */
-export class OverbookingConfirmationRequired extends Schema.TaggedError<OverbookingConfirmationRequired>()(
-  'OverbookingConfirmationRequired',
-  {
-    overbookedDays: Schema.Array(OverbookedDay),
-    overbookedWeeks: Schema.Array(OverbookedWeekOfSave),
-    workOnLeaveDays: Schema.Array(WorkOnLeaveDays),
-    /** The overlaps on every day the save makes worse (schedule-daily-view AC-25). */
-    timeOverlaps: Schema.Array(TimeOverlapOfSave),
-  },
-) {}
 
 /** No employee record with this id: the resource to allocate is unknown. */
 export class EmployeeRecordNotFound extends Schema.TaggedError<EmployeeRecordNotFound>()(

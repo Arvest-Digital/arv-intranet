@@ -324,8 +324,11 @@ describe('schedule-effort-allocations writes', () => {
   it('refuses a change without a version or with the old interval fields', () => {
     expect(fails(AllocationTermsChange, { estimateMinutes: 480 })).toBe(true);
     expect(fails(AllocationTermsChange, { version: 0 })).toBe(true);
-    expect(fails(AllocationTermsChange, { version: 1, endsOn: '2026-12-02' })).toBe(true);
     expect(fails(AllocationTermsChange, { version: 1, endsAtMinute: 840 })).toBe(true);
+  });
+
+  it('takes the last day for leave (T08); the api refuses it for work (end_date_on_work)', () => {
+    roundTrips(AllocationTermsChange, { version: 1, startsOn: '2026-12-01', endsOn: '2026-12-02' });
   });
 
   it('round-trips the save result; a leave save carries the leave detail', () => {
@@ -354,6 +357,7 @@ describe('schedule-effort-allocations writes', () => {
       rules: ['outside_employment_period'],
       lastBookableDate: '2026-12-15',
     });
+    roundTrips(AllocationTermsRuleViolations, { rules: ['work_on_leave_project'] });
     expect(fails(AllocationTermsRuleViolations, { rules: ['starts_before_today'] })).toBe(true);
     expect(fails(AllocationTermsRuleViolations, { rules: [] })).toBe(true);
   });
@@ -412,7 +416,10 @@ describe('schedule-effort-allocations reads', () => {
 
   it('refuses a work detail without a project or pieces, and leave with an estimate shape', () => {
     expect(fails(AllocationDetail, { ...workDetail, project: null })).toBe(true);
-    expect(fails(AllocationDetail, { ...workDetail, pieces: [] })).toBe(true);
+    const { pieces: _p, ...noPieces } = workDetail;
+    expect(fails(AllocationDetail, noPieces)).toBe(true);
+    // An incomplete record has no working time to lay the estimate out over (T08).
+    roundTrips(AllocationDetail, { ...workDetail, pieces: [] });
     const { startsOn: _s, endsOn: _e, ...leaveNoDates } = leaveDetail;
     expect(fails(AllocationDetail, { ...leaveNoDates, startsAt: workDetail.startsAt })).toBe(true);
   });

@@ -1,37 +1,15 @@
 import { Either, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { ApiErrorBody } from '../shared';
-import {
-  AllocationChange,
-  AllocationConflictDetails,
-  AllocationCreate,
-  AllocationImpact,
-  AllocationRemoval,
-  AllocationRemovalQuery,
-  AllocationRuleViolations,
-  LeaveBooking,
-} from './writes';
+import { AllocationImpact, AllocationRuleViolations, LeaveBooking } from './writes';
 
-// Examples from docs/features/resource-scheduling/contracts/openapi.yaml (components.examples).
+// Examples from docs/features/resource-scheduling/contracts/openapi.yaml (components.examples). The
+// date range + interval bodies went in schedule-effort-allocations T08; their replacements are
+// covered by effort-allocations.test.ts.
 const project = {
   id: '01933b8e-0000-7000-8000-000000000501',
   name: 'Test Project',
   type: 'client',
-};
-const allocationCreate = {
-  employeeId: '01933b8e-0000-7000-8000-000000000301',
-  projectId: '01933b8e-0000-7000-8000-000000000501',
-  startsOn: '2026-11-02',
-  endsOn: '2026-12-31',
-  startsAtMinute: 540,
-  endsAtMinute: 780,
-  confirm: false,
-};
-const allocationChange = { version: 1, startsAtMinute: 840, endsAtMinute: 960, confirm: false };
-const allocationRemoval = {
-  allocationId: '01933b8e-0000-7000-8000-000000000601',
-  outcome: 'ended',
-  endsOn: '2026-10-30',
 };
 const leaveBooking = {
   employeeId: '01933b8e-0000-7000-8000-000000000301',
@@ -40,21 +18,6 @@ const leaveBooking = {
   endsOn: '2026-11-13',
   confirm: false,
 };
-const current = {
-  id: '01933b8e-0000-7000-8000-000000000601',
-  employee: { id: '01933b8e-0000-7000-8000-000000000301', fullName: 'Test User 1', team: null },
-  project,
-  away: false,
-  segments: [
-    { startsOn: '2026-11-02', endsOn: '2026-12-31', startsAtMinute: 540, endsAtMinute: 780 },
-  ],
-  needsAttention: false,
-  version: 2,
-  lastChangedBy: { id: '01933b8e-0000-7000-8000-000000000102', name: 'Test User 2' },
-  lastChangedAt: '2026-10-31T09:05:00Z',
-  createdAt: '2026-10-31T09:00:00Z',
-};
-
 const errorExamples = {
   invalid: {
     _tag: 'ValidationError',
@@ -123,12 +86,6 @@ const errorExamples = {
       ],
     },
   },
-  versionConflict: {
-    _tag: 'Conflict',
-    code: 'scheduling.version_conflict',
-    message: 'Test User 2 changed this allocation meanwhile',
-    details: { current },
-  },
 } as const;
 
 const decodes = <A, I>(schema: Schema.Schema<A, I>, value: unknown) =>
@@ -136,9 +93,6 @@ const decodes = <A, I>(schema: Schema.Schema<A, I>, value: unknown) =>
 
 describe('scheduling write contracts accept the OpenAPI examples', () => {
   it.each([
-    ['AllocationCreate', AllocationCreate, allocationCreate],
-    ['AllocationChange', AllocationChange, allocationChange],
-    ['AllocationRemoval', AllocationRemoval, allocationRemoval],
     ['LeaveBooking', LeaveBooking, leaveBooking],
     ['RuleViolations (invalid)', AllocationRuleViolations, errorExamples.invalid.details],
     ['RuleViolations (outside)', AllocationRuleViolations, errorExamples.outside.details],
@@ -146,7 +100,6 @@ describe('scheduling write contracts accept the OpenAPI examples', () => {
     ['RuleViolations (not leave)', AllocationRuleViolations, errorExamples.notLeave.details],
     ['AllocationImpact (overbooked)', AllocationImpact, errorExamples.confirm.details],
     ['AllocationImpact (work on leave)', AllocationImpact, errorExamples.leaveConfirm.details],
-    ['AllocationConflictDetails', AllocationConflictDetails, errorExamples.versionConflict.details],
   ] as const)('%s', (_, schema, example) => {
     expect(decodes(schema as Schema.Schema<unknown, unknown>, example)).toBe(true);
   });
@@ -158,45 +111,7 @@ describe('scheduling write contracts accept the OpenAPI examples', () => {
 
 describe('scheduling write bodies refuse what the contract forbids', () => {
   it('unknown keys (additionalProperties: false)', () => {
-    expect(decodes(AllocationCreate, { ...allocationCreate, version: 1 })).toBe(false);
     expect(decodes(LeaveBooking, { ...leaveBooking, startsAtMinute: 540 })).toBe(false);
-  });
-
-  it('the rate is gone (schedule-daily-view S3)', () => {
-    const { startsAtMinute: _s, endsAtMinute: _e, ...dates } = allocationCreate;
-    expect(decodes(AllocationCreate, { ...dates, rateMinutes: 1200, ratePeriod: 'week' })).toBe(
-      false,
-    );
-    expect(decodes(AllocationChange, { version: 1, rateMinutes: 600 })).toBe(false);
-  });
-
-  it('a time outside 00:00–24:00; an off-step time decodes, the domain refuses it (AC-24)', () => {
-    expect(decodes(AllocationCreate, { ...allocationCreate, startsAtMinute: 545 })).toBe(true);
-    expect(decodes(AllocationCreate, { ...allocationCreate, endsAtMinute: 1455 })).toBe(false);
-    expect(decodes(AllocationCreate, { ...allocationCreate, startsAtMinute: -15 })).toBe(false);
-    expect(decodes(AllocationCreate, { ...allocationCreate, endsAtMinute: 1440 })).toBe(true);
-  });
-
-  it('a work allocation needs both times; a change sends both or neither', () => {
-    const { endsAtMinute: _e, ...startOnly } = allocationCreate;
-    expect(decodes(AllocationCreate, startOnly)).toBe(false);
-    expect(decodes(AllocationChange, { version: 1, startsAtMinute: 540 })).toBe(false);
-    expect(decodes(AllocationChange, { version: 1, endsAtMinute: 780 })).toBe(false);
-  });
-
-  it('a change needs the version it was opened at; confirm is optional', () => {
-    expect(decodes(AllocationChange, { startsAtMinute: 540, endsAtMinute: 780 })).toBe(false);
-    expect(decodes(AllocationChange, { version: 0 })).toBe(false);
-    expect(Schema.decodeUnknownSync(AllocationChange)({ version: 2 })).toEqual({ version: 2 });
-  });
-
-  it('removal takes the version as a query string', () => {
-    expect(Schema.decodeUnknownSync(AllocationRemovalQuery)({ version: '3' })).toEqual({
-      version: 3,
-    });
-    expect(decodes(AllocationRemovalQuery, {})).toBe(false);
-    expect(decodes(AllocationRemovalQuery, { version: '0' })).toBe(false);
-    expect(decodes(AllocationRemovalQuery, { version: 'x' })).toBe(false);
   });
 
   it('work on leave days for the allocation being created has no id yet', () => {

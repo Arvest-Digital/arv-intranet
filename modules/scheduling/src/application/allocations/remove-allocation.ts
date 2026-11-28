@@ -1,77 +1,88 @@
-import { requirePermission, Today, UnitOfWork } from '@arv/kernel';
+import { requirePermission, Today } from '@arv/kernel';
 import { Effect, Option } from 'effect';
+import type { AllocationId } from '../../domain/allocation';
 import {
-  type AllocationId,
-  type IsoDate,
-  type RemovalOutcome,
-  removeFromToday,
-  type Segment,
-} from '../../domain/allocation';
+  type AllocationWrite,
+  removeLeave,
+  removeWorkAllocation,
+} from '../../domain/effort-allocation';
 import { AllocationNotFound } from '../../domain/errors';
 import { EDIT_ALLOCATIONS } from '../../permissions';
-import { AllocationHistoryRepository, AllocationRepository } from '../ports';
+import { AllocationRepository } from '../ports';
 import { withCurrentValues } from './conflict';
 import { changedBy, loadProject } from './context';
+import {
+  inUnitOfWork,
+  loadQueue,
+  requirePastConfirmation,
+  storeWrites,
+  withLeaveReflow,
+} from './queue';
 
-/** What a removal did (contract `AllocationRemoval`). */
+/** What a removal did (contract `AllocationRemovalResult`). */
 export interface AllocationRemoved {
   readonly allocationId: AllocationId;
-  readonly outcome: RemovalOutcome;
-  /** The new last day for `ended` (yesterday); null for `deleted`. */
-  readonly endsOn: IsoDate | null;
+  /** The allocations it pulled back (work, AC-05) or reflowed (leave, AC-20), in queue order. */
+  readonly shifted: ReadonlyArray<AllocationWrite>;
 }
 
 /**
- * Flow 5: removes an allocation from today (AC-07a, AC-09b). Days before today stay booked: one
- * that started before today ends yesterday (`ended`), one that starts today or later is deleted.
- * Either way a `removed` history entry is written by the remover and outlives the allocation.
+ * Removes an allocation whole, past days included (schedule-effort-allocations AC-05, AC-06,
+ * AC-17, AC-20). Its `removed` history entry is written by the remover and outlives it.
  *
- * - Missing `scheduling:edit-allocations` on this call's actor → `PermissionDenied` (AC-12, AC-14).
- * - Gone → `AllocationNotFound`; stale `version` → `AllocationChangedMeanwhile` (AC-07b).
- * - Closed project → `ProjectClosed` (AC-11). Allowed past the employment end date (AC-21b).
+ * - Missing `scheduling:edit-allocations` on this call's actor → `PermissionDenied`, nothing read.
+ * - Gone → `AllocationNotFound`; stale `version` → `AllocationChangedMeanwhile` (AC-17).
+ * - Project closed before today → `ProjectClosed` (resource-scheduling AC-11).
+ * - Work: the contiguous chain behind it is pulled back (`shifted`, AC-05). Removing one that ran
+ *   before today, or pulling one back that did, → `PastChangeNeedsConfirmation` unless
+ *   `confirmPast` (D-09, AC-06).
+ * - Leave: the person's work is reflowed into the freed days from today on (D-07, D-08, D-11),
+ *   `reflowed`; no past confirmation (the reflow never moves work before today).
+ * - Under the person's lock, in one unit of work.
  */
-export const removeAllocation = (id: AllocationId, version: number) =>
+export const removeAllocation = (id: AllocationId, version: number, confirmPast?: boolean) =>
   Effect.gen(function* () {
     yield* requirePermission(EDIT_ALLOCATIONS);
     const actor = yield* changedBy;
-    const allocations = yield* AllocationRepository;
-    const history = yield* AllocationHistoryRepository;
     const today = yield* (yield* Today).date;
-    const unitOfWork = yield* UnitOfWork;
+    const allocations = yield* AllocationRepository;
 
-    return yield* unitOfWork.transactional(
+    return yield* inUnitOfWork(
       Effect.gen(function* () {
-        const found = yield* allocations.findById(id);
+        const found = yield* allocations.findAllocation(id);
         if (Option.isNone(found)) return yield* new AllocationNotFound({ allocationId: id });
-        const { allocation } = found.value;
-        const project = yield* loadProject(allocation.projectId);
+        const queue = yield* loadQueue(found.value.allocation.employeeId, today, []);
+        const current = queue.all.find((a) => a.id === id);
+        if (current === undefined) return yield* new AllocationNotFound({ allocationId: id });
 
-        const removal = yield* removeFromToday(allocation, version, {
-          today,
-          projectCloseDate: project.closeDate,
-        });
-        const [first, ...rest] = removal.segments;
-        if (first === undefined) {
-          yield* allocations.delete(id, version);
-        } else {
-          yield* allocations.update(
-            id,
-            version,
-            [first, ...rest] as [Segment, ...Segment[]],
-            actor,
-          );
-        }
-        yield* history.append({
-          allocationId: id,
-          employeeId: allocation.employeeId,
-          projectId: allocation.projectId,
-          entry: removal.history,
-          changedBy: actor,
-        });
+        const writes =
+          current.kind === 'work'
+            ? yield* Effect.gen(function* () {
+                const update = yield* removeWorkAllocation(
+                  queue.work,
+                  id,
+                  version,
+                  queue.context(),
+                );
+                yield* requirePastConfirmation(update, confirmPast);
+                yield* storeWrites(queue, update.writes, actor);
+                return update.writes;
+              })
+            : yield* Effect.gen(function* () {
+                const project = yield* loadProject(current.projectId);
+                const update = withLeaveReflow(
+                  queue,
+                  yield* removeLeave(current, version, {
+                    today,
+                    projectCloseDate: project.closeDate,
+                  }),
+                );
+                yield* storeWrites(queue, update.writes, actor);
+                return update.writes;
+              });
         const removed: AllocationRemoved = {
           allocationId: id,
-          outcome: removal.outcome,
-          endsOn: removal.segments.at(-1)?.endsOn ?? null,
+          shifted: writes.filter((w) => w.allocationId !== id),
         };
         return removed;
       }).pipe(Effect.catchTag('AllocationVersionConflict', withCurrentValues(id))),

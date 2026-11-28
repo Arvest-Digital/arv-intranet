@@ -8,6 +8,7 @@ import {
   dateErrors,
   type FieldErrors,
   parseTimes,
+  weekdayCount,
 } from '../allocation';
 import { allocationFailure } from '../allocation-action.server';
 import { isIsoDate } from '../board';
@@ -26,6 +27,17 @@ const invalid = (fieldErrors: FieldErrors, error?: string) =>
   );
 
 const tableAnswer = (body: GestureTableResult, status = 200) => Response.json(body, { status });
+
+/**
+ * Until the dialog asks for a start and an estimate (schedule-effort-allocations T14), its dates
+ * and daily time become start + estimate: the start time on the first day, and the daily hours on
+ * each weekday of the range. The api lays the estimate out over the person's working time.
+ */
+const estimateOf = (
+  startsOn: string,
+  endsOn: string,
+  time: { readonly startsAtMinute: number; readonly endsAtMinute: number },
+) => (time.endsAtMinute - time.startsAtMinute) * weekdayCount(startsOn, endsOn);
 
 /**
  * Not a page. With `gesture` set it answers the gesture island's one read at gesture start
@@ -55,10 +67,9 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 }
 
 /**
- * The board's allocation writes (ADR-0002: edits are route actions): `create` (AC-07), `change`
- * (AC-09b), `remove` (AC-07a) and `leave` (AC-15), each sent first without `confirm`; an
- * overbooking or work-on-leave-days answer is
- * resent with `confirm=true` (AC-10, ADR-0010). Change and remove carry the `version` the
+ * The board's allocation writes (ADR-0002: edits are route actions): `create` (AC-07), `change`,
+ * `remove` (AC-07a) and `leave` (AC-15), each sent first without `confirm`; a past-change answer
+ * (schedule-effort-allocations AC-06) is resent with `confirm=true`, sent as `confirmPast`. Change and remove carry the `version` the
  * allocation was opened at, so a concurrent save is refused (AC-07b). The dates and the daily
  * start and end time (schedule-daily-view AC-23, AC-24) are checked here too, so plain mistakes never reach the api (AC-09).
  */
@@ -94,16 +105,15 @@ export async function action({ request, context }: Route.ActionArgs) {
       employeeId,
       projectId,
       startsOn,
-      endsOn,
       startsAtMinute: time.startsAtMinute,
-      endsAtMinute: time.endsAtMinute,
-      ...(confirm ? { confirm: true } : {}),
+      estimateMinutes: estimateOf(startsOn, endsOn, time),
+      ...(confirm ? { confirmPast: true } : {}),
     });
     if (result.ok) {
       return {
         ok: true,
         intent: 'create',
-        allocationId: result.value.id,
+        allocationId: result.value.allocation.id,
       } satisfies AllocationActionResult;
     }
     return refused(result);
@@ -120,18 +130,12 @@ export async function action({ request, context }: Route.ActionArgs) {
       ...dateErrors(startsOn, endsOn),
     };
     if (Object.keys(fieldErrors).length > 0) return invalid(fieldErrors);
-    const result = await gateway.bookLeave({
-      employeeId,
-      projectId,
-      startsOn,
-      endsOn,
-      ...(confirm ? { confirm: true } : {}),
-    });
+    const result = await gateway.bookLeave({ employeeId, projectId, startsOn, endsOn });
     if (result.ok) {
       return {
         ok: true,
         intent: 'leave',
-        allocationId: result.value.id,
+        allocationId: result.value.allocation.id,
       } satisfies AllocationActionResult;
     }
     return refused(result);
@@ -160,19 +164,21 @@ export async function action({ request, context }: Route.ActionArgs) {
       ...(time.ok ? {} : { time: time.errors }),
     };
     if (Object.keys(fieldErrors).length > 0 || !time.ok) return invalid(fieldErrors);
+    // Without its start the range gives no estimate: a started allocation waits for the start +
+    // estimate form (T14).
+    if (startsOn === null) return invalid({}, ALLOCATION_MESSAGE.startedNotEditable);
     const result = await gateway.changeAllocation(allocationId, {
       version,
-      ...(startsOn === null ? {} : { startsOn }),
-      endsOn,
+      startsOn,
       startsAtMinute: time.startsAtMinute,
-      endsAtMinute: time.endsAtMinute,
-      ...(confirm ? { confirm: true } : {}),
+      estimateMinutes: estimateOf(startsOn, endsOn, time),
+      ...(confirm ? { confirmPast: true } : {}),
     });
     if (result.ok) {
       return {
         ok: true,
         intent: 'change',
-        allocationId: result.value.id,
+        allocationId: result.value.allocation.id,
       } satisfies AllocationActionResult;
     }
     return refused(result);
@@ -195,30 +201,33 @@ export async function action({ request, context }: Route.ActionArgs) {
       return invalid(fieldErrors, 'Unknown gesture');
     }
     if (Object.keys(fieldErrors).length > 0) return invalid(fieldErrors);
+    // A move keeps the estimate and moves the start to the position's first day. An end edge has
+    // no estimate to send until the outcome table names one (T10, T15): the api refuses work's
+    // end date (`end_date_on_work`).
     const result = await gateway.changeAllocation(allocationId, {
       version,
-      ...(endOnly ? {} : { startsOn }),
-      endsOn,
-      ...(confirm ? { confirm: true } : {}),
+      ...(endOnly ? { endsOn } : { startsOn }),
+      ...(confirm ? { confirmPast: true } : {}),
     });
     if (result.ok) {
       return {
         ok: true,
         intent: 'change',
-        allocationId: result.value.id,
+        allocationId: result.value.allocation.id,
       } satisfies AllocationActionResult;
     }
     return refused(result);
   }
 
   if (intent === 'remove') {
-    const result = await gateway.removeAllocation(allocationId, version);
+    const result = await gateway.removeAllocation(allocationId, version, confirm);
     if (result.ok) {
+      // A removal deletes the whole allocation now (schedule-effort-allocations D-09).
       return {
         ok: true,
         intent: 'remove',
-        outcome: result.value.outcome,
-        endsOn: result.value.endsOn,
+        outcome: 'deleted',
+        endsOn: null,
       } satisfies AllocationActionResult;
     }
     return refused(result);

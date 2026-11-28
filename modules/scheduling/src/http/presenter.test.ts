@@ -1,94 +1,22 @@
 import {
   BoardCell as BoardCellDto,
-  AllocationImpact as ImpactDto,
+  PastChangeNeedsConfirmation as PastChangeDto,
 } from '@arv/contracts/scheduling';
+import { EmployeeId, ProjectId } from '@arv/kernel';
 import { Option, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 import type { BoardCell } from '../application/board';
+import { PastChangeNeedsConfirmation } from '../application/errors';
 import type { Refs } from '../application/refs';
-import { OverbookingConfirmationRequired } from '../domain/errors';
+import { AllocationId } from '../domain/allocation';
+import { type AllocationWrite, HistoryEntry, WorkAllocation } from '../domain/effort-allocation';
+import { AllocationTermsRulesBroken } from '../domain/errors';
 import { hoursToTicks } from '../domain/ticks';
-import { cellDto, overbookingConfirmationRequired } from './presenter';
-
-// design V3 (T34): the hours behind overbooked days reach the contract — the availability chart's
-// split of each week, and the hours over of each day of a week cell.
+import { cellDto, pastChangeNeedsConfirmation, toSchedulingContractError } from './presenter';
 
 const h = hoursToTicks;
-const refs = {} as Refs;
 const MON = '2026-11-30';
 const WED = '2026-12-02';
-
-const impactOf = (error: OverbookingConfirmationRequired) =>
-  Schema.decodeUnknownSync(ImpactDto)(
-    overbookingConfirmationRequired({ value: error, refs }).details,
-  );
-
-describe('overbookingConfirmationRequired (design V3 availability chart)', () => {
-  it('a week over by its total: existing and this change apart, summing to allocated', () => {
-    const impact = impactOf(
-      new OverbookingConfirmationRequired({
-        overbookedDays: [],
-        overbookedWeeks: [
-          {
-            weekStart: MON,
-            capacity: h(40),
-            allocated: h(48),
-            over: h(8),
-            overbookedDays: [],
-            change: h(16),
-          },
-        ],
-        workOnLeaveDays: [],
-        timeOverlaps: [],
-      }),
-    );
-    expect(impact.overbookedWeeks).toEqual([
-      {
-        weekStart: MON,
-        capacityMinutes: 2400,
-        allocatedMinutes: 2880,
-        overMinutes: 480,
-        overbookedDays: [],
-        existingMinutes: 1920,
-        changeMinutes: 960,
-      },
-    ]);
-  });
-
-  it('a week over by one day only: 40/40 with Wednesday named, no hours over of its own', () => {
-    const impact = impactOf(
-      new OverbookingConfirmationRequired({
-        overbookedDays: [{ date: WED, capacity: h(8), allocated: h(16), over: h(8) }],
-        overbookedWeeks: [
-          {
-            weekStart: MON,
-            capacity: h(40),
-            allocated: h(40),
-            over: h(0),
-            overbookedDays: [WED],
-            change: h(16),
-          },
-        ],
-        workOnLeaveDays: [],
-        timeOverlaps: [],
-      }),
-    );
-    expect(impact.overbookedDays).toEqual([
-      { date: WED, capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 },
-    ]);
-    expect(impact.overbookedWeeks).toEqual([
-      {
-        weekStart: MON,
-        capacityMinutes: 2400,
-        allocatedMinutes: 2400,
-        overMinutes: 0,
-        overbookedDays: [WED],
-        existingMinutes: 1440,
-        changeMinutes: 960,
-      },
-    ]);
-  });
-});
 
 const cell = (overrides: Partial<BoardCell>): BoardCell => ({
   weekStart: MON,
@@ -128,50 +56,114 @@ describe('cellDto (design V3 «Wed +8h»)', () => {
   });
 });
 
-describe('overbookingConfirmationRequired (schedule-daily-view AC-25 time overlaps)', () => {
-  const ATLAS = '01933b8e-0000-7000-8000-000000000501';
-  const BEACON = '01933b8e-0000-7000-8000-000000000503';
-  const EXISTING = '01933b8e-0000-7000-8000-000000000601';
-  const TUE = '2026-12-01';
-  const named = {
-    project: (id: string) => ({
-      id,
-      name: id === ATLAS ? 'Atlas' : 'Beacon',
-      type: 'client' as const,
-    }),
+describe('pastChangeNeedsConfirmation (schedule-effort-allocations D-09, AC-06)', () => {
+  const ATLAS = ProjectId.make('01933b8e-0000-7000-8000-000000000501');
+  const ANN = EmployeeId.make('01933b8e-0000-7000-8000-000000000701');
+  const refs = {
+    project: (id: string) => ({ id, name: 'Atlas', type: 'client', closeDate: null }),
   } as unknown as Refs;
-
-  it('names the day, the shared time and both projects, the new allocation with a null id', () => {
-    const error = overbookingConfirmationRequired({
-      value: new OverbookingConfirmationRequired({
-        overbookedDays: [],
-        overbookedWeeks: [],
-        workOnLeaveDays: [],
-        timeOverlaps: [
-          {
-            date: TUE,
-            startMinute: 660,
-            endMinute: 720,
-            allocations: [
-              { allocationId: EXISTING, projectId: ATLAS },
-              { allocationId: null, projectId: BEACON },
-            ],
-          },
-        ],
-      }),
-      refs: named,
+  const work = (id: string, version: number, startsOn: string, pieces: WorkAllocation['pieces']) =>
+    new WorkAllocation({
+      id: AllocationId.make(id),
+      employeeId: ANN,
+      projectId: ATLAS,
+      version,
+      startsOn,
+      startsAtMinute: pieces[0]?.startsAtMinute ?? 540,
+      estimateMinutes: 480,
+      title: 'Spec',
+      pieces,
     });
-    expect(error.message).toBe('The resource will be booked twice on 1 day');
-    expect(Schema.decodeUnknownSync(ImpactDto)(error.details).timeOverlaps).toEqual([
-      {
-        date: TUE,
-        startMinute: 660,
-        endMinute: 720,
-        allocations: [
-          { allocationId: EXISTING, project: { id: ATLAS, name: 'Atlas', type: 'client' } },
-          { allocationId: null, project: { id: BEACON, name: 'Beacon', type: 'client' } },
-        ],
-      },
-    ]);
+  const before = work('01933b8e-0000-7000-8000-000000000601', 1, '2026-11-23', [
+    { date: '2026-11-23', startsAtMinute: 540, endsAtMinute: 1020 },
+  ]);
+  const after = work('01933b8e-0000-7000-8000-000000000601', 2, '2026-11-24', [
+    { date: '2026-11-24', startsAtMinute: 540, endsAtMinute: 1020 },
+  ]);
+  const write: AllocationWrite = {
+    allocationId: before.id,
+    before,
+    after,
+    history: new HistoryEntry({ changeKind: 'shifted', before: null, after: null, splitOf: null }),
+    touchesPast: true,
+    overflow: { pastEmploymentEnd: false, pastProjectClose: false },
+  };
+
+  it('lists each allocation the save would move, with its old and new span and project', () => {
+    const error = pastChangeNeedsConfirmation({
+      value: new PastChangeNeedsConfirmation({ affected: [write] }),
+      refs,
+    });
+    expect(error).toMatchObject({
+      _tag: 'ConfirmationRequired',
+      code: 'scheduling.past_change_needs_confirmation',
+    });
+    expect(Schema.decodeUnknownSync(PastChangeDto)(error.details)).toEqual({
+      affected: [
+        {
+          allocationId: before.id,
+          kind: 'shifted',
+          project: { id: ATLAS, name: 'Atlas', type: 'client' },
+          title: 'Spec',
+          before: {
+            startsAt: { date: '2026-11-23', minute: 540 },
+            endsAt: { date: '2026-11-23', minute: 1020 },
+          },
+          after: {
+            startsAt: { date: '2026-11-24', minute: 540 },
+            endsAt: { date: '2026-11-24', minute: 1020 },
+          },
+          touchesPast: true,
+          overflow: { pastEmploymentEnd: false, pastProjectClose: false },
+        },
+      ],
+    });
+  });
+});
+
+describe('AllocationTermsRulesBroken (schedule-effort-allocations ADR-0001)', () => {
+  const answer = (error: AllocationTermsRulesBroken) =>
+    toSchedulingContractError(error) as { code: string; details: unknown };
+
+  it('names every broken rule under invalid_allocation for the steps', () => {
+    expect(
+      answer(
+        new AllocationTermsRulesBroken({
+          rules: ['start_off_quarter_hour', 'estimate_off_quarter_hour'],
+          lastBookableDate: null,
+        }),
+      ),
+    ).toMatchObject({
+      code: 'scheduling.invalid_allocation',
+      details: { rules: ['start_off_quarter_hour', 'estimate_off_quarter_hour'] },
+    });
+  });
+
+  it('maps work on a leave-type project to invalid_allocation (T05 notes)', () => {
+    expect(
+      answer(
+        new AllocationTermsRulesBroken({
+          rules: ['work_on_leave_project'],
+          lastBookableDate: null,
+        }),
+      ),
+    ).toMatchObject({
+      code: 'scheduling.invalid_allocation',
+      details: { rules: ['work_on_leave_project'] },
+    });
+  });
+
+  it('answers a start outside the employment period with the last bookable date', () => {
+    expect(
+      answer(
+        new AllocationTermsRulesBroken({
+          rules: ['outside_employment_period'],
+          lastBookableDate: '2026-12-31',
+        }),
+      ),
+    ).toMatchObject({
+      code: 'scheduling.outside_employment_period',
+      details: { rules: ['outside_employment_period'], lastBookableDate: '2026-12-31' },
+    });
   });
 });

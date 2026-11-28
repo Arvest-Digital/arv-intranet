@@ -1,10 +1,16 @@
 import {
-  type AllocationConflictDetailsEncoded,
-  Allocation as AllocationDto,
+  AllocationDetail as AllocationDetailDto,
   AllocationHistoryPage,
   type AllocationImpact,
-  AllocationRemoval,
+  type AllocationMoveEncoded,
+  type AllocationMoveKind,
+  AllocationRemovalResult as AllocationRemovalResultDto,
+  type AllocationRemovalResultEncoded,
   type AllocationRuleViolations,
+  AllocationSaveResult as AllocationSaveResultDto,
+  type AllocationSaveResultEncoded,
+  type AllocationTermsConflictDetailsEncoded,
+  type AllocationTermsRuleViolations,
   Board as BoardDto,
   type AllocationRule as ContractAllocationRule,
   FreeList as FreeListDto,
@@ -18,6 +24,7 @@ import {
   ImportStatus as ImportStatusDto,
   type MissingPermissions,
   MySchedule as MyScheduleDto,
+  type PastChangeNeedsConfirmationEncoded,
   SchedulingErrorCodes,
   type ValidationIssues,
   type WindowRuleViolations,
@@ -28,6 +35,7 @@ import { Effect, Option, Schema } from 'effect';
 import type { AllocationRemoved } from '../application/allocations';
 import type { ImpactDetails } from '../application/allocations/context';
 import type { Board, BoardAllocation, BoardCell, BoardRow } from '../application/board';
+import type { PastChangeNeedsConfirmation } from '../application/errors';
 import type { FreeListResource } from '../application/free-list';
 import type { GestureOutcomeTable } from '../application/gesture-outcomes';
 import type { AllocationView } from '../application/get-allocation';
@@ -37,10 +45,13 @@ import type { Page } from '../application/page';
 import type { StoredImportRun } from '../application/ports';
 import type { ChangerRef, Refs, WithRefs } from '../application/refs';
 import type { Segment } from '../domain/allocation';
+import type { AllocationWrite, Allocation as EffortAllocation } from '../domain/effort-allocation';
 import type {
   AllocationNotFound,
   AllocationRule,
   AllocationRulesBroken,
+  AllocationTermsRule,
+  AllocationTermsRulesBroken,
   BoardWindowOutOfRange,
   EmployeeRecordNotFound,
   FreeListQueryInvalid,
@@ -50,7 +61,6 @@ import type {
   ImportPermissionsMissing,
   ImportProblemRows,
   NotSetUpAsResource,
-  OverbookingConfirmationRequired,
   ProjectClosed,
   ProjectNotFound,
 } from '../domain/errors';
@@ -178,20 +188,160 @@ export const presentFreeList = ({ value: list, refs }: WithRefs<FreeList<FreeLis
   });
 };
 
-/** OpenAPI `Allocation`. */
-export const presentAllocation = ({ value: a, refs }: WithRefs<AllocationView>) =>
-  Schema.encodeSync(AllocationDto)({
+const instant = (date: string, minute: number) => ({ date, minute });
+
+/** OpenAPI `AllocationDetail` (schedule-effort-allocations ADR-0001): work by start + estimate, leave by days. */
+const allocationDetailDto = (refs: Refs, a: AllocationView) => {
+  const common = {
     id: a.id,
     employee: refs.employee(a.employeeId),
-    project: projectRef(a.project),
-    away: a.away,
-    segments: [segmentDto(a.segments[0]), ...a.segments.slice(1).map(segmentDto)],
     needsAttention: a.needsAttention,
     version: a.version,
     lastChangedBy: userRef(refs.user(a.lastChangedBy)),
     lastChangedAt: a.lastChangedAt,
     createdAt: a.createdAt,
+  };
+  if (a.kind === 'leave') {
+    return {
+      ...common,
+      away: true as const,
+      project: projectRef(a.project),
+      startsOn: a.startsOn,
+      endsOn: a.endsOn,
+    };
+  }
+  const last = a.pieces.at(-1);
+  return {
+    ...common,
+    away: false as const,
+    project: workProjectRef(a.project),
+    title: a.title,
+    startsAt: instant(a.startsOn, a.startsAtMinute),
+    endsAt:
+      last === undefined
+        ? instant(a.startsOn, a.startsAtMinute)
+        : instant(last.date, last.endsAtMinute),
+    estimateMinutes: a.estimateMinutes,
+    pieces: a.pieces.map((p) => ({
+      date: p.date,
+      startMinute: p.startsAtMinute,
+      endMinute: p.endsAtMinute,
+    })),
+  };
+};
+
+/** OpenAPI `AllocationDetail`. */
+export const presentAllocation = ({ value, refs }: WithRefs<AllocationView>) =>
+  Schema.encodeSync(AllocationDetailDto)(allocationDetailDto(refs, value));
+
+/** Where an allocation lies, from its start to its computed end (OpenAPI `AllocationSpan`). */
+const spanOf = (a: EffortAllocation) => {
+  if (a.kind === 'leave') {
+    return { startsAt: instant(a.startsOn, 0), endsAt: instant(a.endsOn, 1440) };
+  }
+  const last = a.pieces.at(-1);
+  return {
+    startsAt: instant(a.startsOn, a.startsAtMinute),
+    endsAt:
+      last === undefined
+        ? instant(a.startsOn, a.startsAtMinute)
+        : instant(last.date, last.endsAtMinute),
+  };
+};
+
+/** History kinds as a save's move kinds: a reflow is a shift, a trim a change, an import a create. */
+const MOVE_KIND: Record<AllocationWrite['history']['changeKind'], AllocationMoveKind> = {
+  created: 'created',
+  imported: 'created',
+  changed: 'changed',
+  split: 'split',
+  shifted: 'shifted',
+  reflowed: 'shifted',
+  trimmed: 'changed',
+  removed: 'removed',
+};
+
+const subjectOf = (w: AllocationWrite): EffortAllocation => {
+  const subject = w.after ?? w.before;
+  if (subject === null) throw new Error(`write of ${w.allocationId} has neither side`);
+  return subject;
+};
+
+/**
+ * OpenAPI `AllocationMove` (D-04–D-06, D-09, D-17): one allocation a save writes. Saves move only
+ * the person's work, which the writer (edit-allocations) may see in full, so nothing is redacted.
+ */
+const moveDto =
+  (refs: Refs) =>
+  (w: AllocationWrite): AllocationMoveEncoded => {
+    const subject = subjectOf(w);
+    return {
+      allocationId: w.allocationId,
+      kind: MOVE_KIND[w.history.changeKind],
+      project: workProjectRef(refs.project(subject.projectId)),
+      title: subject.kind === 'work' ? subject.title : null,
+      before: w.before === null ? null : spanOf(w.before),
+      after: w.after === null ? null : spanOf(w.after),
+      touchesPast: w.touchesPast,
+      overflow: w.overflow,
+    };
+  };
+
+/** The projects a list of writes names, for `withRefs`. */
+export const projectsOfWrites = (writes: ReadonlyArray<AllocationWrite>): ProjectId[] =>
+  writes.map((w) => subjectOf(w).projectId);
+
+/** A save's answer before encoding: the saved allocation as the writer sees it, and what else moved. */
+export interface SaveAnswer {
+  readonly allocation: AllocationView;
+  readonly shifted: ReadonlyArray<AllocationWrite>;
+}
+
+/** OpenAPI `AllocationSaveResult` (AC-03–AC-05). */
+export const presentSaveResult = ({ value, refs }: WithRefs<SaveAnswer>) => {
+  const encoded: AllocationSaveResultEncoded = {
+    allocation: presentAllocation({ value: value.allocation, refs }),
+    shifted: value.shifted.map(moveDto(refs)),
+  };
+  // Checked against the contract like every other answer.
+  return Schema.encodeSync(AllocationSaveResultDto)(
+    Schema.decodeSync(AllocationSaveResultDto)(encoded),
+  );
+};
+
+/** OpenAPI `AllocationRemovalResult` (AC-05). */
+export const presentRemovalResult = ({ value, refs }: WithRefs<AllocationRemoved>) => {
+  const encoded: AllocationRemovalResultEncoded = {
+    allocationId: value.allocationId,
+    shifted: value.shifted.map(moveDto(refs)),
+  };
+  return Schema.encodeSync(AllocationRemovalResultDto)(
+    Schema.decodeSync(AllocationRemovalResultDto)(encoded),
+  );
+};
+
+/**
+ * D-09, D-10, AC-06: every allocation the save would write, past ones included, the edited one
+ * first; nothing was saved until the request is re-sent with `confirmPast: true`.
+ */
+export const pastChangeNeedsConfirmation = ({
+  value,
+  refs,
+}: WithRefs<PastChangeNeedsConfirmation>) => {
+  const move = moveDto(refs);
+  const details: PastChangeNeedsConfirmationEncoded = {
+    affected: [move(value.affected[0]), ...value.affected.slice(1).map(move)],
+  };
+  const count = value.affected.length;
+  return new ConfirmationRequired({
+    message:
+      count === 1
+        ? 'This change touches days before today; confirm to save it'
+        : `This change touches days before today and moves ${count} allocations; confirm to save it`,
+    code: SchedulingErrorCodes.pastChangeNeedsConfirmation,
+    details,
   });
+};
 
 /** OpenAPI `AllocationHistoryPage`. */
 export const presentAllocationHistoryPage = ({
@@ -215,18 +365,10 @@ export const presentAllocationHistoryPage = ({
     })),
   });
 
-/** OpenAPI `AllocationRemoval`. */
-export const presentAllocationRemoval = (removed: AllocationRemoved) =>
-  Schema.encodeSync(AllocationRemoval)({
-    allocationId: removed.allocationId,
-    outcome: removed.outcome,
-    endsOn: removed.endsOn,
-  });
-
-/** AC-07b: the current values and who changed them; nothing was saved. */
+/** AC-07b, schedule-effort-allocations AC-17: the current values and who changed them; nothing was saved. */
 export const allocationVersionConflict = (current: WithRefs<AllocationView>) => {
   const dto = presentAllocation(current);
-  const details: AllocationConflictDetailsEncoded = { current: dto };
+  const details: AllocationTermsConflictDetailsEncoded = { current: dto };
   return new Conflict({
     message: `${dto.lastChangedBy.name} changed this allocation meanwhile`,
     code: SchedulingErrorCodes.versionConflict,
@@ -272,42 +414,6 @@ const impactDto = (refs: Refs, impact: ImpactDetails): AllocationImpact => {
   };
 };
 
-/**
- * AC-10, AC-15, schedule-daily-view AC-06, AC-25: the overbooked days, the overbooked weeks naming
- * their overbooked days, the work on leave days and the time overlaps, with the projects named;
- * nothing was saved until the request is re-sent with `confirm: true` (ADR-0010).
- */
-export const overbookingConfirmationRequired = ({
-  value: impact,
-  refs,
-}: WithRefs<OverbookingConfirmationRequired>) => {
-  const details = impactDto(refs, impact);
-  const days = impact.overbookedDays.length;
-  const weeks = impact.overbookedWeeks.length;
-  const onLeave = impact.workOnLeaveDays.length;
-  const twiceOn = new Set(impact.timeOverlaps.map((overlap) => overlap.date)).size;
-  const overbooked = [
-    ...(days > 0 ? [`on ${plural(days, 'day', 'days')}`] : []),
-    ...(weeks > 0 ? [`in ${plural(weeks, 'week', 'weeks')}`] : []),
-  ];
-  const parts = [
-    ...(overbooked.length > 0
-      ? [`The resource will be overbooked ${overbooked.join(' and ')}`]
-      : []),
-    ...(onLeave > 0
-      ? [`${plural(onLeave, 'work allocation falls', 'work allocations fall')} on the leave days`]
-      : []),
-    ...(twiceOn > 0
-      ? [`The resource will be booked twice on ${plural(twiceOn, 'day', 'days')}`]
-      : []),
-  ];
-  return new ConfirmationRequired({
-    message: parts.join('; '),
-    code: SchedulingErrorCodes.overbookingConfirmationRequired,
-    details,
-  });
-};
-
 /** Every scheduling failure that maps without looking anything up. */
 export type SchedulingError =
   | BoardWindowOutOfRange
@@ -315,6 +421,7 @@ export type SchedulingError =
   | NotSetUpAsResource
   | AllocationNotFound
   | AllocationRulesBroken
+  | AllocationTermsRulesBroken
   | ProjectClosed
   | EmployeeRecordNotFound
   | ProjectNotFound
@@ -330,6 +437,7 @@ const SCHEDULING_ERROR_TAGS: ReadonlySet<string> = new Set<SchedulingError['_tag
   'NotSetUpAsResource',
   'AllocationNotFound',
   'AllocationRulesBroken',
+  'AllocationTermsRulesBroken',
   'ProjectClosed',
   'EmployeeRecordNotFound',
   'ProjectNotFound',
@@ -412,6 +520,58 @@ const allocationRulesBroken = ({ rules, lastBookableDate }: AllocationRulesBroke
   });
 };
 
+/** The code and message of a start + estimate save's broken rules, most fundamental first. */
+const termsRuleAnswer = (
+  rules: ReadonlyArray<AllocationTermsRule>,
+  lastBookableDate: string | null,
+): { readonly code: string; readonly message: string } => {
+  const has = (rule: AllocationTermsRule) => rules.includes(rule);
+  const last =
+    lastBookableDate === null ? '' : `; the last date it can start is ${lastBookableDate}`;
+  if (has('work_on_leave_project'))
+    return {
+      code: SchedulingErrorCodes.invalidAllocation,
+      message: 'Work cannot be booked on a leave-type project; book it as leave',
+    };
+  if (has('end_date_on_work'))
+    return {
+      code: SchedulingErrorCodes.invalidAllocation,
+      message: "A work allocation's end follows from its start and estimate; change the estimate",
+    };
+  if (
+    has('start_off_quarter_hour') ||
+    has('estimate_off_quarter_hour') ||
+    has('estimate_not_positive')
+  )
+    return {
+      code: SchedulingErrorCodes.invalidAllocation,
+      message: 'Starts and estimates go in 15-minute steps, and the estimate must be above 0',
+    };
+  if (has('title_blank') || has('title_too_long'))
+    return {
+      code: SchedulingErrorCodes.invalidAllocation,
+      message: 'A title has 1 to 200 characters',
+    };
+  if (has('outside_employment_period'))
+    return {
+      code: SchedulingErrorCodes.outsideEmploymentPeriod,
+      message: `The allocation starts outside the resource's employment period${last}`,
+    };
+  return {
+    code: SchedulingErrorCodes.pastProjectCloseDate,
+    message: `The allocation starts after the project's close date${last}`,
+  };
+};
+
+/** Schedule-effort-allocations ADR-0001: every rule a start + estimate work save breaks. */
+const allocationTermsRulesBroken = ({ rules, lastBookableDate }: AllocationTermsRulesBroken) => {
+  const details: AllocationTermsRuleViolations = {
+    rules,
+    ...(lastBookableDate === null ? {} : { lastBookableDate }),
+  };
+  return new Invalid({ ...termsRuleAnswer(rules, lastBookableDate), details });
+};
+
 export const isSchedulingError = (error: { readonly _tag: string }): error is SchedulingError =>
   SCHEDULING_ERROR_TAGS.has(error._tag);
 
@@ -450,6 +610,8 @@ export const toSchedulingContractError = (error: SchedulingError) => {
       });
     case 'AllocationRulesBroken':
       return allocationRulesBroken(error);
+    case 'AllocationTermsRulesBroken':
+      return allocationTermsRulesBroken(error);
     case 'ProjectClosed':
       return new Conflict({
         message: 'The project is closed and accepts no new, changed or removed allocations',

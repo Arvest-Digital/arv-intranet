@@ -8,7 +8,6 @@ import {
   EmployeeRecordNotFound,
   type OverbookedDay,
   type OverbookedWeekOfSave,
-  OverbookingConfirmationRequired,
   ProjectNotFound,
   type TimeOverlapOfSave,
   type WorkOnLeaveDays,
@@ -165,23 +164,3 @@ export const impactDetails = (
     }),
   ),
 });
-
-/** Nothing made worse: saves without a confirmation (AC-08). */
-export const isEmptyImpact = (impact: AllocationImpact<PlannedAllocation>): boolean =>
-  impact.overbookedDays.length === 0 &&
-  impact.overbookedWeeks.length === 0 &&
-  impact.workOnLeaveDays.length === 0 &&
-  impact.timeOverlaps.length === 0;
-
-/**
- * AC-10, AC-15, schedule-daily-view AC-06, AC-25: fails `OverbookingConfirmationRequired` when the
- * impact is not empty, unless the user confirmed — also when only a day is made worse while its
- * week stays within capacity, or only a time overlap is created or lengthened. The confirmed request has recomputed it on fresh data (ADR-0010).
- */
-export const requireConfirmation = (
-  impact: AllocationImpact<PlannedAllocation>,
-  confirm: boolean | undefined,
-): Effect.Effect<void, OverbookingConfirmationRequired> =>
-  confirm === true || isEmptyImpact(impact)
-    ? Effect.void
-    : Effect.fail(new OverbookingConfirmationRequired(impactDetails(impact)));

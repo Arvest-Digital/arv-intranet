@@ -2,11 +2,12 @@ import { type EmployeeId, Today, type UserId } from '@arv/kernel';
 import { OrgApi } from '@arv/org';
 import { type ProjectInfo, ProjectsApi } from '@arv/projects';
 import { Effect, Equal } from 'effect';
-import { type AllocationId, type ChangeKind, type IsoDate, Segment } from '../domain/allocation';
+import { type AllocationId, type IsoDate, Segment } from '../domain/allocation';
+import type { AllocationTerms, ChangeKind } from '../domain/effort-allocation';
 import { employmentEndView, ProjectLabel, projectLabel } from '../domain/visibility';
 import { monthsBefore } from './board';
 import { type PageRequest, pageInOrder } from './page';
-import { AllocationHistoryRepository, type StoredHistoryEntry } from './ports';
+import { AllocationHistoryRepository, type StoredTermsHistoryEntry } from './ports';
 import { requireBoardViewer, withOwnEmployee } from './viewer';
 
 /** How far back an allocation's history goes (AC-16); older entries are purged monthly. */
@@ -21,17 +22,46 @@ export interface AllocationHistoryItem {
   readonly project: ProjectInfo | null;
   readonly away: boolean;
   readonly changeKind: ChangeKind;
-  /** The first day the change applies to; `null` for `created` and `imported`. */
+  /**
+   * Always `null` since schedule-effort-allocations: a change no longer applies «from» a day, the
+   * before and after layouts say what changed (kept for the contract until T21).
+   */
   readonly effectiveFrom: IsoDate | null;
-  /** Segments before the change; `null` for `created` and `imported`. */
+  /**
+   * The allocation before the change as segments: a work allocation's laid-out days, one segment
+   * per day, or leave's whole days as one segment; `null` for `created` and `imported`.
+   */
   readonly before: ReadonlyArray<Segment> | null;
-  /** Segments after the change; `null` for `removed`. */
+  /** The same after the change; `null` for `removed`. */
   readonly after: ReadonlyArray<Segment> | null;
   /** Who made the change: for a trim the user who closed the project, for an import the importer. */
   readonly changedBy: UserId;
   /** When the change was made. */
   readonly changedAt: Date;
 }
+
+/** Terms as the history contract's segments: one per laid-out work day, or the leave's days. */
+const segmentsOf = (terms: AllocationTerms | null): ReadonlyArray<Segment> | null =>
+  terms === null
+    ? null
+    : terms.kind === 'work'
+      ? terms.pieces.map(
+          (p) =>
+            new Segment({
+              startsOn: p.date,
+              endsOn: p.date,
+              startsAtMinute: p.startsAtMinute,
+              endsAtMinute: p.endsAtMinute,
+            }),
+        )
+      : [
+          new Segment({
+            startsOn: terms.startsOn,
+            endsOn: terms.endsOn,
+            startsAtMinute: null,
+            endsAtMinute: null,
+          }),
+        ];
 
 /** Segments as a viewer may see them: cut at a hidden employment end (AC-22). */
 const cutAt = (
@@ -58,7 +88,8 @@ const sameSegments = (a: ReadonlyArray<Segment> | null, b: ReadonlyArray<Segment
  * AC-16, AC-22, AC-29).
  *
  * - Neither view-whole-board nor edit-allocations → `PermissionDenied`, nothing read (AC-12b).
- * - Every entry recorded in the last 12 months: creation or «imported», changes, trims (by the
+ * - Every entry recorded in the last 12 months: creation or «imported», changes, splits, shifts
+ *   and reflows (schedule-effort-allocations, by the user whose action caused them), trims (by the
  *   user who closed the project) and the removal, with who, when and the values before and after.
  *   Works after the allocation was deleted; an unknown id gives no entries.
  * - Leave shows as «away» without its project unless the viewer may see its type (AC-29).
@@ -71,7 +102,7 @@ export const getAllocationHistory = (allocationId: AllocationId) =>
     const today = yield* (yield* Today).date;
     const history = yield* AllocationHistoryRepository;
     const since = new Date(`${monthsBefore(today, HISTORY_MONTHS)}T00:00:00Z`);
-    const entries = [...(yield* history.listForAllocation(allocationId, since))].sort(
+    const entries = [...(yield* history.listTermsForAllocation(allocationId, since))].sort(
       (a, b) => a.createdAt.getTime() - b.createdAt.getTime(),
     );
     if (entries.length === 0) return [] as ReadonlyArray<AllocationHistoryItem>;
@@ -85,7 +116,7 @@ export const getAllocationHistory = (allocationId: AllocationId) =>
     const projects = new Map(projectList.map((p) => [p.id, p]));
     const ends = new Map(resources.map((r) => [r.employeeId, r.employmentEnd]));
 
-    const redact = (stored: StoredHistoryEntry): ReadonlyArray<AllocationHistoryItem> => {
+    const redact = (stored: StoredTermsHistoryEntry): ReadonlyArray<AllocationHistoryItem> => {
       const project = projects.get(stored.projectId);
       // No foreign key across modules, but projects are never deleted: a missing one is a defect.
       if (project === undefined) {
@@ -93,14 +124,15 @@ export const getAllocationHistory = (allocationId: AllocationId) =>
       }
       const until = employmentEndView(viewer, ends.get(stored.employeeId) ?? null).allocationsUntil;
       const { entry } = stored;
-      const before = cutAt(entry.before, until);
-      const after = cutAt(entry.after, until);
-      // A change made today can still touch only days past the end: once cut, before and after
-      // are the same, and showing it would reveal that something after the end was edited.
+      const fullBefore = segmentsOf(entry.before);
+      const fullAfter = segmentsOf(entry.after);
+      const before = cutAt(fullBefore, until);
+      const after = cutAt(fullAfter, until);
+      // A change can touch only days past the end: once cut, before and after are the same while
+      // the full layouts differ, and showing it would reveal that something after the end moved.
+      // A change that keeps the layout (a new title) shows.
       const afterHiddenEnd =
-        until !== null &&
-        ((entry.effectiveFrom !== null && entry.effectiveFrom > until) ||
-          sameSegments(before, after));
+        until !== null && sameSegments(before, after) && !sameSegments(fullBefore, fullAfter);
       if (afterHiddenEnd || (isEmpty(before) && isEmpty(after))) return [];
       const label = projectLabel(viewer, stored.employeeId, {
         id: project.id,
@@ -115,7 +147,7 @@ export const getAllocationHistory = (allocationId: AllocationId) =>
           project: ProjectLabel.$is('Away')(label) ? null : project,
           away: project.type === 'leave',
           changeKind: entry.changeKind,
-          effectiveFrom: entry.effectiveFrom,
+          effectiveFrom: null,
           before,
           after,
           changedBy: stored.changedBy,

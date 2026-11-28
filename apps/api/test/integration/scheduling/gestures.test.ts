@@ -1,10 +1,5 @@
 import { env } from 'cloudflare:test';
-import {
-  Allocation,
-  AllocationConflictDetails,
-  AllocationHistoryPage,
-  GestureOutcomeTable,
-} from '@arv/contracts/scheduling';
+import { GestureOutcomeTable } from '@arv/contracts/scheduling';
 import { ApiErrorBody } from '@arv/contracts/shared';
 import {
   makeAccessRole,
@@ -23,16 +18,14 @@ import {
 } from '@arv/db/testing';
 import { calendarDateIn } from '@arv/kernel';
 import { Schema } from 'effect';
-import pg from 'pg';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { api, resetDb, withDb } from '../../helpers';
 
 /**
- * T30 — the stage 2 gesture outcome table and the gesture drop (schedule-daily-view critical flow
- * 3, flow 9; AC-13, AC-14, AC-16–AC-18; QS-5; ADR-0004) through the real Worker. The drop is the
- * ordinary PATCH with the table's dates and version, recomputed on fresh data and checked for the
- * permission at that moment. Dates are relative to today, so the expectations read the dates the
- * table itself names rather than assuming weekdays.
+ * T30 — the stage 2 gesture outcome table (schedule-daily-view critical flow 3; AC-13, AC-14,
+ * AC-16; ADR-0004) through the real Worker. Dates are relative to today, so the expectations read
+ * the dates the table itself names rather than assuming weekdays. The drop tests went with the
+ * date range PATCH in schedule-effort-allocations T08; T10 replaces the table and its tests.
  */
 
 beforeEach(resetDb);
@@ -46,12 +39,6 @@ const mondayOf = (date: string) => {
 
 const read = (path: string, token: string) =>
   api(path, { headers: { authorization: `Bearer ${token}` } });
-const patch = (path: string, token: string, json: unknown) =>
-  api(path, {
-    method: 'PATCH',
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-    body: JSON.stringify(json),
-  });
 const decode = async <S extends Schema.Schema.AnyNoContext>(schema: S, res: Response) =>
   Schema.decodeUnknownSync(schema)(await res.json()) as Schema.Schema.Type<S>;
 const errorOf = async (res: Response) => (await decode(ApiErrorBody, res)).error;
@@ -172,7 +159,7 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
     expect((await errorOf(badKind)).code).toBe('platform.validation_failed');
   });
 
-  it('serves every reachable position to an editor and saves a drop with its history (AC-13)', async () => {
+  it('serves every reachable position to an editor and with what each would do (AC-13)', async () => {
     const s = await setup();
     const res = await table(s.future, 'move', s.a.token);
     expect(res.status).toBe(200);
@@ -207,27 +194,9 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
     expect(target!.minutesPerWeek.reduce((sum, w) => sum + w.minutes, 0)).toBe(
       240 * workingDays(target!.startsOn, target!.endsOn),
     );
-
-    const drop = await patch(`/scheduling/allocations/${s.future}`, s.a.token, {
-      version: outcomes.version,
-      startsOn: target!.startsOn,
-      endsOn: target!.endsOn,
-    });
-    expect(drop.status, await drop.clone().text()).toBe(200);
-    const saved = await decode(Allocation, drop);
-    expect(saved).toMatchObject({ version: 2, lastChangedBy: { id: s.a.id } });
-    expect(saved.segments).toEqual([
-      { startsOn: target!.startsOn, endsOn: target!.endsOn, ...NINE_TO_ONE },
-    ]);
-
-    const history = await decode(
-      AllocationHistoryPage,
-      await read(`/scheduling/allocations/${s.future}/history`, s.a.token),
-    );
-    expect(history.items[0]).toMatchObject({ changeKind: 'changed', changedBy: { id: s.a.id } });
   });
 
-  it('refuses every move of a started allocation, in the table and at the drop (AC-14)', async () => {
+  it('refuses every move of a started allocation in the table (AC-14)', async () => {
     const s = await setup();
     const outcomes = await decode(GestureOutcomeTable, await table(s.started, 'move', s.a.token));
     expect(outcomes.positions.length).toBeGreaterThan(0);
@@ -238,15 +207,6 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
       });
       expect(position.impact).toBeNull();
     }
-
-    const [first] = outcomes.positions;
-    const drop = await patch(`/scheduling/allocations/${s.started}`, s.a.token, {
-      version: 1,
-      startsOn: first!.startsOn,
-      endsOn: first!.endsOn,
-    });
-    expect(drop.status).toBe(400);
-    expect((await errorOf(drop)).code).toBe('scheduling.past_not_rewritable');
   });
 
   it('refuses an end past the employment end, naming the last date (AC-16)', async () => {
@@ -267,19 +227,9 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
     for (const position of outcomes.positions.filter((p) => p.endsOn <= day(25))) {
       expect(position.refusal).toBeNull();
     }
-
-    const drop = await patch(`/scheduling/allocations/${s.ending}`, s.a.token, {
-      version: 1,
-      endsOn: past[0]!.endsOn,
-    });
-    expect(drop.status).toBe(400);
-    expect(await errorOf(drop)).toMatchObject({
-      code: 'scheduling.outside_employment_period',
-      details: { lastBookableDate: day(25) },
-    });
   });
 
-  it('refuses every position of a closed project, in the table and at the drop (AC-16)', async () => {
+  it('refuses every position of a closed project in the table (AC-16)', async () => {
     const s = await setup();
     for (const kind of ['move', 'start-edge', 'end-edge']) {
       const outcomes = await decode(GestureOutcomeTable, await table(s.closed, kind, s.a.token));
@@ -292,73 +242,5 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
         });
       }
     }
-    const drop = await patch(`/scheduling/allocations/${s.closed}`, s.a.token, {
-      version: 1,
-      endsOn: day(20),
-    });
-    expect(drop.status).toBe(409);
-    expect((await errorOf(drop)).code).toBe('scheduling.project_closed');
-  });
-});
-
-describe('the gesture drop (PATCH /scheduling/allocations/{id})', () => {
-  it('keeps one of two drops made from the same table and refuses the other with the current values (AC-17, QS-5)', async () => {
-    const s = await setup();
-    const outcomes = await decode(GestureOutcomeTable, await table(s.raced, 'move', s.a.token));
-    const [later, earlier] = [
-      outcomes.positions.find((p) => p.steps === 1)!,
-      outcomes.positions.find((p) => p.steps === -1)!,
-    ];
-    const drop = (who: { token: string }, to: { startsOn: string; endsOn: string }) =>
-      patch(`/scheduling/allocations/${s.raced}`, who.token, {
-        version: outcomes.version,
-        startsOn: to.startsOn,
-        endsOn: to.endsOn,
-        // Only the version decides here.
-        confirm: true,
-      });
-    const [resA, resB] = await Promise.all([drop(s.a, later), drop(s.b, earlier)]);
-    expect([resA.status, resB.status].sort()).toEqual([200, 409]);
-    const [winner, kept, refused] =
-      resA.status === 200 ? [later, resA, resB] : ([earlier, resB, resA] as const);
-
-    expect((await decode(Allocation, kept)).segments[0]).toMatchObject({
-      startsOn: winner.startsOn,
-      endsOn: winner.endsOn,
-    });
-    const error = await errorOf(refused);
-    expect(error.code).toBe('scheduling.version_conflict');
-    const { current } = Schema.decodeUnknownSync(AllocationConflictDetails)(error.details);
-    expect(current).toMatchObject({ version: 2, segments: [{ startsOn: winner.startsOn }] });
-  });
-
-  it('refuses a drop after the role lost edit-allocations, as if it never had it (AC-18)', async () => {
-    const s = await setup();
-    const outcomes = await decode(GestureOutcomeTable, await table(s.future, 'move', s.c.token));
-    const target = outcomes.positions.find((p) => p.steps === 1)!;
-
-    // The roles and permissions feature takes the role away while the day view is open.
-    const client = new pg.Client({ connectionString: env.HYPERDRIVE.connectionString });
-    await client.connect();
-    await client.query('DELETE FROM identity.user_access_roles WHERE user_id = $1', [s.c.id]);
-
-    const drop = await patch(`/scheduling/allocations/${s.future}`, s.c.token, {
-      version: outcomes.version,
-      startsOn: target.startsOn,
-      endsOn: target.endsOn,
-    });
-    expect(drop.status).toBe(403);
-    expect((await errorOf(drop)).code).toBe('scheduling.missing_permission');
-    expect((await table(s.future, 'move', s.c.token)).status).toBe(403);
-
-    // Nothing changed.
-    const current = await decode(
-      Allocation,
-      await read(`/scheduling/allocations/${s.future}`, s.a.token),
-    );
-    expect(current).toMatchObject({
-      version: 1,
-      segments: [{ startsOn: day(14), endsOn: day(16) }],
-    });
   });
 });

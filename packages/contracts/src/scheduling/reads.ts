@@ -169,26 +169,26 @@ export const FreeList = Schema.Struct({
 export type FreeList = typeof FreeList.Type;
 export type FreeListEncoded = typeof FreeList.Encoded;
 
-/** `getAllocation` 200 (US-05, AC-07b). */
-export const Allocation = Schema.Struct({
-  id: Schema.UUID,
-  employee: EmployeeRef,
-  project: Schema.NullOr(ProjectRef),
-  away: Schema.Boolean,
-  segments: Schema.NonEmptyArray(AllocationSegment),
-  needsAttention: Schema.NullOr(Schema.Boolean),
-  version: Schema.Int.pipe(Schema.greaterThanOrEqualTo(1)),
-  lastChangedBy: UserRef,
-  lastChangedAt: Schema.Date,
-  createdAt: Schema.Date,
-});
-export type Allocation = typeof Allocation.Type;
-export type AllocationEncoded = typeof Allocation.Encoded;
-
-export const ChangeKind = Schema.Literal('created', 'imported', 'changed', 'trimmed', 'removed');
+/**
+ * OpenAPI `ChangeKind` (AC-16; schedule-effort-allocations: `split` cut by another allocation's
+ * start, `shifted` moved by someone else's save, `reflowed` moved by a working-time event).
+ */
+export const ChangeKind = Schema.Literal(
+  'created',
+  'imported',
+  'changed',
+  'split',
+  'shifted',
+  'reflowed',
+  'trimmed',
+  'removed',
+);
 export type ChangeKind = typeof ChangeKind.Type;
 
-/** OpenAPI `AllocationHistoryEntry` (AC-16). */
+/**
+ * OpenAPI `AllocationHistoryEntry` (AC-16). From schedule-effort-allocations on, a work
+ * allocation's `before` / `after` are its laid-out days, one segment per day.
+ */
 export const AllocationHistoryEntry = Schema.Struct({
   id: Schema.UUID,
   allocationId: Schema.UUID,
@@ -593,7 +593,8 @@ export const WorkAllocationDetail = Schema.Struct({
   startsAt: AllocationInstant,
   endsAt: AllocationInstant,
   estimateMinutes: Minutes,
-  pieces: Schema.NonEmptyArray(LayoutPiece),
+  /** Empty only while the record is incomplete and no working time can take the estimate. */
+  pieces: Schema.Array(LayoutPiece),
 });
 export type WorkAllocationDetail = typeof WorkAllocationDetail.Type;
 

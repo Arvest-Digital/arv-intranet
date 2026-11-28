@@ -111,6 +111,8 @@ export const ALLOCATION_MESSAGE = {
   leaveType: 'Choose a leave type',
   date: 'Enter a date as YYYY-MM-DD',
   time: 'Enter the start and end time as HH:MM',
+  /** Until the start + estimate form (schedule-effort-allocations T14). */
+  startedNotEditable: 'A started allocation cannot be changed from this form yet.',
   /** AC-09, schedule-daily-view AC-24: the rules the input breaks, in the user's words. */
   rules: {
     end_before_start: 'End date is before start date',
@@ -220,7 +222,7 @@ export function parseTimes(
 }
 
 /** Monday to Friday from `startsOn` to `endsOn` (a year at most: longer is the api's to refuse). */
-function weekdayCount(startsOn: string, endsOn: string): number {
+export function weekdayCount(startsOn: string, endsOn: string): number {
   let count = 0;
   for (let day = startsOn, n = 0; day <= endsOn && n < 366; day = addDays(day, 1), n += 1) {
     if (weekdayIndex(day) < 5) count += 1;

@@ -31,7 +31,8 @@ import { withDb } from '../../helpers';
  * «other» alike:
  *
  * - employment ends on `END` (40 days from today, inside the default 12-week board window);
- * - `work`: 20 h a week on Atlas from 30 days ago to 120 days ahead — it runs past `END`
+ * - `work`: 20 h a week on Atlas from 30 days ago to 120 days ahead, stored by start + estimate
+ *   with one segment per working day (schedule-effort-allocations ADR-0001) — it runs past `END`
  *   (needs attention, AC-21) and is cut at `END` for viewers who may not see the end (AC-22);
  * - `late`: 10 h a week on Atlas wholly after `END` — invisible to those viewers; at 09:00–11:00
  *   it overlaps `work` on each of its working days (schedule-daily-view AC-25);
@@ -109,22 +110,64 @@ export interface Fixture {
   readonly teamId: string;
 }
 
-const workSegment: SegmentSeed = {
-  startsOn: day(-30),
-  endsOn: WORK_END,
-  startsAtMinute: 540,
-  endsAtMinute: 780,
+/** The public holiday every resource has off (inside `late`). */
+export const HOLIDAY = day(60);
+
+/** Whether `date` is a working day of every resource: Monday to Friday, not `HOLIDAY`. */
+export const isWorkday = (date: string) =>
+  ![0, 6].includes(new Date(`${date}T00:00:00Z`).getUTCDay()) && date !== HOLIDAY;
+
+/** The last working day on or before `date`. */
+export const lastWorkdayFrom = (date: string) => {
+  let d = date;
+  while (!isWorkday(d)) d = addDays(d, -1);
+  return d;
 };
+
+/**
+ * Work by start + estimate (schedule-effort-allocations ADR-0001): one laid-out segment per
+ * working day from `startsOn` to `endsOn`, the same daily time each day.
+ */
+const laidOut = (
+  startsOn: string,
+  endsOn: string,
+  startsAtMinute: number,
+  endsAtMinute: number,
+) => {
+  const segments: SegmentSeed[] = [];
+  for (let d = startsOn; d <= endsOn; d = addDays(d, 1)) {
+    if (isWorkday(d)) segments.push({ startsOn: d, endsOn: d, startsAtMinute, endsAtMinute });
+  }
+  const first = segments[0]!;
+  return {
+    segments,
+    startsOn: first.startsOn,
+    startsAtMinute,
+    estimateMinutes: segments.length * (endsAtMinute - startsAtMinute),
+  };
+};
+
+/** The allocation's terms as a history snapshot stores them. */
+const termsOf = (projectId: string, work: ReturnType<typeof laidOut>) => ({
+  kind: 'work',
+  projectId,
+  startsOn: work.startsOn,
+  startsAtMinute: work.startsAtMinute,
+  estimateMinutes: work.estimateMinutes,
+  title: null,
+  pieces: work.segments.map((segment) => ({
+    date: segment.startsOn,
+    startsAtMinute: segment.startsAtMinute,
+    endsAtMinute: segment.endsAtMinute,
+  })),
+});
+
+const workLayout = laidOut(day(-30), WORK_END, 540, 780);
 /** The first day of every resource's `late` allocation, wholly after `END`. */
 export const LATE_START = day(50);
 /** The last day of every resource's `late` allocation. */
 export const LATE_END = day(70);
-const lateSegment: SegmentSeed = {
-  startsOn: LATE_START,
-  endsOn: LATE_END,
-  startsAtMinute: 540,
-  endsAtMinute: 660,
-};
+const lateLayout = laidOut(LATE_START, LATE_END, 540, 660);
 /** The Monday of every resource's week of leave (Monday to Friday). */
 export const LEAVE_MONDAY = addDays(mondayOf(day(0)), 21);
 const leaveMonday = LEAVE_MONDAY;
@@ -164,7 +207,7 @@ export const seedFixture = (): Promise<Fixture> =>
     );
 
     const [team] = await seedTeams(db, [makeTeam({ name: 'Platform' })]);
-    await seedPublicHolidays(db, [makePublicHoliday({ holidayDate: day(60), name: 'Test Day' })]);
+    await seedPublicHolidays(db, [makePublicHoliday({ holidayDate: HOLIDAY, name: 'Test Day' })]);
     const [atlas, sick, parental] = await seedProjects(db, [
       makeProject({ name: 'Atlas' }),
       makeProject({ name: 'Sick leave', type: 'leave' }),
@@ -198,13 +241,13 @@ export const seedFixture = (): Promise<Fixture> =>
         makeAllocation({
           employeeId: record!.id,
           projectId: atlas!.id,
-          segments: [workSegment],
+          ...workLayout,
           lastChangedBy: changedBy,
         }),
         makeAllocation({
           employeeId: record!.id,
           projectId: atlas!.id,
-          segments: [lateSegment],
+          ...lateLayout,
           lastChangedBy: changedBy,
         }),
         makeAllocation({
@@ -217,16 +260,16 @@ export const seedFixture = (): Promise<Fixture> =>
       await seedAllocationHistory(
         db,
         [
-          [work!, workSegment],
-          [late!, lateSegment],
-          [leave!, leaveSegment],
-        ].map(([allocation, segment]) =>
+          { allocation: work!, after: termsOf(atlas!.id, workLayout) },
+          { allocation: late!, after: termsOf(atlas!.id, lateLayout) },
+          { allocation: leave!, after: [leaveSegment] },
+        ].map(({ allocation, after }) =>
           makeHistoryEntry({
-            allocationId: (allocation as { id: string }).id,
+            allocationId: allocation.id,
             employeeId: record!.id,
-            projectId: (allocation as { projectId: string }).projectId,
+            projectId: allocation.projectId,
             changedBy,
-            afterValues: [segment as SegmentSeed],
+            afterValues: after,
           }),
         ),
       );

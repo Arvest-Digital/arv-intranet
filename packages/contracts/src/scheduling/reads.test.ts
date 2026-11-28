@@ -3,10 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { ApiErrorBody } from '../shared';
 import { ValidationIssues, WindowRuleViolations } from './errors';
 import {
-  Allocation,
   AllocationHistoryPage,
   AllocationHistoryQuery,
   AllocationIdPath,
+  AllocationSegment,
   Board,
   BoardCell,
   BoardQuery,
@@ -146,25 +146,6 @@ const mySchedule = {
     },
   ],
 };
-const allocation = {
-  id: '01933b8e-0000-7000-8000-000000000601',
-  employee,
-  project: { id: '01933b8e-0000-7000-8000-000000000501', name: 'Test Project', type: 'client' },
-  away: false,
-  segments: [workSegment],
-  needsAttention: false,
-  version: 1,
-  lastChangedBy: changer,
-  lastChangedAt: '2026-10-31T09:00:00Z',
-  createdAt: '2026-10-31T09:00:00Z',
-};
-const leaveAllocationRedacted = {
-  ...allocation,
-  id: '01933b8e-0000-7000-8000-000000000604',
-  project: null,
-  away: true,
-  segments: [{ ...leaveSegment, startsOn: '2026-11-09', endsOn: '2026-11-13' }],
-};
 const historyPage = {
   items: [
     {
@@ -241,8 +222,6 @@ describe('scheduling read contracts accept the OpenAPI examples', () => {
     ['Board', Board, board],
     ['FreeList', FreeList, freeList],
     ['MySchedule', MySchedule, mySchedule],
-    ['Allocation', Allocation, allocation],
-    ['LeaveAllocationRedacted', Allocation, leaveAllocationRedacted],
     ['AllocationHistoryPage', AllocationHistoryPage, historyPage],
     ['WindowRuleViolations', WindowRuleViolations, { rules: ['window_out_of_range'] }],
     ['ValidationIssues', ValidationIssues, errorExamples[2]?.details],
@@ -270,14 +249,8 @@ describe('scheduling read contracts accept the OpenAPI examples', () => {
 });
 
 describe('scheduling read responses refuse what the contract forbids', () => {
-  it('an allocation without segments', () => {
-    expect(decodes(Allocation, { ...allocation, segments: [] })).toBe(false);
-  });
-
   it('a time past 24:00', () => {
-    expect(
-      decodes(Allocation, { ...allocation, segments: [{ ...workSegment, endsAtMinute: 1455 }] }),
-    ).toBe(false);
+    expect(decodes(AllocationSegment, { ...workSegment, endsAtMinute: 1455 })).toBe(false);
   });
 
   it('an unknown cell state', () => {
@@ -317,7 +290,9 @@ describe('scheduling read queries', () => {
     expect(Schema.decodeUnknownSync(AllocationHistoryQuery)({ limit: '20' })).toEqual({
       limit: 20,
     });
-    expect(decodes(AllocationIdPath, { allocationId: allocation.id })).toBe(true);
+    expect(
+      decodes(AllocationIdPath, { allocationId: '01933b8e-0000-7000-8000-000000000601' }),
+    ).toBe(true);
     expect(decodes(AllocationIdPath, { allocationId: '42' })).toBe(false);
   });
 });

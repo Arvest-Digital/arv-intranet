@@ -2,39 +2,19 @@ import { Database, type DbError, query } from '@arv/db';
 import { EmployeeId, ProjectId, UserId } from '@arv/kernel';
 import { and, asc, eq, gte, lt, min } from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
-import {
-  AllocationHistoryRepository,
-  type StoredHistoryEntry,
-  type StoredTermsHistoryEntry,
-} from '../application/ports';
-import { AllocationId, type ChangeKind, HistoryEntry } from '../domain/allocation';
+import { AllocationHistoryRepository, type StoredTermsHistoryEntry } from '../application/ports';
+import { AllocationId } from '../domain/allocation';
 import {
   type ChangeKind as TermsChangeKind,
   HistoryEntry as TermsHistoryEntry,
 } from '../domain/effort-allocation';
-import { decodeSnapshot, decodeTerms, encodeSnapshot, encodeTerms } from './history-snapshot';
+import { decodeTerms, encodeSnapshot, encodeTerms } from './history-snapshot';
 import { allocationHistory } from './schema';
 
 type Row = typeof allocationHistory.$inferSelect;
 
 /** Rows per batched INSERT in `appendMany`. */
 const BATCH_SIZE = 1000;
-
-/** A row as the domain entry; a row the domain refuses is a defect. */
-const toStored = (row: Row): StoredHistoryEntry => ({
-  id: row.id,
-  allocationId: AllocationId.make(row.allocationId),
-  employeeId: EmployeeId.make(row.employeeId),
-  projectId: ProjectId.make(row.projectId),
-  changedBy: UserId.make(row.changedBy),
-  createdAt: row.createdAt,
-  entry: new HistoryEntry({
-    changeKind: row.changeKind as ChangeKind,
-    effectiveFrom: row.effectiveFrom,
-    before: decodeSnapshot(row.beforeValues),
-    after: decodeSnapshot(row.afterValues),
-  }),
-});
 
 /** A row as a start + estimate entry; a row the decoder refuses is a defect. */
 const toStoredTerms = (row: Row): StoredTermsHistoryEntry => {
@@ -134,18 +114,6 @@ export const DrizzleAllocationHistoryRepositoryLive = Layer.effect(
             }
           }),
         ),
-      // `idx_allocation_history_allocation_id_created_at`; ids are UUIDv7, so they break ties in
-      // the order the entries were written.
-      listForAllocation: (allocationId, since) =>
-        run(
-          query((db) =>
-            db
-              .select()
-              .from(allocationHistory)
-              .where(byCreatedAt(allocationId, since))
-              .orderBy(asc(allocationHistory.createdAt), asc(allocationHistory.id)),
-          ),
-        ).pipe(Effect.map((rows) => rows.map(toStored))),
       deleteBefore: (cutOff) =>
         run(
           query((db) =>

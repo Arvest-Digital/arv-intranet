@@ -108,36 +108,6 @@ const countRows = (table: string, where = 'true') =>
   });
 
 describe('DrizzleAllocationRepository: write and read the aggregate', () => {
-  it('inserts an allocation at version 1 with its segments, stamped by the changer (AC-07)', async () => {
-    const stored = await run(
-      Effect.flatMap(AllocationRepository, (repo) =>
-        repo.insert(
-          {
-            employeeId: EMPLOYEE,
-            projectId: PROJECT,
-            segments: [new Segment(seg('2026-11-16', '2026-12-31'))],
-          },
-          CHANGER,
-        ),
-      ),
-    );
-    expect(stored.allocation).toMatchObject({
-      employeeId: EMPLOYEE,
-      projectId: PROJECT,
-      version: 1,
-      segments: [
-        { startsOn: '2026-11-16', endsOn: '2026-12-31', startsAtMinute: 540, endsAtMinute: 780 },
-      ],
-    });
-    expect(stored.lastChangedBy).toBe(CHANGER);
-    expect(stored.lastChangedAt).toBeInstanceOf(Date);
-
-    const found = await run(
-      Effect.flatMap(AllocationRepository, (repo) => repo.findById(stored.allocation.id)),
-    );
-    expect(Option.getOrThrow(found)).toEqual(stored);
-  });
-
   it('insertMany: 2,500 allocations in batches, ids in input order, each with its segments (flow 13)', async () => {
     const inputs = Array.from({ length: 2500 }, (_, i) => ({
       employeeId: i % 2 === 0 ? EMPLOYEE : OTHER_EMPLOYEE,
@@ -300,12 +270,14 @@ describe('DrizzleAllocationRepository: write and read the aggregate', () => {
         const allocations = yield* AllocationRepository;
         yield* uow.transactional(
           Effect.gen(function* () {
-            yield* allocations.insert(
-              {
-                employeeId: EMPLOYEE,
-                projectId: PROJECT,
-                segments: [new Segment(seg('2026-11-16', '2026-12-31'))],
-              },
+            yield* allocations.insertMany(
+              [
+                {
+                  employeeId: EMPLOYEE,
+                  projectId: PROJECT,
+                  segments: [new Segment(seg('2026-11-16', '2026-12-31'))],
+                },
+              ],
               CHANGER,
             );
             return yield* Effect.fail('boom' as const);
@@ -380,10 +352,30 @@ describe('DrizzleAllocationRepository: window reads', () => {
   });
 });
 
+/** The allocation's history rows as stored, oldest first. */
+const historyRows = (allocationId: string) =>
+  withDb(async (db) => {
+    const { rows } = await db.execute<{
+      change_kind: string;
+      changed_by: string;
+      effective_from: string | null;
+      before_values: unknown;
+      after_values: unknown;
+    }>(
+      `SELECT change_kind, changed_by, effective_from::text AS effective_from, before_values,
+              after_values
+       FROM scheduling.allocation_history WHERE allocation_id = '${allocationId}'
+       ORDER BY created_at, id`,
+    );
+    return rows;
+  });
+
 describe('DrizzleAllocationHistoryRepository (AC-16)', () => {
   const ALLOCATION = AllocationId.make('0190a0b0-0000-7000-8000-000000000301');
 
-  it('appends entries and lists them oldest first with their before / after segments', async () => {
+  // The segment-list entries are still written by the project-closing hook (T09) and the import
+  // (T11); the saves read history as start + estimate terms (effort-repositories.test.ts).
+  it('appends segment-list entries with their before / after snapshots', async () => {
     const before = [new Segment(seg('2026-11-09', '2026-12-31'))];
     const after = [
       new Segment(seg('2026-11-09', '2026-11-16')),
@@ -422,47 +414,15 @@ describe('DrizzleAllocationHistoryRepository (AC-16)', () => {
       }),
     );
 
-    const listed = await run(
-      Effect.flatMap(AllocationHistoryRepository, (repo) =>
-        repo.listForAllocation(ALLOCATION, new Date('2025-11-17T00:00:00Z')),
-      ),
-    );
-    expect(listed.map((e) => [e.entry.changeKind, e.changedBy])).toEqual([
+    const listed = await historyRows(ALLOCATION);
+    expect(listed.map((e) => [e.change_kind, e.changed_by])).toEqual([
       ['created', CHANGER],
       ['changed', OTHER_CHANGER],
     ]);
-    expect(listed[1]).toMatchObject({ ...ids, entry: { effectiveFrom: '2026-11-17' } });
-    expect(listed[1]!.entry.before).toEqual(before);
-    expect(listed[1]!.entry.after).toEqual(after);
-    expect(listed[0]!.entry.before).toBeNull();
-  });
-
-  it('lists only the entries since the given time, ignoring other allocations', async () => {
-    const base = { employeeId: EMPLOYEE, projectId: PROJECT, changedBy: CHANGER };
-    await withDb((db) =>
-      seedAllocationHistory(db, [
-        makeHistoryEntry({
-          ...base,
-          allocationId: ALLOCATION,
-          createdAt: new Date('2025-10-01T00:00:00Z'),
-        }),
-        makeHistoryEntry({
-          ...base,
-          allocationId: ALLOCATION,
-          changeKind: 'trimmed',
-          effectiveFrom: '2026-12-01',
-          createdAt: new Date('2026-06-01T00:00:00Z'),
-        }),
-        makeHistoryEntry({ ...base, allocationId: UNKNOWN }),
-      ]),
-    );
-
-    const listed = await run(
-      Effect.flatMap(AllocationHistoryRepository, (repo) =>
-        repo.listForAllocation(ALLOCATION, new Date('2025-11-17T00:00:00Z')),
-      ),
-    );
-    expect(listed.map((e) => e.entry.changeKind)).toEqual(['trimmed']);
+    expect(listed[1]).toMatchObject({ effective_from: '2026-11-17' });
+    expect(listed[1]!.before_values).toEqual(before.map((s) => ({ ...s })));
+    expect(listed[1]!.after_values).toEqual(after.map((s) => ({ ...s })));
+    expect(listed[0]!.before_values).toBeNull();
   });
 
   it('deletes only the entries recorded before the cut-off, and is idempotent', async () => {
@@ -507,12 +467,8 @@ describe('DrizzleAllocationHistoryRepository.appendMany (flow 13)', () => {
     await run(Effect.flatMap(AllocationHistoryRepository, (repo) => repo.appendMany(entries)));
 
     expect(await countRows('allocation_history', "change_kind = 'imported'")).toBe(1500);
-    const listed = await run(
-      Effect.flatMap(AllocationHistoryRepository, (repo) =>
-        repo.listForAllocation(id!, new Date(0)),
-      ),
-    );
-    expect(listed[0]?.entry).toEqual(entries[0]!.entry);
+    const [first] = await historyRows(id!);
+    expect(first?.after_values).toEqual([{ ...seg('2026-11-16', '2026-12-31') }]);
   });
 });
 

@@ -278,6 +278,19 @@ export const DrizzleAllocationRepositoryLive = Layer.effect(
     };
 
     return {
+      // A transaction-scoped advisory lock keyed by the employee id (BRIEF §3 «Concurrency»): two
+      // saves for one person queue up here, and the lock goes with the caller's unit of work. The
+      // key is a 64-bit hash of a namespaced id; a collision only makes two people wait for each
+      // other, never lets one person's saves interleave.
+      lockEmployee: (employeeId) =>
+        run(
+          query((db) =>
+            db.execute(
+              sql`SELECT pg_advisory_xact_lock(hashtextextended(${`scheduling.employee:${employeeId}`}, 0))`,
+            ),
+          ),
+        ).pipe(Effect.asVoid),
+
       findAllocation: (id) =>
         run(
           query(async (db) => {
@@ -392,31 +405,6 @@ export const DrizzleAllocationRepositoryLive = Layer.effect(
         ),
 
       listInWindow,
-
-      // Several statements: the use case wraps them in its `UnitOfWork` with the history entry.
-      insert: (input, changedBy) =>
-        run(
-          query(async (db) => {
-            const [row] = await db
-              .insert(allocations)
-              .values({
-                employeeId: input.employeeId,
-                projectId: input.projectId,
-                version: 1,
-                lastChangedBy: changedBy,
-              })
-              .returning();
-            if (row === undefined) throw new Error('allocation INSERT returned no row');
-            const segments = await db
-              .insert(allocationSegments)
-              .values(segmentValues(row.id, input.segments))
-              .returning();
-            return toStored(
-              row,
-              [...segments].sort((a, b) => a.startsOn.localeCompare(b.startsOn)),
-            );
-          }),
-        ),
 
       // The import (flow 13): ids are drawn first, so each segment row knows its allocation without
       // relying on the order of RETURNING rows; then batched INSERTs, well under Postgres's 65,535

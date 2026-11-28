@@ -1,7 +1,6 @@
 import { Schema } from 'effect';
 import { IsoDate, strict } from '../org/values';
 import {
-  Allocation,
   AllocationDetail,
   AllocationMove,
   AllocationTitle,
@@ -19,59 +18,10 @@ import {
 const Version = Schema.Int.pipe(Schema.greaterThanOrEqualTo(1));
 
 /**
- * `createAllocation` body (AC-07, AC-08, AC-09, AC-10; schedule-daily-view AC-23): dates and a
- * daily interval. An end not after the start is the domain's `interval_end_not_after_start`.
+ * `bookLeave` body: whole working days on an open leave-type project (AC-15). Work flows around
+ * leave (schedule-effort-allocations D-11), so `confirm` guards nothing any more; it is accepted
+ * and ignored until the web stops sending it.
  */
-export const AllocationCreate = strict(
-  Schema.Struct({
-    employeeId: Schema.UUID,
-    projectId: Schema.UUID,
-    startsOn: IsoDate,
-    endsOn: IsoDate,
-    startsAtMinute: MinuteOfDay,
-    endsAtMinute: MinuteOfDay,
-    confirm: Schema.optional(Schema.Boolean),
-  }),
-);
-export type AllocationCreate = typeof AllocationCreate.Type;
-
-/**
- * `updateAllocation` body: the terms from today; fields left out keep their value (AC-07b, AC-09b).
- * The two interval fields go together (OpenAPI `dependentRequired`).
- */
-export const AllocationChange = strict(
-  Schema.Struct({
-    version: Version,
-    startsOn: Schema.optional(IsoDate),
-    endsOn: Schema.optional(IsoDate),
-    startsAtMinute: Schema.optional(MinuteOfDay),
-    endsAtMinute: Schema.optional(MinuteOfDay),
-    confirm: Schema.optional(Schema.Boolean),
-  }),
-).pipe(
-  Schema.filter(
-    (change) => (change.startsAtMinute === undefined) === (change.endsAtMinute === undefined),
-    { message: () => 'startsAtMinute and endsAtMinute go together' },
-  ),
-);
-export type AllocationChange = typeof AllocationChange.Type;
-
-/** `removeAllocation` query: the version the allocation was opened at, as a query string (AC-07b). */
-export const AllocationRemovalQuery = Schema.Struct({
-  version: Schema.NumberFromString.pipe(Schema.int(), Schema.greaterThanOrEqualTo(1)),
-});
-export type AllocationRemovalQuery = typeof AllocationRemovalQuery.Type;
-
-/** `removeAllocation` 200 (AC-07a): `ended` yesterday, or `deleted` when it had not started. */
-export const AllocationRemoval = Schema.Struct({
-  allocationId: Schema.UUID,
-  outcome: Schema.Literal('ended', 'deleted'),
-  endsOn: Schema.NullOr(IsoDate),
-});
-export type AllocationRemoval = typeof AllocationRemoval.Type;
-export type AllocationRemovalEncoded = typeof AllocationRemoval.Encoded;
-
-/** `bookLeave` body: whole working days on an open leave-type project (AC-15). */
 export const LeaveBooking = strict(
   Schema.Struct({
     employeeId: Schema.UUID,
@@ -157,18 +107,12 @@ export const AllocationImpact = Schema.Struct({
 });
 export type AllocationImpact = typeof AllocationImpact.Type;
 
-/** `details` of `scheduling.version_conflict` (OpenAPI `AllocationConflictDetails`, AC-07b). */
-export const AllocationConflictDetails = Schema.Struct({ current: Allocation });
-export type AllocationConflictDetails = typeof AllocationConflictDetails.Type;
-export type AllocationConflictDetailsEncoded = typeof AllocationConflictDetails.Encoded;
-
 // ───────────── schedule-effort-allocations (T07): start + estimate + title ─────────────
 // docs/features/schedule-effort-allocations/contracts/openapi.yaml (ADR-0001). Work saves carry
 // no overbooking or time-overlap confirmation any more (D-16, AC-18); a save that touches days
 // before today answers `scheduling.past_change_needs_confirmation` until it is re-sent with
-// `confirmPast: true` (D-09, AC-06). These sit beside the date-range bodies above until T08 / T14
-// move the consumers over, which then remove `AllocationCreate`, `AllocationChange`,
-// `AllocationImpact` and friends.
+// `confirmPast: true` (D-09, AC-06). T08 removed the date-range bodies they replaced;
+// `AllocationImpact` above stays for the stage 2 gesture table until T10.
 
 /**
  * OpenAPI `EstimateMinutes` (D-01): the estimate as entered, whole minutes above 0. The 0.25 h step
@@ -195,13 +139,17 @@ export const AllocationTerms = strict(
 export type AllocationTerms = typeof AllocationTerms.Type;
 
 /**
- * `updateAllocation` body from this feature on (D-01, D-09, D-14): fields left out keep their value;
- * `title: null` clears the title. A drop sends the version the bar showed (AC-17).
+ * `updateAllocation` body from this feature on (D-01, D-09, D-11, D-14): fields left out keep their
+ * value; `title: null` clears the title. A drop sends the version the bar showed (AC-17). Work takes
+ * `startsOn`, `startsAtMinute`, `estimateMinutes` and `title`; leave (whole days, D-11) takes
+ * `startsOn` and `endsOn` only. A field the allocation's kind does not take is refused
+ * (`end_date_on_work`; `interval_on_leave` for leave).
  */
 export const AllocationTermsChange = strict(
   Schema.Struct({
     version: Version,
     startsOn: Schema.optional(IsoDate),
+    endsOn: Schema.optional(IsoDate),
     startsAtMinute: Schema.optional(MinuteOfDay),
     estimateMinutes: Schema.optional(EstimateMinutes),
     title: Schema.optional(Schema.NullOr(AllocationTitle)),
@@ -241,12 +189,20 @@ export type AllocationRemovalResultEncoded = typeof AllocationRemovalResult.Enco
  * The rules a start + estimate save can break (OpenAPI `AllocationTermsRule`, ADR-0001): the
  * 15-minute steps, and the period rules kept for the edited allocation (employment period, project
  * open at the start). There is no past rule any more: the past is confirmed, not refused (D-09).
+ * `estimate_not_positive`, `title_blank` and `title_too_long` are refused by the body schemas
+ * first and reach a client only from the import (T11); `work_on_leave_project`: work booked on a
+ * leave-type project; `end_date_on_work`: an end date sent for work, whose end is computed.
  */
 export const AllocationTermsRule = Schema.Literal(
   'start_off_quarter_hour',
   'estimate_off_quarter_hour',
   'outside_employment_period',
   'past_project_close_date',
+  'estimate_not_positive',
+  'title_blank',
+  'title_too_long',
+  'work_on_leave_project',
+  'end_date_on_work',
 );
 export type AllocationTermsRule = typeof AllocationTermsRule.Type;
 

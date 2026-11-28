@@ -657,9 +657,8 @@ describe('permissions read on every request (AC-14)', () => {
       employeeId: s.ann.id,
       projectId: s.atlas.id,
       startsOn,
-      endsOn: addDays(startsOn, 4),
       startsAtMinute: 540,
-      endsAtMinute: 540 + H,
+      estimateMinutes: H,
     });
 
     const granted = await send(
