@@ -1,23 +1,26 @@
-import { type Actor, PermissionDenied } from '@arv/kernel';
+import { type Actor, type EmployeeId, PermissionDenied, type ProjectId } from '@arv/kernel';
 import { Effect, Either, Layer } from 'effect';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { AllocationId, Segment } from '../domain/allocation';
-import { AllocationNotFound, DayWindowOutOfRange } from '../domain/errors';
-import { TICKS_PER_HOUR } from '../domain/ticks';
+import { AllocationId } from '../domain/allocation';
+import type { WorkAllocation } from '../domain/effort-allocation';
+import { AllocationNotFound, BoardWindowOutOfRange, DayWindowOutOfRange } from '../domain/errors';
 import { EDIT_ALLOCATIONS, VIEW_WHOLE_BOARD } from '../permissions';
-import { type GestureOutcomeTable, getGestureOutcomes } from './gesture-outcomes';
+import { changeAllocation, createAllocation } from './allocations';
+import { type GestureOutcomesQuery, getGestureOutcomes } from './gesture-outcomes';
 import { makeSchedulingFakes, type SchedulingFakes } from './testing';
 
-// Today (fakes) is Wednesday 28 October 2026. The window is the two weeks from Monday 2 November.
-const FROM = '2026-11-02';
-const hours = (n: number) => n * TICKS_PER_HOUR;
-const perDay = (startsOn: string, endsOn: string, n: number, from = 540) =>
-  new Segment({ startsOn, endsOn, startsAtMinute: from, endsAtMinute: from + n * 60 });
+// Today (fakes) is Wednesday 28 October 2026. Ann works 09:00–17:00 Monday to Friday.
+const MON = '2026-11-02';
+const TUE = '2026-11-03';
+const THU = '2026-11-05';
+const H = 60;
 
 let fakes: SchedulingFakes;
-let editor: Actor;
+let planner: Actor;
+let ann: EmployeeId;
+let atlas: ProjectId;
 
-const run = <A, E, R>(effect: Effect.Effect<A, E, R>, actor: Actor = editor) =>
+const run = <A, E, R>(effect: Effect.Effect<A, E, R>, actor: Actor = planner) =>
   Effect.runPromise(
     Effect.either(
       effect.pipe(Effect.provide(Layer.merge(fakes.layer, fakes.as(actor)))) as Effect.Effect<
@@ -35,120 +38,101 @@ const left = <A, E>(result: Either.Either<A, E>): E => {
   if (Either.isRight(result)) throw new Error('expected a failure');
   return result.left;
 };
-const at = (table: GestureOutcomeTable, steps: number) => {
-  const found = table.positions.find((p) => p.steps === steps);
-  if (found === undefined) throw new Error(`no position at ${steps} steps`);
-  return found;
-};
+
+const work = async (startsOn: string, estimateMinutes = 8 * H) =>
+  right(
+    await run(
+      createAllocation({
+        employeeId: ann,
+        projectId: atlas,
+        startsOn,
+        startsAtMinute: 9 * H,
+        estimateMinutes,
+        title: null,
+      }),
+    ),
+  ).stored.allocation as WorkAllocation;
+
+const table = (id: AllocationId, query: Partial<GestureOutcomesQuery> = {}) =>
+  getGestureOutcomes(id, { kind: 'move', scale: 'week', from: MON, weeks: 1, ...query });
 
 beforeEach(() => {
   fakes = makeSchedulingFakes();
-  editor = fakes.user([EDIT_ALLOCATIONS]);
+  planner = fakes.user([EDIT_ALLOCATIONS]);
+  ann = fakes.seedResource({ fullName: 'Ann' }).employeeId;
+  atlas = fakes.seedProject({ name: 'Atlas' }).id;
 });
 
-const seedMonToWed = () => {
-  const resource = fakes.seedResource();
-  const project = fakes.seedProject();
-  const planner = fakes.user([EDIT_ALLOCATIONS]);
-  const { allocation } = fakes.seedAllocation(
-    resource.employeeId,
-    project.id,
-    [perDay('2026-11-02', '2026-11-04', 4)],
-    planner._tag === 'User' ? planner.id : (undefined as never),
-  );
-  return { resource, project, allocation, plannerId: planner };
-};
-
 describe('getGestureOutcomes', () => {
-  it('needs edit-allocations: a board viewer is refused (AC-18)', async () => {
-    const { allocation } = seedMonToWed();
-    const error = left(
-      await run(
-        getGestureOutcomes(allocation.id, { kind: 'move', from: FROM }),
-        fakes.user([VIEW_WHOLE_BOARD]),
-      ),
-    );
+  it('needs edit-allocations and reads nothing without it', async () => {
+    const a = await work(MON);
+    const error = left(await run(table(a.id), fakes.user([VIEW_WHOLE_BOARD])));
     expect(error).toBeInstanceOf(PermissionDenied);
-    expect((error as PermissionDenied).permission).toBe(EDIT_ALLOCATIONS);
   });
 
   it('answers AllocationNotFound for an unknown allocation', async () => {
     const id = AllocationId.make('018f0000-0000-7000-8000-0000000000ff');
-    const error = left(await run(getGestureOutcomes(id, { kind: 'move', from: FROM })));
-    expect(error).toBeInstanceOf(AllocationNotFound);
+    expect(left(await run(table(id)))).toBeInstanceOf(AllocationNotFound);
   });
 
-  it('refuses a window of more than four weeks (AC-03)', async () => {
-    const { allocation } = seedMonToWed();
-    const error = left(
-      await run(getGestureOutcomes(allocation.id, { kind: 'move', from: FROM, weeks: 5 })),
+  it('checks the window of each scale', async () => {
+    const a = await work(MON);
+    expect(left(await run(table(a.id, { weeks: 13 })))).toBeInstanceOf(BoardWindowOutOfRange);
+    expect(left(await run(table(a.id, { scale: 'day', weeks: 5 })))).toBeInstanceOf(
+      DayWindowOutOfRange,
     );
-    expect(error).toBeInstanceOf(DayWindowOutOfRange);
+    expect(left(await run(table(a.id, { scale: 'quarter', weeks: 2 })))).toBeInstanceOf(
+      DayWindowOutOfRange,
+    );
+    const quarter = right(await run(table(a.id, { scale: 'quarter', from: MON, weeks: 1 })));
+    expect(quarter).toMatchObject({ scale: 'quarter', from: MON, to: MON });
   });
 
-  it('steps by working days over a holiday, with the version to send back (AC-13)', async () => {
-    const { allocation } = seedMonToWed();
-    fakes.seedHoliday('2026-11-06');
-    const table = right(await run(getGestureOutcomes(allocation.id, { kind: 'move', from: FROM })));
-    expect(table).toMatchObject({
-      allocationId: allocation.id,
-      version: 1,
-      kind: 'move',
-      from: FROM,
-      to: '2026-11-15',
-    });
-    expect(at(table, 2)).toMatchObject({
-      startsOn: '2026-11-04',
-      endsOn: '2026-11-09',
+  it('serves the table for the queue as stored, and the save does what the step said', async () => {
+    const a = await work(MON);
+    const b = await work(TUE);
+    const c = await work(THU);
+    const result = right(await run(table(a.id)));
+    expect(result).toMatchObject({ allocationId: a.id, version: 1, kind: 'move', scale: 'week' });
+    const step = result.positions.find((p) => p.steps === 1);
+    expect(step?.start).toEqual({ date: TUE, minute: 9 * H });
+    expect(step?.shifted.map((w) => w.allocationId)).toEqual([b.id]);
+
+    const saved = right(
+      await run(
+        changeAllocation(a.id, {
+          version: 1,
+          startsOn: TUE,
+          startsAtMinute: 9 * H,
+        }),
+      ),
+    );
+    expect(saved.shifted.map((w) => [w.allocationId, w.after])).toEqual(
+      step?.shifted.map((w) => [w.allocationId, w.after]),
+    );
+    // Nothing else moved: C is after the gap.
+    expect(fakes.effortAllocation(c.id)?.allocation.version).toBe(1);
+  });
+
+  it('serves leave by whole working days with the reflow of the work (D-11, AC-20)', async () => {
+    const leaveProject = fakes.seedProject({ type: 'leave', name: 'Leave' });
+    const a = await work(TUE);
+    const plannerId = planner._tag === 'User' ? planner.id : (undefined as never);
+    const leave = fakes.seedLeaveAllocation(
+      { employeeId: ann, projectId: leaveProject.id, startsOn: MON, endsOn: MON },
+      plannerId,
+    ).allocation;
+    const result = right(await run(table(leave.id)));
+    const tue = result.positions.find((p) => p.steps === 1);
+    expect(tue).toMatchObject({
+      start: { date: TUE, minute: 0 },
+      end: { date: TUE, minute: 1440 },
+      estimateMinutes: null,
       refusal: null,
-      impact: { overbookedDays: [], overbookedWeeks: [], workOnLeaveDays: [], timeOverlaps: [] },
     });
-    expect(at(table, 2).weeks.map((w) => [w.weekStart, w.change])).toEqual([
-      ['2026-11-02', hours(8)],
-      ['2026-11-09', hours(4)],
-    ]);
-  });
-
-  it('carries the drop’s refusal for a position before today (AC-14)', async () => {
-    const { allocation } = seedMonToWed();
-    const table = right(
-      await run(getGestureOutcomes(allocation.id, { kind: 'start-edge', from: '2026-10-26' })),
-    );
-    const tuesday = table.positions.find((p) => p.startsOn === '2026-10-27');
-    expect(tuesday).toMatchObject({
-      weeks: [],
-      impact: null,
-      refusal: { _tag: 'AllocationRulesBroken', rules: ['starts_before_today'] },
-    });
-    expect(table.positions.find((p) => p.startsOn === '2026-10-28')?.refusal).toBeNull();
-  });
-
-  it('names what a position makes worse, with the other allocation’s project (AC-15)', async () => {
-    const { resource, project, allocation } = seedMonToWed();
-    const other = fakes.seedProject();
-    const planner = fakes.user([EDIT_ALLOCATIONS]);
-    const { allocation: friday } = fakes.seedAllocation(
-      resource.employeeId,
-      other.id,
-      [perDay('2026-11-06', '2026-11-06', 8)],
-      planner._tag === 'User' ? planner.id : (undefined as never),
-    );
-    const table = right(await run(getGestureOutcomes(allocation.id, { kind: 'move', from: FROM })));
-    // Two steps later: Wed–Fri, onto Friday's full day.
-    const impact = at(table, 2).impact;
-    expect(impact?.overbookedDays).toEqual([
-      { date: '2026-11-06', capacity: hours(8), allocated: hours(12), over: hours(4) },
-    ]);
-    expect(impact?.timeOverlaps).toEqual([
-      {
-        date: '2026-11-06',
-        startMinute: 540,
-        endMinute: 780,
-        allocations: [
-          { allocationId: friday.id, projectId: other.id },
-          { allocationId: allocation.id, projectId: project.id },
-        ],
-      },
+    // Leave on Tuesday pushes A to the next working day.
+    expect(tue?.shifted.map((w) => [w.allocationId, w.after?.startsOn])).toEqual([
+      [a.id, '2026-11-04'],
     ]);
   });
 });

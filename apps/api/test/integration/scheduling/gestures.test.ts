@@ -1,15 +1,13 @@
 import { env } from 'cloudflare:test';
-import { GestureOutcomeTable } from '@arv/contracts/scheduling';
+import { AllocationSaveResult, GestureStepTable } from '@arv/contracts/scheduling';
 import { ApiErrorBody } from '@arv/contracts/shared';
 import {
   makeAccessRole,
-  makeAllocation,
   makeEmployeeRecord,
   makeProject,
   makeSession,
   makeUser,
   seedAccessRoles,
-  seedAllocations,
   seedEmployeeRecords,
   seedProjects,
   seedSessions,
@@ -22,46 +20,54 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { api, resetDb, withDb } from '../../helpers';
 
 /**
- * T30 — the stage 2 gesture outcome table (schedule-daily-view critical flow 3; AC-13, AC-14,
- * AC-16; ADR-0004) through the real Worker. Dates are relative to today, so the expectations read
- * the dates the table itself names rather than assuming weekdays. The drop tests went with the
- * date range PATCH in schedule-effort-allocations T08; T10 replaces the table and its tests.
+ * Schedule-effort-allocations T10 — the gesture outcome table with the ripple, per view scale
+ * (contracts/openapi.yaml `getGestureOutcomes`; ADR-0003; BRIEF AC-06, AC-08–AC-10) through the
+ * real Worker and Postgres. Ann's queue is A (Mon 8 h) → B (Tue 8 h) → gap (Wed) → C (Thu 8 h),
+ * two weeks ahead, created through the api so its layouts are the ones a save stores.
  */
 
 beforeEach(resetDb);
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const H = 60;
+const UNKNOWN_ID = '01933b8e-0000-7000-8000-00000000ffff';
+
 const day = (offset: number) => calendarDateIn(env.COMPANY_TIME_ZONE)(Date.now() + offset * DAY_MS);
+const addDays = (date: string, days: number) =>
+  new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 const mondayOf = (date: string) => {
   const weekday = (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
-  return new Date(Date.parse(`${date}T00:00:00Z`) - weekday * DAY_MS).toISOString().slice(0, 10);
+  return addDays(date, -weekday);
 };
 
-const read = (path: string, token: string) =>
-  api(path, { headers: { authorization: `Bearer ${token}` } });
-const decode = async <S extends Schema.Schema.AnyNoContext>(schema: S, res: Response) =>
-  Schema.decodeUnknownSync(schema)(await res.json()) as Schema.Schema.Type<S>;
-const errorOf = async (res: Response) => (await decode(ApiErrorBody, res)).error;
+const TODAY = day(0);
+const MON = addDays(mondayOf(TODAY), 14);
+const TUE = addDays(MON, 1);
+const WED = addDays(MON, 2);
+const THU = addDays(MON, 3);
+/** Last week's Monday: a window from it holds days before today. */
+const PAST_MON = addDays(mondayOf(TODAY), -7);
 
-/** The window the tables are asked for: four weeks from the Monday of the week in two weeks. */
-const FROM = () => mondayOf(day(14));
-const table = (id: string, kind: string, token: string, from = FROM()) =>
-  read(`/scheduling/allocations/${id}/gesture-outcomes?kind=${kind}&from=${from}&weeks=4`, token);
+const send = (method: string, path: string, token: string, json?: unknown) =>
+  api(path, {
+    method,
+    headers: {
+      authorization: `Bearer ${token}`,
+      ...(json === undefined ? {} : { 'content-type': 'application/json' }),
+    },
+    ...(json === undefined ? {} : { body: JSON.stringify(json) }),
+  });
+const body = async <S extends Schema.Schema.AnyNoContext>(
+  schema: S,
+  res: Response,
+): Promise<Schema.Schema.Type<S>> => Schema.decodeUnknownSync(schema)(await res.json());
+const errorOf = async (res: Response) => (await body(ApiErrorBody, res)).error;
 
-const NINE_TO_ONE = { startsAtMinute: 540, endsAtMinute: 780 };
-
-/**
- * Two planners, a third planner whose role is later taken away, a board viewer, two resources and
- * five allocations: `future` (Ann, in two weeks), `started` (Ann, began 10 days ago), `ending`
- * (Bob, whose employment ends in 25 days), `closed` (Ann, on a project closed yesterday) and
- * `raced` (Ann, for the concurrent drops).
- */
-const setup = () =>
-  withDb(async (db) => {
+/** A planner, a board viewer, Ann (09:00–17:00 Mon–Fri) and her queue A → B → gap → C on Atlas. */
+const setup = async () => {
+  const s = await withDb(async (db) => {
     const users = await seedUsers(db, [
-      makeUser({ name: 'Test Planner A' }),
-      makeUser({ name: 'Test Planner B' }),
-      makeUser({ name: 'Test Planner C' }),
+      makeUser({ name: 'Test Planner' }),
       makeUser({ name: 'Test Viewer' }),
     ]);
     const [planners, viewers] = await seedAccessRoles(db, [
@@ -70,177 +76,231 @@ const setup = () =>
     ]);
     await seedUserAccessRoles(db, [
       { userId: users[0]!.id, accessRoleId: planners!.id },
-      { userId: users[1]!.id, accessRoleId: planners!.id },
-      { userId: users[2]!.id, accessRoleId: planners!.id },
-      { userId: users[3]!.id, accessRoleId: viewers!.id },
+      { userId: users[1]!.id, accessRoleId: viewers!.id },
     ]);
     const sessions = await seedSessions(
       db,
       users.map((u) => makeSession({ userId: u!.id })),
     );
-    const [ann, bob] = await seedEmployeeRecords(db, [
+    const [ann] = await seedEmployeeRecords(db, [
       makeEmployeeRecord({
         fullName: 'Ann Resource',
         employmentStart: day(-400),
         lastChangedBy: users[0]!.id,
       }),
-      makeEmployeeRecord({
-        fullName: 'Bob Resource',
-        employmentStart: day(-400),
-        employmentEnd: day(25),
-        lastChangedBy: users[0]!.id,
-      }),
     ]);
-    const [atlas, shut] = await seedProjects(db, [
-      makeProject({ name: 'Atlas' }),
-      makeProject({ name: 'Shut', closeDate: day(-1) }),
-    ]);
-    const allocation = (
-      employeeId: string,
-      projectId: string,
-      from: number,
-      to: number,
-      time = NINE_TO_ONE,
-    ) =>
-      makeAllocation({
-        employeeId,
-        projectId,
-        segments: [{ startsOn: day(from), endsOn: day(to), ...time }],
-        lastChangedBy: users[0]!.id,
-      });
-    // Ann's other allocations sit at other times, two hours a day each: no overlap, no overbooking.
-    const [future, started, ending, closed, raced] = await seedAllocations(db, [
-      allocation(ann!.id, atlas!.id, 14, 16),
-      allocation(ann!.id, atlas!.id, -10, 20, { startsAtMinute: 1080, endsAtMinute: 1200 }),
-      allocation(bob!.id, atlas!.id, 14, 16),
-      allocation(ann!.id, shut!.id, 15, 17, { startsAtMinute: 780, endsAtMinute: 900 }),
-      allocation(ann!.id, atlas!.id, 22, 24, { startsAtMinute: 960, endsAtMinute: 1080 }),
-    ]);
-    const token = (i: number) => sessions[i]!.token;
+    const [atlas] = await seedProjects(db, [makeProject({ name: 'Atlas' })]);
     return {
-      a: { id: users[0]!.id, token: token(0) },
-      b: { id: users[1]!.id, token: token(1) },
-      c: { id: users[2]!.id, token: token(2) },
-      viewer: token(3),
-      future: future!.id,
-      started: started!.id,
-      ending: ending!.id,
-      closed: closed!.id,
-      raced: raced!.id,
+      planner: sessions[0]!.token,
+      viewer: sessions[1]!.token,
+      ann: ann!.id,
+      atlas: atlas!.id,
     };
   });
+  const create = async (startsOn: string) => {
+    const res = await send('POST', '/scheduling/allocations', s.planner, {
+      employeeId: s.ann,
+      projectId: s.atlas,
+      startsOn,
+      startsAtMinute: 9 * H,
+      estimateMinutes: 8 * H,
+    });
+    expect(res.status, await res.clone().text()).toBe(201);
+    return (await body(AllocationSaveResult, res)).allocation.id;
+  };
+  return { ...s, a: await create(MON), b: await create(TUE), c: await create(THU) };
+};
+
+const read = (path: string, token: string) => send('GET', path, token);
+const tableOf = async (
+  id: string,
+  token: string,
+  query: { kind: string; scale: string; from: string; weeks?: number },
+) => {
+  const params = new URLSearchParams({
+    kind: query.kind,
+    scale: query.scale,
+    from: query.from,
+    ...(query.weeks === undefined ? {} : { weeks: String(query.weeks) }),
+  });
+  const res = await read(`/scheduling/allocations/${id}/gesture-outcomes?${params}`, token);
+  expect(res.status, await res.clone().text()).toBe(200);
+  return body(GestureStepTable, res);
+};
+const at = (table: GestureStepTable, steps: number) => {
+  const found = table.positions.find((p) => p.steps === steps);
+  if (found === undefined) throw new Error(`no position at ${steps} steps`);
+  return found;
+};
 
 describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
-  it('answers 403 without edit-allocations, 404 for an unknown allocation, 400 past 4 weeks (D-1)', async () => {
+  it('answers 403 to a viewer, 404 for an unknown id, 400 for a bad window, kind or scale', async () => {
     const s = await setup();
-    const forbidden = await table(s.future, 'move', s.viewer);
+    const path = (id: string, q: string) => `/scheduling/allocations/${id}/gesture-outcomes?${q}`;
+
+    const forbidden = await read(path(s.a, `kind=move&scale=week&from=${MON}`), s.viewer);
     expect(forbidden.status).toBe(403);
     expect(await errorOf(forbidden)).toMatchObject({
       _tag: 'Forbidden',
       code: 'scheduling.missing_permission',
     });
 
-    const missing = await table('01933b8e-0000-7000-8000-0000000006ff', 'move', s.a.token);
+    const missing = await read(path(UNKNOWN_ID, `kind=move&scale=week&from=${MON}`), s.planner);
     expect(missing.status).toBe(404);
     expect((await errorOf(missing)).code).toBe('scheduling.allocation_not_found');
 
-    const tooLong = await read(
-      `/scheduling/allocations/${s.future}/gesture-outcomes?kind=move&from=${FROM()}&weeks=5`,
-      s.a.token,
-    );
-    expect(tooLong.status).toBe(400);
-    expect((await errorOf(tooLong)).code).toBe('scheduling.window_out_of_range');
-
-    const badKind = await read(
-      `/scheduling/allocations/${s.future}/gesture-outcomes?kind=resize`,
-      s.a.token,
-    );
-    expect(badKind.status).toBe(400);
-    expect((await errorOf(badKind)).code).toBe('platform.validation_failed');
+    for (const q of [
+      `kind=move&scale=week&from=${MON}&weeks=13`,
+      `kind=move&scale=day&from=${MON}&weeks=5`,
+      `kind=move&scale=quarter&from=${MON}&weeks=2`,
+    ]) {
+      const res = await read(path(s.a, q), s.planner);
+      expect(res.status, q).toBe(400);
+      expect((await errorOf(res)).code).toBe('scheduling.window_out_of_range');
+    }
+    for (const q of ['kind=start-edge&scale=week', 'kind=move&scale=month', 'kind=move']) {
+      const res = await read(path(s.a, q), s.planner);
+      expect(res.status, q).toBe(400);
+      expect((await errorOf(res)).code).toBe('platform.validation_failed');
+    }
   });
 
-  it('serves every reachable position to an editor and with what each would do (AC-13)', async () => {
+  it('week scale: working days, B pushed into the gap, C left after it (AC-09)', async () => {
     const s = await setup();
-    const res = await table(s.future, 'move', s.a.token);
-    expect(res.status).toBe(200);
-    const outcomes = await decode(GestureOutcomeTable, res);
-    expect(outcomes).toMatchObject({ allocationId: s.future, version: 1, kind: 'move' });
-    expect(outcomes.positions.length).toBeGreaterThan(0);
-
-    // Two working days later: allowed, and nothing else on Ann's days, so nothing made worse.
-    const target = outcomes.positions.find((p) => p.steps === 2);
-    expect(target).toBeDefined();
-    expect(target!.refusal).toBeNull();
-    expect(target!.impact).toEqual({
-      overbookedDays: [],
-      overbookedWeeks: [],
-      workOnLeaveDays: [],
-      timeOverlaps: [],
+    const table = await tableOf(s.a, s.planner, {
+      kind: 'move',
+      scale: 'week',
+      from: MON,
+      weeks: 1,
     });
-    expect(target!.weeks.length).toBeGreaterThan(0);
-    // The move keeps the working-day count, so its weeks hold 4 hours per working day it covers.
-    const workingDays = (from: string, to: string) => {
-      let count = 0;
-      for (
-        let t = Date.parse(`${from}T00:00:00Z`);
-        t <= Date.parse(`${to}T00:00:00Z`);
-        t += DAY_MS
-      ) {
-        if (![0, 6].includes(new Date(t).getUTCDay())) count++;
-      }
-      return count;
-    };
-    expect(workingDays(target!.startsOn, target!.endsOn)).toBe(workingDays(day(14), day(16)));
-    expect(target!.minutesPerWeek.reduce((sum, w) => sum + w.minutes, 0)).toBe(
-      240 * workingDays(target!.startsOn, target!.endsOn),
-    );
+    expect(table).toMatchObject({ allocationId: s.a, version: 1, kind: 'move', scale: 'week' });
+    expect(table.positions.map((p) => p.steps)).toEqual([1, 2, 3, 4]);
+    const tue = at(table, 1);
+    expect(tue).toMatchObject({
+      startsAt: { date: TUE, minute: 9 * H },
+      endsAt: { date: TUE, minute: 17 * H },
+      estimateMinutes: 8 * H,
+      touchesPast: false,
+      overflow: { pastEmploymentEnd: false, pastProjectClose: false },
+      refusal: null,
+    });
+    expect(tue.shifted).toEqual([
+      expect.objectContaining({
+        allocationId: s.b,
+        kind: 'shifted',
+        project: expect.objectContaining({ id: s.atlas, name: 'Atlas' }),
+        before: { startsAt: { date: TUE, minute: 9 * H }, endsAt: { date: TUE, minute: 17 * H } },
+        after: { startsAt: { date: WED, minute: 9 * H }, endsAt: { date: WED, minute: 17 * H } },
+      }),
+    ]);
+    // Wednesday: A in the gap, nothing else moves.
+    expect(at(table, 2).shifted).toEqual([]);
   });
 
-  it('refuses every move of a started allocation in the table (AC-14)', async () => {
+  it('day scale: working hours, a split of B and a push of C', async () => {
     const s = await setup();
-    const outcomes = await decode(GestureOutcomeTable, await table(s.started, 'move', s.a.token));
-    expect(outcomes.positions.length).toBeGreaterThan(0);
-    for (const position of outcomes.positions) {
-      expect(position.refusal).toMatchObject({
-        code: 'scheduling.past_not_rewritable',
-        rules: expect.arrayContaining(['starts_before_today']),
-      });
-      expect(position.impact).toBeNull();
-    }
+    const table = await tableOf(s.a, s.planner, {
+      kind: 'move',
+      scale: 'day',
+      from: MON,
+      weeks: 1,
+    });
+    // Tue 10:00 (9 hours on): B is split; its rest takes the gap.
+    const tue10 = table.positions.find(
+      (p) => p.startsAt.date === TUE && p.startsAt.minute === 10 * H,
+    );
+    expect(tue10?.shifted.map((m) => [m.allocationId, m.kind])).toEqual([
+      [s.b, 'split'],
+      [null, 'created'],
+    ]);
+    // Wed 10:00 runs into C: C is pushed an hour.
+    const wed10 = table.positions.find(
+      (p) => p.startsAt.date === WED && p.startsAt.minute === 10 * H,
+    );
+    expect(wed10?.shifted).toEqual([
+      expect.objectContaining({
+        allocationId: s.c,
+        kind: 'shifted',
+        after: {
+          startsAt: { date: THU, minute: 10 * H },
+          endsAt: { date: addDays(THU, 1), minute: 10 * H },
+        },
+      }),
+    ]);
+    // Resize by the hour: one hour shorter pulls B back to Mon 16:00.
+    const end = await tableOf(s.a, s.planner, { kind: 'end', scale: 'day', from: MON, weeks: 1 });
+    const shorter = at(end, -1);
+    expect(shorter).toMatchObject({
+      estimateMinutes: 7 * H,
+      endsAt: { date: MON, minute: 16 * H },
+    });
+    expect(shorter.shifted.map((m) => [m.allocationId, m.after?.startsAt])).toEqual([
+      [s.b, { date: MON, minute: 16 * H }],
+    ]);
   });
 
-  it('refuses an end past the employment end, naming the last date (AC-16)', async () => {
+  it('quarter scale: 15-minute steps on the one day', async () => {
     const s = await setup();
-    const outcomes = await decode(
-      GestureOutcomeTable,
-      await table(s.ending, 'end-edge', s.a.token),
+    const table = await tableOf(s.b, s.planner, { kind: 'move', scale: 'quarter', from: TUE });
+    expect(table).toMatchObject({ scale: 'quarter', from: TUE, to: TUE });
+    const starts = table.positions.map((p) => p.startsAt);
+    expect(starts.every((s) => s.minute % 15 === 0)).toBe(true);
+    expect(at(table, 1).startsAt).toEqual({ date: TUE, minute: 9 * H + 15 });
+    expect(at(table, -1).startsAt).toEqual({ date: MON, minute: 17 * H - 15 });
+    const end = await tableOf(s.b, s.planner, { kind: 'end', scale: 'quarter', from: TUE });
+    // B ends at the day's end: on a one-day window its edge only goes back, a quarter at a time.
+    expect(end.positions.map((p) => p.estimateMinutes)).toEqual(
+      Array.from({ length: 31 }, (_, i) => (i + 1) * 15),
     );
-    const past = outcomes.positions.filter((p) => p.endsOn > day(25));
+    expect(at(end, -1)).toMatchObject({
+      estimateMinutes: 8 * H - 15,
+      endsAt: { date: TUE, minute: 17 * H - 15 },
+    });
+  });
+
+  it('sets touchesPast on steps before today (D-09, AC-06)', async () => {
+    const s = await setup();
+    const table = await tableOf(s.a, s.planner, {
+      kind: 'move',
+      scale: 'week',
+      from: PAST_MON,
+      weeks: 4,
+    });
+    const past = table.positions.filter((p) => p.startsAt.date < TODAY);
+    const future = table.positions.filter((p) => p.startsAt.date >= TODAY);
     expect(past.length).toBeGreaterThan(0);
-    for (const position of past) {
-      expect(position.refusal).toEqual({
-        code: 'scheduling.outside_employment_period',
-        rules: ['outside_employment_period'],
-        lastBookableDate: day(25),
-      });
-    }
-    for (const position of outcomes.positions.filter((p) => p.endsOn <= day(25))) {
-      expect(position.refusal).toBeNull();
-    }
+    expect(future.length).toBeGreaterThan(0);
+    for (const p of past) expect(p.touchesPast).toBe(true);
+    for (const p of future) expect(p.touchesPast).toBe(false);
   });
 
-  it('refuses every position of a closed project in the table (AC-16)', async () => {
+  it('serves a 4-week table at each scale quickly', async () => {
     const s = await setup();
-    for (const kind of ['move', 'start-edge', 'end-edge']) {
-      const outcomes = await decode(GestureOutcomeTable, await table(s.closed, kind, s.a.token));
-      expect(outcomes.positions.length).toBeGreaterThan(0);
-      for (const position of outcomes.positions) {
-        expect(position.refusal).toEqual({
-          code: 'scheduling.project_closed',
-          rules: [],
-          lastBookableDate: null,
+    const sizes: Record<string, number> = {};
+    const timings: Record<string, number> = {};
+    for (const [scale, weeks, from] of [
+      ['week', 4, MON],
+      ['day', 4, MON],
+      ['quarter', undefined, TUE],
+    ] as const) {
+      for (const kind of ['move', 'end']) {
+        const started = performance.now();
+        const table = await tableOf(s.a, s.planner, {
+          kind,
+          scale,
+          from,
+          ...(weeks ? { weeks } : {}),
         });
+        const ms = performance.now() - started;
+        sizes[`${kind}/${scale}`] = table.positions.length;
+        timings[`${kind}/${scale}`] = Math.round(ms);
+        // The request, its reads and the table; T10's budget for the table alone is 150 ms
+        // (checked on the domain function), this leaves room for the reads under load.
+        expect(ms, `${kind}/${scale}`).toBeLessThan(1000);
+        expect(table.positions.length).toBeLessThanOrEqual(200);
       }
     }
+    console.info('gesture table positions', sizes, 'request ms', timings);
+    expect(sizes['move/day']).toBeGreaterThan(sizes['move/week']!);
   });
 });

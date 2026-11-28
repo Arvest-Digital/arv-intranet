@@ -334,27 +334,35 @@ const writesOf = (
   for (const r of result.queue) {
     if (r.change === 'unchanged') continue;
     const before = stored.get(r.id) ?? null;
-    const after = new WorkAllocation({
-      id: r.id as AllocationId,
-      employeeId: before?.employeeId ?? ctx.employeeId,
-      projectId: r.projectId as ProjectId,
-      version: before === null ? 1 : before.version + 1,
-      startsOn: r.start.date,
-      startsAtMinute: r.start.minute,
-      estimateMinutes: r.estimateMinutes,
-      title: r.title,
-      pieces: plainPieces(r.pieces),
-    });
+    // Built from the stored allocations and the reflow's whole-minute layout: validating every
+    // write again costs most of a gesture table's time (T10), so construction skips it.
+    const after = new WorkAllocation(
+      {
+        id: r.id as AllocationId,
+        employeeId: before?.employeeId ?? ctx.employeeId,
+        projectId: r.projectId as ProjectId,
+        version: before === null ? 1 : before.version + 1,
+        startsOn: r.start.date,
+        startsAtMinute: r.start.minute,
+        estimateMinutes: r.estimateMinutes,
+        title: r.title,
+        pieces: plainPieces(r.pieces),
+      },
+      true,
+    );
     writes.push({
       allocationId: after.id,
       before,
       after,
-      history: new HistoryEntry({
-        changeKind: KIND[r.change],
-        before: before === null ? null : termsOf(before),
-        after: termsOf(after),
-        splitOf: r.change === 'createdBySplit' ? (r.splitOf as AllocationId | null) : null,
-      }),
+      history: new HistoryEntry(
+        {
+          changeKind: KIND[r.change],
+          before: before === null ? null : termsOf(before),
+          after: termsOf(after),
+          splitOf: r.change === 'createdBySplit' ? (r.splitOf as AllocationId | null) : null,
+        },
+        true,
+      ),
       touchesPast: r.touchesPast,
       overflow: r.overflow,
     });

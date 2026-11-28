@@ -1,130 +1,139 @@
 import { requirePermission, Today } from '@arv/kernel';
-import { Effect, Option } from 'effect';
-import { type AllocationId, addDays, type IsoDate } from '../domain/allocation';
+import { Effect, Either, Option } from 'effect';
+import type { AllocationId, IsoDate } from '../domain/allocation';
+import { changeLeave } from '../domain/effort-allocation';
 import {
   AllocationNotFound,
-  type AllocationRulesBroken,
-  type ProjectClosed,
+  type BoardWindowOutOfRange,
+  type DayWindowOutOfRange,
 } from '../domain/errors';
 import {
   type GestureKind,
-  type GesturePosition,
-  type GestureWeek,
-  gestureOutcomes,
+  type GestureStep,
+  type GestureWindow,
+  leavePositions,
+  refusedLeaveStep,
+  stepOf,
+  workGestureOutcomes,
 } from '../domain/gesture-outcomes';
+import type { Scale } from '../domain/layout';
 import { EDIT_ALLOCATIONS } from '../permissions';
-import {
-  bookingContext,
-  type ImpactDetails,
-  impactDetails,
-  loadProject,
-  loadResource,
-  loadSchedule,
-  weeksAround,
-} from './allocations/context';
-import { DAY_VIEW_WEEKS, dayWindow } from './day-view';
+import { readQueue, withLeaveReflow } from './allocations/queue';
+import { boardWindow } from './board';
+import { DAY_VIEW_MAX_WEEKS, DAY_VIEW_WEEKS, dayWindow } from './day-view';
 import { AllocationRepository } from './ports';
 
-/** The gesture and the day window it runs in (openapi.yaml `getGestureOutcomes` query). */
+/** The gesture, the view's scale and its window (contract `GestureStepsQuery`). */
 export interface GestureOutcomesQuery {
   readonly kind: GestureKind;
+  readonly scale: Scale;
   readonly from?: IsoDate;
   readonly weeks?: number;
 }
 
-/** One reachable position: allowed with its impact, or refused with the drop's reason. */
-export interface GestureOutcomeView extends GesturePosition {
-  /** The affected weeks after letting go here; empty when refused. */
-  readonly weeks: ReadonlyArray<GestureWeek>;
-  /** What letting go here makes worse; empty lists save without a confirmation. Null when refused. */
-  readonly impact: ImpactDetails | null;
-  readonly refusal: AllocationRulesBroken | ProjectClosed | null;
-}
-
+/** The outcome table of one gesture (contract `GestureStepTable`). */
 export interface GestureOutcomeTable {
   readonly allocationId: AllocationId;
-  /** The version the table was computed at; the drop sends it back (AC-17). */
+  /** Informational: the drop sends the version the bar showed (AC-17). */
   readonly version: number;
   readonly kind: GestureKind;
+  readonly scale: Scale;
   readonly from: IsoDate;
   readonly to: IsoDate;
-  readonly positions: ReadonlyArray<GestureOutcomeView>;
+  readonly positions: ReadonlyArray<GestureStep>;
 }
 
-const daysBetween = (from: IsoDate, to: IsoDate): number =>
-  Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
+/**
+ * The window of each scale (ADR-0003 «Steps per view»): `week` is the weeks board's (1–12 weeks,
+ * `BoardWindowOutOfRange`), `day` the week view's (1–4 weeks), `quarter` the timeline's one day
+ * `from` (`weeks` absent or 1). Both day-based windows answer `DayWindowOutOfRange`.
+ */
+const windowOf = (
+  today: IsoDate,
+  query: GestureOutcomesQuery,
+): Effect.Effect<GestureWindow, BoardWindowOutOfRange | DayWindowOutOfRange> => {
+  switch (query.scale) {
+    case 'week':
+      return boardWindow(today, query.from, query.weeks);
+    case 'day':
+      return dayWindow(today, query.from, query.weeks ?? DAY_VIEW_WEEKS);
+    case 'quarter': {
+      const date = query.from ?? today;
+      const weeks = query.weeks === undefined || query.weeks === 1 ? 1 : DAY_VIEW_MAX_WEEKS + 1;
+      return dayWindow(today, date, weeks).pipe(Effect.as({ from: date, to: date }));
+    }
+  }
+};
 
 /**
- * Critical flow 3, flow 9: every position one gesture on one allocation can reach in the day
- * window, computed once at gesture start (schedule-daily-view AC-13–AC-16, AC-19; ADR-0004).
- * Read only; the drop is `changeAllocation`, recomputed on fresh data.
+ * Critical flow «gesture» (schedule-effort-allocations ADR-0003; AC-06, AC-08–AC-10): every
+ * position one gesture on one allocation can reach in the view's window at its scale, computed
+ * once at gesture start. Read only; the drop is `changeAllocation`, recomputed on fresh data.
  *
- * - Missing `scheduling:edit-allocations` → `PermissionDenied`, nothing read (AC-18).
- * - A window of more than 4 weeks or outside the board's limits → `DayWindowOutOfRange` (AC-03).
+ * - Missing `scheduling:edit-allocations` → `PermissionDenied`, nothing read.
+ * - A window outside its scale's limits → `BoardWindowOutOfRange` / `DayWindowOutOfRange`.
  * - Gone → `AllocationNotFound`.
- * - Redaction (QG-2): edit-allocations sees employment ends, so nothing is cut at one. The table
- *   names projects only of work allocations (leave has no interval and is named by no list), so a
- *   leave type never shows; the moved allocation is named by id only.
- * - The resource's holidays and other allocations are read over the window plus the allocation's
- *   length on each side, so every position is stepped and judged on real working days.
+ * - The person's queue, terms, holidays and close dates are read as the save reads them (without
+ *   its lock), and each work position runs the save's command, so a position predicts the save
+ *   exactly on the data it was computed from. Leave positions run the leave save and its reflow.
+ * - Redaction as the board: positions name only work allocations (leave is never reflowed into
+ *   `shifted`), so no leave type shows; edit-allocations sees employment ends.
  */
 export const getGestureOutcomes = (id: AllocationId, query: GestureOutcomesQuery) =>
   Effect.gen(function* () {
     yield* requirePermission(EDIT_ALLOCATIONS);
     const today = yield* (yield* Today).date;
-    const window = yield* dayWindow(today, query.from, query.weeks ?? DAY_VIEW_WEEKS);
+    const window = yield* windowOf(today, query);
 
-    const allocations = yield* AllocationRepository;
-    const found = yield* allocations.findById(id);
+    const found = yield* (yield* AllocationRepository).findAllocation(id);
     if (Option.isNone(found)) return yield* new AllocationNotFound({ allocationId: id });
-    const { allocation } = found.value;
-
-    const startsOn = allocation.segments[0].startsOn;
-    const endsOn = allocation.segments[allocation.segments.length - 1]?.endsOn ?? startsOn;
-    // A move shifts the whole span; holidays on the way can stretch it, so leave room for both.
-    const pad = 2 * daysBetween(startsOn, endsOn) + 28;
-    const span = weeksAround([
-      addDays(window.from, -pad),
-      addDays(window.to, pad),
-      startsOn,
-      endsOn,
+    const queue = yield* readQueue(found.value.allocation.employeeId, today, [
+      window.from,
+      window.to,
     ]);
+    const current = queue.all.find((a) => a.id === id);
+    if (current === undefined) return yield* new AllocationNotFound({ allocationId: id });
 
-    const project = yield* loadProject(allocation.projectId);
-    const facts = yield* loadResource(allocation.employeeId, span);
-    const schedule = yield* loadSchedule(allocation.employeeId, span, facts, id);
+    let positions: ReadonlyArray<GestureStep>;
+    if (current.kind === 'work') {
+      positions = workGestureOutcomes({
+        queue: queue.work,
+        allocation: current,
+        kind: query.kind,
+        scale: query.scale,
+        window,
+        ctx: queue.context(),
+      });
+    } else {
+      const project = queue.projects.get(current.projectId);
+      // The queue reads the project of every allocation it holds.
+      if (project === undefined) return yield* Effect.dieMessage(`project of ${id} not read`);
+      const ctx = queue.leaveContext(project);
+      positions = leavePositions(current, query.kind, window, queue.calendar).map((position) => {
+        const changed = changeLeave(
+          current,
+          current.version,
+          { startsOn: position.startsOn, endsOn: position.endsOn },
+          ctx,
+        );
+        if (Either.isRight(changed)) {
+          const aimed = {
+            start: { date: position.startsOn, minute: 0 },
+            end: { date: position.endsOn, minute: 1440 },
+          };
+          return stepOf(position.steps, id, withLeaveReflow(queue, changed.right), aimed);
+        }
+        // The leave's own version is sent, so it never conflicts.
+        if (changed.left._tag === 'AllocationVersionConflict') throw changed.left;
+        return refusedLeaveStep(position, changed.left);
+      });
+    }
 
-    const positions = gestureOutcomes({
-      allocation,
-      kind: query.kind,
-      window: { from: window.from, to: window.to },
-      schedule,
-      holidays: facts.holidays,
-      ctx: bookingContext(today, facts, project),
-    }).map(
-      (outcome): GestureOutcomeView =>
-        outcome._tag === 'Allowed'
-          ? {
-              steps: outcome.steps,
-              startsOn: outcome.startsOn,
-              endsOn: outcome.endsOn,
-              weeks: outcome.weeks,
-              impact: impactDetails(outcome.impact),
-              refusal: null,
-            }
-          : {
-              steps: outcome.steps,
-              startsOn: outcome.startsOn,
-              endsOn: outcome.endsOn,
-              weeks: [],
-              impact: null,
-              refusal: outcome.reason,
-            },
-    );
     const table: GestureOutcomeTable = {
-      allocationId: allocation.id,
-      version: allocation.version,
+      allocationId: current.id,
+      version: current.version,
       kind: query.kind,
+      scale: query.scale,
       from: window.from,
       to: window.to,
       positions,
