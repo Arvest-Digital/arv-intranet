@@ -101,7 +101,8 @@ export function ImportPage({ data }: { data: ImportPageData }) {
 
 /**
  * The columns the api reads (`modules/scheduling/src/domain/import-rows.ts`): one row per
- * allocation, a daily start and end time on work rows, and the retired rate refused (PRD §8).
+ * allocation, a start and an estimate on work rows (schedule-effort-allocations AC-22), whole days
+ * on leave rows; date ranges, daily end times and the retired rate refused on work rows.
  */
 const COLUMNS: ReadonlyArray<readonly [name: string, required: string, cell: string]> = [
   ['Employee', 'Yes', 'Full name'],
@@ -112,10 +113,11 @@ const COLUMNS: ReadonlyArray<readonly [name: string, required: string, cell: str
   ['Employment end', '', 'YYYY-MM-DD'],
   ['Project', 'Yes', 'Project name'],
   ['Project type', '', 'client, internal, bench, training or leave; empty means client'],
-  ['Start', 'Yes', 'First day, YYYY-MM-DD'],
-  ['End', 'Yes', 'Last day, YYYY-MM-DD'],
-  ['Start time', 'Work rows', 'Daily start, HH:MM in 15-minute steps, e.g. 09:00'],
-  ['End time', 'Work rows', 'Daily end, after the start and by 24:00, e.g. 13:00'],
+  ['Start', 'Yes', 'Start date, YYYY-MM-DD'],
+  ['Start time', 'Work rows', 'HH:MM in 15-minute steps, e.g. 09:00'],
+  ['Estimate', 'Work rows', 'Hours in 15-minute steps, e.g. 20 or 7.5'],
+  ['Title', '', 'Up to 200 characters'],
+  ['End', 'Leave rows', 'Last day of leave, YYYY-MM-DD'],
 ];
 
 function SpreadsheetColumns() {
@@ -123,9 +125,10 @@ function SpreadsheetColumns() {
     <section className="mt-5 flex flex-col gap-2">
       <h2 className="text-sm font-medium">The spreadsheet</h2>
       <p className="text-[13px] text-muted-foreground">
-        A CSV file with a header row and one row per allocation; columns may come in any order.
-        Leave rows take whole working days, so they leave Start time and End time empty. Rows with
-        Hours or Per (hours per day or week) are refused: give a start and end time instead.
+        A CSV file with a header row and one row per allocation; columns may come in any order. Work
+        is laid out from its start over the person&rsquo;s working hours, in file order. Leave rows
+        take whole working days: Start and End only. Work rows with an End date, an End time, or
+        Hours or Per (hours per day or week) are refused: give a start time and an estimate instead.
       </p>
       <div className="rounded-lg border border-border">
         <Table aria-label="Spreadsheet columns" className="text-[13px]">

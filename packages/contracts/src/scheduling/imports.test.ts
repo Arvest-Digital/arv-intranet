@@ -55,7 +55,38 @@ const confirmationRequired = {
       projectsToCreate: 42,
       allocationsToCreate: 180,
       incompleteRecords: 2,
-      overbookedWeeks: [{ fullName: 'Test User 5', weekStart: '2026-11-16', overMinutes: 240 }],
+      overbookedWeeks: [],
+      // schedule-effort-allocations AC-22: each row with its laid-out end.
+      rows: [
+        {
+          row: 2,
+          fullName: 'Test User 5',
+          project: 'Test Atlas',
+          kind: 'work',
+          startsOn: '2026-11-16',
+          startsAtMinute: 600,
+          estimateMinutes: 1200,
+          title: 'Login page',
+          endsOn: '2026-11-18',
+          endsAtMinute: 840,
+          parts: 1,
+          needsAttention: false,
+        },
+        {
+          row: 3,
+          fullName: 'Test User 5',
+          project: 'Test Annual leave',
+          kind: 'leave',
+          startsOn: '2026-12-21',
+          startsAtMinute: null,
+          estimateMinutes: null,
+          title: null,
+          endsOn: '2026-12-24',
+          endsAtMinute: null,
+          parts: 1,
+          needsAttention: false,
+        },
+      ],
     },
   },
 };
@@ -93,6 +124,15 @@ describe('scheduling import contracts', () => {
       const body = Schema.decodeUnknownSync(ApiErrorBody)(example);
       expect(decodes(details as Schema.Schema<unknown, unknown>, body.error.details)).toBe(true);
     }
+  });
+
+  it('ImportPreview requires the laid-out rows and refuses an unknown row kind', () => {
+    const details = confirmationRequired.error.details;
+    const { rows: _, ...withoutRows } = details;
+    expect(decodes(ImportPreview, withoutRows)).toBe(false);
+    expect(
+      decodes(ImportPreview, { ...details, rows: [{ ...details.rows[0], kind: 'range' }] }),
+    ).toBe(false);
   });
 
   it('ImportProblemRowsDetails refuses an unknown reason and an empty list', () => {

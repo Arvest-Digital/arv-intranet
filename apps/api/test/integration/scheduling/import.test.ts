@@ -38,12 +38,17 @@ import { api, resetDb, withDb } from '../../helpers';
 
 beforeEach(resetDb);
 
+/** schedule-effort-allocations rows (AC-22): start date, start time, estimate in hours, title; End for leave. */
 const HEADER =
-  'Employee,Team,Contract hours,Working days,Employment start,Employment end,Project,Project type,Start,End,Start time,End time';
+  'Employee,Team,Contract hours,Working days,Employment start,Employment end,Project,Project type,Start,Start time,Estimate,Title,End';
 const line = (...cells: string[]) => cells.join(',');
 const csv = (...rows: string[]) => [HEADER, ...rows].join('\n');
 
-/** Past and future rows: the import brings in the plan as it stands, history included. */
+/**
+ * Past and future rows: the import brings in the plan as it stands, history included. Test Ada's
+ * second row starts inside her first (Tue 13:00) and splits it (D-06); Test Grace has no contract
+ * hours, so nothing can be laid out for her (AC-06).
+ */
 const CLEAN = csv(
   line(
     'Test Ada',
@@ -55,9 +60,10 @@ const CLEAN = csv(
     'Test Atlas',
     'client',
     '2026-01-05',
-    '2026-01-30',
-    '08:00',
-    '18:00',
+    '10:00',
+    '20',
+    '',
+    '',
   ),
   line(
     'Test Ada',
@@ -68,10 +74,11 @@ const CLEAN = csv(
     '',
     'Test Orion',
     '',
-    '2026-02-02',
-    '2026-02-27',
-    '09:00',
-    '17:00',
+    '2026-01-06',
+    '13:00',
+    '4',
+    'Login page',
+    '',
   ),
   line(
     'Test Grace',
@@ -83,9 +90,10 @@ const CLEAN = csv(
     'Test Atlas',
     '',
     '2026-01-05',
-    '2026-01-30',
     '09:00',
-    '13:00',
+    '7.5',
+    '',
+    '',
   ),
   line(
     'Test Alan',
@@ -97,9 +105,10 @@ const CLEAN = csv(
     'Test Annual leave',
     'leave',
     '2026-12-21',
+    '',
+    '',
+    '',
     '2026-12-24',
-    '',
-    '',
   ),
 );
 
@@ -192,16 +201,77 @@ describe('POST /scheduling/import', () => {
       code: 'scheduling.import_confirmation_required',
       message: 'Review the import before confirming',
     });
-    expect(Schema.decodeUnknownSync(ImportPreview)(error.details)).toEqual({
+    const preview = Schema.decodeUnknownSync(ImportPreview)(error.details);
+    expect(preview).toMatchObject({
       employeeRecordsToCreate: 3,
       projectsToCreate: 2,
-      allocationsToCreate: 4,
+      // Test Atlas is split in two by Test Orion.
+      allocationsToCreate: 5,
       incompleteRecords: 1,
-      // Test Ada: 10 h a day, 50 h a week on 40 → 10 h over in each week of January.
-      overbookedWeeks: ['2026-01-05', '2026-01-12', '2026-01-19', '2026-01-26'].map(
-        (weekStart) => ({ fullName: 'Test Ada', weekStart, overMinutes: 600 }),
-      ),
+      overbookedWeeks: [],
     });
+    // Each row with its laid-out end (AC-22): working hours 09:00–17:00.
+    expect(
+      preview.rows.map((r) => [
+        r.row,
+        r.fullName,
+        r.project,
+        r.kind,
+        r.startsOn,
+        r.startsAtMinute,
+        r.estimateMinutes,
+        r.title,
+        r.endsOn,
+        r.endsAtMinute,
+        r.parts,
+        r.needsAttention,
+      ]),
+    ).toEqual([
+      // Mon 10–17, Tue 09–13, [Orion], Wed 09–17, Thu 09–10.
+      [
+        2,
+        'Test Ada',
+        'Test Atlas',
+        'work',
+        '2026-01-05',
+        600,
+        1200,
+        null,
+        '2026-01-08',
+        600,
+        2,
+        false,
+      ],
+      [
+        3,
+        'Test Ada',
+        'Test Orion',
+        'work',
+        '2026-01-06',
+        780,
+        240,
+        'Login page',
+        '2026-01-06',
+        1020,
+        1,
+        false,
+      ],
+      [4, 'Test Grace', 'Test Atlas', 'work', '2026-01-05', 540, 450, null, null, null, 1, true],
+      [
+        5,
+        'Test Alan',
+        'Test Annual leave',
+        'leave',
+        '2026-12-21',
+        null,
+        null,
+        null,
+        '2026-12-24',
+        null,
+        1,
+        false,
+      ],
+    ]);
     expect(await everything()).toEqual(NOTHING);
   });
 
@@ -215,56 +285,99 @@ describe('POST /scheduling/import', () => {
       importedBy: { id: s.importer.id, name: 'Test Importer' },
       employeeRecordsCreated: 3,
       projectsCreated: 2,
-      allocationsCreated: 4,
+      allocationsCreated: 5,
     });
 
     expect(await everything()).toEqual({
       records: 3,
       teams: 1,
       projects: 3,
-      allocations: 4,
-      segments: 4,
-      history: 4,
+      allocations: 5,
+      // Atlas 2 + 2 days, Orion 1, leave 1; none for Test Grace (incomplete record).
+      segments: 6,
+      history: 5,
       runs: 1,
     });
     expect(
       await select(
-        `SELECT DISTINCT change_kind, effective_from, before_values, changed_by
+        `SELECT DISTINCT change_kind, split_of, before_values, changed_by
            FROM scheduling.allocation_history`,
       ),
     ).toEqual([
-      {
-        change_kind: 'imported',
-        effective_from: null,
-        before_values: null,
-        changed_by: s.importer.id,
-      },
+      { change_kind: 'imported', split_of: null, before_values: null, changed_by: s.importer.id },
     ]);
+    // The stored terms and layout (D-03), as the queue laid them out.
     expect(
       await select(
-        `SELECT r.full_name, p.name AS project, s.starts_on::text, s.ends_on::text, s.starts_at_minute, s.ends_at_minute,
-                a.version, a.last_changed_by
+        `SELECT r.full_name, p.name AS project, a.starts_on::text AS start, a.starts_at_minute AS at,
+                a.estimate_minutes AS estimate, a.title, a.version, a.last_changed_by,
+                coalesce(
+                  (SELECT json_agg(json_build_array(s.starts_on::text, s.ends_on::text, s.starts_at_minute, s.ends_at_minute)
+                                   ORDER BY s.starts_on)
+                     FROM scheduling.allocation_segments s WHERE s.allocation_id = a.id),
+                  '[]'::json) AS layout
            FROM scheduling.allocations a
-           JOIN scheduling.allocation_segments s ON s.allocation_id = a.id
            JOIN org.employee_records r ON r.id = a.employee_id
            JOIN projects.projects p ON p.id = a.project_id
-          ORDER BY r.full_name, s.starts_on`,
+          ORDER BY r.full_name, a.starts_on NULLS LAST, a.starts_at_minute, p.name`,
       ),
     ).toEqual(
-      [
-        ['Test Ada', 'Test Atlas', '2026-01-05', '2026-01-30', 480, 1080],
-        ['Test Ada', 'Test Orion', '2026-02-02', '2026-02-27', 540, 1020],
-        ['Test Alan', 'Test Annual leave', '2026-12-21', '2026-12-24', null, null],
-        ['Test Grace', 'Test Atlas', '2026-01-05', '2026-01-30', 540, 780],
-      ].map(([full_name, project, starts_on, ends_on, starts_at_minute, ends_at_minute]) => ({
+      (
+        [
+          [
+            'Test Ada',
+            'Test Atlas',
+            '2026-01-05',
+            600,
+            660,
+            null,
+            [
+              ['2026-01-05', '2026-01-05', 600, 1020],
+              ['2026-01-06', '2026-01-06', 540, 780],
+            ],
+          ],
+          [
+            'Test Ada',
+            'Test Orion',
+            '2026-01-06',
+            780,
+            240,
+            'Login page',
+            [['2026-01-06', '2026-01-06', 780, 1020]],
+          ],
+          [
+            'Test Ada',
+            'Test Atlas',
+            '2026-01-07',
+            540,
+            540,
+            null,
+            [
+              ['2026-01-07', '2026-01-07', 540, 1020],
+              ['2026-01-08', '2026-01-08', 540, 600],
+            ],
+          ],
+          [
+            'Test Alan',
+            'Test Annual leave',
+            null,
+            null,
+            null,
+            null,
+            [['2026-12-21', '2026-12-24', null, null]],
+          ],
+          ['Test Grace', 'Test Atlas', '2026-01-05', 540, 450, null, []],
+        ] as const
+      ).map(([full_name, project, start, at, estimate, title, layout]) => ({
         full_name,
         project,
-        starts_on,
-        ends_on,
-        starts_at_minute,
-        ends_at_minute,
+        start,
+        at,
+        estimate,
+        title,
         version: 1,
         last_changed_by: s.importer.id,
+        layout,
       })),
     );
 
@@ -311,10 +424,12 @@ describe('POST /scheduling/import', () => {
           'Test Atlas',
           '',
           '2026-01-05',
-          '2026-01-30',
           '09:00',
-          '17:00',
+          '8',
+          '',
+          '',
         ),
+        // The old format: a date range with a daily interval (AC-22).
         line(
           'Test Bob',
           '',
@@ -325,9 +440,10 @@ describe('POST /scheduling/import', () => {
           'Test Atlas',
           '',
           '2026-01-05',
+          '09:00',
+          '',
+          '',
           '2026-01-30',
-          '',
-          '',
         ),
       ),
       true,
@@ -338,7 +454,7 @@ describe('POST /scheduling/import', () => {
     expect(error).toMatchObject({
       _tag: 'ValidationError',
       code: 'scheduling.import_problem_rows',
-      message: '2 rows need fixing; nothing was imported',
+      message: '2 rows need fixing; nothing was imported (3 problems)',
     });
     expect(Schema.decodeUnknownSync(ImportProblemRowsDetails)(error.details).rows).toEqual([
       {
@@ -346,7 +462,13 @@ describe('POST /scheduling/import', () => {
         reason: 'similar_name',
         message: '«Test Ada» already has an employee record; the import only creates new ones',
       },
-      { row: 3, reason: 'empty_hours', message: 'Start time and End time are empty' },
+      { row: 3, reason: 'empty_hours', message: 'Estimate is empty' },
+      {
+        row: 3,
+        reason: 'invalid_allocation',
+        message:
+          'A date range can no longer be imported for work: give the Start date, a Start time and an Estimate in hours, and leave End empty; the end is laid out over the working hours',
+      },
     ]);
     expect(await count('scheduling.allocations')).toBe(0);
     expect(await count('org.employee_records')).toBe(1);
@@ -358,7 +480,7 @@ describe('POST /scheduling/import', () => {
     expect(res.status).toBe(400);
     expect(await errorOf(res)).toMatchObject({
       code: 'platform.validation_failed',
-      message: 'The header row lacks the columns «Project», «Start», «End»',
+      message: 'The header row lacks the columns «Project», «Start»',
     });
   });
 
@@ -425,7 +547,7 @@ describe('the commit in one unit of work (ADR-0006)', () => {
           AllocationHistoryRepository,
           Effect.map(AllocationHistoryRepository, (real) => ({
             ...real,
-            appendMany: () => Effect.dieMessage('history write failed mid-commit'),
+            appendTerms: () => Effect.dieMessage('history write failed mid-commit'),
           })),
         ),
         Effect.provide(appLayer),

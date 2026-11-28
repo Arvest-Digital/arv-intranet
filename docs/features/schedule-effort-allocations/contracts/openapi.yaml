@@ -840,6 +840,49 @@ components:
           type: array
           items: { $ref: "#/components/schemas/GestureStepOutcome" }
 
+    # The one-time import (T11, AC-22): replaces resource-scheduling `ImportPreview` (details of
+    # `scheduling.import_confirmation_required` on `importSpreadsheet`, shape otherwise unchanged).
+    ImportPreview:
+      description: |
+        `scheduling.import_confirmation_required` (AC-30, AC-22). A work row gives a start date, a
+        `Start time`, an `Estimate` in hours and an optional `Title`; a work row with an `End` date
+        (a range), an `End time` (an interval) or `Hours` / `Per` is a problem row
+        (`scheduling.import_problem_rows`) explaining what to give instead. `rows` shows each row as
+        the person's queue laid it out, in file order (ripple and split apply, D-04–D-06).
+        `allocationsToCreate` counts split parts; `overbookedWeeks` stays empty (D-16).
+      type: object
+      required: [employeeRecordsToCreate, projectsToCreate, allocationsToCreate, incompleteRecords, overbookedWeeks, rows]
+      additionalProperties: false
+      properties:
+        employeeRecordsToCreate: { type: integer, minimum: 0 }
+        projectsToCreate: { type: integer, minimum: 0 }
+        allocationsToCreate: { type: integer, minimum: 0 }
+        incompleteRecords: { type: integer, minimum: 0, description: Employee records still incomplete after the import }
+        overbookedWeeks:
+          type: array
+          maxItems: 0
+          items: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/ImportResourceWeekOver" }
+        rows:
+          type: array
+          items: { $ref: "#/components/schemas/ImportPreviewRow" }
+    ImportPreviewRow:
+      type: object
+      required: [row, fullName, project, kind, startsOn, startsAtMinute, estimateMinutes, title, endsOn, endsAtMinute, parts, needsAttention]
+      additionalProperties: false
+      properties:
+        row: { type: integer, minimum: 1 }
+        fullName: { type: string, maxLength: 200 }
+        project: { type: string }
+        kind: { type: string, enum: [work, leave] }
+        startsOn: { type: string, format: date, description: "Work: its start after the queue laid it out; leave: its first day" }
+        startsAtMinute: { type: [integer, "null"], description: Null for leave }
+        estimateMinutes: { type: [number, "null"], minimum: 0, description: Null for leave }
+        title: { type: [string, "null"] }
+        endsOn: { type: [string, "null"], format: date, description: "The computed end (work) or last day (leave); null for work no working time could take (incomplete record)" }
+        endsAtMinute: { type: [integer, "null"], description: Null for leave }
+        parts: { type: integer, minimum: 1, description: More than one when a later row's start split it (D-06) }
+        needsAttention: { type: boolean, description: "Runs past the employment end or the close date, or found no working time (AC-08)" }
+
   examples:
     AllocationTerms:
       summary: AC-01 — Mon 10:00 + 20 h

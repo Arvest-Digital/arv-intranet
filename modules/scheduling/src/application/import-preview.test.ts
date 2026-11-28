@@ -8,12 +8,14 @@ import {
   ImportPermissionsMissing,
   type ImportProblemRows,
 } from '../domain/errors';
+import { INTERVAL_ROW_MESSAGE, RANGE_ROW_MESSAGE, RATE_ROW_MESSAGE } from '../domain/import-rows';
 import { EDIT_ALLOCATIONS } from '../permissions';
 import { planImport, previewImport } from './import-preview';
 import { makeSchedulingFakes, type SchedulingFakes } from './testing';
 
+/** schedule-effort-allocations rows (AC-22): start date, start time, estimate in hours, title; End for leave. */
 const HEADER =
-  'Employee,Team,Contract hours,Working days,Employment start,Employment end,Project,Project type,Start,End,Start time,End time';
+  'Employee,Team,Contract hours,Working days,Employment start,Employment end,Project,Project type,Start,Start time,Estimate,Title,End';
 
 const line = (...cells: string[]) => cells.join(',');
 const csv = (...rows: string[]) => [HEADER, ...rows].join('\n');
@@ -60,9 +62,10 @@ const CLEAN = csv(
     'Atlas',
     'client',
     '2026-11-02',
-    '2026-11-27',
-    '09:00',
-    '14:00',
+    '10:00',
+    '20',
+    '',
+    '',
   ),
   line(
     'Ada Lovelace',
@@ -73,10 +76,11 @@ const CLEAN = csv(
     '',
     'Orion',
     '',
-    '2026-11-02',
-    '2026-11-27',
+    '2026-11-04',
     '14:00',
-    '18:00',
+    '4',
+    'Login page',
+    '',
   ),
   line(
     'Grace Hopper',
@@ -88,9 +92,10 @@ const CLEAN = csv(
     'Atlas',
     '',
     '2026-11-02',
-    '2026-11-27',
     '09:00',
-    '13:00',
+    '7.5',
+    '',
+    '',
   ),
   line(
     'Alan Turing',
@@ -102,11 +107,16 @@ const CLEAN = csv(
     'Annual leave',
     'leave',
     '2026-12-21',
+    '',
+    '',
+    '',
     '2026-12-24',
-    '',
-    '',
   ),
 );
+
+/** A work row for Ada with the given start, start time and estimate. */
+const ada = (start: string, at: string, estimate: string, project = 'Atlas') =>
+  line('Ada Lovelace', '', '40', '', '2025-01-06', '', project, '', start, at, estimate, '', '');
 
 describe('previewImport — permissions (AC-33)', () => {
   it('refuses naming every missing permission, before reading the file', async () => {
@@ -132,8 +142,8 @@ describe('previewImport — permissions (AC-33)', () => {
   });
 });
 
-describe('previewImport — a clean file (AC-30)', () => {
-  it('counts records, projects and allocations, incomplete records and overbooked weeks', async () => {
+describe('previewImport — a clean file (AC-30, AC-22)', () => {
+  it('counts what it creates and shows every row laid out with its computed end', async () => {
     fakes.seedProject({ name: 'Orion', type: 'internal' });
 
     const preview = right(await run(previewImport(CLEAN)));
@@ -145,10 +155,69 @@ describe('previewImport — a clean file (AC-30)', () => {
       allocationsToCreate: 4,
       // Grace Hopper has no contract hours and no start (AC-06).
       incompleteRecords: 1,
-      // Ada: 5 h + 4 h a day = 45 h a week on 40 → 5 h over in each of the 4 weeks.
-      overbookedWeeks: ['2026-11-02', '2026-11-09', '2026-11-16', '2026-11-23'].map(
-        (weekStart) => ({ fullName: 'Ada Lovelace', weekStart, overMinutes: 300 }),
-      ),
+      // The queue never overbooks (D-16).
+      overbookedWeeks: [],
+      rows: [
+        // AC-01: Mon 10:00 + 20 h over 09–17 → ends Wed 14:00.
+        {
+          row: 2,
+          fullName: 'Ada Lovelace',
+          project: 'Atlas',
+          kind: 'work',
+          startsOn: '2026-11-02',
+          startsAtMinute: 600,
+          estimateMinutes: 1200,
+          title: null,
+          endsOn: '2026-11-04',
+          endsAtMinute: 840,
+          parts: 1,
+          needsAttention: false,
+        },
+        // Starts where Atlas ends: Wed 14–17, Thu 09–10.
+        {
+          row: 3,
+          fullName: 'Ada Lovelace',
+          project: 'Orion',
+          kind: 'work',
+          startsOn: '2026-11-04',
+          startsAtMinute: 840,
+          estimateMinutes: 240,
+          title: 'Login page',
+          endsOn: '2026-11-05',
+          endsAtMinute: 600,
+          parts: 1,
+          needsAttention: false,
+        },
+        // An incomplete record has no working time to lay the estimate out over.
+        {
+          row: 4,
+          fullName: 'Grace Hopper',
+          project: 'Atlas',
+          kind: 'work',
+          startsOn: '2026-11-02',
+          startsAtMinute: 540,
+          estimateMinutes: 450,
+          title: null,
+          endsOn: null,
+          endsAtMinute: null,
+          parts: 1,
+          needsAttention: true,
+        },
+        {
+          row: 5,
+          fullName: 'Alan Turing',
+          project: 'Annual leave',
+          kind: 'leave',
+          startsOn: '2026-12-21',
+          startsAtMinute: null,
+          estimateMinutes: null,
+          title: null,
+          endsOn: '2026-12-24',
+          endsAtMinute: null,
+          parts: 1,
+          needsAttention: false,
+        },
+      ],
     });
   });
 
@@ -166,22 +235,51 @@ describe('previewImport — a clean file (AC-30)', () => {
       { name: 'Orion', type: 'client' },
       { name: 'Annual leave', type: 'leave' },
     ]);
-    expect(
-      planned.allocations.map((a) => [a.segment.startsAtMinute, a.segment.endsAtMinute]),
-    ).toEqual([
-      [540, 840],
-      [840, 1080],
-      [540, 780],
-      [null, null],
+    expect(planned.allocations.map((a) => [a.row, a.kind, a.startsOn])).toEqual([
+      [2, 'work', '2026-11-02'],
+      [3, 'work', '2026-11-04'],
+      [4, 'work', '2026-11-02'],
+      [5, 'leave', '2026-12-21'],
     ]);
   });
 
-  it('subtracts public holidays from capacity', async () => {
-    fakes.seedHoliday('2026-11-04');
+  it('lays rows out through the queue in file order: ripple and split apply (D-04–D-06)', async () => {
     const preview = right(
       await run(
         previewImport(
           csv(
+            ada('2026-11-02', '09:00', '8'),
+            ada('2026-11-03', '09:00', '8'),
+            ada('2026-11-02', '13:00', '2', 'Orion'),
+          ),
+        ),
+      ),
+    );
+    // Row 4 cuts row 2 at Mon 13:00: row 2 becomes two parts, row 3 is pushed 2 h.
+    expect(
+      preview.rows.map((r) => [
+        r.row,
+        r.startsOn,
+        r.startsAtMinute,
+        r.endsOn,
+        r.endsAtMinute,
+        r.parts,
+      ]),
+    ).toEqual([
+      [2, '2026-11-02', 540, '2026-11-03', 660, 2],
+      [3, '2026-11-03', 660, '2026-11-04', 660, 1],
+      [4, '2026-11-02', 780, '2026-11-02', 900, 1],
+    ]);
+    expect(preview.allocationsToCreate).toBe(4);
+  });
+
+  it('skips public holidays and leave days of the file when laying work out (AC-02)', async () => {
+    fakes.seedHoliday('2026-11-03');
+    const preview = right(
+      await run(
+        previewImport(
+          csv(
+            ada('2026-11-02', '10:00', '20'),
             line(
               'Ada Lovelace',
               '',
@@ -189,19 +287,23 @@ describe('previewImport — a clean file (AC-30)', () => {
               '',
               '2025-01-06',
               '',
-              'Atlas',
+              'Annual leave',
+              'leave',
+              '2026-11-05',
               '',
-              '2026-11-02',
-              '2026-11-06',
-              '09:00',
-              '17:00',
+              '',
+              '',
+              '2026-11-05',
             ),
           ),
         ),
       ),
     );
-    // 4 working days × 8 h = 32 h on a 32 h week: fully booked, not over.
-    expect(preview.overbookedWeeks).toEqual([]);
+    // Mon 7 h, Tue holiday, Wed 8 h, Thu leave, Fri 5 h → ends Fri 14:00.
+    expect(preview.rows.map((r) => [r.row, r.endsOn, r.endsAtMinute])).toEqual([
+      [2, '2026-11-06', 840],
+      [3, '2026-11-05', null],
+    ]);
   });
 });
 
@@ -221,9 +323,10 @@ describe('previewImport — problem rows (AC-31)', () => {
               'Atlas',
               '',
               '2026-11-02',
-              '2026-11-06',
               '09:00',
-              '17:00',
+              '8',
+              '',
+              '',
             ),
             line(
               'Grace Hopper',
@@ -235,9 +338,10 @@ describe('previewImport — problem rows (AC-31)', () => {
               'Atlas',
               '',
               '2026-11-02',
-              '2026-11-06',
               '09:00',
-              '17:00',
+              '8',
+              '',
+              '',
             ),
           ),
         ),
@@ -251,9 +355,8 @@ describe('previewImport — problem rows (AC-31)', () => {
         message:
           'Contract hours of «Ada Lovelace» must be above 0 and at most 60 a week, in whole minutes',
       },
-      // Grace's allocation also falls after her (broken) employment end.
+      // Grace's record is refused, so her rows are not laid out.
       expect.objectContaining({ row: 3, reason: 'end_before_start' }),
-      expect.objectContaining({ row: 3, reason: 'outside_employment_period' }),
     ]);
     expect(problems.rows[1]?.message).toBe(
       'Employment end 2025-12-31 of «Grace Hopper» is before its start 2026-01-01',
@@ -279,9 +382,10 @@ describe('previewImport — problem rows (AC-31)', () => {
               'atlas web',
               '',
               '2026-11-02',
-              '2026-11-06',
               '09:00',
-              '17:00',
+              '8',
+              '',
+              '',
             ),
             // A closed project's name is free (AC-24): no look-alike there.
             line(
@@ -294,9 +398,10 @@ describe('previewImport — problem rows (AC-31)', () => {
               'old atlas',
               '',
               '2026-11-02',
-              '2026-11-06',
               '09:00',
-              '17:00',
+              '8',
+              '',
+              '',
             ),
           ),
         ),
@@ -320,35 +425,43 @@ describe('previewImport — problem rows (AC-31)', () => {
     expect(left(await run(previewImport('Name,Hours\nAda,8')))).toBeInstanceOf(ImportFileInvalid);
   });
 
-  it('refuses rows giving the retired rate and times off the interval rules, explaining each (PRD §8, AC-24)', async () => {
+  it('refuses range, interval and rate rows and rows breaking the aggregate rules, explaining each (AC-22)', async () => {
     const problems = left(
       await run(
         previewImport(
           [
-            'Employee,Contract hours,Employment start,Project,Start,End,Start time,End time,Hours,Per',
-            'Ada Lovelace,40,2025-01-06,Atlas,2026-11-02,2026-11-06,,,20,week',
-            'Grace Hopper,40,2025-01-06,Atlas,2026-11-02,2026-11-06,09:10,13:00,,',
-            'Alan Turing,40,2025-01-06,Atlas,2026-11-02,2026-11-06,13:00,09:00,,',
+            'Employee,Contract hours,Employment start,Project,Start,Start time,Estimate,End,End time,Hours,Per',
+            'Ada Lovelace,40,2025-01-06,Atlas,2026-11-02,09:00,,2026-11-06,13:00,,',
+            'Grace Hopper,40,2025-01-06,Atlas,2026-11-02,09:00,8,2026-11-06,,,',
+            'Alan Turing,40,2025-01-06,Atlas,2026-11-02,,,,,20,week',
+            'Joan Clarke,40,2025-01-06,Atlas,2026-11-02,09:10,7.1,,,,',
+            'Hedy Lamarr,40,2026-12-01,Atlas,2026-11-02,09:00,8,,,,',
           ].join('\n'),
         ),
       ),
     ) as ImportProblemRows;
     expect(problems.rows).toEqual([
+      { row: 2, reason: 'empty_hours', message: 'Estimate is empty' },
+      { row: 2, reason: 'invalid_allocation', message: INTERVAL_ROW_MESSAGE },
+      { row: 2, reason: 'invalid_allocation', message: RANGE_ROW_MESSAGE },
+      { row: 3, reason: 'invalid_allocation', message: RANGE_ROW_MESSAGE },
+      { row: 4, reason: 'empty_hours', message: 'Start time and Estimate are empty' },
+      { row: 4, reason: 'invalid_allocation', message: RATE_ROW_MESSAGE },
       {
-        row: 2,
+        row: 5,
         reason: 'invalid_allocation',
+        message: 'Start time 09:10: starts go in 15-minute steps, before 24:00',
+      },
+      {
+        row: 5,
+        reason: 'invalid_allocation',
+        message: 'Estimate 7.1 h: estimates go in 15-minute steps, e.g. 7.25',
+      },
+      {
+        row: 6,
+        reason: 'outside_employment_period',
         message:
-          'Hours per day or week can no longer be imported: give the allocation a daily Start time and End time instead, e.g. 09:00 and 13:00',
-      },
-      {
-        row: 3,
-        reason: 'invalid_allocation',
-        message: 'Start time 09:10 and end time 13:00: times go in 15-minute steps',
-      },
-      {
-        row: 4,
-        reason: 'invalid_allocation',
-        message: 'Start time 13:00 and end time 09:00: the end must be after the start',
+          'Start 2026-11-02 falls outside the employment period of «Hedy Lamarr» (2026-12-01 to …)',
       },
     ]);
   });
@@ -368,9 +481,10 @@ describe('previewImport — problem rows (AC-31)', () => {
               '@SUM(A1)',
               '',
               '2026-11-02',
-              '2026-11-06',
               '09:00',
-              '17:00',
+              '8',
+              '',
+              '',
             ),
           ),
         ),
@@ -397,10 +511,11 @@ describe('previewImport — QS-8 smoke', () => {
           '',
           `Project ${i % 150}x`,
           '',
-          `2026-${month}-01`,
-          `2026-${month}-25`,
+          `2026-${month}-${String(1 + (i % 28)).padStart(2, '0')}`,
           '09:00',
-          '11:00',
+          '2',
+          '',
+          '',
         ),
       );
     }
@@ -408,7 +523,8 @@ describe('previewImport — QS-8 smoke', () => {
     const preview = right(await run(previewImport(csv(...rows))));
     const elapsed = performance.now() - started;
 
-    expect(preview.allocationsToCreate).toBe(2000);
+    expect(preview.rows).toHaveLength(2000);
+    expect(preview.allocationsToCreate).toBeGreaterThanOrEqual(2000);
     expect(preview.employeeRecordsToCreate).toBe(78);
     expect(elapsed).toBeLessThan(10_000);
   }, 20_000);

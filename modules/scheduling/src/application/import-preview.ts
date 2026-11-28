@@ -1,4 +1,12 @@
-import { Actor, CurrentActor, type Permission, Today, Unauthenticated } from '@arv/kernel';
+import {
+  Actor,
+  CurrentActor,
+  EmployeeId,
+  type Permission,
+  ProjectId,
+  Today,
+  Unauthenticated,
+} from '@arv/kernel';
 import {
   EmployeeName,
   type ImportedEmployeeRecord,
@@ -11,11 +19,14 @@ import {
 import { type ImportedProject, MANAGE_PROJECTS, ProjectName, ProjectsApi } from '@arv/projects';
 import { Effect, Either, Option, Schema } from 'effect';
 import type { IsoDate } from '../domain/allocation';
+import { addDays, type EmploymentTerms, type Holidays } from '../domain/capacity';
 import {
   ImportPermissionsMissing,
+  type ImportPreviewRow,
   type ImportProblemRow,
   ImportProblemRows,
 } from '../domain/errors';
+import { type ImportQueue, type ImportRowProject, queueImport } from '../domain/import-queue';
 import {
   checkImport,
   type ImportAllocation,
@@ -23,10 +34,13 @@ import {
   type ImportResource,
   type ImportWeekOver,
   importWindow,
+  projectKey,
   readImportFile,
   sortProblems,
 } from '../domain/import-rows';
 import { EDIT_ALLOCATIONS } from '../permissions';
+import { HOLIDAY_HORIZON_DAYS, leaveDaysOf } from './allocations/queue';
+import { newAllocationId } from './new-id';
 
 /** The import creates records in three modules, so it needs all three permissions (AC-33). */
 export const IMPORT_PERMISSIONS: ReadonlyArray<Permission> = [
@@ -59,8 +73,10 @@ export interface ImportPreview {
   readonly allocationsToCreate: number;
   /** Records still incomplete after the import: no contract hours or no start (AC-06). */
   readonly incompleteRecords: number;
-  /** By full name, then week. */
+  /** Always empty since schedule-effort-allocations: the queue never overbooks (D-16, AC-18). */
   readonly overbookedWeeks: ReadonlyArray<ImportWeekOver>;
+  /** Each row as the person's queue laid it out: its start and computed end (AC-22). */
+  readonly rows: ReadonlyArray<ImportPreviewRow>;
 }
 
 /**
@@ -87,7 +103,12 @@ const decode = <A, I>(schema: Schema.Schema<A, I>, value: unknown) =>
  */
 const recordProblems = (
   resource: ImportResource,
-): { problems: ImportProblemRow[]; record: ImportedEmployeeRecord | null } => {
+): {
+  problems: ImportProblemRow[];
+  record: ImportedEmployeeRecord | null;
+  /** The working-day start the record gets (org's default: the import format has none). */
+  workingDayStart: number | null;
+} => {
   const problems: ImportProblemRow[] = [];
   const at = (reason: ImportProblemRow['reason'], message: string) =>
     problems.push({ row: resource.firstRow, reason, message });
@@ -142,10 +163,11 @@ const recordProblems = (
   }
 
   if (Either.isLeft(fullName) || Either.isLeft(teamName) || Either.isLeft(terms)) {
-    return { problems, record: null };
+    return { problems, record: null, workingDayStart: null };
   }
   return {
     problems,
+    workingDayStart: terms.right.workingDayStart,
     record: {
       fullName: fullName.right,
       teamName: teamName.right,
@@ -158,15 +180,59 @@ const recordProblems = (
 };
 
 /**
- * Flow 13 up to the preview (AC-30, AC-31, AC-33): reads the spreadsheet `text` (CSV, see
- * `domain/import-rows.ts` for the assumed format) and checks every row against the manual-entry
- * rules, existing employee records and open projects. Stores nothing and opens no unit of work.
+ * Placeholder ids for the preview: the records and projects do not exist yet, and the aggregate
+ * only carries ids through. Never stored.
+ */
+const placeholderId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+/**
+ * The queue of a record the import would create (preview): empty, laid out over its terms as
+ * `org` would store them and the public holidays read, like `loadQueue` does for a stored one.
+ */
+const previewQueue = (
+  employeeId: EmployeeId,
+  terms: EmploymentTerms,
+  workingDayStartMinute: number,
+  holidays: Holidays,
+  today: IsoDate,
+  projectCloseDates: ReadonlyMap<string, IsoDate>,
+): ImportQueue => ({
+  work: [],
+  leave: [],
+  calendarWith: (leave) => ({
+    terms,
+    holidays,
+    leaveDays: leaveDaysOf(leave),
+    workingDayStartMinute,
+  }),
+  context: (calendar) => ({
+    today,
+    employeeId,
+    calendar,
+    projectCloseDates,
+    newId: newAllocationId,
+  }),
+  leaveContext: (projectCloseDate) => ({
+    today,
+    employeeId,
+    employment: { startsOn: terms.employmentStart, endsOn: terms.employmentEnd },
+    projectCloseDate,
+  }),
+});
+
+/**
+ * Flow 13 up to the preview (AC-30, AC-31, AC-33; schedule-effort-allocations AC-22): reads the
+ * spreadsheet `text` (CSV, see `domain/import-rows.ts` for the format), checks every row against
+ * the manual-entry rules, existing employee records and open projects, and lays each person's rows
+ * out through their queue in file order (`queueImport`: the aggregate's own commands, ripple and
+ * split included). Stores nothing and opens no unit of work.
  *
  * - Missing any import permission → `ImportPermissionsMissing` naming all missing, nothing read.
  * - Unreadable file, missing column, no rows, too many → `ImportFileInvalid`.
- * - Any problem row → `ImportProblemRows` with every problem, in row order (AC-31).
- * - Otherwise the counts, incomplete records and overbooked resource-weeks, with the checked
- *   commands' inputs for the commit (T35). Overbooking is shown, never refused (AC-30).
+ * - Any problem row → `ImportProblemRows` with every problem, in row order (AC-31): range and
+ *   interval rows are refused with an explanation (AC-22).
+ * - Otherwise the counts, incomplete records and every row's laid-out start and end, with the
+ *   checked commands' inputs for the commit (T35).
  *
  * Whether an import already completed (AC-32) is the caller's check (T35).
  */
@@ -179,7 +245,11 @@ export const planImport = (text: string) =>
     const projectsApi = yield* ProjectsApi;
 
     const window = Option.getOrElse(importWindow(read.rows), () => ({ from: today, to: today }));
-    const existing = yield* org.allResources(window);
+    // Holidays as far as `loadQueue` reads them: a queue lays work out past its last start.
+    const existing = yield* org.allResources({
+      from: window.from < today ? window.from : today,
+      to: addDays(window.to > today ? window.to : today, HOLIDAY_HORIZON_DAYS),
+    });
     const openProjects = yield* projectsApi.listOpenOn(today);
 
     const check = checkImport(read, {
@@ -190,15 +260,17 @@ export const planImport = (text: string) =>
         type: p.type,
         closeDate: p.closeDate,
       })),
-      holidays: new Set(existing.holidays.map((h) => h.holidayDate)),
     });
 
     const problems = [...check.problems];
     const records: ImportedEmployeeRecord[] = [];
+    const workingDayStarts = new Map<string, number>();
     for (const resource of check.plan.resources) {
       const checked = recordProblems(resource);
       problems.push(...checked.problems);
       if (checked.record !== null) records.push(checked.record);
+      if (checked.workingDayStart !== null)
+        workingDayStarts.set(resource.fullName, checked.workingDayStart);
     }
     const projects: ImportedProject[] = [];
     for (const project of check.plan.projects) {
@@ -214,17 +286,72 @@ export const planImport = (text: string) =>
       }
     }
 
+    // Each person's rows through their queue, on placeholder ids.
+    const rowProjects = new Map<string, ImportRowProject>(
+      check.plan.projects.map((p, i) => [
+        projectKey(p.name),
+        {
+          id: ProjectId.make(placeholderId(i + 1)),
+          name: p.name,
+          isLeave: p.type === 'leave',
+          closeDate: p.closeDate,
+        },
+      ]),
+    );
+    const closeDates = new Map<string, IsoDate>();
+    for (const p of rowProjects.values())
+      if (p.closeDate !== null) closeDates.set(p.id, p.closeDate);
+    const holidays: Holidays = new Set(existing.holidays.map((h) => h.holidayDate));
+    const rows: ImportPreviewRow[] = [];
+    let allocationsToCreate = 0;
+    check.plan.resources.forEach((resource, i) => {
+      const workingDayStart = workingDayStarts.get(resource.fullName);
+      const own = check.plan.allocations.filter((a) => a.employee === resource.fullName);
+      if (workingDayStart === undefined || own.length === 0) return;
+      const terms: EmploymentTerms = {
+        contractMinutes: resource.contractMinutes,
+        workingDays: resource.workingDays ?? [1, 2, 3, 4, 5],
+        employmentStart: resource.employmentStart,
+        employmentEnd: resource.employmentEnd,
+      };
+      const queued = queueImport(
+        previewQueue(
+          EmployeeId.make(placeholderId(10_000_000 + i)),
+          terms,
+          workingDayStart,
+          holidays,
+          today,
+          closeDates,
+        ),
+        resource,
+        own,
+        (key) => rowProjects.get(key) as ImportRowProject,
+        newAllocationId,
+      );
+      problems.push(...queued.problems);
+      allocationsToCreate += queued.writes.filter((w) => w.before === null).length;
+      const keyOf = new Map(own.map((a) => [a.row, a.projectKey]));
+      for (const layout of queued.rows) {
+        rows.push({
+          ...layout,
+          fullName: resource.fullName,
+          project: rowProjects.get(keyOf.get(layout.row) ?? '')?.name ?? '',
+        });
+      }
+    });
+
     const [first, ...rest] = sortProblems(problems);
     if (first !== undefined) return yield* new ImportProblemRows({ rows: [first, ...rest] });
 
     const preview: ImportPreview = {
       employeeRecordsToCreate: check.plan.resources.length,
       projectsToCreate: check.plan.projects.filter((p) => p.created).length,
-      allocationsToCreate: check.plan.allocations.length,
+      allocationsToCreate,
       incompleteRecords: records.filter(
         (r) => r.contractMinutes === null || r.employmentStart === null,
       ).length,
-      overbookedWeeks: check.overbookedWeeks,
+      overbookedWeeks: [],
+      rows: rows.sort((a, b) => a.row - b.row),
     };
     const planned: PlannedImport = {
       preview,

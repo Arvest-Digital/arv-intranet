@@ -43,6 +43,7 @@ const PREVIEW: ImportActionResult = {
     allocationsToCreate: 168,
     incompleteRecords: 3,
     overbookedWeeks: [{ fullName: 'Olena Kovalenko', weekStart: '2026-12-07', overMinutes: 240 }],
+    rows: [],
   },
 };
 
@@ -148,13 +149,14 @@ describe('ImportPage', () => {
       'Project',
       'Project type',
       'Start',
-      'End',
       'Start time',
-      'End time',
+      'Estimate',
+      'Title',
+      'End',
     ]);
     expect(within(help).getByText(/HH:MM in 15-minute steps, e.g. 09:00/)).toBeTruthy();
     expect(
-      screen.getByText(/Rows with Hours or Per \(hours per day or week\) are refused/),
+      screen.getByText(/Work rows with an End date, an End time, or Hours or Per/),
     ).toBeTruthy();
   });
 

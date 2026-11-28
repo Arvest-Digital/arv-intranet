@@ -295,6 +295,23 @@ export const ImportWeekOver = Schema.Struct({
   overMinutes: Schema.Number,
 });
 
+/** One row of the import preview as laid out (schedule-effort-allocations AC-22). */
+export const ImportPreviewRow = Schema.Struct({
+  row: Schema.Int,
+  fullName: Schema.String,
+  project: Schema.String,
+  kind: Schema.Literal('work', 'leave'),
+  startsOn: Schema.String,
+  startsAtMinute: Schema.NullOr(Schema.Int),
+  estimateMinutes: Schema.NullOr(Schema.Number),
+  title: Schema.NullOr(Schema.String),
+  endsOn: Schema.NullOr(Schema.String),
+  endsAtMinute: Schema.NullOr(Schema.Int),
+  parts: Schema.Int,
+  needsAttention: Schema.Boolean,
+});
+export type ImportPreviewRow = typeof ImportPreviewRow.Type;
+
 /**
  * `scheduling.import_confirmation_required` (AC-30, ADR-0010): the file is clean; this is the
  * preview the user confirms once. Nothing was imported until the file is uploaded again with
@@ -307,6 +324,9 @@ export class ImportConfirmationRequired extends Schema.TaggedError<ImportConfirm
     projectsToCreate: Schema.Int,
     allocationsToCreate: Schema.Int,
     incompleteRecords: Schema.Int,
+    /** Empty since schedule-effort-allocations: the queue never overbooks (D-16). */
     overbookedWeeks: Schema.Array(ImportWeekOver),
+    /** Each row as the person's queue laid it out, in row order (AC-22). */
+    rows: Schema.Array(ImportPreviewRow),
   },
 ) {}
