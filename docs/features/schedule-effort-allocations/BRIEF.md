@@ -1,0 +1,107 @@
+---
+status: Draft
+owner: "dmitro.b"
+reviewers: ["Tech Lead"]
+updated_at: "2026-11-28"
+feature_size: "L"
+ticket: "Review of resource-scheduling + schedule-daily-view (2026-11-28)"
+---
+
+# Brief — schedule-effort-allocations
+
+A course correction for [resource-scheduling](../resource-scheduling/PRD.md) and [schedule-daily-view](../schedule-daily-view/PRD.md). A review round (2026-11-28) found that the shipped concept drifted from the original idea. This brief records the original idea, what drifted, the decisions taken in the follow-up interview, and the acceptance criteria the [tasks](./tasks/_epic.md) build against.
+
+## 1. Original idea
+
+The schedule shows **how loaded each person is** and **keeps a history of what everyone worked on, works on and will work on**.
+
+- An **allocation** is a stretch of time spent on one project: from the start of a piece of work to its end. It is not a precise copy of a task. One task can have several allocations: a developer starts a large feature, switches to another task, then comes back to the first one. The board shows all three stretches.
+- A planner books an allocation by **start and estimate** ("6 hours", "20 hours"), not by start date and end date. The end follows from the person's working hours.
+
+Where this goes next (context, not in scope): projects get **tasks**; allocations track task progress and who did what; later the schedule is filled automatically (Jira sync, time tracking).
+
+## 2. Review findings: what drifted
+
+| # | Finding | Where it lives today |
+|---|---|---|
+| R-1 | An allocation is a **date range plus one daily time interval repeated on every working day** (09:00–13:00, Mon–Fri). It can't express "Mon 10:00 + 20 h", and the planner has to pick an end date. | `modules/scheduling/src/domain/allocation.ts` (`Segment`, `DailyInterval`); schedule-daily-view ADR-0002, AC-23 |
+| R-2 | **The past is frozen.** Changes apply from today only and started allocations can't be moved (effective-dated segments). The customer explicitly asks to correct past time. | resource-scheduling ADR-0008, AC-09b; schedule-daily-view AC-14; `changeFromToday`, `starts_before_today` |
+| R-3 | **Drag-and-drop exists only on the day view** (columns per day). The weekly board, the one-day timeline and the project grouping have none. | `apps/web/app/features/scheduling/components/gesture-island.tsx` used only by `day-grid.tsx` |
+| R-4 | **Stretching changes dates and keeps the daily interval**, so it changes total hours as a side effect. The original idea: stretching changes the estimate. | schedule-daily-view AC-19, `gesture-outcomes.ts` |
+| R-5 | **The timeline can't create allocations.** Only the day view has select-to-create. | `timeline-grid.tsx` vs `day-selection.tsx` |
+| R-6 | **Dropping is unreliable.** Users report having to pull the bar upwards before a drop applies. Likely cause (to confirm): pointer capture is set on the inner pressed element (`event.target`), and `onLostPointerCapture` cancels the gesture silently when the preview re-renders that element. | `gesture-island.tsx` `begin()` / `onLostPointerCapture={onPointerCancel}` |
+| R-7 | **Different projects share a row.** Bars are packed into the first free lane (`lanesOf`), so two projects on different days end up on one line. | `apps/web/app/features/scheduling/day-view.ts` `lanesOf` |
+| R-8 | **The people view has no project breakdown.** The weekly board shows one row per person with week cells. You can't see which projects a person is on without opening cells. | `board-grid.tsx`, `day-grid.tsx`, `timeline-grid.tsx` |
+| R-9 | Overbooking and time-overlap warnings with confirmation dialogs carry a lot of rules (per day, per week, "made worse"). Under the queue model (D-04) they stop applying to work. | `overbooking.ts`, `time-overlap.ts`, `overbooking-tables.tsx` |
+
+**Scope verdict.** The owner expected mostly frontend changes. Reads can be reused, because the per-day layout still lands in `allocation_segments` (D-03). The **write side changes at the core**, though: the allocation aggregate, its commands, a new per-person reflow (ripple) and event-driven recalculation from `org` and `projects`. About half of the tasks below are backend.
+
+## 3. Decisions (interview 2026-11-28, owner)
+
+| # | Question | Decision |
+|---|---|---|
+| D-01 | What does a planner enter? | **Start (date + time, 15-minute step) and estimate (hours, 0.25 h step)**, plus an optional **title**. No end date: it is computed. |
+| D-02 | How is the estimate laid out? | **Back-to-back over the person's working hours**, skipping non-working time, non-working days, public holidays and leave. Example: Mon 10:00 + 20 h with a 09:00–17:00 day → Mon 10–17 (7 h), Tue 09–17 (8 h), Wed 09–14 (5 h), end Wed 14:00. While an allocation runs, the person is on it 100%. |
+| D-03 | Computed on read or stored? | **Stored when saved** (as per-day pieces in `allocation_segments`), **and recalculated on events** (D-07). A later change in capacity doesn't silently rewrite stored history. |
+| D-04 | New allocation lands on time that's already booked? | **The others move (ripple).** A person's work allocations form a **queue**: they never overlap in time. |
+| D-05 | Which allocations move, and what about gaps? | **The contiguous chain behind the change moves.** Growth uses up a gap first; allocations after a big enough gap stay put. Shrinking or removing **pulls the contiguous chain back**; allocations after a gap stay put. |
+| D-06 | Start falls inside another allocation (A runs Mon 09:00–Wed 14:00, new X starts Tue 09:00)? | **Split A** into A1 (before X) and A2 (the rest, after X). A1 and A2 keep the project and title, and the total estimate is kept. The chain then ripples. This covers "switched to another task, then came back". |
+| D-07 | Which events recalculate stored layouts? | Public holiday added or removed; leave booked, changed or removed; contract hours, working days or working-day start changed; employment end set; project closed. The estimate is kept and the end moves. |
+| D-08 | Do events touch the past? | **No. Events recalculate from today on.** The part of an allocation before today never moves automatically. |
+| D-09 | Editing the past | **Allowed for edit-allocations, with confirmation.** Before saving a change that touches days before today, the user sees a confirmation listing every allocation it moves. |
+| D-10 | Manual edit in the past pushes into the next past allocation | **It ripples in the past too**, and the D-09 confirmation lists everything moved. D-08 only limits automatic events. |
+| D-11 | Leave | **Stays a whole-day date range.** It's a fixed anchor: work flows around it. Leave is dragged by whole days, as today. |
+| D-12 | Views and drag-and-drop | Views: **weeks** (weekly board, a column per week), **week** (day view, a column per day, 1–4 weeks), **day** (one-day timeline by hour), **projects** (grouping by project on weeks and week). Drag-and-drop works on all of them. **It changes time only**: no drag onto another person or project. |
+| D-13 | Drag step | **By the view's scale**: weeks → one working day; week (day view) → one hour; day (timeline) → 15 minutes. The form is for anything finer. |
+| D-14 | Resize | **Right edge only. It changes the estimate.** The start changes by moving the whole bar. |
+| D-15 | People view rows | Under each person: a **summary row** (load against capacity), then **one row per project with allocations in the visible window**, then a **leave row**. Always expanded. All allocations of one project share its row, and different projects never share a row. The same applies to the week and day views and to the own schedule. |
+| D-16 | Overbooking and time-overlap warnings | **Removed from work saves.** Drag and resize show a **live preview of what moves**. A confirmation appears only for past changes (D-09). Load figures, needs-attention marks and the free list stay. |
+| D-17 | Ripple or recalculation pushes an allocation past the employment end or the project close date | **Saved, and the part past the limit is marked needs attention** (the existing concept). Setting an employment end or closing a project **trims the estimate** at that date (history `trimmed`), as closing a project does today. |
+| D-18 | Preparing for tasks and Jira | An optional **title** on the allocation ("what"), shown on the bar. Split parts share it. No task id or external reference yet. |
+| D-19 | Existing data | **Test data. Delete and re-seed**, using the same guard pattern as schedule-daily-view ADR-0003. No conversion. |
+
+Defaults taken without asking (change them here if wrong):
+- **Create from the day view** (columns per day): selecting days sets the start to the first day's working-day start and the estimate to the working hours of the selected days. **Create from the timeline:** selecting a time range sets the start and the estimate to its length.
+- **Import** takes a start date, start time, estimate and optional title per row. Rows with a date range or a daily interval are refused with an explanation.
+- **History** gets the change kinds `split`, `shifted` (moved by someone else's change) and `reflowed` (moved by an event). Each moved allocation gets its own entry, attributed to the user whose action caused it.
+- **Concurrency:** saves for one person are serialized (a lock per employee inside the unit of work). A drop still sends the version the bar showed (schedule-daily-view AC-17).
+
+## 4. Acceptance criteria
+
+Short form. Detailed Given/When/Then goes into each task's tests.
+
+| AC | Story | Criterion |
+|---|---|---|
+| AC-01 | create | Start Mon 10:00 + estimate 20 h, working hours 09:00–17:00 → stored and shown as Mon 10–17, Tue 09–17, Wed 09–14. The form shows the computed end "Wed 14:00" before saving. |
+| AC-02 | layout | The layout never books time outside working hours, on non-working days, on public holidays or on leave days. It continues on the next working time. |
+| AC-03 | split | X inserted at a start inside A splits A into A1 + A2 (same project and title, A1 + A2 = A's estimate). The order becomes A1 → X → A2 → the rest of the chain. History: A `split`, A2 `created` via split. |
+| AC-04 | ripple grow | Growing or inserting moves the contiguous chain behind it later. A gap is used up first, and allocations after a big enough gap don't move. |
+| AC-05 | ripple shrink | Shrinking or removing pulls the contiguous chain behind it earlier. Allocations after a gap don't move. |
+| AC-06 | past edit | A user with edit-allocations changes an allocation that touches days before today. Before saving they see a confirmation listing every allocation that moves, past ones included. Nothing changes if they cancel. |
+| AC-07 | events | A public holiday added or removed, leave booked, changed or removed, or a change to contract hours, working days or working-day start recalculates the person's (or everyone's, for a holiday) allocations **from today on**, keeping the estimates. The past part doesn't move. Each moved allocation gets a `reflowed` history entry. |
+| AC-08 | limits | An allocation pushed past the employment end or the project close date is saved and its overflow is marked needs attention on every view. Setting an employment end or closing a project trims estimates at that date (`trimmed`). |
+| AC-09 | drag move | On weeks (step: one working day), week (step: one hour), day (step: 15 min) and projects, dragging a bar horizontally changes only its start. While dragging, the preview shows the new start and end and every allocation that would move. Dropping saves. No dialog unless AC-06 applies. |
+| AC-10 | resize | Dragging the right edge changes the estimate by the view's step, and the preview shows the new estimate, the end and what moves. The left edge has no handle. |
+| AC-11 | drop works | A plain horizontal drag and release saves at the position under the pointer, with no need to move vertically. A regression test covers it on every view. |
+| AC-12 | create on timeline | Selecting a time range in a person's row on the timeline opens the allocation form with that person, the start and the estimate filled in. |
+| AC-13 | create on day view | Selecting days in a person's row opens the form with the start at the first day's working-day start and the estimate equal to the working hours of the selected days. |
+| AC-14 | rows | On weeks, week and day, each person has a summary row, one row per project with allocations in the window, and a leave row. Two projects never share a row, even on different days. |
+| AC-15 | own schedule | The own schedule (week and day) shows the same project rows, read-only. |
+| AC-16 | title | The optional title (≤ 200 chars) shows on the bar, in the popover and in history. Split parts keep it. |
+| AC-17 | concurrency | A drop or form save with a stale version is refused with the current values (Conflict). Two saves for the same person never interleave, and no update is lost. |
+| AC-18 | no overbooking prompts | Saving work never asks to confirm overbooking or a time overlap. Per-day and per-week load figures, needs-attention marks and the free list still show. |
+| AC-19 | keyboard | Every drag has a keyboard equivalent at the view's step: move (M) and end (E), with arrows, Enter and Escape. Same preview and rules. |
+| AC-20 | leave | Leave stays a whole-day range and drags by whole days. Booking or moving leave reflows the person's work (AC-07). |
+| AC-21 | visibility | Redaction is unchanged: leave type, employment end and allocations after the end are hidden from unentitled viewers on every new row and DTO. Titles follow allocation visibility. |
+| AC-22 | import | An import row takes a start date, start time, estimate and optional title. Range or interval rows are refused with an explanation. |
+
+## 5. What this supersedes
+
+| Doc | Item | Status after this feature |
+|---|---|---|
+| resource-scheduling | ADR-0008 effective-dated segments; AC-09b "past not rewritten" | Superseded: segments become the stored per-day layout (D-03), and the past is editable (D-09) |
+| schedule-daily-view | ADR-0002 daily interval per allocation; AC-23–AC-26 | Superseded by D-01/D-02. Working hours stay (they drive the layout). |
+| schedule-daily-view | ADR-0004 gesture outcome table; ADR-0006 gesture island | Revised (outcome table with ripple, per view scale; a shared gesture layer). Still no drag-and-drop package. |
+| schedule-daily-view | AC-06, AC-08, AC-15, AC-25 confirmations for work | Superseded by D-16 |
+| schedule-daily-view | AC-13, AC-14, AC-19 (move by working days, started allocations frozen, stretch keeps the interval) | Superseded by D-09, D-13, D-14 |
+| schedule-daily-view | Non-goal "reassignment by drag" | Unchanged (D-12) |

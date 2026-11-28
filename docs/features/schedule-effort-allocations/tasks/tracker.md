@@ -1,0 +1,36 @@
+# Tracker — schedule-effort-allocations
+
+> Status of every task in the epic. `implement-tasks` updates `done` as it commits each task.
+> States: `todo` · `in_progress` · `blocked` · `review` · `done`. Sizing: S = 2 h, M = half a day, L = one day.
+
+| # | Task | Stage | Layer | Owner | Estimate | Blocked by | Status |
+|---|---|---|---|---|---|---|---|
+| [T01](./t01-adr-effort-allocation-and-queue.md) | Record the effort-allocation model as ADRs: start + estimate laid out over working hours, per-person queue with ripple and split | S1 | docs | TBD lead | S | — | todo |
+| [T02](./t02-adr-gestures-on-every-view.md) | Revise the gesture ADRs: one gesture layer for all views, step by view scale, outcome table with ripple, right-edge resize = estimate | S1 | docs | TBD lead | S | T01 | todo |
+| [T03](./t03-work-calendar-and-layout-domain.md) | Lay out an estimate over a person's working time: work calendar (hours, non-working days, holidays, leave, employment) and layout/estimateUntil in scheduling/domain | S1 | domain | TBD lead | M | T01 | todo |
+| [T04](./t04-queue-reflow-domain.md) | Reflow a person's queue in scheduling/domain: insert with split, move, resize, remove, chain push/pull with gaps, reflow from a floor instant | S1 | domain | TBD lead | L | T03 | todo |
+| [T05](./t05-allocation-aggregate-on-estimates.md) | Rewrite the Allocation aggregate on start + estimate + title: create/change/remove through reflow, drop the past freeze, flag past changes, keep leave as dates | S1 | domain | TBD lead | M | T04 | todo |
+| [T06](./t06-migration-allocation-estimates.md) | Migrate scheduling storage to start + estimate + title with segments as the stored layout; guard and drop test work allocations | S1 | migration | TBD lead | L | T05 | todo |
+| [T07](./t07-contracts-estimates-and-shifts.md) | Reshape @arv/contracts/scheduling: terms by start + estimate + title, save result with shifted allocations, past-change confirmation, project rows in reads | S1 | ports | TBD lead | M | T01 | todo |
+| [T08](./t08-save-use-cases-with-reflow.md) | Run create/change/remove and leave through the per-person reflow in one unit of work, with a per-employee lock and the past confirmation | S1 | app | TBD lead | L | T05, T06, T07 | todo |
+| [T09](./t09-event-reflow-hooks.md) | Reflow on events: holidays and employee terms through a host-wired org hook, project close and employment end trimming estimates, needs-attention overflow | S1 | app | TBD lead | L | T08 | todo |
+| [T10](./t10-gesture-outcomes-with-ripple.md) | Serve the gesture outcome table with ripple per view scale: GET /scheduling/allocations/{id}/gesture-outcomes?kind=move|end&scale=week|day|quarter | S1 | ports | TBD lead | M | T08, T02 | todo |
+| [T11](./t11-import-start-and-estimate.md) | Accept start date, start time, estimate and optional title per import row; refuse range and interval rows | S1 | app | TBD lead | S | T08 | todo |
+| [T12](./t12-reads-with-project-rows.md) | Serve board, day view, timeline and own schedule as person → project rows with allocation bars (start, end, estimate, title, needs attention) | S1 | ports | TBD lead | M | T06, T07 | todo |
+| [T13](./t13-investigate-drop-bug.md) | Reproduce and root-cause the «drag up to make the drop apply» bug on the current gesture island; add a failing e2e | S2 | ui | TBD lead | S | — | todo |
+| [T14](./t14-allocation-dialog-estimates.md) | Rework the allocation dialog: start date + time, estimate in hours, optional title, computed end, past-change confirmation listing what moves | S2 | ui | TBD lead | M | T07, T08 | todo |
+| [T15](./t15-shared-gesture-layer.md) | Build the shared gesture layer: time scale per view, move and right-edge resize, live ripple preview from the outcome table, drop, past confirm, keyboard | S2 | ui | TBD lead | L | T10, T13, T02 | todo |
+| [T16](./t16-weeks-board-project-rows-and-dnd.md) | Rebuild the weeks board as person summary + project rows + leave row with bars across weeks, and wire drag/resize at a working-day step | S2 | ui | TBD lead | L | T12, T15 | todo |
+| [T17](./t17-day-view-project-rows-dnd-create.md) | Day view (week): replace lane packing with project rows, drag/resize at an hour step, select days to create with start + estimate | S2 | ui | TBD lead | M | T12, T15 | todo |
+| [T18](./t18-timeline-project-rows-dnd-create.md) | Timeline (day): project rows, drag/resize at 15 minutes, and select a time range to create an allocation | S2 | ui | TBD lead | M | T12, T15, T14 | todo |
+| [T19](./t19-projects-view-dnd.md) | Projects view: same bars and gestures on the board grouped by project (weeks and week zoom) | S2 | ui | TBD lead | M | T16, T17 | todo |
+| [T20](./t20-own-schedule-project-rows.md) | Own schedule (week and day): project rows and titles, read-only | S2 | ui | TBD lead | S | T12 | todo |
+| [T21](./t21-history-and-reflow-notices.md) | Show the new history kinds and estimates, and replace overbooking warnings in employee-record and holiday dialogs with «what will move» | S2 | ui | TBD lead | M | T09, T12 | todo |
+| [T22](./t22-e2e-effort-allocations.md) | E2E for the new model on every view, keyboard and axe; retire the obsolete overbooking/overlap specs; keep the 300 ms preview perf test | S3 | tests | TBD lead | L | T14, T16, T17, T18, T19, T20, T21 | todo |
+| [T23](./t23-release-runbook-and-doc-folding.md) | Write the release runbook (guard, drop test allocations, migrate, re-seed with estimates) and fold the delta into base docs | S3 | docs | TBD lead | S | T06, T09, T12 | todo |
+
+**Total:** 23 tasks, ~13.5 person-days (S1 backend core: ~7.25 · S2 UI: ~5 · S3 verify and release: ~1.25).
+
+**Gates outside the DAG:**
+- **T13** can start today on the current code. Its root cause feeds T02/T15.
+- **Release** follows the T23 runbook. The guard stops it if any non-test work allocation exists (BRIEF D-19).
