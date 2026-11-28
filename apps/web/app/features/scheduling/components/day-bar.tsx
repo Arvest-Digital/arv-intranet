@@ -5,7 +5,7 @@ import { mondayOf, TYPE_LABEL } from '../board';
 import { type DayBarModel, dayRangeName } from '../day-view';
 import { AllocationPopover, useAllocationEditing } from './allocation-popover';
 import { AllocationBlock, TypeChip } from './board-cell';
-import { GestureBar } from './gesture-island';
+import { GestureBar, type GestureKeyProps } from './gesture-island';
 
 /**
  * An allocation as one bar across the days it covers (AC-01): the project block (or the dashed
@@ -42,13 +42,14 @@ export function DayBar({
     days !== undefined &&
     editing?.canEdit === true &&
     !allocationTerms(bar.allocation, editing.today).ended;
-  const withGestures = (control: React.ReactNode) =>
+  // The island hands the focusable control its keyboard description (AC-20).
+  const withGestures = (control: (keys: GestureKeyProps) => React.ReactNode) =>
     draggable ? (
       <GestureBar bar={bar} days={days} personName={row.employee.fullName}>
         {control}
       </GestureBar>
     ) : (
-      control
+      control({})
     );
   const block = (
     <AllocationBlock allocation={bar.allocation} className="h-6 w-full px-1.5 text-xs font-medium">
@@ -72,8 +73,9 @@ export function DayBar({
       employeeName: row.employee.fullName,
       employmentEnd: row.employmentEnd,
     };
-    return withGestures(
+    return withGestures((keys) => (
       <button
+        {...keys}
         type="button"
         aria-haspopup="dialog"
         aria-label={`${name}. Edit allocation`}
@@ -81,10 +83,10 @@ export function DayBar({
         className="block w-full min-w-0 cursor-pointer rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
       >
         {block}
-      </button>,
-    );
+      </button>
+    ));
   }
-  return withGestures(
+  return withGestures((keys) => (
     <AllocationPopover
       allocation={bar.allocation}
       employeeName={row.employee.fullName}
@@ -93,8 +95,9 @@ export function DayBar({
       cell={cell}
       label={`${name}. Open details`}
       triggerClassName="block w-full"
+      triggerProps={keys}
     >
       {block}
-    </AllocationPopover>,
-  );
+    </AllocationPopover>
+  ));
 }

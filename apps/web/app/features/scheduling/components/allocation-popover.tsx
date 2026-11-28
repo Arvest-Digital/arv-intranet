@@ -113,6 +113,7 @@ export function AllocationPopover({
   cell,
   label,
   triggerClassName,
+  triggerProps,
   children,
 }: {
   allocation: BoardAllocation;
@@ -124,6 +125,13 @@ export function AllocationPopover({
   /** The trigger's accessible name. */
   label: string;
   triggerClassName?: string;
+  /** Extra ARIA for the trigger, such as a bar's keyboard gesture description. */
+  triggerProps?: {
+    readonly 'aria-describedby'?: string;
+    readonly 'aria-keyshortcuts'?: string;
+    readonly onKeyDown?: (event: React.KeyboardEvent<HTMLElement>) => void;
+    readonly onBlur?: (event: React.FocusEvent<HTMLElement>) => void;
+  };
   /** The block the trigger shows. */
   children: React.ReactNode;
 }) {
@@ -141,6 +149,7 @@ export function AllocationPopover({
   return (
     <Popover>
       <PopoverTrigger
+        {...triggerProps}
         aria-label={label}
         className={cn(
           'min-w-0 cursor-pointer rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/30',

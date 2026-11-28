@@ -445,7 +445,9 @@ function BoardScreen({
               Weeks before W{isoWeek(currentMonday)} are in the past and view only.
             </PastNote>
           ) : null}
-          <div className="relative max-h-[calc(100dvh-16rem)] min-h-64 overflow-auto overscroll-contain">
+          {/* Scroll padding: what focus scrolls into view (a bar, a day) clears the sticky name
+              column and header instead of hiding under them (WCAG 2.4.11; AC-20 keyboard-only). */}
+          <div className="relative max-h-[calc(100dvh-16rem)] min-h-64 scroll-pt-14 scroll-pl-[var(--namew)] overflow-auto overscroll-contain">
             {empty && filtered ? (
               <NoResults
                 clearHref={boardHref(params, { team: null, project: null })}

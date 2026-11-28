@@ -42,7 +42,31 @@ export type Gesture = {
   readonly personName: string;
   /** The daily time as the confirm shows it, «09:00–13:00 (4h/day)» or «Full days». */
   readonly time: string;
+  /** Run with the keys (AC-20): announced by mode, stepped with arrows, focus kept on the bar. */
+  readonly keyboard?: boolean;
 };
+
+/** What each kind is called while it runs: the preview's title, the keyboard mode announcement. */
+export const GESTURE_TITLE: Record<GestureKind, string> = {
+  move: 'Moving',
+  'start-edge': 'Changing the start of',
+  'end-edge': 'Changing the end of',
+};
+
+/** The keys of a keyboard gesture (AC-20; ADR-0006: Enter on an idle bar opens its form). */
+export const GESTURE_KEYS: Readonly<Record<string, GestureKind>> = {
+  m: 'move',
+  s: 'start-edge',
+  e: 'end-edge',
+};
+
+/** The bar's description for keyboard users (`aria-describedby`). */
+export const GESTURE_KEYS_HELP =
+  'Press M to move, S to change the start or E to change the end. Then the left and right arrow keys step one working day, Enter saves, Escape cancels.';
+
+/** What the live region says when a keyboard mode is chosen (AC-20). */
+export const gestureModeText = (gesture: Gesture) =>
+  `${GESTURE_TITLE[gesture.kind]} ${gesture.projectName}, ${dayRangeName(gesture.origin.startsOn, gesture.origin.endsOn)}. Left and right arrow keys: one working day. Enter saves, Escape cancels.`;
 
 /**
  * Where the input points: the day under the pointer, or a signed number of working-day steps from

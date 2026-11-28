@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useRef,
   useState,
   useSyncExternalStore,
@@ -16,6 +17,7 @@ import { dayRangeName } from '../day-view';
 import {
   type Aim,
   failureText,
+  GESTURE_KEYS,
   type Gesture,
   type GestureEvent,
   type GestureState,
@@ -28,7 +30,7 @@ import {
 } from '../gesture';
 import { ALLOCATION_ACTION, OverbookingView } from './allocation-dialog';
 import { useAllocationEditing } from './allocation-popover';
-import { GesturePreview } from './gesture-preview';
+import { GestureAnnouncer, GesturePreview, useHydrated } from './gesture-preview';
 
 // The gesture island over the day grid (schedule-daily-view stage 2, critical flow 3, flow 9;
 // ADR-0001, ADR-0004, ADR-0006): an editor above the phone breakpoint drags a bar to move it, or
@@ -41,8 +43,11 @@ import { GesturePreview } from './gesture-preview';
 //   the state, so a step re-renders one bar and the preview, never the board's rows (PRD §6).
 // - `GestureBar` wraps one bar: pointer input in, an aim (the day under the pointer) out.
 //
-// Keyboard input (T32) drives the same machine: `useGestureControls()` gives `start`, `aim` (by
-// `{ by: 'steps' }`), `drop` and `cancel`, so keys get the same preview, rules and warnings.
+// Keyboard input (T32, AC-20) drives the same machine from the focused bar: M, S or E chooses
+// move, change start or change end (Enter and Space on an idle bar keep opening its form, ADR-0006),
+// ← → aim by `{ by: 'steps' }`, Enter drops, Escape or moving the focus away cancels. So keys get
+// the same preview, rules and warnings; `GestureAnnouncer` reads the mode and each step, and the
+// focus stays on (or comes back to) the bar after a save or a revert.
 
 type Store = {
   readonly get: () => GestureState;
@@ -68,12 +73,16 @@ function createStore(): Store {
   };
 }
 
-/** What a bar (pointer now, keys in T32) uses to run a gesture. */
+/** What a bar uses to run a gesture, by pointer or keys. */
 export type GestureControls = {
   readonly start: (gesture: Gesture, aim: Aim) => void;
   readonly aim: (aim: Aim) => void;
   readonly drop: () => void;
   readonly cancel: () => void;
+  /** Says one line in the live region, such as why a mode key did nothing. */
+  readonly announce: (text: string) => void;
+  /** The id of the bars' shared keyboard description. */
+  readonly describedById: string;
   readonly store: Pick<Store, 'get' | 'subscribe'>;
 };
 
@@ -121,14 +130,63 @@ function GestureIsland({ children }: { children: React.ReactNode }) {
   const fetcher = useFetcher<AllocationActionResult>({ key: 'gesture-drop' });
   const revalidator = useRevalidator();
   const sent = useRef<{ readonly data: unknown } | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const describedById = useId();
 
   const [controls] = useState<GestureControls>(() => ({
-    start: (gesture, aim) => store.dispatch({ type: 'start', gesture, aim }),
+    start: (gesture, aim) => {
+      setMessage(null);
+      store.dispatch({ type: 'start', gesture, aim });
+    },
     aim: (aim) => store.dispatch({ type: 'aim', aim }),
     drop: () => store.dispatch({ type: 'drop' }),
     cancel: () => store.dispatch({ type: 'cancel' }),
+    announce: setMessage,
+    describedById,
     store,
   }));
+
+  // Focus after a keyboard gesture ends (AC-20, QS-7): the reload after a save or a refusal can
+  // render the bar anew (another lane, another cell), which drops the focus to the page. Until the
+  // user focuses something else, a lost focus goes back to that allocation's bar.
+  const ran = useRef<Gesture | null>(null);
+  const refocus = useRef<string | null>(null);
+  if (state.phase !== 'idle') {
+    ran.current = state.gesture;
+    refocus.current = null;
+  } else if (ran.current) {
+    if (ran.current.keyboard) refocus.current = ran.current.allocationId;
+    ran.current = null;
+  }
+  useEffect(() => {
+    const id = refocus.current;
+    if (!id) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    const bar = [...document.querySelectorAll<HTMLElement>('[data-gesture-bar]')].find(
+      (el) => el.dataset.allocationId === id,
+    );
+    bar?.querySelector<HTMLElement>('button')?.focus();
+  });
+  useEffect(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      const id = refocus.current;
+      if (!id || !(event.target instanceof Element)) return;
+      if (event.target.closest('[data-gesture-bar]')?.getAttribute('data-allocation-id') !== id) {
+        refocus.current = null;
+      }
+    };
+    // A press elsewhere means the user has moved on, even where it focuses nothing.
+    const onPointerDown = () => {
+      refocus.current = null;
+    };
+    document.addEventListener('focusin', onFocusIn);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      document.removeEventListener('focusin', onFocusIn);
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, []);
 
   // The one table read per gesture, fired at gesture start (ADR-0004).
   const loading = state.phase === 'loading' ? state.gesture : null;
@@ -229,6 +287,7 @@ function GestureIsland({ children }: { children: React.ReactNode }) {
     <GestureContext.Provider value={controls}>
       {children}
       <GesturePreview state={state} />
+      <GestureAnnouncer state={state} message={message} describedById={describedById} />
       <Dialog
         open={confirming !== null && impact !== null}
         onOpenChange={(open) => {
@@ -274,12 +333,22 @@ type Press = {
   started: boolean;
 };
 
+/** What the bar's focusable control carries for keyboard gestures (AC-20). */
+export type GestureKeyProps = {
+  readonly 'aria-describedby'?: string;
+  readonly 'aria-keyshortcuts'?: string;
+  readonly onKeyDown?: (event: React.KeyboardEvent<HTMLElement>) => void;
+  readonly onBlur?: (event: React.FocusEvent<HTMLElement>) => void;
+};
+
 /**
  * One bar with the island: drag the bar to move it, or an edge handle to change its start or end
- * (AC-13, AC-19). The bar keeps its own click (the edit form or the details); a press that travels
- * becomes a drag, and the click after it is swallowed. While dragging the bar shows where it would
- * land, the dashed outline where it was. Pointer cancel, a second pointer, a lost capture, the
- * window losing focus and Escape put it back without sending anything (ADR-0006).
+ * (AC-13, AC-19); or, with the bar focused, M, S or E and the arrow keys (AC-20). The bar keeps
+ * its own click and Enter (the edit form or the details); a press that travels becomes a drag, and
+ * the click after it is swallowed. While a gesture runs the bar shows where it would land, the
+ * dashed outline where it was. Pointer cancel, a second pointer, a lost capture, the window or the
+ * bar losing focus and Escape put it back without sending anything (ADR-0006). `children` renders
+ * the bar's focusable control with the keyboard description it gets.
  */
 export function GestureBar({
   bar,
@@ -291,10 +360,10 @@ export function GestureBar({
   /** The window's days, one column each. */
   days: ReadonlyArray<string>;
   personName: string;
-  children: React.ReactNode;
+  children: (keys: GestureKeyProps) => React.ReactNode;
 }) {
   const controls = useGestureControls();
-  if (!controls) return <>{children}</>;
+  if (!controls) return <>{children({})}</>;
   return (
     <GestureBarIsland controls={controls} bar={bar} days={days} personName={personName}>
       {children}
@@ -313,9 +382,10 @@ function GestureBarIsland({
   bar: DayBarModel;
   days: ReadonlyArray<string>;
   personName: string;
-  children: React.ReactNode;
+  children: (keys: GestureKeyProps) => React.ReactNode;
 }) {
   const editing = useAllocationEditing();
+  const hydrated = useHydrated();
   const { allocation } = bar;
   const state = useGestureStateOf(controls, allocation.id);
   const root = useRef<HTMLDivElement>(null);
@@ -324,6 +394,9 @@ function GestureBarIsland({
   const [colWidth, setColWidth] = useState(0);
   const terms = allocationTerms(allocation, editing?.today ?? '');
   const origin: Span = { startsOn: terms.startsOn, endsOn: terms.endsOn };
+  // Only an edge inside the window can be dragged or keyed: the outcome table covers the window.
+  const startEdge = bar.from === terms.startsOn;
+  const endEdge = bar.to === terms.endsOn;
   const active = state !== null && state.phase !== 'idle';
 
   /** The bar's cell: not moved by the preview, so it measures the columns (and follows scroll). */
@@ -392,6 +465,22 @@ function GestureBarIsland({
     }
   };
 
+  const gestureOfKind = (
+    kind: Gesture['kind'],
+    grab: string | null,
+    keyboard: boolean,
+  ): Gesture => ({
+    allocationId: allocation.id,
+    kind,
+    origin,
+    grab,
+    projectName: bar.name,
+    projectId: allocation.project?.id ?? null,
+    personName,
+    time: timeText(terms.startsAtMinute, terms.endsAtMinute),
+    ...(keyboard ? { keyboard } : {}),
+  });
+
   const onPointerMove = (event: React.PointerEvent<HTMLElement>) => {
     const p = press.current;
     if (!p || event.pointerId !== p.pointerId) return;
@@ -401,19 +490,10 @@ function GestureBarIsland({
       if (Math.abs(event.clientX - p.x) < DRAG_THRESHOLD) return;
       p.started = true;
       setColWidth(geometry()?.width ?? 0);
-      controls.start(
-        {
-          allocationId: allocation.id,
-          kind: p.kind,
-          origin,
-          grab: p.kind === 'move' ? dateAt(p.x) : null,
-          projectName: bar.name,
-          projectId: allocation.project?.id ?? null,
-          personName,
-          time: timeText(terms.startsAtMinute, terms.endsAtMinute),
-        },
-        { by: 'date', date },
-      );
+      controls.start(gestureOfKind(p.kind, p.kind === 'move' ? dateAt(p.x) : null, false), {
+        by: 'date',
+        date,
+      });
     }
     controls.aim({ by: 'date', date });
   };
@@ -431,6 +511,57 @@ function GestureBarIsland({
 
   const onPointerCancel = (event: React.PointerEvent<HTMLElement>) => {
     if (press.current && event.pointerId === press.current.pointerId) cancel();
+  };
+
+  // The keys (AC-20). Escape is the window listener above, shared with the pointer.
+  const onKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || press.current) return;
+    const current = controls.store.get();
+    if (current.phase === 'idle') {
+      const kind = event.shiftKey ? undefined : GESTURE_KEYS[event.key.toLowerCase()];
+      if (!kind) return;
+      event.preventDefault();
+      if ((kind === 'start-edge' && !startEdge) || (kind === 'end-edge' && !endEdge)) {
+        controls.announce(
+          `The ${kind === 'start-edge' ? 'start' : 'end'} of ${bar.name} is outside the days shown. Show those days to change it.`,
+        );
+        return;
+      }
+      setColWidth(geometry()?.width ?? 0);
+      controls.start(gestureOfKind(kind, null, true), { by: 'steps', steps: 0 });
+      return;
+    }
+    if (current.gesture.allocationId !== allocation.id || !current.gesture.keyboard) return;
+    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+    if (step === 0 && event.key !== 'Enter' && event.key !== ' ') return;
+    // While a keyboard gesture runs, Enter and Space never reach the bar's own form.
+    event.preventDefault();
+    if (current.phase === 'loading' || current.phase === 'stepping') {
+      if (step !== 0) {
+        const at =
+          current.phase === 'loading'
+            ? current.aim.by === 'steps'
+              ? current.aim.steps
+              : 0
+            : (current.outcome?.steps ?? 0);
+        controls.aim({ by: 'steps', steps: at + step });
+      } else if (event.key === 'Enter') controls.drop();
+    }
+  };
+
+  // Tabbing away from a keyboard gesture puts it back, like a pointer leaving the window.
+  const onBlur = (event: React.FocusEvent<HTMLElement>) => {
+    if (event.relatedTarget instanceof Node && root.current?.contains(event.relatedTarget)) {
+      return;
+    }
+    const current = controls.store.get();
+    if (
+      (current.phase === 'loading' || current.phase === 'stepping') &&
+      current.gesture.keyboard &&
+      current.gesture.allocationId === allocation.id
+    ) {
+      controls.cancel();
+    }
   };
 
   // Where the bar shows: the aimed position while a gesture of it runs, clipped to the window.
@@ -452,13 +583,25 @@ function GestureBarIsland({
       }
     : undefined;
   const refused = state?.phase === 'stepping' && state.outcome?.refusal != null;
-  const startEdge = bar.from === terms.startsOn;
-  const endEdge = bar.to === terms.endsOn;
+  // The description lives in a client-only portal: referenced only once it exists.
+  const keys: GestureKeyProps = {
+    ...(hydrated
+      ? {
+          'aria-describedby': controls.describedById,
+          'aria-keyshortcuts': ['M', startEdge ? 'S' : null, endEdge ? 'E' : null]
+            .filter(Boolean)
+            .join(' '),
+        }
+      : {}),
+    onKeyDown,
+    onBlur,
+  };
 
   return (
     <div
       ref={root}
       data-gesture-bar=""
+      data-allocation-id={allocation.id}
       data-shown-from={shown?.startsOn}
       data-shown-to={shown?.endsOn}
       onPointerDown={(event) => begin(event, 'move')}
@@ -489,7 +632,7 @@ function GestureBarIsland({
           'transition-transform duration-100 ease-out motion-reduce:transition-none',
         )}
       >
-        {children}
+        {children(keys)}
         {startEdge ? (
           <span
             aria-hidden="true"
