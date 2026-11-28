@@ -227,6 +227,33 @@ test('a planner drags an allocation two days later and it saves without a confir
   await expect(changes.getByRole('listitem').first()).toContainText('Test Planner');
 });
 
+test('a plain horizontal drag, let go without waiting for the preview, saves where the pointer is (AC-11 of schedule-effort-allocations)', async ({
+  page,
+  baseURL,
+}) => {
+  // R-6/T13: users reported having to pull the bar upwards before a drop applied. Real pointer
+  // travel at one constant height — press, several moves, release straight away, as a hand does —
+  // must save at the column under the pointer, with no vertical movement and no edit form.
+  await signIn(page, baseURL, await seedPlanner(hoursPerDay(4, nextMonday, nextWednesday)));
+  await open(page, DAY_VIEW);
+  const bar = workBar(page, ALPHA, range(nextMonday, nextWednesday));
+  await expect(bar).toBeVisible();
+  const box = await bar.boundingBox();
+  if (!box) throw new Error('the bar is not visible');
+  const y = box.y + box.height / 2;
+  const fromX = await columnX(page, nextMonday);
+  const toX = await columnX(page, nextWednesday);
+  await page.mouse.move(fromX, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i += 1) await page.mouse.move(fromX + ((toX - fromX) * i) / 10, y);
+  await page.mouse.up();
+
+  const after = range(nextWednesday, nextFriday);
+  await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${after}.`);
+  await expect(page.getByRole('dialog', { name: 'Edit allocation' })).toHaveCount(0);
+  await expect(workBar(page, ALPHA, after)).toBeVisible();
+});
+
 test('a drop that overbooks a day asks first: «Put back» changes nothing, «Save anyway» saves (AC-15)', async ({
   page,
   baseURL,

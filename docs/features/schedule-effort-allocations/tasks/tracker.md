@@ -17,7 +17,7 @@
 | [T10](./t10-gesture-outcomes-with-ripple.md) | Serve the gesture outcome table with ripple per view scale: GET /scheduling/allocations/{id}/gesture-outcomes?kind=move|end&scale=week|day|quarter | S1 | ports | TBD lead | M | T08, T02 | todo |
 | [T11](./t11-import-start-and-estimate.md) | Accept start date, start time, estimate and optional title per import row; refuse range and interval rows | S1 | app | TBD lead | S | T08 | todo |
 | [T12](./t12-reads-with-project-rows.md) | Serve board, day view, timeline and own schedule as person → project rows with allocation bars (start, end, estimate, title, needs attention) | S1 | ports | TBD lead | M | T06, T07 | todo |
-| [T13](./t13-investigate-drop-bug.md) | Reproduce and root-cause the «drag up to make the drop apply» bug on the current gesture island; add a failing e2e | S2 | ui | TBD lead | S | — | todo |
+| [T13](./t13-investigate-drop-bug.md) | Reproduce and root-cause the «drag up to make the drop apply» bug on the current gesture island; add a failing e2e | S2 | ui | TBD lead | S | — | done |
 | [T14](./t14-allocation-dialog-estimates.md) | Rework the allocation dialog: start date + time, estimate in hours, optional title, computed end, past-change confirmation listing what moves | S2 | ui | TBD lead | M | T07, T08 | todo |
 | [T15](./t15-shared-gesture-layer.md) | Build the shared gesture layer: time scale per view, move and right-edge resize, live ripple preview from the outcome table, drop, past confirm, keyboard | S2 | ui | TBD lead | L | T10, T13, T02 | todo |
 | [T16](./t16-weeks-board-project-rows-and-dnd.md) | Rebuild the weeks board as person summary + project rows + leave row with bars across weeks, and wire drag/resize at a working-day step | S2 | ui | TBD lead | L | T12, T15 | todo |
