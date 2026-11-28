@@ -1,5 +1,5 @@
 ---
-status: Accepted
+status: Superseded
 owner: "dmitro.b"
 reviewers: ["Tech Lead"]
 updated_at: "2026-10-29"
@@ -12,7 +12,8 @@ ticket: "TBD"
 
 # 0008 — Model an allocation as one aggregate of effective-dated segments
 
-- **Status:** Accepted
+- **Status:** Superseded
+- **Superseded by:** [schedule-effort-allocations ADR-0001](../../schedule-effort-allocations/adr/0001-lay-out-allocations-from-start-and-estimate-in-a-per-person-queue.md) (2026-11-28). Segments become the stored per-day layout of a start + estimate (BRIEF D-03), and the past is editable with confirmation (BRIEF D-09), so AC-09b no longer holds.
 - **Date:** 2026-10-29
 - **Deciders:** dmitro.b (Architect), with Claude during the architecture-design Socratic pass
 

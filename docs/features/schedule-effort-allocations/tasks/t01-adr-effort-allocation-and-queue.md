@@ -27,8 +27,8 @@ Files: `docs/features/schedule-effort-allocations/adr/0001-lay-out-allocations-f
 
 ## Definition of Done
 
-- [ ] Both ADRs are Accepted, name the rejected alternatives from the interview (recompute on read, overlap with warning, compact queue, shift-by-delta), the superseded ADRs carry a «Superseded by» line, and CONTEXT.md defines the six terms.
-- [ ] `pnpm lint && pnpm typecheck && pnpm test` clean
+- [x] Both ADRs are Accepted, name the rejected alternatives from the interview (recompute on read, overlap with warning, compact queue, shift-by-delta), the superseded ADRs carry a «Superseded by» line, and CONTEXT.md defines the six terms.
+- [x] `pnpm lint && pnpm typecheck && pnpm test` clean
 
 ## Notes
 
