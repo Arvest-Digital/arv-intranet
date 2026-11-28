@@ -20,8 +20,10 @@ import {
   ImportRunRepository,
   type NewHistoryEntry,
   type StoredAllocation,
+  type StoredEffortAllocation,
   type StoredHistoryEntry,
   type StoredImportRun,
+  type StoredTermsHistoryEntry,
 } from './ports';
 
 /**
@@ -39,6 +41,9 @@ const NOW = new Date('2026-10-28T09:00:00Z');
 interface Store {
   allocations: Map<AllocationId, StoredAllocation>;
   history: Array<StoredHistoryEntry>;
+  /** Start + estimate allocations and their history (T06); the use cases move onto them in T08. */
+  effortAllocations: Map<AllocationId, StoredEffortAllocation>;
+  termsHistory: Array<StoredTermsHistoryEntry>;
   resources: Map<EmployeeId, ResourceTerms>;
   projects: Map<ProjectId, ProjectInfo>;
   holidays: Array<Holiday>;
@@ -50,6 +55,8 @@ interface Store {
 const cloneStore = (store: Store): Store => ({
   allocations: new Map(store.allocations),
   history: [...store.history],
+  effortAllocations: new Map(store.effortAllocations),
+  termsHistory: [...store.termsHistory],
   resources: new Map(store.resources),
   projects: new Map(store.projects),
   holidays: [...store.holidays],
@@ -62,6 +69,8 @@ export const makeSchedulingFakes = () => {
   let store: Store = {
     allocations: new Map(),
     history: [],
+    effortAllocations: new Map(),
+    termsHistory: [],
     resources: new Map(),
     projects: new Map(),
     holidays: [],
@@ -106,6 +115,53 @@ export const makeSchedulingFakes = () => {
   };
 
   const allocations: AllocationRepository['Type'] = {
+    findAllocation: (id) => Effect.sync(() => Option.fromNullable(store.effortAllocations.get(id))),
+    listForEmployee: (employeeId) =>
+      Effect.sync(() =>
+        [...store.effortAllocations.values()]
+          .map(({ allocation }) => allocation)
+          .filter((a) => a.employeeId === employeeId)
+          // Same order as the Drizzle adapter: start date, then minute (leave first), then id.
+          .sort(
+            (a, b) =>
+              a.startsOn.localeCompare(b.startsOn) ||
+              (a.kind === 'work' ? a.startsAtMinute : -1) -
+                (b.kind === 'work' ? b.startsAtMinute : -1) ||
+              a.id.localeCompare(b.id),
+          ),
+      ),
+    applyWrites: (writes, changedBy) =>
+      Effect.suspend((): Effect.Effect<void, AllocationVersionConflict | AllocationNotFound> => {
+        hooks.beforeWrite();
+        for (const w of writes) {
+          if (w.before === null) continue;
+          const current = store.effortAllocations.get(w.before.id);
+          if (current === undefined)
+            return Effect.fail(new AllocationNotFound({ allocationId: w.before.id }));
+          if (current.allocation.version !== w.before.version)
+            return Effect.fail(
+              new AllocationVersionConflict({
+                allocationId: w.before.id,
+                expectedVersion: w.before.version,
+                currentVersion: current.allocation.version,
+              }),
+            );
+        }
+        for (const w of writes) {
+          if (w.after === null) {
+            store.effortAllocations.delete(w.allocationId);
+            continue;
+          }
+          const createdAt = store.effortAllocations.get(w.after.id)?.createdAt ?? NOW;
+          store.effortAllocations.set(w.after.id, {
+            allocation: w.after,
+            lastChangedBy: changedBy,
+            lastChangedAt: NOW,
+            createdAt,
+          });
+        }
+        return Effect.void;
+      }),
     findById: (id) => Effect.sync(() => Option.fromNullable(store.allocations.get(id))),
     listInWindow: (window, filter = {}) =>
       Effect.sync(() =>
@@ -184,6 +240,15 @@ export const makeSchedulingFakes = () => {
   };
 
   const history: AllocationHistoryRepository['Type'] = {
+    appendTerms: (entries) =>
+      Effect.sync(() => {
+        for (const entry of entries)
+          store.termsHistory.push({ ...entry, id: nextUuid(), createdAt: NOW });
+      }),
+    listTermsForAllocation: (allocationId, since) =>
+      Effect.sync(() =>
+        store.termsHistory.filter((h) => h.allocationId === allocationId && h.createdAt >= since),
+      ),
     append: (entry) =>
       Effect.sync(() => {
         store.history.push({ ...entry, id: nextUuid(), createdAt: NOW });
@@ -199,13 +264,15 @@ export const makeSchedulingFakes = () => {
       ),
     deleteBefore: (cutOff) =>
       Effect.sync(() => {
-        const before = store.history.length;
+        // One table in Postgres: both kinds of entries go.
+        const before = store.history.length + store.termsHistory.length;
         store.history = store.history.filter((h) => h.createdAt >= cutOff);
-        return before - store.history.length;
+        store.termsHistory = store.termsHistory.filter((h) => h.createdAt >= cutOff);
+        return before - store.history.length - store.termsHistory.length;
       }),
     oldestCreatedAt: () =>
       Effect.sync(() =>
-        store.history.reduce<Date | null>(
+        [...store.history, ...store.termsHistory].reduce<Date | null>(
           (oldest, h) => (oldest === null || h.createdAt < oldest ? h.createdAt : oldest),
           null,
         ),

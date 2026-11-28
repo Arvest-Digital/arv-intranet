@@ -2,7 +2,8 @@ import { sql } from 'drizzle-orm';
 import type { Executor } from '../database';
 
 // Seeds the scheduling schema with raw SQL (data-model.md §Test fixtures): @arv/db sits below the
-// modules and can't import their tables. Mirrors `modules/scheduling/src/domain/allocation.ts`.
+// modules and can't import their tables. Mirrors `modules/scheduling/src/domain/allocation.ts` and,
+// with start / estimate / title set, `modules/scheduling/src/domain/effort-allocation.ts`.
 // employee_id / project_id / *_by are plain UUIDs (no cross-schema FK): any UUID will do.
 
 export type SegmentSeed = {
@@ -23,15 +24,33 @@ export type AllocationSeed = {
   id?: string;
   employeeId: string;
   projectId: string;
-  /** In order, contiguous, never empty (the domain's invariant; not checked here). */
+  /**
+   * In order, never empty (the domain's invariant; not checked here). Start + estimate work: one
+   * segment per laid-out day (`startsOn` = `endsOn`); leave: one whole-day segment with no time.
+   */
   segments: ReadonlyArray<SegmentSeed>;
+  /**
+   * Start + estimate work (schedule-effort-allocations ADR-0001): start date and minute, estimate
+   * in minutes, optional title. Left out (null) for leave, and for the date range model's work.
+   */
+  startsOn?: string | null;
+  startsAtMinute?: number | null;
+  estimateMinutes?: number | null;
+  title?: string | null;
   version: number;
   lastChangedBy: string;
   lastChangedAt?: Date;
   createdAt?: Date;
 };
-export type SeededAllocation = Omit<Required<AllocationSeed>, 'segments'> & {
+export type SeededAllocation = Omit<
+  Required<AllocationSeed>,
+  'segments' | 'startsOn' | 'startsAtMinute' | 'estimateMinutes' | 'title'
+> & {
   segments: SegmentSeed[];
+  startsOn: string | null;
+  startsAtMinute: number | null;
+  estimateMinutes: number | null;
+  title: string | null;
 };
 
 /** Version 1; pass the employee, project, segments and who changed it last. */
@@ -51,17 +70,24 @@ export async function seedAllocations(db: Executor, rows: ReadonlyArray<Allocati
       rows: [allocation],
     } = await db.execute<Omit<SeededAllocation, 'segments'>>(sql`
       INSERT INTO scheduling.allocations (
-        id, employee_id, project_id, version, last_changed_by, last_changed_at, created_at
+        id, employee_id, project_id, starts_on, starts_at_minute, estimate_minutes, title,
+        version, last_changed_by, last_changed_at, created_at
       ) VALUES (
         coalesce(${row.id ?? null}::uuid, uuidv7()),
         ${row.employeeId}::uuid,
         ${row.projectId}::uuid,
+        ${row.startsOn ?? null}::date,
+        ${row.startsAtMinute ?? null}::integer,
+        ${row.estimateMinutes ?? null}::integer,
+        ${row.title ?? null}::varchar,
         ${row.version}::integer,
         ${row.lastChangedBy}::uuid,
         coalesce(${row.lastChangedAt?.toISOString() ?? null}::timestamptz, now()),
         coalesce(${row.createdAt?.toISOString() ?? null}::timestamptz, now())
       )
-      RETURNING id, employee_id AS "employeeId", project_id AS "projectId", version,
+      RETURNING id, employee_id AS "employeeId", project_id AS "projectId",
+        starts_on::text AS "startsOn", starts_at_minute AS "startsAtMinute",
+        estimate_minutes AS "estimateMinutes", title, version,
         last_changed_by AS "lastChangedBy", last_changed_at AS "lastChangedAt",
         created_at AS "createdAt"
     `);
@@ -99,21 +125,42 @@ export async function seedAllocations(db: Executor, rows: ReadonlyArray<Allocati
 // ---------------------------------------------------------------------------------------------
 // scheduling.allocation_history
 
+type Snapshot =
+  | ReadonlyArray<Readonly<Record<string, unknown>>>
+  | Readonly<Record<string, unknown>>
+  | null;
+
 export type HistoryEntrySeed = {
   id?: string;
   /** No FK: may name an allocation that was removed (AC-07a). */
   allocationId: string;
   employeeId: string;
   projectId: string;
-  changeKind: 'created' | 'imported' | 'changed' | 'trimmed' | 'removed';
+  changeKind:
+    | 'created'
+    | 'imported'
+    | 'changed'
+    | 'split'
+    | 'shifted'
+    | 'reflowed'
+    | 'trimmed'
+    | 'removed';
   effectiveFrom: string | null;
-  beforeValues: ReadonlyArray<SegmentSeed> | null;
-  afterValues: ReadonlyArray<SegmentSeed> | null;
+  /**
+   * Opaque snapshots: a segment list (the date range model, and old leave), or a start + estimate
+   * terms object (`AllocationTerms` of `effort-allocation.ts`); any other JSON to test the decoder.
+   */
+  beforeValues: Snapshot;
+  afterValues: Snapshot;
+  /** A part created by a split: the allocation it was cut from. */
+  splitOf?: string | null;
   changedBy: string;
   /** Back-date it to test the 12-month window and the purge (AC-16). */
   createdAt?: Date;
 };
-export type SeededHistoryEntry = Required<Omit<HistoryEntrySeed, 'beforeValues' | 'afterValues'>>;
+export type SeededHistoryEntry = Required<
+  Omit<HistoryEntrySeed, 'beforeValues' | 'afterValues' | 'splitOf'>
+> & { splitOf: string | null };
 
 /** A `created` entry with no before / after values; pass the ids and who made it. */
 export function makeHistoryEntry(
@@ -129,7 +176,7 @@ export function makeHistoryEntry(
   };
 }
 
-const json = (value: ReadonlyArray<SegmentSeed> | null) =>
+const json = (value: HistoryEntrySeed['beforeValues']) =>
   value === null ? null : JSON.stringify(value);
 
 export async function seedAllocationHistory(db: Executor, rows: ReadonlyArray<HistoryEntrySeed>) {
@@ -146,6 +193,7 @@ export async function seedAllocationHistory(db: Executor, rows: ReadonlyArray<Hi
         ${row.effectiveFrom}::date,
         ${json(row.beforeValues)}::jsonb,
         ${json(row.afterValues)}::jsonb,
+        ${row.splitOf ?? null}::uuid,
         ${row.changedBy}::uuid,
         coalesce(${row.createdAt?.toISOString() ?? null}::timestamptz, now())
       )`,
@@ -157,16 +205,16 @@ export async function seedAllocationHistory(db: Executor, rows: ReadonlyArray<Hi
     Omit<SeededHistoryEntry, 'createdAt'> & { createdAt: string }
   >(sql`
     WITH input (ordinal, id, allocation_id, employee_id, project_id, change_kind, effective_from,
-      before_values, after_values, changed_by, created_at) AS (VALUES ${values}),
+      before_values, after_values, split_of, changed_by, created_at) AS (VALUES ${values}),
     inserted AS (
       INSERT INTO scheduling.allocation_history (id, allocation_id, employee_id, project_id,
-        change_kind, effective_from, before_values, after_values, changed_by, created_at)
+        change_kind, effective_from, before_values, after_values, split_of, changed_by, created_at)
       SELECT id, allocation_id, employee_id, project_id, change_kind, effective_from,
-        before_values, after_values, changed_by, created_at
+        before_values, after_values, split_of, changed_by, created_at
       FROM input ORDER BY ordinal
       RETURNING id, allocation_id AS "allocationId", employee_id AS "employeeId",
         project_id AS "projectId", change_kind AS "changeKind",
-        effective_from::text AS "effectiveFrom", changed_by AS "changedBy",
+        effective_from::text AS "effectiveFrom", split_of AS "splitOf", changed_by AS "changedBy",
         created_at AS "createdAt"
     )
     SELECT inserted.* FROM inserted JOIN input USING (id) ORDER BY input.ordinal

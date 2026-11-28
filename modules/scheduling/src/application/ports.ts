@@ -7,6 +7,11 @@ import type {
   IsoDate,
   Segment,
 } from '../domain/allocation';
+import type {
+  AllocationWrite,
+  Allocation as EffortAllocation,
+  HistoryEntry as TermsHistoryEntry,
+} from '../domain/effort-allocation';
 import type { AllocationNotFound, AllocationVersionConflict } from '../domain/errors';
 
 // Outbound ports (`Context.Tag`s) the use cases need. Adapters live in `infrastructure/`. Ports
@@ -17,6 +22,17 @@ import type { AllocationNotFound, AllocationVersionConflict } from '../domain/er
 /** An allocation as stored: the aggregate plus «last changed by» with the time (AC-07), and when it was created. */
 export interface StoredAllocation {
   readonly allocation: Allocation;
+  readonly lastChangedBy: UserId;
+  readonly lastChangedAt: Date;
+  readonly createdAt: Date;
+}
+
+/**
+ * An allocation on start + estimate as stored (schedule-effort-allocations ADR-0001): the aggregate
+ * with its stored layout, plus «last changed by» with the time, and when it was created.
+ */
+export interface StoredEffortAllocation {
+  readonly allocation: EffortAllocation;
   readonly lastChangedBy: UserId;
   readonly lastChangedAt: Date;
   readonly createdAt: Date;
@@ -57,13 +73,42 @@ export interface AllocationInWindow {
 }
 
 /**
- * The Allocation aggregate with its effective-dated segments (ADR-0008). Writes stamp «last
- * changed by» and are guarded by the version the user opened (AC-07b): a stale version fails
- * `AllocationVersionConflict` with the stored one, a missing allocation `AllocationNotFound`.
+ * The Allocation aggregate. Writes stamp «last changed by» and are guarded by the version the user
+ * opened (AC-07b): a stale version fails `AllocationVersionConflict` with the stored one, a missing
+ * allocation `AllocationNotFound`.
+ *
+ * Two sets of methods share the tables while the use cases move (schedule-effort-allocations T06 →
+ * T08–T12):
+ * - `findAllocation`, `listForEmployee`, `applyWrites`: the start + estimate aggregate
+ *   (`effort-allocation.ts`). Work stores start, estimate and title on the allocation and one
+ *   segment per laid-out day; leave one whole-day segment and no start, estimate or title.
+ * - the rest: the date range + daily interval aggregate (`allocation.ts`), its segments stored as
+ *   given and start, estimate and title left null. Deleted with that aggregate (T08).
  */
 export class AllocationRepository extends Context.Tag('scheduling/AllocationRepository')<
   AllocationRepository,
   {
+    /** The allocation on start + estimate with its stored layout. */
+    readonly findAllocation: (
+      id: AllocationId,
+    ) => Effect.Effect<Option.Option<StoredEffortAllocation>>;
+    /**
+     * Every allocation of the person, work and leave, ordered by start (work by date and minute,
+     * leave by its first day): the work queue the commands take and the leave its calendar skips.
+     */
+    readonly listForEmployee: (
+      employeeId: EmployeeId,
+    ) => Effect.Effect<ReadonlyArray<EffortAllocation>>;
+    /**
+     * Stores what a command returned (`QueueUpdate.writes`): `before` null inserts `after` with its
+     * id; `after` null deletes; otherwise updates to `after` while the stored version is still
+     * `before.version`. A work allocation's layout replaces its segments, written in bulk. The
+     * first write that misses fails and leaves the caller's unit of work to roll back the rest.
+     */
+    readonly applyWrites: (
+      writes: ReadonlyArray<AllocationWrite>,
+      changedBy: UserId,
+    ) => Effect.Effect<void, AllocationVersionConflict | AllocationNotFound>;
     /** The allocation with all its segments, in order. */
     readonly findById: (id: AllocationId) => Effect.Effect<Option.Option<StoredAllocation>>;
     /**
@@ -122,12 +167,37 @@ export interface StoredHistoryEntry extends NewHistoryEntry {
   readonly createdAt: Date;
 }
 
+/** A history entry of the start + estimate aggregate to record (`AllocationWrite.history`). */
+export interface NewTermsHistoryEntry {
+  readonly allocationId: AllocationId;
+  readonly employeeId: EmployeeId;
+  readonly projectId: ProjectId;
+  readonly entry: TermsHistoryEntry;
+  readonly changedBy: UserId;
+}
+
+/** A recorded start + estimate history entry. */
+export interface StoredTermsHistoryEntry extends NewTermsHistoryEntry {
+  readonly id: string;
+  readonly createdAt: Date;
+}
+
 /** The allocation change history, kept 12 months then purged (AC-16, AC-07a). Append-only. */
 export class AllocationHistoryRepository extends Context.Tag(
   'scheduling/AllocationHistoryRepository',
 )<
   AllocationHistoryRepository,
   {
+    /** Appends start + estimate entries (`AllocationTerms` snapshots) in a few batched statements. */
+    readonly appendTerms: (entries: ReadonlyArray<NewTermsHistoryEntry>) => Effect.Effect<void>;
+    /**
+     * The allocation's entries recorded at or after `since`, oldest first, as start + estimate
+     * entries; an old leave snapshot reads as leave terms (ADR-0002).
+     */
+    readonly listTermsForAllocation: (
+      allocationId: AllocationId,
+      since: Date,
+    ) => Effect.Effect<ReadonlyArray<StoredTermsHistoryEntry>>;
     readonly append: (entry: NewHistoryEntry) => Effect.Effect<void>;
     /** Appends many entries in a few batched statements (the one-time import, flow 13). */
     readonly appendMany: (entries: ReadonlyArray<NewHistoryEntry>) => Effect.Effect<void>;

@@ -57,6 +57,13 @@
       "when": 1795804051833,
       "tag": "0007_org_working_day_start",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795880387348,
+      "tag": "0008_scheduling_effort_allocations",
+      "breakpoints": true
     }
   ]
 }
