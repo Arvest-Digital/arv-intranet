@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fakeApi, json } from '../../../test/fake-api';
 import { ALLOCATION_MESSAGE } from '../allocation';
 import { ATLAS, COBALT } from '../test-data';
-import { action } from './board-actions';
+import { action, loader } from './board-actions';
 
 const WEB = 'http://web.test';
 const args = (extra: { context: unknown; request: Request }) => ({ params: {}, ...extra }) as never;
@@ -470,5 +470,150 @@ describe('allocation action: leave (AC-15)', () => {
       kind: 'invalid',
       fieldErrors: { projectId: [ALLOCATION_MESSAGE.rules.not_a_leave_project] },
     });
+  });
+});
+
+// schedule-daily-view T31: the gesture island's table read and its drop (critical flow 3, flow 9).
+
+const table = (extra: Record<string, unknown> = {}) => ({
+  allocationId: ALLOCATION,
+  version: 3,
+  kind: 'move',
+  from: '2026-11-30',
+  to: '2026-12-13',
+  positions: [
+    {
+      steps: 1,
+      startsOn: '2026-12-01',
+      endsOn: '2026-12-03',
+      weeks: [
+        {
+          weekStart: '2026-11-30',
+          state: 'partly-booked',
+          allocatedMinutes: 720,
+          capacityMinutes: 2400,
+          leaveDays: 0,
+        },
+      ],
+      minutesPerWeek: [{ weekStart: '2026-11-30', minutes: 720 }],
+      impact: { overbookedDays: [], overbookedWeeks: [], workOnLeaveDays: [], timeOverlaps: [] },
+      refusal: null,
+    },
+  ],
+  ...extra,
+});
+
+const readTable = (api: ReturnType<typeof fakeApi>, query: string) =>
+  loader(
+    args({
+      context: api.context,
+      request: new Request(`${WEB}/schedule/allocations?${query}`),
+    }),
+  ) as Promise<Response>;
+
+describe('gesture outcome table (ADR-0004)', () => {
+  const query = `gesture=move&allocationId=${ALLOCATION}&from=2026-11-30&weeks=2`;
+
+  it('asks the api once for the kind and the day window, and answers the table as JSON', async () => {
+    const api = fakeApi(() => json(table()));
+    const res = await readTable(api, query);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, table: table() });
+    expect(api.requests).toHaveLength(1);
+    const url = new URL(api.requests[0]!.url);
+    expect(url.pathname).toBe(`/scheduling/allocations/${ALLOCATION}/gesture-outcomes`);
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      kind: 'move',
+      from: '2026-11-30',
+      weeks: '2',
+    });
+  });
+
+  it('says the permission is missing when the role lost it (AC-18)', async () => {
+    const api = fakeApi(() =>
+      apiError('Forbidden', 'platform.forbidden', 'Missing permission', 403),
+    );
+    const res = await readTable(api, query);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ ok: false, text: ALLOCATION_MESSAGE.forbidden });
+  });
+
+  it('refuses a malformed query without calling the api', async () => {
+    const api = fakeApi(() => json(table()));
+    const res = await readTable(api, `gesture=resize&allocationId=${ALLOCATION}`);
+    expect(res.status).toBe(400);
+    expect(api.requests).toHaveLength(0);
+  });
+
+  it('is still not a page without a gesture', async () => {
+    const api = fakeApi(() => json(table()));
+    await expect(readTable(api, '')).rejects.toMatchObject({ init: { status: 404 } });
+  });
+});
+
+describe('allocation action: gesture drop (AC-13–AC-19)', () => {
+  const drop = {
+    intent: 'gesture',
+    kind: 'move',
+    allocationId: ALLOCATION,
+    version: '3',
+    projectName: ATLAS.name,
+    startsOn: '2026-12-02',
+    endsOn: '2026-12-04',
+  };
+
+  it('saves a move through the ordinary change with the table’s version, dates only', async () => {
+    const api = fakeApi(() => json(allocationBody({ version: 4 })));
+    expect(await submit(api, drop)).toEqual({
+      ok: true,
+      intent: 'change',
+      allocationId: ALLOCATION,
+    });
+    const sent = api.requests[0]!;
+    expect(sent.method).toBe('PATCH');
+    expect(new URL(sent.url).pathname).toBe(`/scheduling/allocations/${ALLOCATION}`);
+    expect(await sent.json()).toEqual({ version: 3, startsOn: '2026-12-02', endsOn: '2026-12-04' });
+  });
+
+  it('sends only the end for an end edge, so a started allocation keeps its start (AC-14, AC-19)', async () => {
+    const api = fakeApi(() => json(allocationBody({ version: 4 })));
+    await submit(api, { ...drop, kind: 'end-edge' });
+    expect(await api.requests[0]!.json()).toEqual({ version: 3, endsOn: '2026-12-04' });
+  });
+
+  it('resends with confirm after the warning (AC-15)', async () => {
+    const api = fakeApi(() => overbooking());
+    const first = body(await submit(api, drop)) as { kind: string };
+    expect(first.kind).toBe('confirm');
+    await submit(api, { ...drop, confirm: 'true' });
+    expect(await api.requests[1]!.json()).toMatchObject({ version: 3, confirm: true });
+  });
+
+  it('answers the server’s refusals as the dialog gets them (AC-16, AC-18)', async () => {
+    const closed = fakeApi(() =>
+      apiError('Conflict', 'scheduling.project_closed', 'Project closed', 409),
+    );
+    expect(body(await submit(closed, drop))).toEqual({
+      ok: false,
+      kind: 'error',
+      error: ALLOCATION_MESSAGE.closed(ATLAS.name),
+    });
+    const forbidden = fakeApi(() =>
+      apiError('Forbidden', 'platform.forbidden', 'Missing permission', 403),
+    );
+    expect(body(await submit(forbidden, drop))).toEqual({
+      ok: false,
+      kind: 'error',
+      error: ALLOCATION_MESSAGE.forbidden,
+    });
+  });
+
+  it('checks the kind and dates before calling the api', async () => {
+    const api = fakeApi(() => json(allocationBody()));
+    const result = body(await submit(api, { ...drop, kind: 'resize', endsOn: 'soon' })) as {
+      kind: string;
+    };
+    expect(result.kind).toBe('invalid');
+    expect(api.requests).toHaveLength(0);
   });
 });

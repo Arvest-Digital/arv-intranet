@@ -11,6 +11,8 @@ import {
   Board,
   DayView,
   FreeList,
+  type GestureKind,
+  GestureOutcomeTable,
   ImportResult,
   ImportStatus,
   type LeaveBooking,
@@ -33,6 +35,7 @@ const decodeFreeList = Schema.decodeUnknownSync(FreeList);
 const decodeMySchedule = Schema.decodeUnknownSync(MySchedule);
 const decodeAllocation = Schema.decodeUnknownSync(Allocation);
 const decodeRemoval = Schema.decodeUnknownSync(AllocationRemoval);
+const decodeGestureOutcomes = Schema.decodeUnknownSync(GestureOutcomeTable);
 const decodeHistoryPage = Schema.decodeUnknownSync(AllocationHistoryPage);
 const decodeImportStatus = Schema.decodeUnknownSync(ImportStatus);
 const decodeImportResult = Schema.decodeUnknownSync(ImportResult);
@@ -187,6 +190,25 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
       });
       if (!res.ok) return failure(res, 'Could not save the allocation');
       return { ok: true, value: decodeAllocation(await res.json()) };
+    },
+
+    /**
+     * Every position one move or edge drag of an allocation can reach in the day window, with what
+     * letting go there would do (schedule-daily-view ADR-0004), fetched once at gesture start.
+     * Without edit-allocations 403 (AC-18); a window outside the day view's limits 400.
+     */
+    async getGestureOutcomes(
+      allocationId: string,
+      query: { readonly kind: GestureKind; readonly from: string; readonly weeks: number },
+    ): Promise<ApiResult<GestureOutcomeTable>> {
+      const res = await scheduling.scheduling.allocations[':allocationId']['gesture-outcomes'].$get(
+        {
+          param: { allocationId },
+          query: { kind: query.kind, from: query.from, weeks: query.weeks },
+        },
+      );
+      if (!res.ok) return failure(res, 'Could not work out where the allocation can go');
+      return { ok: true, value: decodeGestureOutcomes(await res.json()) };
     },
 
     /** Ends a started allocation yesterday, or deletes one that has not started (AC-07a, AC-09b). */

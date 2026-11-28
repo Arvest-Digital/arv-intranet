@@ -11,6 +11,7 @@ import {
 } from '../allocation';
 import { allocationFailure } from '../allocation-action.server';
 import { isIsoDate } from '../board';
+import { failureText, type GestureTableResult, isGestureKind } from '../gesture';
 import { schedulingGateway } from '../scheduling.server';
 import type { Route } from './+types/board-actions';
 
@@ -24,9 +25,33 @@ const invalid = (fieldErrors: FieldErrors, error?: string) =>
     { status: 400 },
   );
 
-/** The board stays as it is: this route only answers the allocation dialog's fetcher. */
-export function loader() {
-  throw data('Not found', { status: 404 });
+const tableAnswer = (body: GestureTableResult, status = 200) => Response.json(body, { status });
+
+/**
+ * Not a page. With `gesture` set it answers the gesture island's one read at gesture start
+ * (schedule-daily-view ADR-0004): the outcome table of `allocationId` for that kind over the day
+ * window (`from`, `weeks`), as JSON, or why there is none — the missing permission (AC-18), the
+ * allocation gone, or the api's message.
+ */
+export async function loader({ request, context }: Route.LoaderArgs) {
+  const query = new URL(request.url).searchParams;
+  const kind = query.get('gesture');
+  if (kind === null) throw data('Not found', { status: 404 });
+  const allocationId = query.get('allocationId') ?? '';
+  const from = query.get('from') ?? '';
+  const weeks = Number(query.get('weeks'));
+  if (!isGestureKind(kind) || !UUID.test(allocationId) || !isIsoDate(from) || !(weeks >= 1)) {
+    return tableAnswer({ ok: false, text: 'Could not work out where the allocation can go.' }, 400);
+  }
+  const gateway = schedulingGateway(context.cloudflare.env.API, await getSessionToken(request));
+  const table = await gateway.getGestureOutcomes(allocationId, { kind, from, weeks });
+  if (table.ok) return tableAnswer({ ok: true, table: table.value });
+  if (table.status === 401) throw await refusalResponse(table, request);
+  const refused = allocationFailure(table, {});
+  return tableAnswer(
+    { ok: false, text: refused.ok ? table.message : failureText(refused) },
+    table.status,
+  );
 }
 
 /**
@@ -141,6 +166,39 @@ export async function action({ request, context }: Route.ActionArgs) {
       endsOn,
       startsAtMinute: time.startsAtMinute,
       endsAtMinute: time.endsAtMinute,
+      ...(confirm ? { confirm: true } : {}),
+    });
+    if (result.ok) {
+      return {
+        ok: true,
+        intent: 'change',
+        allocationId: result.value.id,
+      } satisfies AllocationActionResult;
+    }
+    return refused(result);
+  }
+
+  if (intent === 'gesture') {
+    // A drop (schedule-daily-view critical flow 3, flow 9): the ordinary change with the table's
+    // version and the position's dates. An end edge sends only the end, so a started allocation
+    // keeps its start and the change applies from today (AC-14, AC-19).
+    const kind = field(form, 'kind');
+    const startsOn = field(form, 'startsOn');
+    const endsOn = field(form, 'endsOn');
+    const endOnly = kind === 'end-edge';
+    const fieldErrors: FieldErrors = endOnly
+      ? isIsoDate(endsOn)
+        ? {}
+        : { endsOn: [ALLOCATION_MESSAGE.date] }
+      : dateErrors(startsOn, endsOn);
+    if (!isGestureKind(kind)) {
+      return invalid(fieldErrors, 'Unknown gesture');
+    }
+    if (Object.keys(fieldErrors).length > 0) return invalid(fieldErrors);
+    const result = await gateway.changeAllocation(allocationId, {
+      version,
+      ...(endOnly ? {} : { startsOn }),
+      endsOn,
       ...(confirm ? { confirm: true } : {}),
     });
     if (result.ok) {

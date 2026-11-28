@@ -4,7 +4,14 @@ import {
   type FreeList,
   SchedulingErrorCodes,
 } from '@arv/contracts/scheduling';
-import { CircleCheckIcon, LockIcon, PlaneIcon, PlusIcon, XIcon } from 'lucide-react';
+import {
+  CircleCheckIcon,
+  LockIcon,
+  PlaneIcon,
+  PlusIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { data, useNavigate, useRouteLoaderData, useSearchParams } from 'react-router';
 import type { ApiResult } from '~/shared/lib/api.server';
@@ -51,6 +58,7 @@ import { HistoryPanel, type HistoryTarget } from '../components/history-panel';
 import { LeaveDialog, type LeaveDialogState } from '../components/leave-dialog';
 import { dayName } from '../day-view';
 import type { FreeListResult } from '../free-list';
+import type { Notice } from '../gesture';
 import { schedulingGateway } from '../scheduling.server';
 import { timelineHref } from '../timeline';
 import type { Route } from './+types/board';
@@ -258,6 +266,8 @@ function BoardScreen({
   const [leave, setLeave] = useState<LeaveDialogState | null>(null);
   const [history, setHistory] = useState<HistoryTarget | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  /** Why a gesture put the allocation back (schedule-daily-view AC-14, AC-16–AC-18). */
+  const [refused, setRefused] = useState<string | null>(null);
   const { params, today, teams, projects, free } = loaderData;
   const shown = loaderData.kind === 'day' ? loaderData.view : loaderData.board;
   const rows: ReadonlyArray<BoardRow | DayViewRow> = shown.rows;
@@ -281,14 +291,31 @@ function BoardScreen({
     setDialog(null);
     if (fromUrl) navigate(boardHref(params), { replace: true, preventScrollReset: true });
   };
+  const dayFrom = loaderData.kind === 'day' ? loaderData.view.from : null;
+  const dayWeeks = shown.weeks.length;
   const editing = useMemo<AllocationEditing>(
     () => ({
       canEdit,
       today,
       open: (state) => {
         setDone(null);
+        setRefused(null);
         setDialog(state);
       },
+      // Moving and stretching bars on the day view (schedule-daily-view stage 2): the outcome
+      // table covers the day window; how a gesture ended shows above the grid.
+      ...(dayFrom
+        ? {
+            gestures: {
+              from: dayFrom,
+              weeks: dayWeeks,
+              report: (notice: Notice) => {
+                setDone(notice.tone === 'done' ? notice.text : null);
+                setRefused(notice.tone === 'refused' ? notice.text : null);
+              },
+            },
+          }
+        : {}),
       openHistory: setHistory,
       // Days selected on the day view (schedule-daily-view AC-09): the row's project is kept when
       // the form offers it — an open work project for an allocation, an open leave type for leave.
@@ -316,7 +343,7 @@ function BoardScreen({
         }
       },
     }),
-    [canEdit, today, projects],
+    [canEdit, today, projects, dayFrom, dayWeeks],
   );
   const resources = useMemo<ReadonlyArray<Resource>>(
     () =>
@@ -344,6 +371,21 @@ function BoardScreen({
               aria-label="Dismiss"
               className="absolute top-2 right-2"
               onClick={() => setDone(null)}
+            >
+              <XIcon aria-hidden="true" />
+            </Button>
+          </Alert>
+        ) : null}
+        {refused ? (
+          <Alert role="alert" variant="destructive" className="pr-12">
+            <TriangleAlertIcon aria-hidden="true" />
+            <p>{refused}</p>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Dismiss"
+              className="absolute top-2 right-2"
+              onClick={() => setRefused(null)}
             >
               <XIcon aria-hidden="true" />
             </Button>
