@@ -34,7 +34,9 @@ import { withDb } from '../../helpers';
  * - `work`: 20 h a week on Atlas from 30 days ago to 120 days ahead — it runs past `END`
  *   (needs attention, AC-21) and is cut at `END` for viewers who may not see the end (AC-22);
  * - `late`: 10 h a week on Atlas wholly after `END` — invisible to those viewers; at 09:00–11:00
- *   it overlaps `work` on each of its working days (schedule-daily-view AC-25);
+ *   it overlaps `work` on each of its working days (schedule-daily-view AC-25). It is stored by
+ *   start + estimate with a title (schedule-effort-allocations ADR-0001), one segment per working
+ *   day, so the title's redaction is checked too (AC-21);
  * - `leave`: a whole week of leave three weeks ahead, before `END`. The other resource's leave
  *   is «Sick leave», every own resource's «Parental leave», so a leaked «Sick leave» anywhere in
  *   a body is always someone else's leave type (AC-29).
@@ -125,6 +127,25 @@ const lateSegment: SegmentSeed = {
   startsAtMinute: 540,
   endsAtMinute: 660,
 };
+/** The title of every resource's `late` allocation: it follows the allocation's visibility (AC-21). */
+export const LATE_TITLE = 'Late redaction title';
+/**
+ * `late` as a start + estimate allocation (schedule-effort-allocations ADR-0001): one segment per
+ * working day of its range (weekdays, not the public holiday), with its start, estimate and title.
+ */
+const lateDays = (() => {
+  const days: string[] = [];
+  for (let date = LATE_START; date <= LATE_END; date = addDays(date, 1)) {
+    const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+    if (weekday !== 0 && weekday !== 6 && date !== day(60)) days.push(date);
+  }
+  return days;
+})();
+const lateLayout: ReadonlyArray<SegmentSeed> = lateDays.map((date) => ({
+  ...lateSegment,
+  startsOn: date,
+  endsOn: date,
+}));
 /** The Monday of every resource's week of leave (Monday to Friday). */
 export const LEAVE_MONDAY = addDays(mondayOf(day(0)), 21);
 const leaveMonday = LEAVE_MONDAY;
@@ -204,7 +225,11 @@ export const seedFixture = (): Promise<Fixture> =>
         makeAllocation({
           employeeId: record!.id,
           projectId: atlas!.id,
-          segments: [lateSegment],
+          segments: lateLayout,
+          startsOn: lateLayout[0]!.startsOn,
+          startsAtMinute: lateSegment.startsAtMinute,
+          estimateMinutes: lateLayout.length * 120,
+          title: LATE_TITLE,
           lastChangedBy: changedBy,
         }),
         makeAllocation({

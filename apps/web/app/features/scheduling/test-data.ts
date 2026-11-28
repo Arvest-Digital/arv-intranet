@@ -1,20 +1,31 @@
-import type {
-  AllocationSegment,
-  Board,
-  BoardAllocation,
-  BoardCell,
-  BoardRow,
-  CellState,
-  DayCell,
-  DayView,
-  DayViewRow,
-  MySchedule,
-  MyTimeline,
-  Timeline,
-  TimelineBlock,
-  TimelineRow,
-  TimeSpan,
+import {
+  type AllocationBar,
+  type AllocationSegment,
+  type Board,
+  type BoardAllocation,
+  BoardByPerson,
+  type BoardCell,
+  type BoardRow,
+  type CellState,
+  type DayCell,
+  type DayView,
+  DayViewByPerson,
+  type DayViewRow,
+  type LeaveBar,
+  type MyDayView,
+  MyDayViewByPerson,
+  type MySchedule,
+  MyScheduleByPerson,
+  type MyTimeline,
+  MyTimelineByPerson,
+  type Timeline,
+  type TimelineBlock,
+  TimelineByPerson,
+  type TimelinePersonRow,
+  type TimelineRow,
+  type TimeSpan,
 } from '@arv/contracts/scheduling';
+import { Schema } from 'effect';
 import type { HistoryEntry } from './history';
 
 // A board for W47–W48 2026 (Mon 16 Nov, Mon 23 Nov) used by the scheduling tests.
@@ -605,3 +616,131 @@ export function myTimelineFixture(who: 'iryna' | 'taras' | 'sofia' = 'iryna'): M
   if (!row) throw new Error('fixture row missing');
   return { date: timeline.date, row };
 }
+
+// ---------- the api's person rows (schedule-effort-allocations T12) ----------
+
+// The api answers every schedule read with person rows (`projects[]` + `leave[]`). These turn the
+// flat fixtures above into that answer, encoded, so the loaders run their real decode and bridge
+// (`person-rows.ts`) back to the same fixtures. A range segment becomes one piece per calendar day.
+
+const eachDate = (from: string, to: string): string[] => {
+  const dates: string[] = [];
+  for (let d = new Date(`${from}T00:00:00Z`); d.toISOString().slice(0, 10) <= to; ) {
+    dates.push(d.toISOString().slice(0, 10));
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+  return dates;
+};
+
+const personRowsOf = (allocations: ReadonlyArray<BoardAllocation>) => {
+  const projects: Array<{ project: AllocationBar['project']; allocations: AllocationBar[] }> = [];
+  const leave: LeaveBar[] = [];
+  for (const a of allocations) {
+    const common = {
+      id: a.id,
+      minutesPerWeek: a.minutesPerWeek,
+      needsAttention: a.needsAttention,
+      version: a.version,
+      lastChangedBy: a.lastChangedBy,
+      lastChangedAt: a.lastChangedAt,
+    };
+    const first = a.segments[0];
+    const last = a.segments[a.segments.length - 1];
+    if (first === undefined || last === undefined) continue;
+    if (a.away || a.project === null) {
+      leave.push({ ...common, project: a.project, startsOn: first.startsOn, endsOn: last.endsOn });
+      continue;
+    }
+    const pieces = a.segments.flatMap((s) =>
+      eachDate(s.startsOn, s.endsOn).map((date) => ({
+        date,
+        startMinute: s.startsAtMinute ?? 0,
+        endMinute: s.endsAtMinute ?? 0,
+        needsAttention: a.needsAttention,
+      })),
+    );
+    const bar: AllocationBar = {
+      ...common,
+      project: a.project,
+      title: null,
+      startsAt: { date: first.startsOn, minute: first.startsAtMinute ?? 0 },
+      endsAt: { date: last.endsOn, minute: last.endsAtMinute ?? 0 },
+      estimateMinutes: a.minutesPerWeek.reduce((sum, w) => sum + w.minutes, 0),
+      pieces,
+    };
+    const project = a.project;
+    const row = projects.find((r) => r.project.id === project.id);
+    if (row === undefined) projects.push({ project, allocations: [bar] });
+    else row.allocations.push(bar);
+  }
+  return {
+    projects: projects.flatMap(({ project, allocations: [head, ...rest] }) =>
+      head === undefined ? [] : [{ project, allocations: [head, ...rest] as const }],
+    ),
+    leave,
+  };
+};
+
+const timelinePersonRow = (
+  date: string,
+  { blocks, overlaps: _overlaps, ...row }: TimelineRow,
+): TimelinePersonRow => ({
+  ...row,
+  ...personRowsOf(
+    blocks.map(
+      (b): BoardAllocation => ({
+        id: b.allocationId,
+        project: b.project,
+        away: b.away,
+        segments: [
+          {
+            startsOn: date,
+            endsOn: date,
+            startsAtMinute: b.away ? null : b.span.startMinute,
+            endsAtMinute: b.away ? null : b.span.endMinute,
+          },
+        ],
+        minutesPerWeek: [],
+        needsAttention: false,
+        version: 1,
+        lastChangedBy: { id: '01933b8e-0000-7000-8000-000000000201', name: 'Marko Ivanov' },
+        lastChangedAt: new Date('2026-11-10T09:00:00Z'),
+      }),
+    ),
+  ),
+});
+
+const withPersonRows = <R extends { readonly allocations: ReadonlyArray<BoardAllocation> }>({
+  allocations,
+  ...row
+}: R) => ({ ...row, ...personRowsOf(allocations) });
+
+/** `getBoard`'s answer for a board fixture. */
+export const boardAnswer = (b: Board) =>
+  Schema.encodeSync(BoardByPerson)({ ...b, rows: b.rows.map(withPersonRows) });
+
+/** `getMySchedule`'s answer for a my-schedule fixture. */
+export const myScheduleAnswer = (mine: MySchedule) =>
+  Schema.encodeSync(MyScheduleByPerson)(withPersonRows(mine));
+
+/** `getDayView`'s answer for a day-view fixture. */
+export const dayViewAnswer = (view: DayView) =>
+  Schema.encodeSync(DayViewByPerson)({ ...view, rows: view.rows.map(withPersonRows) });
+
+/** `getMyDayView`'s answer for an own day-view fixture. */
+export const myDayViewAnswer = (view: MyDayView) =>
+  Schema.encodeSync(MyDayViewByPerson)({ ...view, row: withPersonRows(view.row) });
+
+/** `getTimeline`'s answer for a timeline fixture. */
+export const timelineAnswer = (timeline: Timeline) =>
+  Schema.encodeSync(TimelineByPerson)({
+    date: timeline.date,
+    rows: timeline.rows.map((r) => timelinePersonRow(timeline.date, r)),
+  });
+
+/** `getMyTimeline`'s answer for an own timeline fixture. */
+export const myTimelineAnswer = (mine: MyTimeline) =>
+  Schema.encodeSync(MyTimelineByPerson)({
+    date: mine.date,
+    row: timelinePersonRow(mine.date, mine.row),
+  });

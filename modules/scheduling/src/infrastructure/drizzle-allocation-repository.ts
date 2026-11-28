@@ -1,12 +1,14 @@
 import { Database, type DbError, type Executor, query } from '@arv/db';
 import { EmployeeId, ProjectId, UserId } from '@arv/kernel';
-import { and, asc, eq, gte, inArray, lte, type SQL, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { Effect, Layer, Option } from 'effect';
 import {
   type AllocationInWindow,
   AllocationRepository,
   type StoredAllocation,
   type StoredEffortAllocation,
+  type WorkInWindow,
 } from '../application/ports';
 import { Allocation, AllocationId, Segment } from '../domain/allocation';
 import {
@@ -105,6 +107,29 @@ const termsColumns = (a: EffortAllocation) =>
         title: a.title,
       }
     : { startsOn: null, startsAtMinute: null, estimateMinutes: null, title: null };
+
+/**
+ * The terms and whole layout of a start + estimate work row (T12); `undefined` for leave and for a
+ * work row of the date range model (estimate null), which the reads still show by its segments.
+ */
+const workInWindow = (
+  row: AllocationRow,
+  segments: ReadonlyArray<SegmentRow>,
+): WorkInWindow | undefined => {
+  if (row.estimateMinutes === null || row.startsOn === null || row.startsAtMinute === null)
+    return undefined;
+  return {
+    startsOn: row.startsOn,
+    startsAtMinute: row.startsAtMinute,
+    estimateMinutes: row.estimateMinutes,
+    title: row.title,
+    layout: segments.map((s) => {
+      if (s.startsOn !== s.endsOn || s.startsAtMinute === null || s.endsAtMinute === null)
+        throw new Error(`work allocation ${row.id} has a segment that is not one laid-out day`);
+      return { date: s.startsOn, startsAtMinute: s.startsAtMinute, endsAtMinute: s.endsAtMinute };
+    }),
+  };
+};
 
 /** Its stored layout: a segment per laid-out day for work, one whole-day segment for leave. */
 type LayoutRow = Pick<
@@ -230,22 +255,36 @@ export const DrizzleAllocationRepositoryLive = Layer.effect(
     const listInWindow: AllocationRepository['Type']['listInWindow'] = (window, filter = {}) => {
       if (filter.employeeIds !== undefined && filter.employeeIds.length === 0)
         return Effect.succeed([]);
-      const where = and(
-        // The window overlap `idx_allocation_segments_ends_on_starts_on` serves.
-        gte(allocationSegments.endsOn, window.from),
-        lte(allocationSegments.startsOn, window.to),
-        filter.employeeIds === undefined
-          ? undefined
-          : inArray(allocations.employeeId, [...new Set(filter.employeeIds)]),
-        filter.projectId === undefined ? undefined : eq(allocations.projectId, filter.projectId),
-      ) as SQL;
+      const inWindow = alias(allocationSegments, 'in_window');
       return run(
         query((db) =>
           db
             .select({ allocation: allocations, segment: allocationSegments })
             .from(allocationSegments)
             .innerJoin(allocations, eq(allocations.id, allocationSegments.allocationId))
-            .where(where)
+            .where(
+              and(
+                // Every segment of an allocation with one in the window, so a start + estimate bar
+                // shows its whole span (T12). The window overlap
+                // `idx_allocation_segments_ends_on_starts_on` serves the inner read,
+                // `idx_allocation_segments_allocation_id` the outer one.
+                inArray(
+                  allocationSegments.allocationId,
+                  db
+                    .selectDistinct({ id: inWindow.allocationId })
+                    .from(inWindow)
+                    .where(
+                      and(gte(inWindow.endsOn, window.from), lte(inWindow.startsOn, window.to)),
+                    ),
+                ),
+                filter.employeeIds === undefined
+                  ? undefined
+                  : inArray(allocations.employeeId, [...new Set(filter.employeeIds)]),
+                filter.projectId === undefined
+                  ? undefined
+                  : eq(allocations.projectId, filter.projectId),
+              ),
+            )
             .orderBy(
               asc(allocations.employeeId),
               asc(allocations.projectId),
@@ -255,24 +294,30 @@ export const DrizzleAllocationRepositoryLive = Layer.effect(
         ),
       ).pipe(
         Effect.map((rows) => {
-          const result: Array<AllocationInWindow & { segments: Segment[] }> = [];
+          type Group = { row: AllocationRow; segments: SegmentRow[] };
+          const groups: Group[] = [];
           for (const { allocation, segment } of rows) {
-            let last = result[result.length - 1];
-            if (last === undefined || last.id !== allocation.id) {
-              last = {
-                id: AllocationId.make(allocation.id),
-                employeeId: EmployeeId.make(allocation.employeeId),
-                projectId: ProjectId.make(allocation.projectId),
-                version: allocation.version,
-                lastChangedBy: UserId.make(allocation.lastChangedBy),
-                lastChangedAt: allocation.lastChangedAt,
-                segments: [],
-              };
-              result.push(last);
-            }
-            last.segments.push(toSegment(segment));
+            const last = groups[groups.length - 1];
+            if (last === undefined || last.row.id !== allocation.id)
+              groups.push({ row: allocation, segments: [segment] });
+            else last.segments.push(segment);
           }
-          return result;
+          return groups.map(({ row, segments }): AllocationInWindow => {
+            const windowed = segments
+              .filter((s) => s.endsOn >= window.from && s.startsOn <= window.to)
+              .map(toSegment);
+            const work = workInWindow(row, segments);
+            return {
+              id: AllocationId.make(row.id),
+              employeeId: EmployeeId.make(row.employeeId),
+              projectId: ProjectId.make(row.projectId),
+              version: row.version,
+              lastChangedBy: UserId.make(row.lastChangedBy),
+              lastChangedAt: row.lastChangedAt,
+              segments: windowed,
+              ...(work === undefined ? {} : { work }),
+            };
+          });
         }),
       );
     };

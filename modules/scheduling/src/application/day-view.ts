@@ -13,13 +13,13 @@ import { type WeekFigures, weeksOfDays } from '../domain/weekly-figures';
 import { termsOf } from './allocations/context';
 import {
   BOARD_WEEKS,
-  type BoardAllocation,
   type BoardQuery,
   type BoardRow,
   type BoardWindow,
   boardScope,
   boardWindow,
   buildRow,
+  visibleAllocations,
 } from './board';
 import type { AllocationInWindow } from './ports';
 import { requireBoardViewer, withOwnEmployee } from './viewer';
@@ -78,7 +78,7 @@ export interface DayViewCell extends DayCell {
 /** Marks the days of `days` on which `overlaps` fall (AC-25: timeline, day view, own day view). */
 export const markTimeOverlaps = (
   days: ReadonlyArray<DayCell>,
-  overlaps: ReadonlyArray<TimeOverlap<BoardAllocation>>,
+  overlaps: ReadonlyArray<TimeOverlap>,
 ): ReadonlyArray<DayViewCell> => {
   const dates = new Set(overlaps.map((overlap) => overlap.date));
   return days.map((day) => ({ ...day, timeOverlap: dates.has(day.date) }));
@@ -116,7 +116,8 @@ const dayViewWeek = (week: WeekFigures, days: ReadonlyArray<DayCell>): DayViewWe
  * leave keeps its project only when the viewer may see its type; a hidden employment end is sent
  * as `null`, and after it the days have zero capacity with nothing allocated, no overbooking, no
  * overlap and no needing-attention mark, and allocations are cut at it (AC-05, AC-22, AC-29). Time
- * overlaps are found among the allocations the viewer may see (AC-25).
+ * overlaps are found among the allocations the viewer may see (AC-25). Under the summary, the
+ * board's project rows and leave row (D-15, AC-14).
  */
 export const buildDayViewRow = (
   viewer: Viewer,
@@ -138,7 +139,7 @@ export const buildDayViewRow = (
   const terms = termsOf(resource);
   const days = dayCells({ terms, allocations }, holidays, window.from, window.to, visibility);
   const overlaps = timeOverlapsOf(
-    { terms, allocations: row.allocations },
+    { terms, allocations: visibleAllocations(viewer, resource, allocations) },
     holidays,
     window.from,
     window.to,

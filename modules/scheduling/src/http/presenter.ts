@@ -5,7 +5,7 @@ import {
   type AllocationImpact,
   AllocationRemoval,
   type AllocationRuleViolations,
-  Board as BoardDto,
+  BoardByPerson,
   type AllocationRule as ContractAllocationRule,
   FreeList as FreeListDto,
   GestureOutcomeTable as GestureOutcomeTableDto,
@@ -17,7 +17,7 @@ import {
   ImportResult as ImportResultDto,
   ImportStatus as ImportStatusDto,
   type MissingPermissions,
-  MySchedule as MyScheduleDto,
+  MyScheduleByPerson,
   SchedulingErrorCodes,
   type ValidationIssues,
   type WindowRuleViolations,
@@ -27,7 +27,15 @@ import type { ProjectId } from '@arv/kernel';
 import { Effect, Option, Schema } from 'effect';
 import type { AllocationRemoved } from '../application/allocations';
 import type { ImpactDetails } from '../application/allocations/context';
-import type { Board, BoardAllocation, BoardCell, BoardRow } from '../application/board';
+import type {
+  AllocationBar,
+  Board,
+  BoardCell,
+  BoardRow,
+  LeaveBar,
+  PersonRows,
+  WeekTicks,
+} from '../application/board';
 import type { FreeListResource } from '../application/free-list';
 import type { GestureOutcomeTable } from '../application/gesture-outcomes';
 import type { AllocationView } from '../application/get-allocation';
@@ -70,13 +78,16 @@ export const minutes = (ticks: Ticks) => ticks / TICKS_PER_MINUTE;
 
 const userRef = ({ id, name }: ChangerRef) => ({ id, name: name ?? FORMER_USER });
 
-const workProjectRef = (project: NonNullable<BoardAllocation['project']>) => ({
+/** A project as the reads carry it. */
+type ProjectInfo = AllocationBar['project'];
+
+const workProjectRef = (project: ProjectInfo) => ({
   id: project.id,
   name: project.name,
   type: project.type,
 });
 
-const projectRef = (project: BoardAllocation['project']) =>
+const projectRef = (project: ProjectInfo | null) =>
   project === null ? null : workProjectRef(project);
 
 const segmentDto = (s: Segment) => ({
@@ -105,20 +116,60 @@ export const cellDto = (week: BoardCell) => ({
   daysOver: week.daysOver.map(dayOverDto),
 });
 
-export const boardAllocationDto = (refs: Refs) => (a: BoardAllocation) => ({
-  id: a.id,
-  project: projectRef(a.project),
-  away: a.away,
-  segments: a.segments.map(segmentDto),
-  minutesPerWeek: a.allocatedPerWeek.map((w) => ({
-    weekStart: w.weekStart,
-    minutes: minutes(w.allocated),
+const minutesPerWeekDto = (weeks: ReadonlyArray<WeekTicks>) =>
+  weeks.map((w) => ({ weekStart: w.weekStart, minutes: minutes(w.allocated) }));
+
+/** OpenAPI `AllocationBar` (schedule-effort-allocations AC-14, AC-16, AC-08). */
+const allocationBarDto = (refs: Refs) => (bar: AllocationBar) => ({
+  id: bar.id,
+  project: workProjectRef(bar.project),
+  title: bar.title,
+  startsAt: bar.startsAt,
+  endsAt: bar.endsAt,
+  estimateMinutes: bar.estimateMinutes,
+  pieces: bar.pieces.map((p) => ({
+    date: p.date,
+    startMinute: p.startMinute,
+    endMinute: p.endMinute,
+    needsAttention: p.needsAttention,
   })),
-  needsAttention: a.needsAttention,
-  version: a.version,
-  lastChangedBy: userRef(refs.user(a.lastChangedBy)),
-  lastChangedAt: a.lastChangedAt,
+  minutesPerWeek: minutesPerWeekDto(bar.allocatedPerWeek),
+  needsAttention: bar.needsAttention,
+  version: bar.version,
+  lastChangedBy: userRef(refs.user(bar.lastChangedBy)),
+  lastChangedAt: bar.lastChangedAt,
 });
+
+/** OpenAPI `LeaveBar`: `project` null when the leave type is hidden (AC-29). */
+const leaveBarDto = (refs: Refs) => (bar: LeaveBar) => ({
+  id: bar.id,
+  project: projectRef(bar.project),
+  startsOn: bar.startsOn,
+  endsOn: bar.endsOn,
+  minutesPerWeek: minutesPerWeekDto(bar.allocatedPerWeek),
+  needsAttention: bar.needsAttention,
+  version: bar.version,
+  lastChangedBy: userRef(refs.user(bar.lastChangedBy)),
+  lastChangedAt: bar.lastChangedAt,
+});
+
+/** The project rows and the leave row under a person's summary (D-15). */
+export const personRowsDto = (refs: Refs, rows: PersonRows) => ({
+  projects: rows.projects.map((row) => ({
+    project: workProjectRef(row.project),
+    allocations: [
+      allocationBarDto(refs)(row.allocations[0]),
+      ...row.allocations.slice(1).map(allocationBarDto(refs)),
+    ] as const,
+  })),
+  leave: rows.leave.map(leaveBarDto(refs)),
+});
+
+/** Who last changed each bar of `rows`, for the answer's `UserRef`s. */
+export const changersOf = (rows: PersonRows) => [
+  ...rows.projects.flatMap((row) => row.allocations.map((bar) => bar.lastChangedBy)),
+  ...rows.leave.map((bar) => bar.lastChangedBy),
+];
 
 export const employeeOfRow = (
   refs: Refs,
@@ -129,9 +180,9 @@ export const employeeOfRow = (
   team: refs.team(row.teamId),
 });
 
-/** OpenAPI `Board`. */
+/** OpenAPI `Board`: person rows with project rows and leave (schedule-effort-allocations AC-14). */
 export const presentBoard = ({ value: board, refs }: WithRefs<Board>) =>
-  Schema.encodeSync(BoardDto)({
+  Schema.encodeSync(BoardByPerson)({
     from: board.from,
     to: board.to,
     weeks: board.weeks,
@@ -140,19 +191,19 @@ export const presentBoard = ({ value: board, refs }: WithRefs<Board>) =>
       employmentEnd: row.employmentEnd,
       incomplete: row.incomplete,
       cells: row.cells.map(cellDto),
-      allocations: row.allocations.map(boardAllocationDto(refs)),
+      ...personRowsDto(refs, row),
     })),
   });
 
-/** OpenAPI `MySchedule`. */
+/** OpenAPI `MySchedule`: the own week cells, project rows and leave (AC-15). */
 export const presentMySchedule = ({ value: mine, refs }: WithRefs<MySchedule>) =>
-  Schema.encodeSync(MyScheduleDto)({
+  Schema.encodeSync(MyScheduleByPerson)({
     employee: employeeOfRow(refs, mine),
     from: mine.from,
     to: mine.to,
     weeks: mine.weeks,
     cells: mine.cells.map(cellDto),
-    allocations: mine.allocations.map(boardAllocationDto(refs)),
+    ...personRowsDto(refs, mine),
   });
 
 /** OpenAPI `FreeList`. */

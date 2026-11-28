@@ -89,10 +89,9 @@ describe('getMySchedule — own schedule (AC-17, AC-29)', () => {
       ['2026-10-26', hours(20), Option.some(hours(40)), 0],
       ['2026-11-02', hours(20 + 16), Option.some(hours(40)), 2],
     ]);
-    expect(schedule.allocations.map((a) => [a.project, a.away])).toEqual([
-      [client, false],
-      [sick, true],
-    ]);
+    // The same project rows and leave row as the board (AC-15), own leave type shown.
+    expect(schedule.projects.map((r) => r.project)).toEqual([client]);
+    expect(schedule.leave.map((a) => a.project)).toEqual([sick]);
 
     // Read only: the same user may not open the board, let alone edit.
     expect(left(await run(getBoard(), me))).toBeInstanceOf(PermissionDenied);
@@ -113,7 +112,8 @@ describe('getMySchedule — own schedule (AC-17, AC-29)', () => {
     const schedule = right(await run(getMySchedule({ weeks: 3 }), me));
     expect(schedule.employmentEnd).toBeNull();
     expect(schedule.cells.map((c) => c.allocated)).toEqual([hours(40), hours(24), 0]);
-    expect(schedule.allocations[0]?.needsAttention).toBeNull();
+    expect(schedule.projects[0]?.allocations[0]?.needsAttention).toBeNull();
+    expect(schedule.projects[0]?.allocations[0]?.endsAt.date).toBe('2026-11-04');
   });
 });
 

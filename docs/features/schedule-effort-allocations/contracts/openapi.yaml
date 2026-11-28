@@ -238,9 +238,101 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
-  # Reads (T12): getBoard / getMySchedule rows become `BoardPersonRow`, getDayView / getMyDayView rows
-  # `DayViewPersonRow`, getTimeline / getMyTimeline rows `TimelinePersonRow`. Requests, permissions
-  # and errors are unchanged; only the row shape changes (D-15, AC-14, AC-15).
+  # Reads (T12): requests, parameters, permissions and errors are those of the schedule-daily-view
+  # contract; only the 200 body changes. Each person row carries its summary, then one row per
+  # project with work in the window, then the leave row (D-15, AC-14, AC-15).
+  /scheduling/board:
+    get:
+      tags: [scheduling]
+      summary: Schedule board (weeks) — person rows with project rows and leave
+      description: CHANGED (D-15, AC-14, AC-08, AC-16, AC-21). Rows are `BoardPersonRow`. Served by T12.
+      operationId: getBoard
+      responses:
+        "200":
+          description: The board window
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Board" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /scheduling/my-schedule:
+    get:
+      tags: [scheduling]
+      summary: Own schedule (weeks) — the own project rows and leave, read only
+      description: CHANGED (AC-15). `allocations` becomes `projects` + `leave`. Served by T12.
+      operationId: getMySchedule
+      responses:
+        "200":
+          description: The own schedule
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MySchedule" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /scheduling/day-view:
+    get:
+      tags: [scheduling]
+      summary: Day view (week) — person rows with project rows and leave
+      description: CHANGED (D-15, AC-14). Rows are `DayViewPersonRow`. Served by T12.
+      operationId: getDayView
+      responses:
+        "200":
+          description: The day-view window
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DayView" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /scheduling/my-schedule/day-view:
+    get:
+      tags: [scheduling]
+      summary: Own day view — the own person row, read only
+      description: CHANGED (AC-15). The row is a `DayViewPersonRow`. Served by T12.
+      operationId: getMyDayView
+      responses:
+        "200":
+          description: The own day view
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyDayView" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /scheduling/timeline:
+    get:
+      tags: [scheduling]
+      summary: Timeline (day) — person rows with project rows and leave
+      description: |
+        CHANGED (D-15, AC-14). Rows are `TimelinePersonRow`: `blocks` and `overlaps` leave, since work
+        never overlaps under the queue (D-04); leave is on the leave row, work on its project row.
+        Served by T12.
+      operationId: getTimeline
+      responses:
+        "200":
+          description: The day
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Timeline" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /scheduling/my-schedule/timeline:
+    get:
+      tags: [scheduling]
+      summary: Own timeline — the own person row of the day, read only
+      description: CHANGED (AC-15). The row is a `TimelinePersonRow`. Served by T12.
+      operationId: getMyTimeline
+      responses:
+        "200":
+          description: The own day
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyTimeline" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
 components:
   securitySchemes:
@@ -495,8 +587,25 @@ components:
         - $ref: "#/components/schemas/WorkAllocationDetail"
         - $ref: "#/components/schemas/LeaveAllocationDetail"
       discriminator: { propertyName: away }
+    BarPiece:
+      description: |
+        A layout piece on a bar (T12), marked when it lies past the employment end or the project
+        close date: the «part past the limit» of D-17 / AC-08 (ADR-0001 ruling 1). `needsAttention`
+        null when the viewer may not see the mark (resource-scheduling AC-22).
+      type: object
+      required: [date, startMinute, endMinute, needsAttention]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        startMinute: { type: number, minimum: 0, maximum: 1440 }
+        endMinute: { type: number, minimum: 0, maximum: 1440 }
+        needsAttention: { type: [boolean, "null"] }
     AllocationBar:
-      description: A work allocation on a project row; `pieces` and `minutesPerWeek` cover the window, `startsAt`/`endsAt` the whole span.
+      description: |
+        A work allocation on a project row; `pieces` and `minutesPerWeek` cover the window,
+        `startsAt`/`endsAt` the whole span. `needsAttention`: some part of the span is past a limit
+        (each piece says which). For a viewer who may not see the employment end, span, estimate
+        and pieces stop at it (AC-21).
       type: object
       required: [id, project, title, startsAt, endsAt, estimateMinutes, pieces, minutesPerWeek, needsAttention, version, lastChangedBy, lastChangedAt]
       additionalProperties: false
@@ -510,7 +619,7 @@ components:
         estimateMinutes: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/Minutes" }
         pieces:
           type: array
-          items: { $ref: "#/components/schemas/LayoutPiece" }
+          items: { $ref: "#/components/schemas/BarPiece" }
         minutesPerWeek:
           type: array
           items: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/WeekMinutes" }
@@ -603,6 +712,71 @@ components:
         leave:
           type: array
           items: { $ref: "#/components/schemas/LeaveBar" }
+
+    # ── Read answers (T12): the windows of schedule-daily-view, rows as person rows ──
+    Board:
+      x-effect-schema: BoardByPerson
+      type: object
+      required: [from, to, weeks, rows]
+      additionalProperties: false
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        weeks: { type: array, items: { type: string, format: date } }
+        rows: { type: array, items: { $ref: "#/components/schemas/BoardPersonRow" } }
+    MySchedule:
+      x-effect-schema: MyScheduleByPerson
+      type: object
+      required: [employee, from, to, weeks, cells, projects, leave]
+      additionalProperties: false
+      properties:
+        employee: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/EmployeeRef" }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        weeks: { type: array, items: { type: string, format: date } }
+        cells:
+          type: array
+          items: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/BoardCell" }
+        projects: { type: array, items: { $ref: "#/components/schemas/ProjectRow" } }
+        leave: { type: array, items: { $ref: "#/components/schemas/LeaveBar" } }
+    DayView:
+      x-effect-schema: DayViewByPerson
+      type: object
+      required: [from, to, days, weeks, rows]
+      additionalProperties: false
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        days: { type: array, minItems: 7, maxItems: 28, items: { type: string, format: date } }
+        weeks: { type: array, minItems: 1, maxItems: 4, items: { type: string, format: date } }
+        rows: { type: array, items: { $ref: "#/components/schemas/DayViewPersonRow" } }
+    MyDayView:
+      x-effect-schema: MyDayViewByPerson
+      type: object
+      required: [from, to, days, weeks, row]
+      additionalProperties: false
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        days: { type: array, minItems: 7, maxItems: 28, items: { type: string, format: date } }
+        weeks: { type: array, minItems: 1, maxItems: 4, items: { type: string, format: date } }
+        row: { $ref: "#/components/schemas/DayViewPersonRow" }
+    Timeline:
+      x-effect-schema: TimelineByPerson
+      type: object
+      required: [date, rows]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        rows: { type: array, items: { $ref: "#/components/schemas/TimelinePersonRow" } }
+    MyTimeline:
+      x-effect-schema: MyTimelineByPerson
+      type: object
+      required: [date, row]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        row: { $ref: "#/components/schemas/TimelinePersonRow" }
 
     # ── Gestures (ADR-0003) ──
     GestureStepKind:
@@ -776,9 +950,9 @@ components:
                 endsAt: { date: "2026-12-02", minute: 840 }
                 estimateMinutes: 1200
                 pieces:
-                  - { date: "2026-11-30", startMinute: 600, endMinute: 1020 }
-                  - { date: "2026-12-01", startMinute: 540, endMinute: 1020 }
-                  - { date: "2026-12-02", startMinute: 540, endMinute: 840 }
+                  - { date: "2026-11-30", startMinute: 600, endMinute: 1020, needsAttention: false }
+                  - { date: "2026-12-01", startMinute: 540, endMinute: 1020, needsAttention: false }
+                  - { date: "2026-12-02", startMinute: 540, endMinute: 840, needsAttention: false }
                 minutesPerWeek: [{ weekStart: "2026-11-30", minutes: 1200 }]
                 needsAttention: false
                 version: 1
@@ -793,8 +967,8 @@ components:
                 endsAt: { date: "2026-12-03", minute: 840 }
                 estimateMinutes: 480
                 pieces:
-                  - { date: "2026-12-02", startMinute: 840, endMinute: 1020 }
-                  - { date: "2026-12-03", startMinute: 540, endMinute: 840 }
+                  - { date: "2026-12-02", startMinute: 840, endMinute: 1020, needsAttention: false }
+                  - { date: "2026-12-03", startMinute: 540, endMinute: 840, needsAttention: false }
                 minutesPerWeek: [{ weekStart: "2026-11-30", minutes: 480 }]
                 needsAttention: false
                 version: 2

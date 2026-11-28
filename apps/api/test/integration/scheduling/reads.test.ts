@@ -2,9 +2,9 @@ import { env } from 'cloudflare:test';
 import {
   Allocation,
   AllocationHistoryPage,
-  Board,
+  BoardByPerson as Board,
   FreeList,
-  MySchedule,
+  MyScheduleByPerson as MySchedule,
 } from '@arv/contracts/scheduling';
 import { ApiErrorBody } from '@arv/contracts/shared';
 import {
@@ -185,7 +185,9 @@ describe('GET /scheduling/board (AC-01, AC-02, AC-03)', () => {
     const annRow = board.rows[0]!;
     expect(annRow.employee.team).toEqual({ id: s.platform.id, name: 'Platform' });
     expect(annRow.cells).toHaveLength(12);
-    const work = annRow.allocations.find((a) => a.id === s.annWork.id)!;
+    // Under the summary: one row per project, then the leave row (schedule-effort-allocations D-15).
+    expect(annRow.projects.map((r) => r.project.name)).toEqual(['Atlas']);
+    const work = annRow.projects[0]!.allocations.find((a) => a.id === s.annWork.id)!;
     expect(work.project).toEqual({ id: s.atlas.id, name: 'Atlas', type: 'client' });
     expect(work.lastChangedBy).toEqual({ id: s.planner.id, name: 'Test Planner' });
     expect(work.minutesPerWeek).toHaveLength(12);
@@ -194,22 +196,24 @@ describe('GET /scheduling/board (AC-01, AC-02, AC-03)', () => {
   it('redacts leave type and a hidden employment end for a board viewer (AC-22, AC-29)', async () => {
     const s = await setup();
     const board = await body(Board, await call('/scheduling/board', s.token));
-    const leave = board.rows[0]!.allocations.find((a) => a.id === s.annLeave.id)!;
-    expect(leave).toMatchObject({ project: null, away: true });
+    const leave = board.rows[0]!.leave.find((a) => a.id === s.annLeave.id)!;
+    expect(leave).toMatchObject({ project: null });
     const bobRow = board.rows[1]!;
     expect(bobRow.employmentEnd).toBeNull();
-    expect(bobRow.allocations[0]!.needsAttention).toBeNull();
-    expect(bobRow.allocations[0]!.segments[0]!.endsOn).toBe(day(40));
+    const bobWork = bobRow.projects[0]!.allocations[0]!;
+    expect(bobWork.needsAttention).toBeNull();
+    expect(bobWork.endsAt.date).toBe(day(40));
+    expect(bobWork.pieces.every((p) => p.date <= day(40) && p.needsAttention === null)).toBe(true);
   });
 
   it('shows them to a planner and leave reasons to their holder', async () => {
     const s = await setup();
     const planned = await body(Board, await call('/scheduling/board', s.plannerToken));
     expect(planned.rows[1]!.employmentEnd).toBe(day(40));
-    expect(planned.rows[1]!.allocations[0]!.needsAttention).toBe(true);
+    expect(planned.rows[1]!.projects[0]!.allocations[0]!.needsAttention).toBe(true);
 
     const reasons = await body(Board, await call('/scheduling/board', s.reasonsToken));
-    const leave = reasons.rows[0]!.allocations.find((a) => a.id === s.annLeave.id)!;
+    const leave = reasons.rows[0]!.leave.find((a) => a.id === s.annLeave.id)!;
     expect(leave.project).toEqual({ id: s.sick.id, name: 'Sick leave', type: 'leave' });
   });
 
@@ -317,7 +321,7 @@ describe('GET /scheduling/my-schedule (AC-17, AC-18)', () => {
       team: { id: s.platform.id, name: 'Platform' },
     });
     expect(mine.weeks).toHaveLength(12);
-    const leave = mine.allocations.find((a) => a.id === s.annLeave.id)!;
+    const leave = mine.leave.find((a) => a.id === s.annLeave.id)!;
     expect(leave.project).toEqual({ id: s.sick.id, name: 'Sick leave', type: 'leave' });
   });
 

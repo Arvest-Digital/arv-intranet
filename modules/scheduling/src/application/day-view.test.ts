@@ -54,12 +54,12 @@ const rowOf = (view: DayView, name: string): DayViewRow => {
 
 /** The row's one leave allocation and its one work allocation, whatever their order. */
 const leaveOf = (row: DayViewRow) => {
-  const found = row.allocations.find((a) => a.away);
+  const found = row.leave[0];
   if (found === undefined) throw new Error('no leave allocation');
   return found;
 };
 const workOf = (row: DayViewRow) => {
-  const found = row.allocations.find((a) => !a.away);
+  const found = row.projects[0]?.allocations[0];
   if (found === undefined) throw new Error('no work allocation');
   return found;
 };
@@ -195,10 +195,8 @@ describe('getDayView — cells and allocations (AC-01)', () => {
       ['2026-11-02', 'partly-booked', hours(16), Option.some(hours(32)), 1, []],
     ]);
     // The viewer may not see leave types: the leave is «away» with no project.
-    expect(row.allocations.map((a) => [a.project?.name ?? null, a.away])).toEqual([
-      ['Client', false],
-      [null, true],
-    ]);
+    expect(row.projects.map((r) => r.project.name)).toEqual(['Client']);
+    expect(row.leave.map((a) => a.project)).toEqual([null]);
   });
 
   it('marks an overbooked day and its week, even when the week stays within capacity (AC-06, AC-07)', async () => {
@@ -317,11 +315,12 @@ describe('getDayView — redaction before the DTO (AC-05, QG-2)', () => {
       [hours(24), 'partly-booked', []],
       [0, 'non-working', []],
     ]);
-    expect(leaveOf(row)).toMatchObject({ project: null, away: true, needsAttention: null });
-    expect(workOf(row)).toMatchObject({ away: false, needsAttention: null });
+    expect(leaveOf(row)).toMatchObject({ project: null, needsAttention: null });
+    expect(workOf(row)).toMatchObject({ needsAttention: null });
     expect(workOf(row).project?.name).toBe('Client');
     // Cut at the hidden end date: nothing after it.
-    expect(workOf(row).segments.map((s) => s.endsOn)).toEqual(['2026-11-04']);
+    expect(workOf(row).endsAt.date).toBe('2026-11-04');
+    expect(workOf(row).pieces.at(-1)?.date).toBe('2026-11-04');
   });
 
   it('shows the type, the end date and the hours after it to an entitled viewer', async () => {
@@ -334,7 +333,8 @@ describe('getDayView — redaction before the DTO (AC-05, QG-2)', () => {
 
     expect(row.employmentEnd).toBe('2026-11-04');
     expect(leaveOf(row).project?.name).toBe('Sick leave');
-    expect(workOf(row).segments.map((s) => s.endsOn)).toEqual(['2026-11-13']);
+    expect(workOf(row).endsAt.date).toBe('2026-11-13');
+    expect(workOf(row).pieces.at(-1)).toMatchObject({ date: '2026-11-13', needsAttention: true });
     expect(workOf(row).needsAttention).toBe(true);
     expect(row.days.find((d) => d.date === '2026-11-05')).toMatchObject({
       allocated: hours(8),
@@ -404,7 +404,7 @@ describe('getMyDayView — own schedule by day (AC-04, AC-12)', () => {
     const view = right(await run(getMyDayView({ from: '2026-11-02', weeks: 1 }), me));
     expect(view.row.employmentEnd).toBeNull();
     expect(view.row.days.map((d) => d.allocated / TICKS_PER_HOUR)).toEqual([8, 8, 8, 0, 0, 0, 0]);
-    expect(view.row.allocations[0]?.needsAttention).toBeNull();
+    expect(view.row.projects[0]?.allocations[0]?.needsAttention).toBeNull();
   });
 
   it('says a login with no employee record is not set up as a resource', async () => {
