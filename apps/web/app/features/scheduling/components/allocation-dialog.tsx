@@ -657,9 +657,11 @@ function FormBody({
 /**
  * AC-10, schedule-daily-view AC-06, AC-25: every day and week the save makes overbooked or worse —
  * a week within its capacity names its overbooked days, never «+0h» — and every time it books the
- * person twice, naming both projects, in the same warning; saved only once confirmed.
+ * person twice, naming both projects, in the same warning; saved only once confirmed. The day
+ * view's gesture drop shows the same warning, where going back puts the allocation back
+ * (schedule-daily-view AC-15).
  */
-function OverbookingView({
+export function OverbookingView({
   personName,
   projectId,
   projectName,
@@ -672,8 +674,11 @@ function OverbookingView({
   overlaps,
   submitting,
   onBack,
+  backLabel = 'Back to edit',
   onConfirm,
 }: {
+  /** «Back to edit» in the form; «Put back» after a gesture. */
+  backLabel?: string;
   personName: string;
   projectId: string | undefined;
   projectName: string;
@@ -749,7 +754,7 @@ function OverbookingView({
       ) : null}
       <DialogFooter>
         <Button variant="outline" onClick={onBack}>
-          Back to edit
+          {backLabel}
         </Button>
         <Button onClick={onConfirm} disabled={submitting}>
           {submitting ? 'Saving…' : 'Save anyway'}

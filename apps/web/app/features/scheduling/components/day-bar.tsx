@@ -5,6 +5,7 @@ import { mondayOf, TYPE_LABEL } from '../board';
 import { type DayBarModel, dayRangeName } from '../day-view';
 import { AllocationPopover, useAllocationEditing } from './allocation-popover';
 import { AllocationBlock, TypeChip } from './board-cell';
+import { GestureBar } from './gesture-island';
 
 /**
  * An allocation as one bar across the days it covers (AC-01): the project block (or the dashed
@@ -17,9 +18,12 @@ import { AllocationBlock, TypeChip } from './board-cell';
 export function DayBar({
   bar,
   row,
+  days,
 }: {
   bar: DayBarModel;
   row: Pick<DayViewRow, 'employee' | 'employmentEnd' | 'weeks'>;
+  /** The window's days, for the gesture island; without them the bar is not draggable. */
+  days?: ReadonlyArray<string>;
 }) {
   const range = dayRangeName(bar.from, bar.to);
   const tail = `${bar.hoursPerDay ? `, ${bar.hoursPerDay}` : ''}, ${range}`;
@@ -32,6 +36,20 @@ export function DayBar({
   const week = mondayOf(bar.from);
   const cell: BoardCell | undefined = row.weeks.find((w) => w.weekStart === week);
   const editing = useAllocationEditing();
+  // Stage 2: an editor drags a bar that has not ended — work or leave — to move or stretch it
+  // (schedule-daily-view AC-13, AC-19); the island is absent without it (viewers, phones).
+  const draggable =
+    days !== undefined &&
+    editing?.canEdit === true &&
+    !allocationTerms(bar.allocation, editing.today).ended;
+  const withGestures = (control: React.ReactNode) =>
+    draggable ? (
+      <GestureBar bar={bar} days={days} personName={row.employee.fullName}>
+        {control}
+      </GestureBar>
+    ) : (
+      control
+    );
   const block = (
     <AllocationBlock allocation={bar.allocation} className="h-6 w-full px-1.5 text-xs font-medium">
       <span
@@ -54,7 +72,7 @@ export function DayBar({
       employeeName: row.employee.fullName,
       employmentEnd: row.employmentEnd,
     };
-    return (
+    return withGestures(
       <button
         type="button"
         aria-haspopup="dialog"
@@ -63,10 +81,10 @@ export function DayBar({
         className="block w-full min-w-0 cursor-pointer rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
       >
         {block}
-      </button>
+      </button>,
     );
   }
-  return (
+  return withGestures(
     <AllocationPopover
       allocation={bar.allocation}
       employeeName={row.employee.fullName}
@@ -77,6 +95,6 @@ export function DayBar({
       triggerClassName="block w-full"
     >
       {block}
-    </AllocationPopover>
+    </AllocationPopover>,
   );
 }

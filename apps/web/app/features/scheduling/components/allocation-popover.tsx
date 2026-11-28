@@ -20,6 +20,7 @@ import {
 } from '~/shared/ui/popover';
 import { allocationTerms, changedAtText, firstName, timeText } from '../allocation';
 import { allocationName, hours, mondayOf, TYPE_LABEL, weekName } from '../board';
+import type { Notice } from '../gesture';
 import type { AllocationDialogState } from './allocation-dialog';
 import { TypeChip } from './board-cell';
 import type { HistoryTarget } from './history-panel';
@@ -39,6 +40,21 @@ export type AllocationEditing = {
    * AC-09). Absent where the grid offers no selection.
    */
   readonly startFromDays?: (kind: 'allocation' | 'leave', days: DayRange) => void;
+  /**
+   * Moving and stretching bars on the day view (schedule-daily-view stage 2): the day window the
+   * outcome table covers, and where the board tells the user how a gesture ended. Absent where the
+   * grid offers no gestures.
+   */
+  readonly gestures?: GestureSettings;
+};
+
+/** The board's day window and its message slot, for the gesture island. */
+export type GestureSettings = {
+  /** The window's first day and its number of weeks, as the day view read them. */
+  readonly from: string;
+  readonly weeks: number;
+  /** Saved, or why the allocation went back (AC-14, AC-16–AC-18). */
+  readonly report: (notice: Notice) => void;
 };
 
 /** One continuous range of days in one resource's row; the project of a by-project row. */

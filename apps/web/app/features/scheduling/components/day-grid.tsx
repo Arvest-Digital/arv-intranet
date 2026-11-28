@@ -35,6 +35,7 @@ import {
 import { DayBar } from './day-bar';
 import { DayCellContent, DayFigure } from './day-cell';
 import { DaySelectCell, DaySelectionScope } from './day-selection';
+import { GestureScope } from './gesture-island';
 
 /** A day column's frame: the board's week cell, today tinted. */
 const dayClass = (date: string, today: string) => cn(weekCellClass, date === today && currentTint);
@@ -131,7 +132,9 @@ export function DayTable({
           })}
         </TableRow>
       </TableHeader>
-      <DaySelectionScope>{children}</DaySelectionScope>
+      <DaySelectionScope>
+        <GestureScope>{children}</GestureScope>
+      </DaySelectionScope>
     </table>
   );
 }
@@ -212,7 +215,7 @@ export function DayPersonRows({
                 colSpan={piece.bar.span}
                 className={cn(weekCellClass, 'h-8 border-b-border/40 px-0.5 py-1')}
               >
-                <DayBar bar={piece.bar} row={row} />
+                <DayBar bar={piece.bar} row={row} days={data.days} />
               </TableCell>
             ),
           )}
