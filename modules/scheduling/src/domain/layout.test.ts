@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { EmploymentTerms } from './capacity';
-import { type DayPiece, estimateUntil, type Instant, layout, snap } from './layout';
+import {
+  type DayPiece,
+  estimateUntil,
+  flagPiece,
+  type Instant,
+  layout,
+  layoutPastLimits,
+  snap,
+} from './layout';
 import type { WorkCalendar } from './work-calendar';
 
 const MON = '2026-11-16';
@@ -201,6 +209,88 @@ describe('layout', () => {
     ['a start off a whole minute', { date: MON, minute: 600.5 }, 60],
   ])('refuses %s as a defect', (_, start, estimate) => {
     expect(() => layout(start, estimate, calendar())).toThrow(RangeError);
+  });
+});
+
+describe('layoutPastLimits (ruling 2026-11-28: overflow option B)', () => {
+  const flagged = (
+    p: DayPiece,
+    pastEmploymentEnd = false,
+    pastProjectClose = false,
+  ): DayPiece & { pastEmploymentEnd: boolean; pastProjectClose: boolean } => ({
+    ...p,
+    pastEmploymentEnd,
+    pastProjectClose,
+  });
+
+  it('is the plain layout, unflagged, when nothing runs past a limit', () => {
+    expect(layoutPastLimits(at(MON, '10:00'), hours(20), calendar())).toEqual({
+      pieces: [
+        flagged(piece(MON, '10:00', '17:00')),
+        flagged(piece(TUE, '09:00', '17:00')),
+        flagged(piece(WED, '09:00', '14:00')),
+      ],
+      end: at(WED, '14:00'),
+      unplacedMinutes: 0,
+    });
+  });
+
+  it('AC-08: keeps going past the employment end over the usual week and flags those pieces', () => {
+    const cal = calendar({ terms: { ...fullTime, employmentEnd: FRI } });
+    expect(layoutPastLimits(at(THU, '09:00'), hours(24), cal)).toEqual({
+      pieces: [
+        flagged(piece(THU, '09:00', '17:00')),
+        flagged(piece(FRI, '09:00', '17:00')),
+        flagged(piece(NEXT_MON, '09:00', '17:00'), true),
+      ],
+      end: at(NEXT_MON, '17:00'),
+      unplacedMinutes: 0,
+    });
+  });
+
+  it('still skips holidays and leave past the employment end', () => {
+    const cal = calendar({
+      terms: { ...fullTime, employmentEnd: FRI },
+      holidays: new Set([NEXT_MON]),
+      leaveDays: new Set([NEXT_TUE]),
+    });
+    expect(layoutPastLimits(at(FRI, '09:00'), hours(12), cal).pieces).toEqual([
+      flagged(piece(FRI, '09:00', '17:00')),
+      flagged(piece('2026-11-25', '09:00', '13:00'), true),
+    ]);
+  });
+
+  it('lays a start after the employment end out wholly flagged', () => {
+    const cal = calendar({ terms: { ...fullTime, employmentEnd: FRI } });
+    expect(layoutPastLimits(at(NEXT_MON, '09:00'), hours(4), cal).pieces).toEqual([
+      flagged(piece(NEXT_MON, '09:00', '13:00'), true),
+    ]);
+  });
+
+  it('flags pieces past the project close date', () => {
+    expect(layoutPastLimits(at(WED, '09:00'), hours(16), calendar(), WED).pieces).toEqual([
+      flagged(piece(WED, '09:00', '17:00')),
+      flagged(piece(THU, '09:00', '17:00'), false, true),
+    ]);
+  });
+
+  it('still reports what no working time can take for an incomplete record', () => {
+    const cal = calendar({ terms: { ...fullTime, contractMinutes: null } });
+    expect(layoutPastLimits(at(MON, '09:00'), hours(4), cal)).toEqual({
+      pieces: [],
+      end: at(MON, '09:00'),
+      unplacedMinutes: hours(4),
+    });
+  });
+
+  it('flagPiece flags by date, both limits inclusive', () => {
+    const limits = { employmentEnd: TUE, projectCloseDate: WED };
+    expect(flagPiece(piece(TUE, '09:00', '10:00'), limits)).toEqual(
+      flagged(piece(TUE, '09:00', '10:00')),
+    );
+    expect(flagPiece(piece(THU, '09:00', '10:00'), limits)).toEqual(
+      flagged(piece(THU, '09:00', '10:00'), true, true),
+    );
   });
 });
 

@@ -58,3 +58,13 @@ export const canEverWork = (calendar: WorkCalendar): boolean =>
     onNone: () => false,
     onSome: (share) => wholeMinutes(share) > 0,
   });
+
+/**
+ * The same calendar as if employment never ended: same terms and weekly pattern, holidays and
+ * leave still skipped. Work pushed past the employment end is laid out over it and flagged
+ * (ruling 2026-11-28 on D-17, ADR-0001 «Rulings after acceptance»).
+ */
+export const withoutEmploymentEnd = (calendar: WorkCalendar): WorkCalendar =>
+  calendar.terms.employmentEnd === null
+    ? calendar
+    : { ...calendar, terms: { ...calendar.terms, employmentEnd: null } };
