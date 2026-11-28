@@ -146,7 +146,14 @@ export async function action({ request, context }: Route.ActionArgs) {
       ...dateErrors(startsOn, endsOn),
     };
     if (Object.keys(fieldErrors).length > 0) return invalid(fieldErrors);
-    const result = await gateway.bookLeave({ employeeId, projectId, startsOn, endsOn });
+    // Leave on days before today is confirmed like work (ADR-0003 «Drop», 2026-11-28).
+    const result = await gateway.bookLeave({
+      employeeId,
+      projectId,
+      startsOn,
+      endsOn,
+      ...(confirm ? { confirmPast: true } : {}),
+    });
     if (result.ok) {
       return {
         ok: true,

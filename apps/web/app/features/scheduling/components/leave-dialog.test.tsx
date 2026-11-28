@@ -155,6 +155,66 @@ describe('LeaveDialog (AC-15)', () => {
     expect(forms[1]!.get('projectId')).toBe(ANNUAL.id);
   });
 
+  it('lists what leave before today moves, then books it with confirm (ADR-0003 «Drop»)', async () => {
+    const pastLeave: AllocationActionResult = {
+      ok: false,
+      kind: 'confirm-past',
+      affected: [
+        {
+          allocationId: null,
+          kind: 'created',
+          projectId: SICK.id,
+          projectName: 'Sick leave',
+          title: null,
+          before: null,
+          after: {
+            startsOn: '2026-11-30',
+            startsAtMinute: 0,
+            endsOn: '2026-12-02',
+            endsAtMinute: 1440,
+          },
+          touchesPast: true,
+        },
+        {
+          allocationId: 'a-atlas',
+          kind: 'shifted',
+          projectId: ATLAS.id,
+          projectName: 'Atlas CRM',
+          title: null,
+          before: {
+            startsOn: '2026-11-30',
+            startsAtMinute: 540,
+            endsOn: '2026-11-30',
+            endsAtMinute: 1020,
+          },
+          after: {
+            startsOn: '2026-12-03',
+            startsAtMinute: 540,
+            endsOn: '2026-12-03',
+            endsAtMinute: 1020,
+          },
+          touchesPast: false,
+        },
+      ],
+    };
+    const { forms, onDone } = renderDialog({ employeeId: SOFIA.id }, [
+      pastLeave,
+      { ok: true, intent: 'leave', allocationId: 'a1' },
+    ]);
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'Book leave' });
+    await book(user, dialog);
+
+    const confirm = await screen.findByRole('alertdialog', { name: 'Change time before today?' });
+    const table = within(confirm).getByRole('table', { name: 'Allocations that move' });
+    expect(within(table).getAllByRole('row')).toHaveLength(3);
+    expect(forms[0]!.has('confirm')).toBe(false);
+
+    await user.click(within(confirm).getByRole('button', { name: 'Book leave' }));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(forms[1]!.get('confirm')).toBe('true');
+  });
+
   it('names the overbooked days of a week within its capacity, never «+0h» (schedule-daily-view AC-06)', async () => {
     renderDialog({ employeeId: SOFIA.id }, [
       {

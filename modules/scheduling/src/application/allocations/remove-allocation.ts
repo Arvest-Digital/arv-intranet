@@ -37,7 +37,8 @@ export interface AllocationRemoved {
  *   before today, or pulling one back that did, → `PastChangeNeedsConfirmation` unless
  *   `confirmPast` (D-09, AC-06).
  * - Leave: the person's work is reflowed into the freed days from today on (D-07, D-08, D-11),
- *   `reflowed`; no past confirmation (the reflow never moves work before today).
+ *   `reflowed`. Removing leave that covered days before today → `PastChangeNeedsConfirmation`
+ *   unless `confirmPast` (ADR-0003 «Drop», 2026-11-28).
  * - Under the person's lock, in one unit of work.
  */
 export const removeAllocation = (id: AllocationId, version: number, confirmPast?: boolean) =>
@@ -77,6 +78,7 @@ export const removeAllocation = (id: AllocationId, version: number, confirmPast?
                     projectCloseDate: project.closeDate,
                   }),
                 );
+                yield* requirePastConfirmation(update, confirmPast);
                 yield* storeWrites(queue, update.writes, actor);
                 return update.writes;
               });

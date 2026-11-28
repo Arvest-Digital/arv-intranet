@@ -39,6 +39,7 @@ import {
   DateInput,
   FieldShell,
   FilledFromSelection,
+  PastChangeView,
   ProjectSwatch,
   type Resource,
 } from './allocation-dialog';
@@ -60,8 +61,10 @@ export type LeaveDialogState = {
 /**
  * Book leave (US-04, critical flow 6): a person, a leave type — an open leave-type project — and
  * whole days; there is no hours input, each working day takes the full daily capacity (AC-15).
- * The booking goes once without `confirm`: work on the leave days answers with those allocations
- * named and the weeks they overbook, and «Book anyway» resends with `confirm` (AC-15, ADR-0010).
+ * The booking goes once without `confirm`. Leave on days before today answers with every
+ * allocation it moves, and confirming resends with `confirm`, sent as `confirmPast`
+ * (schedule-effort-allocations ADR-0003 «Drop»). The legacy «work on the leave days» confirm is
+ * still shown if the api answers it (AC-15, ADR-0010).
  * Broken rules sit under their fields (AC-09, AC-13).
  */
 export function LeaveDialog({
@@ -148,7 +151,8 @@ function LeaveBody({
       onDone(
         `${leaveName} booked for ${person?.fullName ?? 'the person'}: ${rangeText(values.startsOn, values.endsOn)}.`,
       );
-    } else setView(result.kind === 'confirm' ? 'confirm' : 'form');
+    } else
+      setView(result.kind === 'confirm' || result.kind === 'confirm-past' ? 'confirm' : 'form');
   }, [result]);
 
   const send = (confirm: boolean) =>
@@ -179,6 +183,19 @@ function LeaveBody({
     setChecked(null);
     send(false);
   };
+
+  if (view === 'confirm' && failure?.kind === 'confirm-past') {
+    return (
+      <PastChangeView
+        personName={person?.fullName ?? ''}
+        affected={failure.affected}
+        confirmLabel="Book leave"
+        submitting={submitting}
+        onBack={() => setView('form')}
+        onConfirm={() => send(true)}
+      />
+    );
+  }
 
   if (view === 'confirm' && failure?.kind === 'confirm') {
     return (

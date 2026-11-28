@@ -20,7 +20,9 @@ const Version = Schema.Int.pipe(Schema.greaterThanOrEqualTo(1));
 /**
  * `bookLeave` body: whole working days on an open leave-type project (AC-15). Work flows around
  * leave (schedule-effort-allocations D-11), so `confirm` guards nothing any more; it is accepted
- * and ignored until the web stops sending it.
+ * and ignored until the web stops sending it. Booking days before today answers
+ * `scheduling.past_change_needs_confirmation` until re-sent with `confirmPast: true` (D-09,
+ * ADR-0003 «Drop», 2026-11-28).
  */
 export const LeaveBooking = strict(
   Schema.Struct({
@@ -29,6 +31,7 @@ export const LeaveBooking = strict(
     startsOn: IsoDate,
     endsOn: IsoDate,
     confirm: Schema.optional(Schema.Boolean),
+    confirmPast: Schema.optional(Schema.Boolean),
   }),
 );
 export type LeaveBooking = typeof LeaveBooking.Type;

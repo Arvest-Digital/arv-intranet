@@ -8,6 +8,7 @@ import {
   type AllocationSaved,
   inUnitOfWork,
   loadQueue,
+  requirePastConfirmation,
   reread,
   storeNewWrites,
   withLeaveReflow,
@@ -21,6 +22,8 @@ export interface LeaveBookingInput {
   readonly projectId: ProjectId;
   readonly startsOn: IsoDate;
   readonly endsOn: IsoDate;
+  /** The planner confirmed booking days before today (D-09, ADR-0003 «Drop», 2026-11-28). */
+  readonly confirmPast?: boolean;
 }
 
 /**
@@ -32,7 +35,9 @@ export interface LeaveBookingInput {
  * - Every broken rule at once → `AllocationRulesBroken`: a project that is not of the `leave` type
  *   (`not_a_leave_project`), an end before the start, outside the employment period or past the
  *   project's close date; a closed leave project → `ProjectClosed` (AC-11). Leave in the past is
- *   allowed (D-09).
+ *   allowed once confirmed: booking days before today → `PastChangeNeedsConfirmation` listing every
+ *   write, unless `confirmPast` (D-09; the owner ruled on 2026-11-28 that leave is confirmed like
+ *   work, ADR-0003 «Drop»).
  * - Work on the leave days is no longer confirmed (D-16): under the person's lock, in the same
  *   unit of work, the person's work is laid out again around the leave from today on (D-08), each
  *   moved allocation `reflowed`.
@@ -63,6 +68,7 @@ export const bookLeave = (input: LeaveBookingInput) =>
             queue.leaveContext(project),
           ),
         );
+        yield* requirePastConfirmation(update, input.confirmPast);
         yield* storeNewWrites(queue, update.writes, actor);
         const saved: AllocationSaved = {
           stored: yield* reread(id),

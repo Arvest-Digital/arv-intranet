@@ -53,8 +53,9 @@ export interface AllocationChangeInput {
  *   `PastChangeNeedsConfirmation` listing every write, unless `confirmPast` (D-09, D-10, AC-06).
  * - Leave: new whole days; a start, estimate or title → `AllocationRulesBroken`
  *   (`interval_on_leave`), as are the leave rules. The person's work is reflowed around the new
- *   leave from today on (D-07, D-08, D-11), moved allocations `reflowed`. Leave saves ask no past
- *   confirmation: the reflow never moves work before today (T08 notes).
+ *   leave from today on (D-07, D-08, D-11), moved allocations `reflowed`. Changing which days
+ *   before today are on leave → `PastChangeNeedsConfirmation` unless `confirmPast` (the reflow
+ *   itself never moves work before today; ADR-0003 «Drop», 2026-11-28).
  * - Everything under the person's lock, in one unit of work (AC-17). No overbooking or
  *   time-overlap confirmation (D-16, AC-18).
  */
@@ -128,6 +129,7 @@ export const changeAllocation = (id: AllocationId, input: AllocationChangeInput)
             queue.leaveContext(project),
           ),
         );
+        yield* requirePastConfirmation(update, input.confirmPast);
         yield* storeWrites(queue, update.writes, actor);
         const shifted = update.writes.filter((w) => w.allocationId !== id);
         const saved: AllocationSaved = { stored: yield* reread(id), shifted };

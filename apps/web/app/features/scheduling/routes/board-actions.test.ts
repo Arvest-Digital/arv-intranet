@@ -453,6 +453,32 @@ describe('allocation action: leave (AC-15)', () => {
     expect(await api.requests[1]!.json()).not.toHaveProperty('confirm');
   });
 
+  it('lists what a leave booking before today moves, then resends it with confirmPast (ADR-0003 «Drop»)', async () => {
+    let calls = 0;
+    const api = fakeApi(() => {
+      calls += 1;
+      return calls === 1
+        ? apiError(
+            'ConfirmationRequired',
+            'scheduling.past_change_needs_confirmation',
+            'This change touches days before today; confirm to save it',
+            409,
+            { affected: [cobaltShifted] },
+          )
+        : json(leaveBody(), 201);
+    });
+    const first = await submit(api, leave);
+    expect(status(first)).toBe(409);
+    expect(body(first)).toEqual({
+      ok: false,
+      kind: 'confirm-past',
+      affected: [cobaltShiftedValues],
+    });
+    expect(await api.requests[0]!.json()).not.toHaveProperty('confirmPast');
+    await submit(api, { ...leave, confirm: 'true' });
+    expect(await api.requests[1]!.json()).toMatchObject({ confirmPast: true });
+  });
+
   it('checks the person, leave type and dates before calling the api', async () => {
     const api = fakeApi(() => json(leaveBody(), 201));
     const result = await submit(api, { intent: 'leave', employeeId: '', projectId: '' });

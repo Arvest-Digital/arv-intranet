@@ -181,14 +181,23 @@ paths:
       tags: [scheduling]
       summary: Book leave (whole days) — response now lists the work it reflowed
       description: |
-        CHANGED response only (D-11, AC-20). The body stays `LeaveBooking` of the schedule-daily-view
-        contract; its `confirm` no longer guards work on leave days, because work flows around leave.
+        CHANGED (D-11, AC-20). The body is `LeaveBooking` of the schedule-daily-view contract plus
+        `confirmPast`; its `confirm` no longer guards work on leave days, because work flows around
+        leave. Leave on days before today answers `scheduling.past_change_needs_confirmation`
+        until re-sent with `confirmPast: true`, as work saves do (ADR-0003 «Drop», 2026-11-28).
+        Changing or removing leave that covered days before today is confirmed the same way
+        through `updateAllocation` / `removeAllocation`.
       operationId: bookLeave
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/LeaveBooking" }
+            schema:
+              allOf:
+                - $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/LeaveBooking"
+                - type: object
+                  properties:
+                    confirmPast: { type: boolean, description: "Confirms leave on days before today and what it moves (AC-06)" }
       responses:
         "201":
           description: Saved
@@ -197,6 +206,13 @@ paths:
               schema: { $ref: "#/components/schemas/AllocationSaveResult" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: "`scheduling.past_change_needs_confirmation` (AC-06) or `scheduling.project_closed`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                past: { $ref: "#/components/examples/PastChangeNeedsConfirmation" }
 
   /scheduling/allocations/{allocationId}/gesture-outcomes:
     parameters:

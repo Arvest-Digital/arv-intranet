@@ -6,6 +6,7 @@ import type { LayoutPiece, WorkAllocation } from '../domain/effort-allocation';
 import { AllocationRulesBroken, ProjectClosed } from '../domain/errors';
 import { EDIT_ALLOCATIONS, VIEW_WHOLE_BOARD } from '../permissions';
 import { changeAllocation, createAllocation, removeAllocation } from './allocations';
+import { PastChangeNeedsConfirmation } from './errors';
 import { bookLeave } from './leave';
 import { makeSchedulingFakes, type SchedulingFakes } from './testing';
 
@@ -42,8 +43,14 @@ const left = <A, E>(result: Either.Either<A, E>): E => {
   return result.left;
 };
 
-const book = (startsOn: string, endsOn: string, projectId = vacation) =>
-  bookLeave({ employeeId: ann, projectId, startsOn, endsOn });
+const book = (startsOn: string, endsOn: string, projectId = vacation, confirmPast?: boolean) =>
+  bookLeave({
+    employeeId: ann,
+    projectId,
+    startsOn,
+    endsOn,
+    ...(confirmPast === undefined ? {} : { confirmPast }),
+  });
 
 const work = (id: AllocationId) => fakes.effortAllocation(id)?.allocation as WorkAllocation;
 
@@ -95,9 +102,22 @@ describe('bookLeave (D-07, D-11, AC-20)', () => {
     ).toEqual(['created', 'reflowed']);
   });
 
-  it('asks no overbooking or past confirmation: leave in the past is booked straight away', async () => {
-    const saved = right(await run(book('2026-10-19', '2026-10-20')));
+  it('asks to confirm leave on days before today, then books it once confirmed (ADR-0003 «Drop»)', async () => {
+    const refused = left(await run(book('2026-10-19', '2026-10-20')));
+    expect(refused).toBeInstanceOf(PastChangeNeedsConfirmation);
+    expect((refused as PastChangeNeedsConfirmation).affected[0]?.after).toMatchObject({
+      kind: 'leave',
+      startsOn: '2026-10-19',
+    });
+    expect(fakes.effortAllocations()).toEqual([]);
+
+    const saved = right(await run(book('2026-10-19', '2026-10-20', vacation, true)));
     expect(saved.stored.allocation).toMatchObject({ startsOn: '2026-10-19' });
+  });
+
+  it('asks no confirmation for leave from today on', async () => {
+    const saved = right(await run(book('2026-10-28', '2026-10-29')));
+    expect(saved.stored.allocation).toMatchObject({ startsOn: '2026-10-28' });
   });
 
   it('refuses a work project, an end before the start, a closed project and a viewer', async () => {
@@ -128,6 +148,33 @@ describe('changing and removing leave (D-11, AC-20)', () => {
     expect(saved.stored.allocation).toMatchObject({ startsOn: TUE, endsOn: TUE, version: 2 });
     expect(saved.shifted.map((w) => w.allocationId)).toEqual([a.id]);
     expect(work(a.id).pieces).toEqual([day(MON), day(WED)]);
+  });
+
+  it('asks to confirm moving or removing leave that covered days before today', async () => {
+    const leave = right(await run(book('2026-10-26', '2026-10-27', vacation, true))).stored
+      .allocation;
+
+    expect(
+      left(await run(changeAllocation(leave.id, { version: 1, endsOn: '2026-10-26' }))),
+    ).toBeInstanceOf(PastChangeNeedsConfirmation);
+    const changed = right(
+      await run(
+        changeAllocation(leave.id, { version: 1, endsOn: '2026-10-26', confirmPast: true }),
+      ),
+    );
+    expect(changed.stored.allocation).toMatchObject({ endsOn: '2026-10-26', version: 2 });
+
+    expect(left(await run(removeAllocation(leave.id, 2)))).toBeInstanceOf(
+      PastChangeNeedsConfirmation,
+    );
+    expect(fakes.effortAllocation(leave.id)).toBeDefined();
+    right(await run(removeAllocation(leave.id, 2, true)));
+    expect(fakes.effortAllocation(leave.id)).toBeUndefined();
+  });
+
+  it('asks no confirmation to move future leave', async () => {
+    const leave = right(await run(book(WED, WED))).stored.allocation;
+    right(await run(changeAllocation(leave.id, { version: 1, startsOn: TUE, endsOn: TUE })));
   });
 
   it('refuses a time, an estimate or a title for leave', async () => {

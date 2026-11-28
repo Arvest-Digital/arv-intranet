@@ -564,6 +564,50 @@ describe('leave (D-11, AC-20)', () => {
     expect(await read(s, a.id)).toMatchObject({ pieces: [piece(MON), piece(TUE)] });
   });
 
+  it('asks to confirm leave before today, booking, moving and removing it (ADR-0003 «Drop»)', async () => {
+    const s = await setup();
+    const refused = await book(s, PAST_MON, PAST_MON);
+    expect(refused.status).toBe(409);
+    expect((await errorOf(refused)).code).toBe('scheduling.past_change_needs_confirmation');
+
+    const booked = await send('POST', '/scheduling/leave', s.plannerToken, {
+      employeeId: s.ann.id,
+      projectId: s.sick.id,
+      startsOn: PAST_MON,
+      endsOn: addDays(PAST_MON, 1),
+      confirmPast: true,
+    });
+    expect(booked.status, await booked.clone().text()).toBe(201);
+    const leave = (await body(AllocationSaveResult, booked)).allocation;
+
+    const shorten = { version: 1, startsOn: PAST_MON, endsOn: PAST_MON };
+    const moveRefused = await send(
+      'PATCH',
+      `/scheduling/allocations/${leave.id}`,
+      s.plannerToken,
+      shorten,
+    );
+    expect((await errorOf(moveRefused)).code).toBe('scheduling.past_change_needs_confirmation');
+    const moved = await send('PATCH', `/scheduling/allocations/${leave.id}`, s.plannerToken, {
+      ...shorten,
+      confirmPast: true,
+    });
+    expect(moved.status, await moved.clone().text()).toBe(200);
+
+    const removeRefused = await send(
+      'DELETE',
+      `/scheduling/allocations/${leave.id}?version=2`,
+      s.plannerToken,
+    );
+    expect((await errorOf(removeRefused)).code).toBe('scheduling.past_change_needs_confirmation');
+    const removed = await send(
+      'DELETE',
+      `/scheduling/allocations/${leave.id}?version=2&confirmPast=true`,
+      s.plannerToken,
+    );
+    expect(removed.status).toBe(200);
+  });
+
   it('refuses a project that is not leave with 400 and a viewer with 403', async () => {
     const s = await setup();
     const notLeave = await send('POST', '/scheduling/leave', s.plannerToken, {

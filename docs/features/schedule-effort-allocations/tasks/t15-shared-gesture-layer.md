@@ -33,3 +33,8 @@ Files: `apps/web/app/features/scheduling/components/gesture-island.tsx`, `apps/w
 ## Notes
 
 No new package (ADR-0003).
+
+Carried over (2026-11-28/29):
+- Leave drops confirm past changes too (owner ruling, ADR-0003 «Drop»): a leave step with `touchesPast` opens the same past-change confirmation as work. The api already answers `scheduling.past_change_needs_confirmation` for leave book, change and remove.
+- The `gesture` intent in `routes/board-actions.ts` still turns `confirm-past` into the empty legacy `confirm` for the old island (T14). Switch the island to `confirm-past` with `PastChangeView`, then delete the legacy `confirm` result kind, `OverbookingView`, and the old `GestureOutcomeTable` / `GestureKind` / `GestureRefusal` / `GestureOutcomesQuery` schemas in `@arv/contracts` (T10). The leave dialog still renders `LeaveConflictView` for the legacy `confirm`; remove it with them.
+- The web gateway adapts the T10 table to the stage 2 shape (`week` scale, no ripple); replace it with the real table.

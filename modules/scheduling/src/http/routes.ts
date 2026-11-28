@@ -336,7 +336,8 @@ export const schedulingRoutes = new Hono<HttpEnv>()
       );
     },
   )
-  // Leave keeps its body; `confirm` is ignored (work flows around leave, D-11, D-16).
+  // Leave keeps its body; `confirm` is ignored (work flows around leave, D-11, D-16). Booking days
+  // before today is confirmed like a work save (`confirmPast`, ADR-0003 «Drop»).
   .post('/scheduling/leave', validate('json', LeaveBooking), (c) => {
     const body = c.req.valid('json');
     return runEffect(
@@ -346,7 +347,12 @@ export const schedulingRoutes = new Hono<HttpEnv>()
         projectId: ProjectId.make(body.projectId),
         startsOn: body.startsOn as IsoDate,
         endsOn: body.endsOn as IsoDate,
-      }).pipe(Effect.flatMap(presentSaved), mapSchedulingErrors),
+        ...(body.confirmPast === undefined ? {} : { confirmPast: body.confirmPast }),
+      }).pipe(
+        Effect.flatMap(presentSaved),
+        Effect.catchTag('PastChangeNeedsConfirmation', describePastChange),
+        mapSchedulingErrors,
+      ),
       201,
     );
   })
