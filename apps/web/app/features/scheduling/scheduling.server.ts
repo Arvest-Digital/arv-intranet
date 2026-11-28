@@ -2,12 +2,12 @@ import type { OrgRoutes, ProjectsRoutes, SchedulingRoutes } from '@arv/api';
 import { TeamPage } from '@arv/contracts/org';
 import { ProjectPage } from '@arv/contracts/projects';
 import {
-  Allocation,
-  type AllocationChange,
-  type AllocationCreate,
   type AllocationHistoryEntry,
   AllocationHistoryPage,
-  AllocationRemoval,
+  AllocationRemovalResult,
+  AllocationSaveResult,
+  type AllocationTerms,
+  type AllocationTermsChange,
   Board,
   DayView,
   FreeList,
@@ -33,8 +33,8 @@ const decodeDayView = Schema.decodeUnknownSync(DayView);
 const decodeTimeline = Schema.decodeUnknownSync(Timeline);
 const decodeFreeList = Schema.decodeUnknownSync(FreeList);
 const decodeMySchedule = Schema.decodeUnknownSync(MySchedule);
-const decodeAllocation = Schema.decodeUnknownSync(Allocation);
-const decodeRemoval = Schema.decodeUnknownSync(AllocationRemoval);
+const decodeSaveResult = Schema.decodeUnknownSync(AllocationSaveResult);
+const decodeRemoval = Schema.decodeUnknownSync(AllocationRemovalResult);
 const decodeGestureOutcomes = Schema.decodeUnknownSync(GestureOutcomeTable);
 const decodeHistoryPage = Schema.decodeUnknownSync(AllocationHistoryPage);
 const decodeImportStatus = Schema.decodeUnknownSync(ImportStatus);
@@ -165,31 +165,32 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
     },
 
     /**
-     * Allocates a resource to an open project (AC-07). A save that overbooks answers 409
-     * `ConfirmationRequired` until re-sent with `confirm: true` (AC-10, ADR-0010); broken rules
-     * answer 400 with `details.rules` (AC-09, AC-13); a closed project 409 (AC-11); no
-     * edit-allocations 403 (AC-12).
+     * Creates a work allocation by start + estimate (schedule-effort-allocations AC-01): the
+     * answer names every allocation the person's queue moved. A create touching days before today
+     * answers 409 `past_change_needs_confirmation` until re-sent with `confirmPast: true` (AC-06);
+     * broken rules 400 with `details.rules`; a closed project 409; no edit-allocations 403.
      */
-    async createAllocation(body: AllocationCreate): Promise<ApiResult<Allocation>> {
+    async createAllocation(body: AllocationTerms): Promise<ApiResult<AllocationSaveResult>> {
       const res = await scheduling.scheduling.allocations.$post({ json: body });
       if (!res.ok) return failure(res, 'Could not save the allocation');
-      return { ok: true, value: decodeAllocation(await res.json()) };
+      return { ok: true, value: decodeSaveResult(await res.json()) };
     },
 
     /**
-     * Changes an allocation from today on (AC-09b) at the version it was opened at; a stale
-     * version answers 409 `version_conflict` with the current values (AC-07b).
+     * Changes an allocation at the version it was opened at: work by start, estimate and title,
+     * leave by its days; a stale version answers 409 `version_conflict` with the current values
+     * (AC-17), a past change 409 `past_change_needs_confirmation` (AC-06).
      */
     async changeAllocation(
       allocationId: string,
-      body: AllocationChange,
-    ): Promise<ApiResult<Allocation>> {
+      body: AllocationTermsChange,
+    ): Promise<ApiResult<AllocationSaveResult>> {
       const res = await scheduling.scheduling.allocations[':allocationId'].$patch({
         param: { allocationId },
         json: body,
       });
       if (!res.ok) return failure(res, 'Could not save the allocation');
-      return { ok: true, value: decodeAllocation(await res.json()) };
+      return { ok: true, value: decodeSaveResult(await res.json()) };
     },
 
     /**
@@ -211,14 +212,15 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
       return { ok: true, value: decodeGestureOutcomes(await res.json()) };
     },
 
-    /** Ends a started allocation yesterday, or deletes one that has not started (AC-07a, AC-09b). */
+    /** Removes an allocation whole; the chain behind it is pulled back (AC-05, AC-06). */
     async removeAllocation(
       allocationId: string,
       version: number,
-    ): Promise<ApiResult<AllocationRemoval>> {
+      confirmPast = false,
+    ): Promise<ApiResult<AllocationRemovalResult>> {
       const res = await scheduling.scheduling.allocations[':allocationId'].$delete({
         param: { allocationId },
-        query: { version: String(version) },
+        query: { version: String(version), ...(confirmPast ? { confirmPast: true } : {}) },
       });
       if (!res.ok) return failure(res, 'Could not remove the allocation');
       return { ok: true, value: decodeRemoval(await res.json()) };
@@ -229,10 +231,10 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
      * days answers 409 `ConfirmationRequired` with `workOnLeaveDays` until re-sent with
      * `confirm: true`; a work project answers 400 `not_a_leave_project`.
      */
-    async bookLeave(body: LeaveBooking): Promise<ApiResult<Allocation>> {
+    async bookLeave(body: LeaveBooking): Promise<ApiResult<AllocationSaveResult>> {
       const res = await scheduling.scheduling.leave.$post({ json: body });
       if (!res.ok) return failure(res, 'Could not book the leave');
-      return { ok: true, value: decodeAllocation(await res.json()) };
+      return { ok: true, value: decodeSaveResult(await res.json()) };
     },
 
     /**

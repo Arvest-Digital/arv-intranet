@@ -137,6 +137,9 @@ const BADGE_CLASS: Record<EntryView['kind'], string> = {
   created: 'border-border bg-secondary',
   imported: 'border-border bg-secondary',
   changed: 'border-foreground',
+  split: 'border-foreground',
+  shifted: 'border-dashed border-foreground',
+  reflowed: 'border-dashed border-foreground',
   trimmed: 'border-dashed border-foreground',
   removed: 'border-destructive/50 text-destructive',
 };

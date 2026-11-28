@@ -1,9 +1,9 @@
 import {
-  AllocationChange,
-  AllocationCreate,
   AllocationHistoryQuery,
   AllocationIdPath,
-  AllocationRemovalQuery,
+  AllocationTerms,
+  AllocationTermsChange,
+  AllocationTermsRemovalQuery,
   BoardQuery,
   DayViewQuery,
   FreeListQuery,
@@ -20,9 +20,13 @@ import { type HttpEnv, runEffect, validate } from '@arv/platform/http';
 import { Effect, Option } from 'effect';
 import { Hono } from 'hono';
 import { changeAllocation, createAllocation, removeAllocation } from '../application/allocations';
+import type { AllocationSaved } from '../application/allocations/queue';
 import { boardQueryFrom, getBoard } from '../application/board';
 import { getDayView } from '../application/day-view';
-import type { AllocationChangedMeanwhile } from '../application/errors';
+import type {
+  AllocationChangedMeanwhile,
+  PastChangeNeedsConfirmation,
+} from '../application/errors';
 import { getFreeList } from '../application/free-list';
 import { getGestureOutcomes } from '../application/gesture-outcomes';
 import { type AllocationView, getAllocation, viewAllocation } from '../application/get-allocation';
@@ -30,11 +34,9 @@ import { listAllocationHistory } from '../application/history';
 import { getImportStatus, importSpreadsheet } from '../application/import-commit';
 import { bookLeave } from '../application/leave';
 import { getMyDayView, getMySchedule, getMyTimeline } from '../application/my-schedule';
-import type { StoredAllocation } from '../application/ports';
 import { withRefs } from '../application/refs';
 import { getTimeline } from '../application/timeline';
 import { AllocationId, type IsoDate } from '../domain/allocation';
-import type { OverbookingConfirmationRequired } from '../domain/errors';
 import {
   dayWindowOutOfRange,
   presentDayView,
@@ -45,16 +47,18 @@ import {
 import {
   allocationVersionConflict,
   mapSchedulingErrors,
-  overbookingConfirmationRequired,
+  pastChangeNeedsConfirmation,
   presentAllocation,
   presentAllocationHistoryPage,
-  presentAllocationRemoval,
   presentBoard,
   presentFreeList,
   presentGestureOutcomes,
   presentImportResult,
   presentImportStatus,
   presentMySchedule,
+  presentRemovalResult,
+  presentSaveResult,
+  projectsOfWrites,
 } from './presenter';
 
 /** A query-string number as AC-05 reads it: blank or not a number is `NaN`, which fails the range. */
@@ -66,33 +70,48 @@ const allocationRefs = withRefs((allocation: AllocationView) => ({
   userIds: [allocation.lastChangedBy],
 }));
 
-/** A saved allocation as the writer may see it (leave type redacted, AC-29), as `Allocation`. */
-const presentSaved = (saved: StoredAllocation) =>
-  viewAllocation(saved).pipe(Effect.flatMap(allocationRefs), Effect.map(presentAllocation));
+/**
+ * A save's answer (`AllocationSaveResult`): the saved allocation as the writer may see it (leave
+ * type redacted, AC-29) and every other allocation the save moved, with their projects named.
+ */
+const presentSaved = (saved: AllocationSaved) =>
+  viewAllocation(saved.stored).pipe(
+    Effect.map((allocation) => ({ allocation, shifted: saved.shifted })),
+    Effect.flatMap(
+      withRefs((answer: { allocation: AllocationView; shifted: AllocationSaved['shifted'] }) => ({
+        employeeIds: [answer.allocation.employeeId],
+        userIds: [answer.allocation.lastChangedBy],
+        projectIds: projectsOfWrites(answer.shifted),
+      })),
+    ),
+    Effect.map(presentSaveResult),
+  );
 
-/** AC-07b: the current values and who changed them, redacted for the writer; nothing was saved. */
+/** AC-17: the current values and who changed them, redacted for the writer; nothing was saved. */
 const describeConflict = (error: AllocationChangedMeanwhile) =>
   viewAllocation(error.current).pipe(
     Effect.flatMap(allocationRefs),
     Effect.flatMap((current) => Effect.fail(allocationVersionConflict(current))),
   );
 
-/**
- * AC-10, AC-15, schedule-daily-view AC-25: the overbooked days and weeks, the work on leave days and
- * the time overlaps, with their projects named.
- */
-const describeOverbooking = (error: OverbookingConfirmationRequired) =>
-  withRefs((impact: OverbookingConfirmationRequired) => ({
-    projectIds: [
-      ...impact.workOnLeaveDays.map((c) => ProjectId.make(c.projectId)),
-      ...impact.timeOverlaps.flatMap((o) => o.allocations.map((a) => ProjectId.make(a.projectId))),
-    ],
-  }))(error).pipe(Effect.flatMap((impact) => Effect.fail(overbookingConfirmationRequired(impact))));
+/** D-09, AC-06: every allocation the save would move, with its project named; nothing was saved. */
+const describePastChange = (error: PastChangeNeedsConfirmation) =>
+  withRefs((e: PastChangeNeedsConfirmation) => ({ projectIds: projectsOfWrites(e.affected) }))(
+    error,
+  ).pipe(Effect.flatMap((described) => Effect.fail(pastChangeNeedsConfirmation(described))));
+
+/** Every write failure a save answers with before the shared mapping. */
+const describeSaveFailures = {
+  AllocationChangedMeanwhile: describeConflict,
+  PastChangeNeedsConfirmation: describePastChange,
+};
 
 /**
  * Scheduling read views and allocation writes (openapi.yaml `/scheduling/*`, US-01 to US-06).
- * Writes require `scheduling:edit-allocations`, checked first on this request (AC-12, AC-14); a
- * save that overbooks answers `ConfirmationRequired` until re-sent with `confirm: true` (ADR-0010). The board, the
+ * Writes require `scheduling:edit-allocations`, checked first on this request (AC-12, AC-14); work
+ * is saved by start + estimate through the person's queue, and a save that touches days before
+ * today answers `ConfirmationRequired` until re-sent with `confirmPast: true`
+ * (schedule-effort-allocations D-09, AC-06). The board, the
  * free list, an allocation and its history require `scheduling:view-whole-board` or
  * `scheduling:edit-allocations` (AC-03, AC-12b); my schedule only a login linked to an employee
  * record (AC-18). Each query checks access first and redacts before the presenter sees the result
@@ -255,19 +274,21 @@ export const schedulingRoutes = new Hono<HttpEnv>()
       ),
     ),
   )
-  .post('/scheduling/allocations', validate('json', AllocationCreate), (c) => {
+  .post('/scheduling/allocations', validate('json', AllocationTerms), (c) => {
     const body = c.req.valid('json');
     return runEffect(
       c,
       createAllocation({
-        ...body,
         employeeId: EmployeeId.make(body.employeeId),
         projectId: ProjectId.make(body.projectId),
         startsOn: body.startsOn as IsoDate,
-        endsOn: body.endsOn as IsoDate,
+        startsAtMinute: body.startsAtMinute,
+        estimateMinutes: body.estimateMinutes,
+        title: body.title ?? null,
+        ...(body.confirmPast === undefined ? {} : { confirmPast: body.confirmPast }),
       }).pipe(
         Effect.flatMap(presentSaved),
-        Effect.catchTag('OverbookingConfirmationRequired', describeOverbooking),
+        Effect.catchTag('PastChangeNeedsConfirmation', describePastChange),
         mapSchedulingErrors,
       ),
       201,
@@ -276,27 +297,18 @@ export const schedulingRoutes = new Hono<HttpEnv>()
   .patch(
     '/scheduling/allocations/:allocationId',
     validate('param', AllocationIdPath),
-    validate('json', AllocationChange),
+    validate('json', AllocationTermsChange),
     (c) => {
-      const { startsOn, endsOn, startsAtMinute, endsAtMinute, version, confirm } =
-        c.req.valid('json');
+      const { startsOn, endsOn, ...rest } = c.req.valid('json');
       return runEffect(
         c,
         changeAllocation(AllocationId.make(c.req.valid('param').allocationId), {
-          version,
-          ...(confirm === undefined ? {} : { confirm }),
+          ...rest,
           ...(startsOn === undefined ? {} : { startsOn: startsOn as IsoDate }),
           ...(endsOn === undefined ? {} : { endsOn: endsOn as IsoDate }),
-          // The contract sends the two minutes together or not at all.
-          ...(startsAtMinute === undefined || endsAtMinute === undefined
-            ? {}
-            : { time: { startsAtMinute, endsAtMinute } }),
         }).pipe(
           Effect.flatMap(presentSaved),
-          Effect.catchTags({
-            AllocationChangedMeanwhile: describeConflict,
-            OverbookingConfirmationRequired: describeOverbooking,
-          }),
+          Effect.catchTags(describeSaveFailures),
           mapSchedulingErrors,
         ),
       );
@@ -305,35 +317,37 @@ export const schedulingRoutes = new Hono<HttpEnv>()
   .delete(
     '/scheduling/allocations/:allocationId',
     validate('param', AllocationIdPath),
-    validate('query', AllocationRemovalQuery),
-    (c) =>
-      runEffect(
+    validate('query', AllocationTermsRemovalQuery),
+    (c) => {
+      const { version, confirmPast } = c.req.valid('query');
+      return runEffect(
         c,
         removeAllocation(
           AllocationId.make(c.req.valid('param').allocationId),
-          c.req.valid('query').version,
+          version,
+          confirmPast,
         ).pipe(
-          Effect.map(presentAllocationRemoval),
-          Effect.catchTag('AllocationChangedMeanwhile', describeConflict),
+          Effect.flatMap(
+            withRefs((removed) => ({ projectIds: projectsOfWrites(removed.shifted) })),
+          ),
+          Effect.map(presentRemovalResult),
+          Effect.catchTags(describeSaveFailures),
           mapSchedulingErrors,
         ),
-      ),
+      );
+    },
   )
+  // Leave keeps its body; `confirm` is ignored (work flows around leave, D-11, D-16).
   .post('/scheduling/leave', validate('json', LeaveBooking), (c) => {
     const body = c.req.valid('json');
     return runEffect(
       c,
       bookLeave({
-        ...body,
         employeeId: EmployeeId.make(body.employeeId),
         projectId: ProjectId.make(body.projectId),
         startsOn: body.startsOn as IsoDate,
         endsOn: body.endsOn as IsoDate,
-      }).pipe(
-        Effect.flatMap(presentSaved),
-        Effect.catchTag('OverbookingConfirmationRequired', describeOverbooking),
-        mapSchedulingErrors,
-      ),
+      }).pipe(Effect.flatMap(presentSaved), mapSchedulingErrors),
       201,
     );
   })

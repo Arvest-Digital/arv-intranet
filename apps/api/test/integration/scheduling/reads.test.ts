@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:test';
 import {
-  Allocation,
+  AllocationDetail,
   AllocationHistoryPage,
   Board,
   FreeList,
@@ -341,30 +341,58 @@ describe('GET /scheduling/my-schedule (AC-17, AC-18)', () => {
   });
 });
 
-describe('GET /scheduling/allocations/:allocationId (US-05)', () => {
-  it('answers 200 with the version and who changed it last', async () => {
+describe('GET /scheduling/allocations/:allocationId (US-05; schedule-effort-allocations T08)', () => {
+  /** Ann on Atlas by start + estimate: 8 h on two days next week, titled. */
+  const seedEffortWork = (s: Awaited<ReturnType<typeof setup>>) =>
+    withDb(async (db) => {
+      const monday = addDays(mondayOf(day(0)), 7);
+      const [work] = await seedAllocations(db, [
+        makeAllocation({
+          employeeId: s.ann.id,
+          projectId: s.atlas.id,
+          startsOn: monday,
+          startsAtMinute: 540,
+          estimateMinutes: 480,
+          title: 'Spec',
+          segments: [
+            { startsOn: monday, endsOn: monday, startsAtMinute: 540, endsAtMinute: 780 },
+            {
+              startsOn: addDays(monday, 1),
+              endsOn: addDays(monday, 1),
+              startsAtMinute: 540,
+              endsAtMinute: 780,
+            },
+          ],
+          lastChangedBy: s.planner.id,
+        }),
+      ]);
+      return { id: work!.id, monday };
+    });
+
+  it('answers 200 with the start, estimate, title and layout, the version and who changed it last', async () => {
     const s = await setup();
-    const res = await call(`/scheduling/allocations/${s.annWork.id}`, s.token);
+    const work = await seedEffortWork(s);
+    const res = await call(`/scheduling/allocations/${work.id}`, s.token);
     expect(res.status).toBe(200);
-    const allocation = await body(Allocation, res);
-    expect(allocation).toMatchObject({
-      id: s.annWork.id,
+    expect(await body(AllocationDetail, res)).toMatchObject({
+      id: work.id,
       employee: { id: s.ann.id, fullName: 'Ann Resource', team: { name: 'Platform' } },
       project: { id: s.atlas.id, name: 'Atlas', type: 'client' },
       away: false,
+      title: 'Spec',
+      startsAt: { date: work.monday, minute: 540 },
+      endsAt: { date: addDays(work.monday, 1), minute: 780 },
+      estimateMinutes: 480,
       needsAttention: null,
       version: 1,
       lastChangedBy: { id: s.planner.id, name: 'Test Planner' },
     });
-    expect(allocation.segments).toEqual([
-      { startsOn: day(-30), endsOn: day(120), startsAtMinute: 540, endsAtMinute: 780 },
-    ]);
   });
 
-  it('redacts a leave type to «away» (AC-29)', async () => {
+  it('redacts a leave type to «away» and keeps its whole days (AC-29)', async () => {
     const s = await setup();
     const allocation = await body(
-      Allocation,
+      AllocationDetail,
       await call(`/scheduling/allocations/${s.annLeave.id}`, s.token),
     );
     expect(allocation).toMatchObject({ project: null, away: true });
@@ -392,7 +420,21 @@ describe('GET /scheduling/allocations/:allocationId/history (AC-16)', () => {
   it('answers 200 with a page oldest first, even for a removed allocation', async () => {
     const s = await setup();
     const removedId = '01933b8e-0000-7000-8000-00000000a110';
-    const segment = { startsOn: day(-60), endsOn: day(30), startsAtMinute: 540, endsAtMinute: 660 };
+    const segment = {
+      startsOn: day(-60),
+      endsOn: day(-60),
+      startsAtMinute: 540,
+      endsAtMinute: 660,
+    };
+    const terms = {
+      kind: 'work',
+      projectId: s.atlas.id,
+      startsOn: day(-60),
+      startsAtMinute: 540,
+      estimateMinutes: 120,
+      title: null,
+      pieces: [{ date: day(-60), startsAtMinute: 540, endsAtMinute: 660 }],
+    };
     await withDb((db) =>
       seedAllocationHistory(db, [
         makeHistoryEntry({
@@ -400,7 +442,7 @@ describe('GET /scheduling/allocations/:allocationId/history (AC-16)', () => {
           employeeId: s.ann.id,
           projectId: s.atlas.id,
           changedBy: s.planner.id,
-          afterValues: [segment as never],
+          afterValues: terms,
           createdAt: new Date(Date.now() - 60 * DAY_MS),
         }),
         makeHistoryEntry({
@@ -410,7 +452,7 @@ describe('GET /scheduling/allocations/:allocationId/history (AC-16)', () => {
           changedBy: s.planner.id,
           changeKind: 'removed',
           effectiveFrom: day(-1),
-          beforeValues: [segment as never],
+          beforeValues: terms,
           afterValues: null,
           createdAt: new Date(Date.now() - DAY_MS),
         }),
@@ -426,6 +468,7 @@ describe('GET /scheduling/allocations/:allocationId/history (AC-16)', () => {
       project: { id: s.atlas.id, name: 'Atlas', type: 'client' },
       changedBy: { id: s.planner.id, name: 'Test Planner' },
       before: null,
+      after: [segment],
     });
     expect(first).toMatchObject({ hasNext: true, hasPrev: false });
 

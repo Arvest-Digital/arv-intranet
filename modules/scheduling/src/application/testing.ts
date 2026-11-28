@@ -13,12 +13,14 @@ import { type Holiday, OrgApi, type ResourceTerms, TeamId, type TeamRef } from '
 import { isOpenOn, type ProjectInfo, ProjectsApi, type ProjectType } from '@arv/projects';
 import { Effect, Exit, Layer, Option } from 'effect';
 import { Allocation, AllocationId, type Segment } from '../domain/allocation';
+import { type LayoutPiece, LeaveAllocation, WorkAllocation } from '../domain/effort-allocation';
 import { AllocationNotFound, AllocationVersionConflict } from '../domain/errors';
 import {
   AllocationHistoryRepository,
   AllocationRepository,
   ImportRunRepository,
   type NewHistoryEntry,
+  type NewTermsHistoryEntry,
   type StoredAllocation,
   type StoredEffortAllocation,
   type StoredHistoryEntry,
@@ -81,6 +83,8 @@ export const makeSchedulingFakes = () => {
   let sequence = 0;
   const nextUuid = () => `00000000-0000-7000-8000-${String(++sequence).padStart(12, '0')}`;
   const clock = { today: TODAY };
+  /** Every person a save locked, in order (BRIEF §3 «Concurrency»). */
+  const locks: EmployeeId[] = [];
   /** Runs just before a guarded write: simulate another user's save in between (AC-07b). */
   const hooks = {
     beforeWrite: (): void => undefined,
@@ -115,6 +119,11 @@ export const makeSchedulingFakes = () => {
   };
 
   const allocations: AllocationRepository['Type'] = {
+    // One store and one fiber per test: there is nothing to wait for. Records the call (AC-17).
+    lockEmployee: (employeeId) =>
+      Effect.sync(() => {
+        locks.push(employeeId);
+      }),
     findAllocation: (id) => Effect.sync(() => Option.fromNullable(store.effortAllocations.get(id))),
     listForEmployee: (employeeId) =>
       Effect.sync(() =>
@@ -191,19 +200,6 @@ export const makeSchedulingFakes = () => {
               a.id.localeCompare(b.id),
           ),
       ),
-    insert: (input, changedBy) =>
-      Effect.sync(() =>
-        store_(
-          new Allocation({
-            id: AllocationId.make(nextUuid()),
-            employeeId: input.employeeId,
-            projectId: input.projectId,
-            version: 1,
-            segments: input.segments,
-          }),
-          changedBy,
-        ),
-      ),
     insertMany: (inputs, changedBy) =>
       Effect.sync(() =>
         inputs.map((input) => {
@@ -258,10 +254,6 @@ export const makeSchedulingFakes = () => {
         for (const entry of entries)
           store.history.push({ ...entry, id: nextUuid(), createdAt: NOW });
       }),
-    listForAllocation: (allocationId, since) =>
-      Effect.sync(() =>
-        store.history.filter((h) => h.allocationId === allocationId && h.createdAt >= since),
-      ),
     deleteBefore: (cutOff) =>
       Effect.sync(() => {
         // One table in Postgres: both kinds of entries go.
@@ -510,6 +502,83 @@ export const makeSchedulingFakes = () => {
         }),
         changedBy,
       ),
+    /**
+     * A start + estimate work allocation as stored (schedule-effort-allocations, T08): `pieces`
+     * is its stored layout, taken as given.
+     */
+    seedWorkAllocation: (
+      input: {
+        employeeId: EmployeeId;
+        projectId: ProjectId;
+        startsOn: string;
+        startsAtMinute: number;
+        estimateMinutes: number;
+        pieces: ReadonlyArray<LayoutPiece>;
+        title?: string | null;
+        version?: number;
+      },
+      changedBy: UserId,
+    ): StoredEffortAllocation => {
+      const stored: StoredEffortAllocation = {
+        allocation: new WorkAllocation({
+          id: AllocationId.make(nextUuid()),
+          employeeId: input.employeeId,
+          projectId: input.projectId,
+          version: input.version ?? 1,
+          startsOn: input.startsOn,
+          startsAtMinute: input.startsAtMinute,
+          estimateMinutes: input.estimateMinutes,
+          title: input.title ?? null,
+          pieces: input.pieces,
+        }),
+        lastChangedBy: changedBy,
+        lastChangedAt: NOW,
+        createdAt: NOW,
+      };
+      store.effortAllocations.set(stored.allocation.id, stored);
+      return stored;
+    },
+    /** Leave by whole days as stored (D-11). */
+    seedLeaveAllocation: (
+      input: { employeeId: EmployeeId; projectId: ProjectId; startsOn: string; endsOn: string },
+      changedBy: UserId,
+    ): StoredEffortAllocation => {
+      const stored: StoredEffortAllocation = {
+        allocation: new LeaveAllocation({
+          id: AllocationId.make(nextUuid()),
+          version: 1,
+          ...input,
+        }),
+        lastChangedBy: changedBy,
+        lastChangedAt: NOW,
+        createdAt: NOW,
+      };
+      store.effortAllocations.set(stored.allocation.id, stored);
+      return stored;
+    },
+    /** A start + estimate allocation, read straight from the store. */
+    effortAllocation: (id: AllocationId) => store.effortAllocations.get(id),
+    effortAllocations: () => [...store.effortAllocations.values()],
+    termsHistory: () => [...store.termsHistory],
+    /** A start + estimate history entry recorded at `createdAt`. */
+    seedTermsHistory: (entry: NewTermsHistoryEntry, createdAt: Date) => {
+      store.termsHistory.push({ ...entry, id: nextUuid(), createdAt });
+    },
+    /** Another user's save of a start + estimate allocation (AC-17): bumps its version. */
+    saveEffortAsOther: (id: AllocationId, changedBy: UserId) => {
+      const current = store.effortAllocations.get(id);
+      if (current === undefined) return;
+      const a = current.allocation;
+      store.effortAllocations.set(id, {
+        ...current,
+        allocation:
+          a.kind === 'work'
+            ? new WorkAllocation({ ...a, version: a.version + 1 })
+            : new LeaveAllocation({ ...a, version: a.version + 1 }),
+        lastChangedBy: changedBy,
+      });
+    },
+    locks: () => [...locks],
     /** A completed import run (AC-32). */
     seedImportRun: (importedBy: UserId, createdAt = NOW): StoredImportRun => {
       store.importRun = {

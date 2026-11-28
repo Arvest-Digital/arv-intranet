@@ -1,7 +1,7 @@
 import {
-  AllocationConflictDetails,
   AllocationImpact,
   AllocationRuleViolations,
+  AllocationTermsConflictDetails,
   SchedulingErrorCodes,
   ValidationIssues,
 } from '@arv/contracts/scheduling';
@@ -16,7 +16,7 @@ import {
 
 const decodeRules = Schema.decodeUnknownOption(AllocationRuleViolations);
 const decodeImpact = Schema.decodeUnknownOption(AllocationImpact);
-const decodeConflict = Schema.decodeUnknownOption(AllocationConflictDetails);
+const decodeConflict = Schema.decodeUnknownOption(AllocationTermsConflictDetails);
 const decodeIssues = Schema.decodeUnknownOption(ValidationIssues);
 
 /** The body fields the api's validation issues name, as the form's fields. */
@@ -76,12 +76,28 @@ export function allocationFailure(
           })),
         }),
       });
+    // Until the dialog lists what moves (schedule-effort-allocations T14): confirming re-sends the
+    // save with `confirm`, which the action sends as `confirmPast`.
+    case SchedulingErrorCodes.pastChangeNeedsConfirmation:
+      return { ok: false, kind: 'confirm', days: [], weeks: [], onLeave: [], overlaps: [] };
     case SchedulingErrorCodes.versionConflict:
       return Option.match(decodeConflict(failed.details), {
         onNone: () => ({ ok: false, kind: 'error', error: failed.message }),
         onSome: ({ current }) => {
-          const first = current.segments[0];
-          const last = current.segments[current.segments.length - 1] ?? first;
+          // Work by its start and computed end, leave by its days (schedule-effort-allocations).
+          const span = current.away
+            ? {
+                startsOn: current.startsOn,
+                endsOn: current.endsOn,
+                startsAtMinute: null,
+                endsAtMinute: null,
+              }
+            : {
+                startsOn: current.startsAt.date,
+                endsOn: current.endsAt.date,
+                startsAtMinute: current.startsAt.minute,
+                endsAtMinute: current.endsAt.minute,
+              };
           return {
             ok: false,
             kind: 'conflict',
@@ -89,13 +105,7 @@ export function allocationFailure(
             version: current.version,
             changedBy: current.lastChangedBy.name,
             changedAt: current.lastChangedAt.toISOString(),
-            current: {
-              projectName: current.project?.name ?? 'Away',
-              startsOn: first.startsOn,
-              endsOn: last.endsOn,
-              startsAtMinute: last.startsAtMinute,
-              endsAtMinute: last.endsAtMinute,
-            },
+            current: { projectName: current.project?.name ?? 'Away', ...span },
           };
         },
       });

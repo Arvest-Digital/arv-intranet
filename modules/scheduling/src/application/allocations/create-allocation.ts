@@ -1,95 +1,77 @@
-import { type EmployeeId, type ProjectId, requirePermission, Today, UnitOfWork } from '@arv/kernel';
+import { type EmployeeId, type ProjectId, requirePermission, Today } from '@arv/kernel';
 import { Effect } from 'effect';
-import { createWorkAllocation, type IsoDate, type Segment } from '../../domain/allocation';
-import { allocationImpact } from '../../domain/overbooking';
+import type { IsoDate } from '../../domain/allocation';
+import { createWorkAllocation } from '../../domain/effort-allocation';
 import { EDIT_ALLOCATIONS } from '../../permissions';
-import { AllocationHistoryRepository, AllocationRepository } from '../ports';
+import { changedBy, loadProject } from './context';
 import {
-  bookingContext,
-  changedBy,
-  loadProject,
-  loadResource,
-  loadSchedule,
-  requireConfirmation,
-  weeksAround,
-} from './context';
+  type AllocationSaved,
+  inUnitOfWork,
+  loadQueue,
+  requirePastConfirmation,
+  reread,
+  storeNewWrites,
+} from './queue';
 
-/** A new work allocation as the form sends it (contract `AllocationCreate`). */
+/** A new work allocation as the form sends it (contract `AllocationTerms`, BRIEF D-01, D-18). */
 export interface AllocationCreateInput {
   readonly employeeId: EmployeeId;
   readonly projectId: ProjectId;
   readonly startsOn: IsoDate;
-  readonly endsOn: IsoDate;
-  /** The daily interval, minutes from midnight (schedule-daily-view AC-23). */
+  /** Minutes from midnight, on a 15-minute step. */
   readonly startsAtMinute: number;
-  readonly endsAtMinute: number;
-  /** The user saw the overbooking warning and confirms it (AC-10, ADR-0010). */
-  readonly confirm?: boolean;
+  /** On a 15-minute step, above 0. */
+  readonly estimateMinutes: number;
+  readonly title: string | null;
+  /** The user saw what a create touching days before today moves, and confirms it (AC-06). */
+  readonly confirmPast?: boolean;
 }
 
 /**
- * Critical flow 1: allocates a resource to a project (AC-07).
+ * Creates a work allocation by start + estimate in the person's queue (schedule-effort-allocations
+ * AC-01, AC-03, AC-04, AC-06, AC-17, AC-18).
  *
- * - Missing `scheduling:edit-allocations` on this call's actor → `PermissionDenied`, nothing read
- *   (AC-12, AC-14).
- * - Unknown project or resource → `ProjectNotFound` / `EmployeeRecordNotFound`.
- * - Closed project → `ProjectClosed` (AC-11); every broken rule at once → `AllocationRulesBroken`
- *   (AC-09, AC-09b, AC-13), including an interval off a quarter hour or ending not after its start
- *   (schedule-daily-view AC-24) and an interval on a leave-type project (`interval_on_leave`: leave
- *   is booked with no time, through `bookLeave`).
- * - Days or weeks it makes overbooked or worse, judged per day and per week, work on leave days, or
- *   time overlaps it creates or lengthens → `OverbookingConfirmationRequired`, unless `confirm`
- *   (AC-10, AC-15; schedule-daily-view AC-06, AC-08, AC-25). An interval outside working hours
- *   asks for nothing (AC-26).
- * - Otherwise stores the allocation and its `created` history entry in one unit of work, stamped
- *   with the actor as last changed by (AC-07).
+ * - Missing `scheduling:edit-allocations` on this call's actor → `PermissionDenied`, nothing read.
+ * - Unknown project or person → `ProjectNotFound` / `EmployeeRecordNotFound`.
+ * - Project closed before today → `ProjectClosed`; every broken rule → `AllocationTermsRulesBroken`
+ *   (15-minute steps, start inside the employment period and not after the close date, a
+ *   leave-type project `work_on_leave_project`).
+ * - Under the person's lock, inside one unit of work: lays it out from its start, splits the
+ *   allocation the start falls inside (D-06) and pushes the contiguous chain behind it (D-04, D-05).
+ * - A result touching days before today → `PastChangeNeedsConfirmation` listing every allocation
+ *   it writes, unless `confirmPast` (D-09; create is treated like change and remove — the owner has
+ *   not ruled on create, T08 notes). No overbooking or time-overlap confirmation (D-16, AC-18).
+ * - Otherwise stores every write with its version bumped and one history entry each (`created`,
+ *   `split`, `shifted`), stamped with the actor.
  */
 export const createAllocation = (input: AllocationCreateInput) =>
   Effect.gen(function* () {
     yield* requirePermission(EDIT_ALLOCATIONS);
     const actor = yield* changedBy;
-    const allocations = yield* AllocationRepository;
-    const history = yield* AllocationHistoryRepository;
     const today = yield* (yield* Today).date;
-    const unitOfWork = yield* UnitOfWork;
 
-    return yield* unitOfWork.transactional(
+    return yield* inUnitOfWork(
       Effect.gen(function* () {
         const project = yield* loadProject(input.projectId);
-        const window = weeksAround([input.startsOn, input.endsOn]);
-        const facts = yield* loadResource(input.employeeId, window);
-
+        const queue = yield* loadQueue(input.employeeId, today, [input.startsOn], [project]);
         const update = yield* createWorkAllocation(
-          input.projectId,
-          project.type === 'leave',
+          queue.work,
           {
+            projectId: input.projectId,
+            isLeaveProject: project.type === 'leave',
             startsOn: input.startsOn,
-            endsOn: input.endsOn,
             startsAtMinute: input.startsAtMinute,
-            endsAtMinute: input.endsAtMinute,
+            estimateMinutes: input.estimateMinutes,
+            title: input.title,
           },
-          bookingContext(today, facts, project),
+          queue.context(),
         );
-        const segments = update.segments as [Segment, ...Segment[]];
-
-        const schedule = yield* loadSchedule(input.employeeId, window, facts, null);
-        const proposed = { id: null, projectId: input.projectId, segments };
-        yield* requireConfirmation(
-          allocationImpact(schedule, proposed, facts.holidays, today),
-          input.confirm,
-        );
-
-        const saved = yield* allocations.insert(
-          { employeeId: input.employeeId, projectId: input.projectId, segments },
-          actor,
-        );
-        yield* history.append({
-          allocationId: saved.allocation.id,
-          employeeId: input.employeeId,
-          projectId: input.projectId,
-          entry: update.history,
-          changedBy: actor,
-        });
+        yield* requirePastConfirmation(update, input.confirmPast);
+        yield* storeNewWrites(queue, update.writes, actor);
+        // The aggregate puts the created allocation first.
+        const [own, ...shifted] = update.writes;
+        if (own === undefined) return yield* Effect.dieMessage('a create wrote nothing');
+        const saved: AllocationSaved = { stored: yield* reread(own.allocationId), shifted };
         return saved;
       }),
     );

@@ -3,51 +3,14 @@ import { Schema } from 'effect';
 import { IsoDate, Segment } from '../domain/allocation';
 import { AllocationTerms } from '../domain/effort-allocation';
 
-/**
- * A leave segment as snapshots stored it before stage 3 replaced the rate with the daily time
- * interval (ADR-0002, ADR-0003): `rateMinutes: null, ratePeriod: 'full-day'`. History of leave
- * allocations survives the stage 3 release (data-model «History snapshots»), so it is still read,
- * as a segment with no interval. Work segments in the old shape are deleted before the migration
- * (SAD §7 step 1) and stay a defect.
- */
-const LegacyLeaveSegment = Schema.transform(
-  Schema.Struct({
-    startsOn: IsoDate,
-    endsOn: IsoDate,
-    rateMinutes: Schema.Null,
-    ratePeriod: Schema.Literal('full-day'),
-  }),
-  Segment,
-  {
-    strict: true,
-    decode: ({ startsOn, endsOn }) => ({
-      startsOn,
-      endsOn,
-      startsAtMinute: null,
-      endsAtMinute: null,
-    }),
-    encode: ({ startsOn, endsOn }) => ({
-      startsOn,
-      endsOn,
-      rateMinutes: null,
-      ratePeriod: 'full-day' as const,
-    }),
-  },
-);
-
 /** The before / after snapshots: an opaque JSON list of segments (data-model.md). */
 const Snapshot = Schema.NullOr(Schema.Array(Segment));
-const StoredSnapshot = Schema.NullOr(Schema.Array(Schema.Union(Segment, LegacyLeaveSegment)));
 
 /**
- * Segment-list snapshots, written by the date range + daily interval model (`allocation.ts`) until
- * its use cases move to start + estimate (T08). Written in the stage 3 shape only.
+ * Segment-list snapshots, still written by the date range model's project-closing hook (T09) and
+ * import (T11); read back only as old leave (`decodeTerms`). Written in the stage 3 shape only.
  */
 export const encodeSnapshot = Schema.encodeSync(Snapshot);
-
-/** Reads a segment-list snapshot, in the stage 3 or the legacy leave shape; anything else is a defect. */
-export const decodeSnapshot: (stored: unknown) => ReadonlyArray<Segment> | null =
-  Schema.decodeUnknownSync(StoredSnapshot);
 
 // ─── Start + estimate snapshots (schedule-effort-allocations ADR-0001, ADR-0002) ─────────────
 

@@ -6,7 +6,7 @@ import {
 } from '@arv/contracts/org';
 import { ProjectPage } from '@arv/contracts/projects';
 import {
-  Allocation,
+  AllocationDetail,
   AllocationHistoryPage,
   Board,
   DayView,
@@ -37,6 +37,7 @@ import {
   LATE_END,
   LATE_START,
   LEAVE_MONDAY,
+  lastWorkdayFrom,
   mondayOf,
   type ResourceFixture,
   seedFixture,
@@ -130,8 +131,12 @@ const expectCutAtEnd = (v: Viewer, segments: ReadonlyArray<SegmentLike> | null) 
   for (const segment of segments) expect(segment.endsOn <= END, segment.endsOn).toBe(true);
 };
 
-/** One allocation of resource `r` as viewer `v` may see it. */
-const expectAllocation = (v: Viewer, r: ResourceFixture, a: AllocationLike) => {
+/**
+ * One allocation of resource `r` as viewer `v` may see it. `whole`: the answer carries every
+ * segment (an allocation read); a window read carries only the laid-out days in its window
+ * (schedule-effort-allocations: one segment per working day).
+ */
+const expectAllocation = (v: Viewer, r: ResourceFixture, a: AllocationLike, whole = false) => {
   if (a.id === r.leave) {
     expect(a.away).toBe(true);
     expect(a.project).toEqual(
@@ -145,7 +150,10 @@ const expectAllocation = (v: Viewer, r: ResourceFixture, a: AllocationLike) => {
   expect(a.needsAttention).toBe(maySeeEnd(v) ? a.id !== r.leave : null);
   expectCutAtEnd(v, a.segments);
   if (a.id === r.work) {
-    expect(a.segments.at(-1)?.endsOn).toBe(maySeeEnd(v) ? WORK_END : END);
+    const last = a.segments.at(-1)?.endsOn ?? '';
+    if (whole) expect(last).toBe(lastWorkdayFrom(maySeeEnd(v) ? WORK_END : END));
+    else if (maySeeEnd(v)) expect(last > END && last <= WORK_END, last).toBe(true);
+    else expect(last).toBe(lastWorkdayFrom(END));
   }
 };
 
@@ -539,9 +547,20 @@ const MATRIX: Record<string, ReadCheck> = {
           continue;
         }
         expectStatus(res, 200);
-        const allocation = decode(Allocation, res.text);
-        expect(allocation.employee.id).toBe(r.id);
-        expectAllocation(v, r, allocation);
+        const detail = decode(AllocationDetail, res.text);
+        expect(detail.employee.id).toBe(r.id);
+        // Work by its laid-out days, leave by its whole days (schedule-effort-allocations T08).
+        expectAllocation(
+          v,
+          r,
+          {
+            ...detail,
+            segments: detail.away
+              ? [{ startsOn: detail.startsOn, endsOn: detail.endsOn }]
+              : detail.pieces.map((p) => ({ startsOn: p.date, endsOn: p.date })),
+          },
+          true,
+        );
       }
     }
   },
@@ -607,7 +626,7 @@ const MATRIX: Record<string, ReadCheck> = {
         expectCutAtEnd(v, entry!.before);
         expectCutAtEnd(v, entry!.after);
         if (id === r.work) {
-          expect(entry!.after?.at(-1)?.endsOn).toBe(maySeeEnd(v) ? WORK_END : END);
+          expect(entry!.after?.at(-1)?.endsOn).toBe(lastWorkdayFrom(maySeeEnd(v) ? WORK_END : END));
         }
       }
     }

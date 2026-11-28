@@ -33,6 +33,9 @@ export const KIND_LABEL: Record<ChangeKind, string> = {
   created: 'Created',
   imported: 'Imported',
   changed: 'Changed',
+  split: 'Split',
+  shifted: 'Moved by another change',
+  reflowed: 'Moved by a calendar change',
   trimmed: 'Trimmed',
   removed: 'Removed',
 };

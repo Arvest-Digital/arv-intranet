@@ -79,15 +79,23 @@ export interface AllocationInWindow {
  *
  * Two sets of methods share the tables while the use cases move (schedule-effort-allocations T06 →
  * T08–T12):
- * - `findAllocation`, `listForEmployee`, `applyWrites`: the start + estimate aggregate
- *   (`effort-allocation.ts`). Work stores start, estimate and title on the allocation and one
- *   segment per laid-out day; leave one whole-day segment and no start, estimate or title.
+ * - `lockEmployee`, `findAllocation`, `listForEmployee`, `applyWrites`: the start + estimate
+ *   aggregate (`effort-allocation.ts`), used by the saves since T08. Work stores start, estimate
+ *   and title on the allocation and one segment per laid-out day; leave one whole-day segment and
+ *   no start, estimate or title.
  * - the rest: the date range + daily interval aggregate (`allocation.ts`), its segments stored as
- *   given and start, estimate and title left null. Deleted with that aggregate (T08).
+ *   given and start, estimate and title left null. Still read and written by the project-closing
+ *   hook (T09), the gesture table (T10), the import (T11) and the window reads (T12).
  */
 export class AllocationRepository extends Context.Tag('scheduling/AllocationRepository')<
   AllocationRepository,
   {
+    /**
+     * Serializes saves for one person (BRIEF §3 «Concurrency», AC-17): waits until no other unit
+     * of work holds the person's lock, then holds it until the caller's unit of work ends. Call it
+     * inside `UnitOfWork.transactional`, before reading the person's queue.
+     */
+    readonly lockEmployee: (employeeId: EmployeeId) => Effect.Effect<void>;
     /** The allocation on start + estimate with its stored layout. */
     readonly findAllocation: (
       id: AllocationId,
@@ -119,8 +127,6 @@ export class AllocationRepository extends Context.Tag('scheduling/AllocationRepo
       window: DateWindow,
       filter?: WindowFilter,
     ) => Effect.Effect<ReadonlyArray<AllocationInWindow>>;
-    /** Inserts the allocation at version 1 with its segments. */
-    readonly insert: (input: NewAllocation, changedBy: UserId) => Effect.Effect<StoredAllocation>;
     /**
      * Inserts many allocations at version 1 with their segments, in a few batched statements (the
      * one-time import, flow 13). Returns their ids in input order. No overbooking check: the
@@ -201,11 +207,6 @@ export class AllocationHistoryRepository extends Context.Tag(
     readonly append: (entry: NewHistoryEntry) => Effect.Effect<void>;
     /** Appends many entries in a few batched statements (the one-time import, flow 13). */
     readonly appendMany: (entries: ReadonlyArray<NewHistoryEntry>) => Effect.Effect<void>;
-    /** The allocation's entries recorded at or after `since`, oldest first. */
-    readonly listForAllocation: (
-      allocationId: AllocationId,
-      since: Date,
-    ) => Effect.Effect<ReadonlyArray<StoredHistoryEntry>>;
     /** Deletes the entries recorded before `cutOff`; returns how many. Idempotent. */
     readonly deleteBefore: (cutOff: Date) => Effect.Effect<number>;
     /** When the oldest remaining entry was recorded; `null` when there is none (retention report). */

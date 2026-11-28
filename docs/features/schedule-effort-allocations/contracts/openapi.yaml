@@ -307,7 +307,11 @@ components:
 
     AllocationTermsRule:
       type: string
-      enum: [start_off_quarter_hour, estimate_off_quarter_hour, outside_employment_period, past_project_close_date]
+      description: |
+        estimate_not_positive, title_blank and title_too_long are refused by the body schemas first and
+        reach a client only from the import (T11); work_on_leave_project: work on a leave-type project;
+        end_date_on_work: an endsOn sent for work, whose end is computed (T08).
+      enum: [start_off_quarter_hour, estimate_off_quarter_hour, outside_employment_period, past_project_close_date, estimate_not_positive, title_blank, title_too_long, work_on_leave_project, end_date_on_work]
     AllocationTermsRuleViolations:
       type: object
       required: [rules]
@@ -424,6 +428,10 @@ components:
       properties:
         version: { type: integer, minimum: 1 }
         startsOn: { type: string, format: date }
+        endsOn:
+          type: string
+          format: date
+          description: Leave only, its last day (D-11; T08). Sent for work it is refused with `end_date_on_work`; startsAtMinute, estimateMinutes and title sent for leave with `interval_on_leave`.
         startsAtMinute: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/MinuteOfDay" }
         estimateMinutes: { $ref: "#/components/schemas/EstimateMinutes" }
         title:
@@ -466,7 +474,7 @@ components:
         estimateMinutes: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/Minutes" }
         pieces:
           type: array
-          minItems: 1
+          description: Empty only for an incomplete record, whose working time cannot take the estimate (T08).
           items: { $ref: "#/components/schemas/LayoutPiece" }
         needsAttention: { type: [boolean, "null"] }
         version: { type: integer, minimum: 1 }
