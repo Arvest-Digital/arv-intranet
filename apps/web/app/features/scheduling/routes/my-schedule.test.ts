@@ -7,6 +7,7 @@ import { fakeApi, json } from '../../../test/fake-api';
 import {
   dayViewFixture,
   myDayViewAnswer,
+  myDayViewByPerson,
   mySchedule,
   myScheduleAnswer,
   myTimelineAnswer,
@@ -72,7 +73,15 @@ describe('my schedule loader', () => {
     expect(body(await result)).toMatchObject({
       kind: 'schedule',
       weeks: 4,
-      schedule: { employee: { fullName: 'Olena Kovalenko' } },
+      schedule: {
+        employee: { fullName: 'Olena Kovalenko' },
+        // The own project rows with titles, decoded as the api sends them (AC-15, AC-16).
+        projects: [
+          { project: { name: 'Atlas CRM' }, allocations: [{ title: 'CRM discovery' }, {}] },
+          { project: { name: 'Cobalt billing' } },
+        ],
+        leave: [{ project: { name: 'Sick leave' } }],
+      },
     });
     const call = new URL(fake.requests[0]?.url ?? '');
     expect(call.pathname).toBe('/scheduling/my-schedule');
@@ -190,8 +199,9 @@ describe('my schedule loader, own timeline (schedule-daily-view AC-30, flow 10)'
         date: '2026-11-24',
         row: {
           employee: { fullName: 'Taras Melnyk' },
-          // The own leave keeps its type (AC-30).
-          blocks: [{ away: true, project: { name: 'Sick leave' } }, { away: false }],
+          // Person rows as the api sends them (T20); the own leave keeps its type (AC-30).
+          projects: [{ project: { name: 'Cobalt billing' } }],
+          leave: [{ project: { name: 'Sick leave' } }],
         },
       },
     });
@@ -249,7 +259,7 @@ describe('my schedule links near the 52-weeks-ahead limit (AC-03)', () => {
 
   it('moves the first week back so every zoom and size link stays inside the limit', async () => {
     // A two-week day window starting 8 Nov 2027, the last one that fits.
-    const view = { ...myDayView(), from: '2027-11-08', to: '2027-11-21' };
+    const view = { ...myDayViewByPerson(myDayView()), from: '2027-11-08', to: '2027-11-21' };
     render_(
       { kind: 'days', params: { from: '2027-11-08', weeks: 2 }, weeks: 2, today, view },
       '?zoom=day&from=2027-11-08&weeks=2',

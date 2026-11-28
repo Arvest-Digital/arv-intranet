@@ -18,11 +18,8 @@ import {
   ImportResult,
   ImportStatus,
   type LeaveBooking,
-  type MyDayView,
   MyDayViewByPerson,
-  type MySchedule,
   MyScheduleByPerson,
-  type MyTimeline,
   MyTimelineByPerson,
   type Timeline,
   TimelineByPerson,
@@ -32,18 +29,12 @@ import { Schema } from 'effect';
 import { hc } from 'hono/client';
 import { API_BASE_URL, type ApiResult, bindingFetch, failure } from '../../shared/lib/api.server';
 import type { BoardParams, FilterOption, FreeParams } from './board';
-import {
-  boardFromPersonRows,
-  dayViewFromPersonRows,
-  myDayViewFromPersonRows,
-  myScheduleFromPersonRows,
-  myTimelineFromPersonRows,
-  timelineFromPersonRows,
-} from './person-rows';
+import { boardFromPersonRows, dayViewFromPersonRows, timelineFromPersonRows } from './person-rows';
 import type { TimelineParams } from './timeline';
 
-// The schedule reads answer person rows (schedule-effort-allocations T12); the views still draw
-// the flat allocation list until T16–T20, so `person-rows.ts` bridges the two.
+// The schedule reads answer person rows (schedule-effort-allocations T12); the board, day view and
+// timeline still draw the flat allocation list until T16–T18, so `person-rows.ts` bridges the two.
+// The own schedule reads the person rows as they come (T20).
 const decodeBoard = (json: unknown): Board =>
   boardFromPersonRows(Schema.decodeUnknownSync(BoardByPerson)(json));
 const decodeDayView = (json: unknown): DayView =>
@@ -51,8 +42,7 @@ const decodeDayView = (json: unknown): DayView =>
 const decodeTimeline = (json: unknown): Timeline =>
   timelineFromPersonRows(Schema.decodeUnknownSync(TimelineByPerson)(json));
 const decodeFreeList = Schema.decodeUnknownSync(FreeList);
-const decodeMySchedule = (json: unknown): MySchedule =>
-  myScheduleFromPersonRows(Schema.decodeUnknownSync(MyScheduleByPerson)(json));
+const decodeMySchedule = Schema.decodeUnknownSync(MyScheduleByPerson);
 const decodeSaveResult = Schema.decodeUnknownSync(AllocationSaveResult);
 const decodeRemoval = Schema.decodeUnknownSync(AllocationRemovalResult);
 const decodeGestureOutcomes = Schema.decodeUnknownSync(GestureOutcomeTable);
@@ -176,7 +166,7 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
     async getMySchedule(window: {
       readonly from: string | null;
       readonly weeks: number;
-    }): Promise<ApiResult<MySchedule>> {
+    }): Promise<ApiResult<MyScheduleByPerson>> {
       const res = await scheduling.scheduling['my-schedule'].$get({
         query: { ...(window.from ? { from: window.from } : {}), weeks: window.weeks },
       });
@@ -332,8 +322,7 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
   };
 }
 
-const decodeMyDayView = (json: unknown): MyDayView =>
-  myDayViewFromPersonRows(Schema.decodeUnknownSync(MyDayViewByPerson)(json));
+const decodeMyDayView = Schema.decodeUnknownSync(MyDayViewByPerson);
 
 /**
  * The signed-in user's own schedule by day for 1 to 4 weeks (schedule-daily-view AC-12, flow 8):
@@ -345,7 +334,7 @@ export async function getMyDayView(
   api: Fetcher,
   sessionToken: string | null,
   window: { readonly from: string | null; readonly weeks: number },
-): Promise<ApiResult<MyDayView>> {
+): Promise<ApiResult<MyDayViewByPerson>> {
   const scheduling = hc<SchedulingRoutes>(API_BASE_URL, {
     fetch: bindingFetch(api, sessionToken),
   });
@@ -356,8 +345,7 @@ export async function getMyDayView(
   return { ok: true, value: decodeMyDayView(await res.json()) };
 }
 
-const decodeMyTimeline = (json: unknown): MyTimeline =>
-  myTimelineFromPersonRows(Schema.decodeUnknownSync(MyTimelineByPerson)(json));
+const decodeMyTimeline = Schema.decodeUnknownSync(MyTimelineByPerson);
 
 /**
  * The signed-in user's own day on the timeline (schedule-daily-view AC-30, flow 10 own branch):
@@ -369,7 +357,7 @@ export async function getMyTimeline(
   api: Fetcher,
   sessionToken: string | null,
   date: string,
-): Promise<ApiResult<MyTimeline>> {
+): Promise<ApiResult<MyTimelineByPerson>> {
   const scheduling = hc<SchedulingRoutes>(API_BASE_URL, {
     fetch: bindingFetch(api, sessionToken),
   });

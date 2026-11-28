@@ -1,17 +1,18 @@
-import type { MyTimeline, TimelineBlock, TimelineRow } from '@arv/contracts/scheduling';
+import type {
+  AllocationBar,
+  BarPiece,
+  LeaveBar,
+  MyTimelineByPerson,
+  ProjectRef,
+  TimelinePersonRow,
+  TimeSpan,
+} from '@arv/contracts/scheduling';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
 import { dayCellView, halfHours } from '../day-view';
-import {
-  type MyTimelineItem,
-  myTimelineItems,
-  outsideParts,
-  timelineDayName,
-  timeSpanText,
-} from '../timeline';
+import { timelineDayName, timeSpanText } from '../timeline';
 import { StateIcon } from './board-cell';
-import { READ_ONLY_NOTE } from './my-schedule';
-import { blockName } from './timeline-block';
+import { leaveName, projectDay, READ_ONLY_NOTE } from './my-schedule';
 import { MarkIcon, TIMELINE_MARK_LABEL, type TimelineMark } from './timeline-grid';
 
 /** A mark with its icon and its words, never colour alone (sad §8). */
@@ -25,47 +26,45 @@ function Mark({ mark, children }: { mark: TimelineMark; children?: React.ReactNo
   );
 }
 
-/** What a block carries beyond its name: work on leave, outside the hours, a time overlap. */
-function blockMarks(block: TimelineBlock, row: TimelineRow): ReadonlyArray<TimelineMark> {
+/** Whether `span` reaches outside the working hours; on a day with none, any work does (AC-26). */
+const outsideHours = (span: TimeSpan, row: TimelinePersonRow) =>
+  row.workingHours === null
+    ? !row.incomplete
+    : span.startMinute < row.workingHours.startMinute ||
+      span.endMinute > row.workingHours.endMinute;
+
+/** What a piece of work carries beyond its name: work on leave, outside the hours. */
+function pieceMarks(piece: BarPiece, row: TimelinePersonRow): ReadonlyArray<TimelineMark> {
   const marks: TimelineMark[] = [];
-  if (row.day.away && !block.away) marks.push('overbooked');
-  if (outsideParts(block, row.workingHours).length > 0) marks.push('outside-working-hours');
-  if (
-    !block.away &&
-    row.overlaps.some((o) => o.allocations.some((a) => a.allocationId === block.allocationId))
-  ) {
-    marks.push('booked-twice');
-  }
+  if (row.day.away) marks.push('overbooked');
+  if (outsideHours(piece, row)) marks.push('outside-working-hours');
   return marks;
 }
 
-function BlockItem({ block, row }: { block: TimelineBlock; row: TimelineRow }) {
-  const name = blockName(block);
-  const hours = `${halfHours(block.minutes)}h`;
-  const marks = blockMarks(block, row);
-  const time = timeSpanText(block.span);
+function WorkItem({
+  bar,
+  piece,
+  row,
+}: {
+  bar: AllocationBar;
+  piece: BarPiece;
+  row: TimelinePersonRow;
+}) {
+  const name = bar.title ?? bar.project.name;
+  const hours = `${halfHours(piece.endMinute - piece.startMinute)}h`;
+  const marks = pieceMarks(piece, row);
+  const time = timeSpanText(piece);
   const label = [name, hours, ...marks.map((m) => TIMELINE_MARK_LABEL[m].toLowerCase())].join(', ');
-  const leave = block.away || !block.project;
   return (
     <li
-      data-block={block.away ? 'away' : 'work'}
+      data-block="work"
       aria-label={`${time}: ${label}`}
-      className={cn(
-        'flex flex-col gap-1 rounded-sm p-2 text-[13px] leading-5',
-        leave ? 'border border-l-3 border-dashed border-ring bg-muted' : 'project-block',
-      )}
-      style={leave ? undefined : projectColorStyle(block.project?.id ?? '')}
+      className="project-block flex flex-col gap-1 rounded-sm p-2 text-[13px] leading-5"
+      style={projectColorStyle(bar.project.id)}
     >
       <div className="flex items-center gap-2">
         <span className="num shrink-0 text-xs">{time}</span>
-        {block.away ? (
-          <span className="flex min-w-0 items-center gap-1 font-medium">
-            <Mark mark="away" />
-            {block.project ? <span className="truncate">· {block.project.name}</span> : null}
-          </span>
-        ) : (
-          <span className="min-w-0 truncate font-medium">{name}</span>
-        )}
+        <span className="min-w-0 truncate font-medium">{name}</span>
         <span className="num ml-auto shrink-0 font-medium">{hours}</span>
       </div>
       {marks.length > 0 ? (
@@ -79,60 +78,84 @@ function BlockItem({ block, row }: { block: TimelineBlock; row: TimelineRow }) {
   );
 }
 
-const itemKey = (item: MyTimelineItem) =>
-  item.kind === 'block'
-    ? item.block.allocationId
-    : item.kind === 'overlap'
-      ? `overlap-${item.span.startMinute}-${item.overlap.allocations.map((a) => a.allocationId).join('-')}`
-      : `free-${item.span.startMinute}`;
-
-function Item({ item, row }: { item: MyTimelineItem; row: TimelineRow }) {
-  const time = timeSpanText(item.span);
-  if (item.kind === 'block') return <BlockItem block={item.block} row={row} />;
-  if (item.kind === 'overlap') {
-    const [a, b] = item.overlap.allocations;
-    const both = `${a.project.name} and ${b.project.name}`;
-    return (
-      <li
-        aria-label={`${time}: Booked twice, ${both}`}
-        className="flex flex-col gap-0.5 rounded-sm border border-foreground/40 bg-[repeating-linear-gradient(135deg,var(--border)_0_1px,transparent_1px_6px)] p-2 text-[13px] leading-5"
-      >
-        <div className="flex items-center gap-2 font-medium">
-          <span className="num shrink-0 text-xs font-normal">{time}</span>
-          <Mark mark="booked-twice" />
-        </div>
-        <span className="text-xs">{both}</span>
-      </li>
-    );
-  }
+function LeaveItem({ leave, span }: { leave: LeaveBar; span: TimeSpan | null }) {
+  const time = span ? timeSpanText(span) : 'All day';
+  const name = leaveName(leave);
   return (
     <li
-      aria-label={`${time}: Free`}
-      className="flex items-center gap-2 rounded-sm border border-dashed border-border p-2 text-[13px] leading-5 text-muted-foreground"
+      data-block="away"
+      aria-label={`${time}: ${name}`}
+      className="flex items-center gap-2 rounded-sm border border-l-3 border-dashed border-ring bg-muted p-2 text-[13px] leading-5"
     >
       <span className="num shrink-0 text-xs">{time}</span>
-      <Mark mark="free" />
+      <span className="flex min-w-0 items-center gap-1 font-medium">
+        <Mark mark="away" />
+        {leave.project ? <span className="truncate">· {leave.project.name}</span> : null}
+      </span>
+    </li>
+  );
+}
+
+/** A row of the day (D-15): a project, or leave, and what it holds that day. */
+function RowGroup({
+  name,
+  project,
+  total,
+  children,
+}: {
+  name: string;
+  project: ProjectRef | null;
+  total: string | null;
+  children: React.ReactNode;
+}) {
+  return (
+    <li aria-label={name} className="flex flex-col gap-1">
+      <div className="flex items-center gap-2 px-1 text-[13px] leading-5 font-medium">
+        {project ? (
+          <span
+            aria-hidden="true"
+            className="project-block size-3 shrink-0 rounded-[2px]"
+            style={projectColorStyle(project.id)}
+          />
+        ) : (
+          <span
+            aria-hidden="true"
+            className="size-3 shrink-0 rounded-[2px] border border-l-3 border-dashed border-ring bg-muted/50"
+          />
+        )}
+        <span className="min-w-0 truncate">{name}</span>
+        {total ? <span className="num ml-auto">{total}</span> : null}
+      </div>
+      <ol aria-label={`${name}, by time of day`} className="flex flex-col gap-1">
+        {children}
+      </ol>
     </li>
   );
 }
 
 /**
- * Phone (390 px): the own day as a vertical list of time blocks (schedule-daily-view AC-30, PRD §6
- * Device support), top to bottom by time. The day's figure and the working hours (or why there are
- * none) head it; each allocation shows its time, project and hours, the own leave its type, work on
- * a leave day the overbooked mark, a time overlap «Booked twice» with both projects, and the part
- * outside working hours its mark. Read only: nothing to press.
+ * Phone (390 px): the own day as a vertical list (schedule-daily-view AC-30, PRD §6 Device
+ * support), kept in the project rows of the other views (D-15, AC-15): one group per project with
+ * its work that day by time, each piece with its title (AC-16) and hours, then the own leave by its
+ * type, then the free time. The day's figure and the working hours (or why there are none) head
+ * it; work on a leave day carries the overbooked mark and the part outside working hours its mark.
+ * Read only: nothing to press.
  */
-export function MyTimelineList({ data }: { data: MyTimeline }) {
+export function MyTimelineList({ data }: { data: MyTimelineByPerson }) {
   const { row, date } = data;
   const day = dayCellView(row.day);
-  const items = myTimelineItems(row);
+  const dayLabel = timelineDayName(date);
+  const projects = row.projects
+    .map((project) => ({ project: project.project, items: projectDay(project, date) }))
+    .filter((g) => g.items.length > 0);
+  const leave = row.day.away ? row.leave.filter((l) => l.startsOn <= date && date <= l.endsOn) : [];
   const dayMark: TimelineMark | null =
     row.workingHours !== null
       ? null
       : row.day.state === 'incomplete-record'
         ? 'incomplete-record'
         : 'non-working';
+  const empty = projects.length === 0 && leave.length === 0;
   return (
     <section aria-label="My day" className="flex flex-col gap-2">
       <div
@@ -143,7 +166,7 @@ export function MyTimelineList({ data }: { data: MyTimeline }) {
         )}
       >
         <div className="flex items-center gap-2">
-          <span className="num font-semibold">{timelineDayName(date)}</span>
+          <span className="num font-semibold">{dayLabel}</span>
           <span className="num ml-auto text-base font-semibold">{day.figure}</span>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -163,17 +186,54 @@ export function MyTimelineList({ data }: { data: MyTimeline }) {
           ) : null}
         </div>
       </div>
-      {row.blocks.length === 0 ? (
+      {empty ? (
         <p role="status" className="px-1 text-sm text-muted-foreground">
           No allocations on this day.
         </p>
-      ) : null}
-      {items.length > 0 ? (
-        <ol aria-label={`${timelineDayName(date)}, by time of day`} className="flex flex-col gap-2">
-          {items.map((item) => (
-            <Item key={itemKey(item)} item={item} row={row} />
+      ) : (
+        <ol aria-label={`${dayLabel}, by project`} className="flex flex-col gap-3">
+          {projects.map(({ project, items }) => (
+            <RowGroup
+              key={project.id}
+              name={project.name}
+              project={project}
+              total={`${halfHours(items.reduce((sum, { piece }) => sum + piece.endMinute - piece.startMinute, 0))}h`}
+            >
+              {items.map(({ bar, piece }) => (
+                <WorkItem
+                  key={`${bar.id}-${piece.startMinute}`}
+                  bar={bar}
+                  piece={piece}
+                  row={row}
+                />
+              ))}
+            </RowGroup>
           ))}
+          {leave.length > 0 ? (
+            <RowGroup name="Leave" project={null} total={null}>
+              {leave.map((l) => (
+                <LeaveItem key={l.id} leave={l} span={row.workingHours} />
+              ))}
+            </RowGroup>
+          ) : null}
         </ol>
+      )}
+      {row.freeTime.length > 0 ? (
+        <ul aria-label="Free time" className="flex flex-col gap-1">
+          {row.freeTime.map((span) => {
+            const time = timeSpanText(span);
+            return (
+              <li
+                key={span.startMinute}
+                aria-label={`${time}: Free`}
+                className="flex items-center gap-2 rounded-sm border border-dashed border-border p-2 text-[13px] leading-5 text-muted-foreground"
+              >
+                <span className="num shrink-0 text-xs">{time}</span>
+                <Mark mark="free" />
+              </li>
+            );
+          })}
+        </ul>
       ) : null}
       <p className="text-xs text-muted-foreground">{READ_ONLY_NOTE}</p>
     </section>

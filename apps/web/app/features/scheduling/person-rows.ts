@@ -10,10 +10,6 @@ import type {
   DayViewPersonRow,
   DayViewRow,
   LeaveBar,
-  MyDayView,
-  MyDayViewByPerson,
-  MySchedule,
-  MyScheduleByPerson,
   MyTimeline,
   MyTimelineByPerson,
   Timeline,
@@ -28,7 +24,9 @@ import type {
 // answers every schedule read with person rows (projects[] + leave[], T12); the components still
 // draw the flat allocation list of schedule-daily-view. These map the new answers onto the old
 // shapes, one segment per laid-out day for work and the whole-day range for leave. Delete this file
-// once the last view reads `projects` / `leave` itself.
+// once the last view reads `projects` / `leave` itself. The own schedule's week and day zooms read
+// them (T20); its desktop timeline still draws the shared timeline grid through
+// `myTimelineFromPersonRows` until T18 moves that grid.
 
 type PersonRows = Pick<BoardPersonRow, 'projects' | 'leave'>;
 
@@ -180,23 +178,9 @@ export const boardFromPersonRows = ({ rows, ...board }: BoardByPerson): Board =>
   rows: rows.map(boardRow),
 });
 
-export const myScheduleFromPersonRows = ({
-  projects,
-  leave,
-  ...mine
-}: MyScheduleByPerson): MySchedule => ({
-  ...mine,
-  allocations: flatAllocations({ projects, leave }),
-});
-
 export const dayViewFromPersonRows = ({ rows, ...view }: DayViewByPerson): DayView => ({
   ...view,
   rows: rows.map(dayViewRow),
-});
-
-export const myDayViewFromPersonRows = ({ row, ...view }: MyDayViewByPerson): MyDayView => ({
-  ...view,
-  row: dayViewRow(row),
 });
 
 export const timelineFromPersonRows = ({ date, rows }: TimelineByPerson): Timeline => ({
