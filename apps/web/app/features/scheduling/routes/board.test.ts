@@ -473,8 +473,9 @@ describe('day view, starting a change (AC-09, AC-10, AC-11)', () => {
     const form = await screen.findByRole('dialog', { name: 'New allocation' });
     expect(within(form).getByText('Filled from your selection')).toBeTruthy();
     expect(within(form).getByLabelText('Resource').textContent).toContain('Olena Kovalenko');
-    expect(inputValue(form, 'Start')).toBe('2026-11-17');
-    expect(inputValue(form, 'End')).toBe('2026-11-19');
+    // Work has no end date: the estimate is entered, the end is computed (schedule-effort-allocations D-01).
+    expect(inputValue(form, 'Start date')).toBe('2026-11-17');
+    expect(within(form).queryByLabelText('End')).toBeNull();
   });
 
   it('opens «Book leave» with the selected resource and days (AC-09)', async () => {
@@ -509,7 +510,8 @@ describe('day view, starting a change (AC-09, AC-10, AC-11)', () => {
     );
     const form = await screen.findByRole('dialog', { name: 'Edit allocation' });
     expect(form.textContent).toContain('Olena Kovalenko · Atlas CRM');
-    expect(inputValue(form, 'End')).toBe('2026-11-25');
+    expect(inputValue(form, 'Start date')).toBe('2026-11-16');
+    expect(inputValue(form, 'Start time')).toBe('09:00');
   });
 
   it("reaches Remove and History from a clicked bar's edit form (AC-10)", async () => {

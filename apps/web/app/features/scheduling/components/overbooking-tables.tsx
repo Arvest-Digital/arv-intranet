@@ -1,21 +1,30 @@
-import { TriangleAlertIcon } from 'lucide-react';
+import { InfoIcon, TriangleAlertIcon } from 'lucide-react';
 import { useId } from 'react';
+import { Alert } from '~/shared/ui/alert';
+import { Button } from '~/shared/ui/button';
+import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '~/shared/ui/dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import {
+  firstName,
   intervalText,
+  type OnLeave,
   type OverDay,
   type Overlap,
   type OverWeek,
+  overlapText,
   weekdayDate,
   weekOverDays,
   weekOverHours,
+  worseText,
 } from '../allocation';
-import { dayMonth, hours, isoWeek } from '../board';
+import { dayMonth, hours, isIsoDate, isoWeek } from '../board';
+import { ProjectSwatch } from './allocation-dialog';
 
-// The overbooking confirm's lists (schedule-daily-view AC-06, AC-08), shared by the allocation and
-// leave dialogs: the availability chart (design V3), the days the save makes worse, then the weeks
-// — a week within its capacity shows «—» for hours over and names its overbooked days instead,
-// never «+0h» — and the times the save books the person twice (AC-25).
+// The overbooking confirm and its lists (schedule-daily-view AC-06, AC-08), shared by the leave
+// dialog and the gesture island (until T15): the availability chart (design V3), the days the save
+// makes worse, then the weeks — a week within its capacity shows «—» for hours over and names its
+// overbooked days instead, never «+0h» — and the times the save books the person twice (AC-25).
+// Work saves from the allocation dialog no longer get them (schedule-effort-allocations D-16).
 
 /** «+8h» in the overload colour with the overbooked icon. */
 function OverHours({ text }: { text: string }) {
@@ -260,5 +269,116 @@ export function AvailabilityChart({
         })}
       </ul>
     </section>
+  );
+}
+
+/**
+ * AC-10, schedule-daily-view AC-06, AC-25: every day and week the save makes overbooked or worse —
+ * a week within its capacity names its overbooked days, never «+0h» — and every time it books the
+ * person twice, naming both projects, in the same warning; saved only once confirmed. Only the day
+ * view's gesture drop shows it now, where going back puts the allocation back (schedule-daily-view
+ * AC-15), until the gesture layer lists what moves (schedule-effort-allocations T15). The work
+ * dialog no longer warns about overbooking (D-16, AC-18).
+ */
+export function OverbookingView({
+  personName,
+  projectId,
+  projectName,
+  time,
+  startsOn,
+  endsOn,
+  days,
+  weeks,
+  onLeave,
+  overlaps,
+  submitting,
+  onBack,
+  backLabel = 'Back to edit',
+  onConfirm,
+}: {
+  /** «Back to edit» in the form; «Put back» after a gesture. */
+  backLabel?: string;
+  personName: string;
+  projectId: string | undefined;
+  projectName: string;
+  time: string;
+  startsOn: string;
+  endsOn: string;
+  days: ReadonlyArray<OverDay>;
+  weeks: ReadonlyArray<OverWeek>;
+  onLeave: ReadonlyArray<OnLeave>;
+  overlaps: ReadonlyArray<Overlap>;
+  submitting: boolean;
+  onBack: () => void;
+  onConfirm: () => void;
+}) {
+  const first = firstName(personName);
+  const over = days.length > 0 || weeks.length > 0;
+  const title = over
+    ? `${first} will be overbooked`
+    : overlaps.length > 0
+      ? `${first} will be booked twice`
+      : `${first} has leave in this range`;
+  const worse = [worseText(days.length, weeks.length), overlapText(first, overlaps)]
+    .filter(Boolean)
+    .join(' ');
+  const descId = useId();
+  const range = (iso: string) => (isIsoDate(iso) ? weekdayDate(iso) : iso);
+  return (
+    <div
+      role="alertdialog"
+      aria-label={title}
+      aria-describedby={descId}
+      className="flex flex-col gap-4"
+    >
+      <DialogHeader>
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription id={descId}>
+          {worse
+            ? `${worse} Only what this change makes worse is listed.`
+            : 'Go back to change the time or dates, or save anyway.'}
+        </DialogDescription>
+      </DialogHeader>
+      <p className="flex items-center gap-2 text-[13px] leading-5 text-muted-foreground">
+        <ProjectSwatch projectId={projectId} />
+        <span className="min-w-0">
+          {projectName} · {time} · {range(startsOn)} – {range(endsOn)} · {personName}
+        </span>
+      </p>
+      <AvailabilityChart personName={personName} weeks={weeks} />
+      <OverbookedDaysTable days={days} />
+      <OverbookedWeeksTable weeks={weeks} />
+      <TimeOverlapsTable overlaps={overlaps} />
+      {onLeave.length > 0 ? (
+        <ul className="flex flex-col gap-1 text-[13px]">
+          {onLeave.map((item) => (
+            <li key={item.projectName}>
+              {item.projectName} has hours on leave days:{' '}
+              <span className="num">{item.days.map(dayMonth).join(', ')}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {over ? (
+        <Alert role="note" className="border-overload/35 bg-overload/5">
+          <TriangleAlertIcon aria-hidden="true" className="text-overload" />
+          <p>Overbooked days and weeks show in red on the board until hours are moved.</p>
+        </Alert>
+      ) : null}
+      {overlaps.length > 0 ? (
+        <Alert role="note" className="bg-muted/50">
+          <InfoIcon aria-hidden="true" />
+          <p>Days booked twice are marked on the timeline until one of the times is moved.</p>
+        </Alert>
+      ) : null}
+      <DialogFooter>
+        <Button variant="outline" onClick={onBack}>
+          {backLabel}
+        </Button>
+        <Button onClick={onConfirm} disabled={submitting}>
+          {submitting ? 'Saving…' : 'Save anyway'}
+        </Button>
+      </DialogFooter>
+    </div>
   );
 }

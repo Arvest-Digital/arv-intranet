@@ -6,7 +6,6 @@ import {
   LockIcon,
   SquareCheckIcon,
   Trash2Icon,
-  TriangleAlertIcon,
 } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { useFetcher } from 'react-router';
@@ -44,34 +43,26 @@ import {
   allocationTerms,
   changedAtText,
   clockText,
-  dateErrors,
   dayBefore,
-  END_TIMES,
+  effortOf,
+  estimateHours,
+  estimateText,
   type FieldErrors,
   firstName,
+  instantText,
   longDate,
-  type OnLeave,
-  type OverDay,
-  type Overlap,
-  type OverWeek,
-  overlapText,
+  type MoveValues,
   parseClock,
-  parseTimes,
-  prefilledDates,
+  type SavedWork,
   START_TIMES,
-  timeSummary,
+  spanText,
+  TITLE_MAX,
   timeText,
   weekdayDate,
-  worseText,
+  workTerms,
 } from '../allocation';
 import { allocationName, dayMonth, type FilterOption, isIsoDate, TYPE_LABEL } from '../board';
 import { Avatar } from './board-grid';
-import {
-  AvailabilityChart,
-  OverbookedDaysTable,
-  OverbookedWeeksTable,
-  TimeOverlapsTable,
-} from './overbooking-tables';
 
 /** Where the dialog's fetcher posts (ADR-0002: edits are route actions). */
 export const ALLOCATION_ACTION = PATHS.allocations;
@@ -84,8 +75,13 @@ export type AllocationDialogState =
   | {
       readonly mode: 'create';
       readonly employeeId: string | null;
+      /** The start date; before today is allowed, once confirmed (D-09). */
       readonly startsOn: string | null;
+      /** The selection's last day; the work form has no end date (D-01), so it is not shown. */
       readonly endsOn: string | null;
+      /** A start time and an estimate to open with (a timeline or day-view selection, T17/T18). */
+      readonly startsAtMinute?: number | null;
+      readonly estimateMinutes?: number | null;
       /** A project to start with (a day-view selection in a project's row). */
       readonly projectId?: string | null;
       /** Opened from days selected on the day view (schedule-daily-view AC-09). */
@@ -98,14 +94,15 @@ const PROJECT_GROUPS = ['client', 'internal', 'bench', 'training'] as const;
 
 /**
  * Create, change and remove an allocation (US-03, critical flow 1; schedule-daily-view flow 11).
- * The form asks for a daily start and end in 15-minute steps and shows the hours per day and in
- * total (schedule-daily-view AC-23, AC-24). Each save goes once without `confirm`: an overbooking
- * answer lists the days and weeks over and the times booked twice (AC-10; schedule-daily-view
- * AC-06, AC-25) and «Save anyway» resends with
- * `confirm`; a version conflict shows the other user's values (AC-07b); broken rules sit under
- * their fields (AC-09, AC-13); a closed project (AC-11) or a missing permission (AC-12) shows in
- * the dialog and nothing changes. Each body mounts inside the popup, so a reopened dialog starts
- * clean.
+ * Work is a start date, a start time (15-minute steps), an estimate in hours (0.25 h steps) and an
+ * optional title (schedule-effort-allocations D-01, D-18); the end is computed by the api over the
+ * person's working hours (D-02) and shown, with every allocation the save moved, once the action
+ * answers (AC-01, D-16). There is no overbooking or time-overlap warning for work (AC-18). Each save
+ * goes once without `confirm`: a change touching days before today lists every allocation it moves
+ * and resends with `confirm` once confirmed (AC-06); a version conflict shows the other user's
+ * values (AC-07b, AC-17); broken rules sit under their fields (AC-09, AC-13); a closed project
+ * (AC-11) or a missing permission (AC-12) shows in the dialog and nothing changes. Each body mounts
+ * inside the popup, so a reopened dialog starts clean.
  */
 export function AllocationDialog({
   state,
@@ -178,37 +175,44 @@ const closedProject = (target: AllocationTarget, projects: ReadonlyArray<FilterO
 type FormValues = {
   employeeId: string;
   projectId: string;
+  /** The start date and time, «HH:MM» in 15-minute steps (D-01). */
   startsOn: string;
-  endsOn: string;
-  /** The daily start and end, «HH:MM» (schedule-daily-view AC-23). */
   startsAt: string;
-  endsAt: string;
+  /** Hours, 0.25 h steps. */
+  estimate: string;
+  /** Optional, at most 200 characters (D-18, AC-16). */
+  title: string;
 };
 
-const clockOrEmpty = (minute: number | null) => (minute === null ? '' : clockText(minute));
-
-function initialValues(state: Exclude<AllocationDialogState, { mode: 'remove' }>, today: string) {
+function initialValues(
+  state: Exclude<AllocationDialogState, { mode: 'remove' }>,
+  today: string,
+): FormValues {
   if (state.mode === 'create') {
     return {
       employeeId: state.employeeId ?? '',
       projectId: state.projectId ?? '',
-      ...prefilledDates(state.startsOn, state.endsOn, today),
-      startsAt: '',
-      endsAt: '',
-    } satisfies FormValues;
+      startsOn: state.startsOn ?? today,
+      startsAt: state.startsAtMinute == null ? '' : clockText(state.startsAtMinute),
+      estimate: state.estimateMinutes == null ? '' : estimateHours(state.estimateMinutes),
+      title: '',
+    };
   }
-  const terms = allocationTerms(state.target.allocation, today);
+  const effort = effortOf(state.target.allocation);
   return {
     employeeId: '',
     projectId: state.target.allocation.project?.id ?? '',
-    startsOn: terms.startsOn,
-    endsOn: terms.endsOn,
-    startsAt: clockOrEmpty(terms.startsAtMinute),
-    endsAt: clockOrEmpty(terms.endsAtMinute),
-  } satisfies FormValues;
+    startsOn: effort.startsOn,
+    startsAt: clockText(effort.startsAtMinute),
+    estimate: estimateHours(effort.estimateMinutes),
+    title: effort.title ?? '',
+  };
 }
 
-/** «New allocation» and «Edit allocation», then the overbooking and conflict views. */
+/**
+ * «New allocation» and «Edit allocation», then the past confirmation, the conflict view and what the
+ * save did (schedule-effort-allocations D-01, D-09, D-16).
+ */
 function FormBody({
   state,
   resources,
@@ -228,10 +232,10 @@ function FormBody({
 }) {
   const fetcher = useFetcher<AllocationActionResult>();
   const editing = state.mode === 'edit' ? state.target : null;
-  const terms = editing ? allocationTerms(editing.allocation, today) : null;
+  const effort = editing ? effortOf(editing.allocation) : null;
   const [values, setValues] = useState<FormValues>(() => initialValues(state, today));
   const [version, setVersion] = useState(editing?.allocation.version ?? 0);
-  const [view, setView] = useState<'form' | 'confirm' | 'conflict'>('form');
+  const [view, setView] = useState<'form' | 'confirm' | 'conflict' | 'saved'>('form');
   const [checked, setChecked] = useState<FieldErrors | null>(null);
   const id = useId();
 
@@ -247,32 +251,35 @@ function FormBody({
   const resource = editing
     ? { fullName: editing.employeeName }
     : resources.find((r) => r.id === values.employeeId);
+  const personName = resource?.fullName ?? 'the person';
   const project = editing
     ? editing.allocation.project
     : projects.find((p) => p.id === values.projectId);
   const projectName = project?.name ?? '';
   const closed = editing ? closedProject(editing, projects) : null;
-  const startLocked = terms?.started ?? false;
+  const doneMessage = () =>
+    editing
+      ? `Allocation saved for ${personName} on ${projectName}.`
+      : `Allocated ${personName} to ${projectName}.`;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: run once per answer, not per render
   useEffect(() => {
     if (!result) return;
     if (result.ok) {
-      onDone(
-        result.intent === 'create'
-          ? `Allocated ${resource?.fullName ?? 'the person'} to ${projectName}.`
-          : `Allocation saved for ${resource?.fullName ?? 'the person'} on ${projectName}.`,
-      );
-    } else if (result.kind === 'confirm') setView('confirm');
+      // The computed end and what moved are shown before closing (AC-01, D-16).
+      if ('saved' in result && result.saved) setView('saved');
+      else onDone(doneMessage());
+    } else if (result.kind === 'confirm-past') setView('confirm');
     else if (result.kind === 'conflict') setView('conflict');
     else setView('form');
   }, [result]);
 
   const send = (confirm: boolean, atVersion = version) => {
     const common = {
-      endsOn: values.endsOn,
+      startsOn: values.startsOn,
       startsAt: values.startsAt,
-      endsAt: values.endsAt,
+      estimate: values.estimate,
+      title: values.title,
       projectName,
       ...(confirm ? { confirm: 'true' } : {}),
     };
@@ -282,14 +289,12 @@ function FormBody({
             intent: 'change',
             allocationId: editing.allocation.id,
             version: String(atVersion),
-            ...(startLocked ? {} : { startsOn: values.startsOn }),
             ...common,
           }
         : {
             intent: 'create',
             employeeId: values.employeeId,
             projectId: values.projectId,
-            startsOn: values.startsOn,
             ...common,
           },
       { method: 'post', action: ALLOCATION_ACTION },
@@ -298,13 +303,11 @@ function FormBody({
 
   /** Plain mistakes are shown before anything is sent (AC-09). */
   const submit = () => {
-    const time = parseTimes(values.startsAt, values.endsAt);
-    const dates = dateErrors(startLocked ? values.endsOn : values.startsOn, values.endsOn);
+    const terms = workTerms(values);
     const errors: FieldErrors = {
       ...(editing || values.employeeId ? {} : { employeeId: [ALLOCATION_MESSAGE.employee] }),
       ...(editing || values.projectId ? {} : { projectId: [ALLOCATION_MESSAGE.project] }),
-      ...(startLocked ? { ...(dates.endsOn ? { endsOn: dates.endsOn } : {}) } : dates),
-      ...(time.ok ? {} : { time: time.errors }),
+      ...(terms.ok ? {} : terms.errors),
     };
     if (Object.keys(errors).length > 0) {
       setChecked(errors);
@@ -313,6 +316,68 @@ function FormBody({
     setChecked(null);
     send(false);
   };
+
+  if (view === 'saved' && result?.ok && 'saved' in result && result.saved) {
+    return (
+      <SavedView
+        title={editing ? 'Allocation saved' : 'Allocation created'}
+        personName={personName}
+        projectId={project?.id}
+        projectName={projectName}
+        saved={result.saved}
+        onDone={() => onDone(doneMessage())}
+      />
+    );
+  }
+
+  if (view === 'confirm' && failure?.kind === 'confirm-past') {
+    return (
+      <PastChangeView
+        personName={personName}
+        affected={failure.affected}
+        confirmLabel={editing ? 'Save changes' : 'Create allocation'}
+        submitting={submitting}
+        onBack={() => setView('form')}
+        onConfirm={() => send(true)}
+      />
+    );
+  }
+
+  if (view === 'conflict' && failure?.kind === 'conflict' && editing) {
+    const terms = workTerms(values);
+    return (
+      <ConflictView
+        personName={editing.employeeName}
+        conflict={failure}
+        yours={{
+          projectName,
+          startsOn: values.startsOn,
+          endsOn: '',
+          startsAtMinute: parseClock(values.startsAt),
+          endsAtMinute: null,
+          estimateMinutes: terms.ok ? terms.terms.estimateMinutes : null,
+          title: values.title.trim() || null,
+        }}
+        submitting={submitting}
+        onUseCurrent={() => {
+          const { current } = failure;
+          setVersion(failure.version);
+          set({
+            startsOn: current.startsOn,
+            startsAt: current.startsAtMinute === null ? '' : clockText(current.startsAtMinute),
+            estimate:
+              current.estimateMinutes === null ? '' : estimateHours(current.estimateMinutes),
+            title: current.title ?? '',
+          });
+          setView('form');
+        }}
+        onReapply={() => {
+          setVersion(failure.version);
+          send(false, failure.version);
+        }}
+      />
+    );
+  }
 
   const errors: FieldErrors =
     checked ?? (failure?.kind === 'invalid' && view === 'form' ? failure.fieldErrors : {});
@@ -325,69 +390,10 @@ function FormBody({
           : null
       : null;
 
-  if (view === 'confirm' && failure?.kind === 'confirm') {
-    return (
-      <OverbookingView
-        personName={resource?.fullName ?? ''}
-        projectId={project?.id}
-        projectName={projectName}
-        time={timeText(parseClock(values.startsAt), parseClock(values.endsAt))}
-        startsOn={startLocked ? today : values.startsOn}
-        endsOn={values.endsOn}
-        days={failure.days}
-        weeks={failure.weeks}
-        onLeave={failure.onLeave}
-        overlaps={failure.overlaps}
-        submitting={submitting}
-        onBack={() => setView('form')}
-        onConfirm={() => send(true)}
-      />
-    );
-  }
-
-  if (view === 'conflict' && failure?.kind === 'conflict' && editing) {
-    return (
-      <ConflictView
-        personName={editing.employeeName}
-        conflict={failure}
-        yours={{
-          projectName,
-          startsOn: values.startsOn,
-          endsOn: values.endsOn,
-          startsAtMinute: parseClock(values.startsAt),
-          endsAtMinute: parseClock(values.endsAt),
-        }}
-        submitting={submitting}
-        onUseCurrent={() => {
-          const { current } = failure;
-          setVersion(failure.version);
-          set({
-            startsOn: current.startsOn,
-            endsOn: current.endsOn,
-            startsAt: clockOrEmpty(current.startsAtMinute),
-            endsAt: clockOrEmpty(current.endsAtMinute),
-          });
-          setView('form');
-        }}
-        onReapply={() => {
-          setVersion(failure.version);
-          send(false, failure.version);
-        }}
-      />
-    );
-  }
-
   const fid = (field: AllocationField) => `${id}-${field}`;
   const describe = (field: AllocationField) => ({
     'aria-describedby': `${fid(field)}-message`,
     ...(errors[field]?.length ? { 'aria-invalid': true } : {}),
-  });
-  const summary = timeSummary({
-    startsAt: values.startsAt,
-    endsAt: values.endsAt,
-    startsOn: startLocked ? today : values.startsOn,
-    endsOn: values.endsOn,
-    fromToday: startLocked,
   });
   const workProjects = projects.filter((p) => p.status !== 'closed' && p.type !== 'leave');
   const banners: ReadonlyArray<{ kind: 'info' | 'error'; text: string }> = [
@@ -396,15 +402,7 @@ function FormBody({
       ? [
           {
             kind: 'error' as const,
-            text: `This allocation runs past ${firstName(editing.employeeName)}’s employment end (${longDate(editing.employmentEnd)}). End it by then, or remove it.`,
-          },
-        ]
-      : []),
-    ...(startLocked && terms && !closed
-      ? [
-          {
-            kind: 'info' as const,
-            text: `Changes apply from today (${dayMonth(today)}). Earlier days keep ${timeText(terms.startsAtMinute, terms.endsAtMinute)}.`,
+            text: `Part of this allocation runs past ${firstName(editing.employeeName)}’s employment end (${longDate(editing.employmentEnd)}). Shorten the estimate, or remove it.`,
           },
         ]
       : []),
@@ -422,9 +420,9 @@ function FormBody({
       <DialogHeader>
         <DialogTitle>{editing ? 'Edit allocation' : 'New allocation'}</DialogTitle>
         <DialogDescription>
-          {editing && terms
-            ? `${editing.employeeName} · ${allocationName(editing.allocation)} · currently ${timeText(terms.startsAtMinute, terms.endsAtMinute)}`
-            : 'Book hours for one person on one open project.'}
+          {editing && effort
+            ? `${editing.employeeName} · ${allocationName(editing.allocation)} · ${estimateText(effort.estimateMinutes)} from ${weekdayDate(effort.startsOn)}, ${clockText(effort.startsAtMinute)}`
+            : 'Book an estimate for one person on one open project. The end follows from their working hours.'}
         </DialogDescription>
       </DialogHeader>
       {state.mode === 'create' && state.fromSelection ? <FilledFromSelection /> : null}
@@ -531,85 +529,91 @@ function FormBody({
 
       <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
         <FieldShell
-          label="Start"
+          label="Start date"
           htmlFor={fid('startsOn')}
           messageId={`${fid('startsOn')}-message`}
           errors={errors.startsOn}
           hint={
-            startLocked
-              ? 'Started in the past · can’t be changed'
-              : `From today (${longDate(today)})`
+            values.startsOn && values.startsOn < today
+              ? 'Before today · you’ll confirm what moves'
+              : undefined
           }
         >
           <DateInput
             id={fid('startsOn')}
             value={values.startsOn}
-            min={today}
-            readOnly={startLocked}
             onChange={(startsOn) => set({ startsOn })}
             {...describe('startsOn')}
           />
         </FieldShell>
+        {/*
+          The start time: typed or picked from the quarter hours (a native datalist on the shared
+          Input), so an off-step time can still be typed and is refused before sending (D-01).
+        */}
         <FieldShell
-          label="End"
-          htmlFor={fid('endsOn')}
-          messageId={`${fid('endsOn')}-message`}
-          errors={errors.endsOn}
+          label="Start time"
+          htmlFor={fid('time')}
+          messageId={`${fid('time')}-message`}
+          errors={errors.time}
+          hint="15-minute steps"
         >
-          <DateInput
-            id={fid('endsOn')}
-            value={values.endsOn}
-            min={startLocked ? today : values.startsOn || today}
-            onChange={(endsOn) => set({ endsOn })}
-            {...describe('endsOn')}
-          />
-        </FieldShell>
-      </div>
-
-      {/*
-        The daily start and end (schedule-daily-view AC-23): typed or picked from the quarter hours
-        (a native datalist on the shared Input), so an off-step time can still be typed and is
-        refused before sending (AC-24). No rate per week.
-      */}
-      <FieldShell
-        label="Time each working day"
-        htmlFor={fid('time')}
-        messageId={`${fid('time')}-message`}
-        errors={errors.time}
-        hint="15-minute steps · ends by 24:00"
-      >
-        <div className="flex flex-wrap items-center gap-2">
           <Input
             id={fid('time')}
-            aria-label="Start time"
             inputMode="numeric"
             autoComplete="off"
             list={`${fid('time')}-starts`}
             placeholder="09:00"
             value={values.startsAt}
             onChange={(event) => set({ startsAt: event.target.value })}
-            className="num w-24"
-            {...describe('time')}
-          />
-          <span className="text-[13px] text-muted-foreground">to</span>
-          <Input
-            aria-label="End time"
-            inputMode="numeric"
-            autoComplete="off"
-            list={`${fid('time')}-ends`}
-            placeholder="17:00"
-            value={values.endsAt}
-            onChange={(event) => set({ endsAt: event.target.value })}
-            className="num w-24"
+            className="num"
             {...describe('time')}
           />
           <QuarterHours id={`${fid('time')}-starts`} times={START_TIMES} />
-          <QuarterHours id={`${fid('time')}-ends`} times={END_TIMES} />
-          <p aria-live="polite" className="num text-[13px] text-muted-foreground sm:ml-2">
-            {summary}
-          </p>
-        </div>
+        </FieldShell>
+      </div>
+
+      <FieldShell
+        label="Estimate (hours)"
+        htmlFor={fid('estimate')}
+        messageId={`${fid('estimate')}-message`}
+        errors={errors.estimate}
+        hint="0.25h steps · laid out over the person’s working hours"
+      >
+        <Input
+          id={fid('estimate')}
+          inputMode="decimal"
+          autoComplete="off"
+          placeholder="20"
+          value={values.estimate}
+          onChange={(event) => set({ estimate: event.target.value })}
+          className="num w-32"
+          {...describe('estimate')}
+        />
       </FieldShell>
+
+      <FieldShell
+        label="Title (optional)"
+        htmlFor={fid('title')}
+        messageId={`${fid('title')}-message`}
+        errors={errors.title}
+        hint={`What the time is for · up to ${TITLE_MAX} characters`}
+      >
+        <Input
+          id={fid('title')}
+          autoComplete="off"
+          value={values.title}
+          onChange={(event) => set({ title: event.target.value })}
+          {...describe('title')}
+        />
+      </FieldShell>
+
+      {editing && effort ? (
+        <p className="text-[13px] text-muted-foreground">
+          Currently ends{' '}
+          <span className="num">{instantText(effort.endsOn, effort.endsAtMinute)}</span> (
+          {longDate(effort.endsOn)}). The new end is shown once saved.
+        </p>
+      ) : null}
 
       {editing ? (
         <p className="text-xs text-muted-foreground">
@@ -654,57 +658,96 @@ function FormBody({
   );
 }
 
-/**
- * AC-10, schedule-daily-view AC-06, AC-25: every day and week the save makes overbooked or worse —
- * a week within its capacity names its overbooked days, never «+0h» — and every time it books the
- * person twice, naming both projects, in the same warning; saved only once confirmed. The day
- * view's gesture drop shows the same warning, where going back puts the allocation back
- * (schedule-daily-view AC-15).
- */
-export function OverbookingView({
+/** «Mon 16 Nov, 10:00 – Wed 18 Nov, 14:00 → Tue 17 Nov, 10:00 – Thu 19 Nov, 14:00». */
+function MoveSpan({ move }: { move: MoveValues }) {
+  return (
+    <>
+      {move.before ? <span className="num">{spanText(move.before)}</span> : 'New'}
+      <span aria-hidden="true"> → </span>
+      <span className="sr-only"> to </span>
+      {move.after ? <span className="num">{spanText(move.after)}</span> : 'Removed'}
+    </>
+  );
+}
+
+/** One move's row key: an allocation, or a part without an id yet, by where it lands. */
+const moveKey = (move: MoveValues) =>
+  [move.allocationId ?? 'new', move.kind, move.after?.startsOn, move.after?.startsAtMinute].join(
+    '-',
+  );
+
+/** The allocations a save moves: person, project (and title), old → new span (D-09, D-16). */
+function MovesTable({
+  label,
   personName,
-  projectId,
-  projectName,
-  time,
-  startsOn,
-  endsOn,
-  days,
-  weeks,
-  onLeave,
-  overlaps,
+  moves,
+}: {
+  label: string;
+  personName: string;
+  moves: ReadonlyArray<MoveValues>;
+}) {
+  return (
+    <div className="overflow-auto rounded-lg border border-border">
+      <Table aria-label={label}>
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead>Person</TableHead>
+            <TableHead>Project</TableHead>
+            <TableHead>Old → new</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {moves.map((move) => (
+            <TableRow key={moveKey(move)}>
+              <TableCell>{personName}</TableCell>
+              <TableCell>
+                <span className="flex items-center gap-2">
+                  <ProjectSwatch projectId={move.projectId} />
+                  <span className="min-w-0">
+                    {move.projectName}
+                    {move.title ? (
+                      <span className="text-muted-foreground"> · {move.title}</span>
+                    ) : null}
+                  </span>
+                </span>
+              </TableCell>
+              <TableCell className="text-[13px]">
+                <MoveSpan move={move} />
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/**
+ * schedule-effort-allocations D-09, D-10, AC-06: the change touches days before today. Every
+ * allocation it moves is listed, past ones included; nothing is saved until confirmed, and going
+ * back or cancelling leaves everything as it was.
+ */
+export function PastChangeView({
+  personName,
+  affected,
+  confirmLabel,
+  backLabel = 'Back to edit',
   submitting,
   onBack,
-  backLabel = 'Back to edit',
   onConfirm,
 }: {
-  /** «Back to edit» in the form; «Put back» after a gesture. */
-  backLabel?: string;
   personName: string;
-  projectId: string | undefined;
-  projectName: string;
-  time: string;
-  startsOn: string;
-  endsOn: string;
-  days: ReadonlyArray<OverDay>;
-  weeks: ReadonlyArray<OverWeek>;
-  onLeave: ReadonlyArray<OnLeave>;
-  overlaps: ReadonlyArray<Overlap>;
+  affected: ReadonlyArray<MoveValues>;
+  confirmLabel: string;
+  backLabel?: string;
   submitting: boolean;
   onBack: () => void;
   onConfirm: () => void;
 }) {
-  const first = firstName(personName);
-  const over = days.length > 0 || weeks.length > 0;
-  const title = over
-    ? `${first} will be overbooked`
-    : overlaps.length > 0
-      ? `${first} will be booked twice`
-      : `${first} has leave in this range`;
-  const worse = [worseText(days.length, weeks.length), overlapText(first, overlaps)]
-    .filter(Boolean)
-    .join(' ');
   const descId = useId();
-  const range = (iso: string) => (isIsoDate(iso) ? weekdayDate(iso) : iso);
+  const title = 'Change time before today?';
   return (
     <div
       role="alertdialog"
@@ -715,50 +758,81 @@ export function OverbookingView({
       <DialogHeader>
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription id={descId}>
-          {worse
-            ? `${worse} Only what this change makes worse is listed.`
-            : 'Go back to change the time or dates, or save anyway.'}
+          This change touches days before today and moves {count(affected.length, 'allocation')}.
+          Nothing is saved until you confirm.
         </DialogDescription>
       </DialogHeader>
-      <p className="flex items-center gap-2 text-[13px] leading-5 text-muted-foreground">
-        <ProjectSwatch projectId={projectId} />
-        <span className="min-w-0">
-          {projectName} · {time} · {range(startsOn)} – {range(endsOn)} · {personName}
-        </span>
-      </p>
-      <AvailabilityChart personName={personName} weeks={weeks} />
-      <OverbookedDaysTable days={days} />
-      <OverbookedWeeksTable weeks={weeks} />
-      <TimeOverlapsTable overlaps={overlaps} />
-      {onLeave.length > 0 ? (
-        <ul className="flex flex-col gap-1 text-[13px]">
-          {onLeave.map((item) => (
-            <li key={item.projectName}>
-              {item.projectName} has hours on leave days:{' '}
-              <span className="num">{item.days.map(dayMonth).join(', ')}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {over ? (
-        <Alert role="note" className="border-overload/35 bg-overload/5">
-          <TriangleAlertIcon aria-hidden="true" className="text-overload" />
-          <p>Overbooked days and weeks show in red on the board until hours are moved.</p>
-        </Alert>
-      ) : null}
-      {overlaps.length > 0 ? (
-        <Alert role="note" className="bg-muted/50">
-          <InfoIcon aria-hidden="true" />
-          <p>Days booked twice are marked on the timeline until one of the times is moved.</p>
-        </Alert>
-      ) : null}
+      <MovesTable label="Allocations that move" personName={personName} moves={affected} />
       <DialogFooter>
         <Button variant="outline" onClick={onBack}>
           {backLabel}
         </Button>
+        <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
         <Button onClick={onConfirm} disabled={submitting}>
-          {submitting ? 'Saving…' : 'Save anyway'}
+          {submitting ? 'Saving…' : confirmLabel}
         </Button>
+      </DialogFooter>
+    </div>
+  );
+}
+
+/**
+ * After a save (schedule-effort-allocations AC-01, D-02, D-04, D-16): the computed end, «Wed
+ * 14:00», and every other allocation the person's queue moved. The board behind has already
+ * reloaded.
+ */
+function SavedView({
+  title,
+  personName,
+  projectId,
+  projectName,
+  saved,
+  onDone,
+}: {
+  title: string;
+  personName: string;
+  projectId: string | undefined;
+  projectName: string;
+  saved: SavedWork;
+  onDone: () => void;
+}) {
+  const descId = useId();
+  return (
+    <div role="status" aria-describedby={descId} className="flex flex-col gap-4">
+      <DialogHeader>
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription id={descId}>
+          {personName} · {projectName}
+          {saved.title ? ` · ${saved.title}` : ''}
+        </DialogDescription>
+      </DialogHeader>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[13px]">
+        <dt className="text-muted-foreground">Start</dt>
+        <dd className="num">
+          {instantText(saved.span.startsOn, saved.span.startsAtMinute)} (
+          {longDate(saved.span.startsOn)})
+        </dd>
+        <dt className="text-muted-foreground">Estimate</dt>
+        <dd className="num">{estimateText(saved.estimateMinutes)}</dd>
+        <dt className="text-muted-foreground">Ends</dt>
+        <dd className="flex items-center gap-2 font-medium">
+          <ProjectSwatch projectId={projectId} />
+          <span className="num">{instantText(saved.span.endsOn, saved.span.endsAtMinute)}</span>
+          <span className="font-normal text-muted-foreground">({longDate(saved.span.endsOn)})</span>
+        </dd>
+      </dl>
+      {saved.shifted.length > 0 ? (
+        <div className="flex flex-col gap-2">
+          <p className="text-[13px]">
+            {count(saved.shifted.length, 'other allocation')} moved to make room:
+          </p>
+          <MovesTable label="Moved allocations" personName={personName} moves={saved.shifted} />
+        </div>
+      ) : (
+        <p className="text-[13px] text-muted-foreground">No other allocation moved.</p>
+      )}
+      <DialogFooter>
+        <Button onClick={onDone}>Done</Button>
       </DialogFooter>
     </div>
   );
@@ -766,16 +840,32 @@ export function OverbookingView({
 
 type Conflict = Extract<AllocationActionResult, { kind: 'conflict' }>;
 
+const startText = (v: AllocationValues) =>
+  v.startsAtMinute === null || !isIsoDate(v.startsOn)
+    ? v.startsOn
+    : `${v.startsOn} ${clockText(v.startsAtMinute)}`;
+
+/** The rows compared; `End` is theirs only, since the user's end is computed on save. */
 const COMPARED = [
-  ['Project', (v: AllocationValues) => v.projectName],
-  ['Start', (v: AllocationValues) => v.startsOn],
-  ['End', (v: AllocationValues) => v.endsOn],
-  ['Time', (v: AllocationValues) => timeText(v.startsAtMinute, v.endsAtMinute)],
+  ['Project', (v: AllocationValues) => v.projectName, true],
+  ['Start', startText, true],
+  [
+    'Estimate',
+    (v: AllocationValues) => (v.estimateMinutes === null ? '—' : estimateText(v.estimateMinutes)),
+    true,
+  ],
+  ['Title', (v: AllocationValues) => v.title ?? '—', true],
+  [
+    'End',
+    (v: AllocationValues) =>
+      v.endsAtMinute === null ? v.endsOn : `${v.endsOn} ${clockText(Math.round(v.endsAtMinute))}`,
+    false,
+  ],
 ] as const;
 
 /**
- * AC-07b: the save was refused because someone saved first; their values beside the user's (or
- * alone, for a removal), to take theirs or apply the user's change over them.
+ * AC-07b, AC-17: the save was refused because someone saved first; their values beside the user's
+ * (or alone, for a removal), to take theirs or apply the user's change over them.
  */
 function ConflictView({
   personName,
@@ -832,10 +922,10 @@ function ConflictView({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {COMPARED.map(([label, value]) => {
+            {COMPARED.map(([label, value, compared]) => {
               const theirs = value(conflict.current);
-              const mine = yours ? value(yours) : null;
-              const differs = mine !== null && mine !== theirs;
+              const mine = yours ? (compared ? value(yours) : 'Computed on save') : null;
+              const differs = compared && mine !== null && mine !== theirs;
               return (
                 <TableRow
                   key={label}
@@ -845,11 +935,18 @@ function ConflictView({
                   <TableHead scope="row" className="font-normal text-muted-foreground">
                     {label}
                   </TableHead>
-                  <TableCell className={label === 'Project' ? undefined : 'num'}>
+                  <TableCell
+                    className={label === 'Project' || label === 'Title' ? undefined : 'num'}
+                  >
                     {theirs}
                   </TableCell>
                   {yours ? (
-                    <TableCell className={label === 'Project' ? undefined : 'num'}>
+                    <TableCell
+                      className={cn(
+                        label === 'Project' || label === 'Title' ? undefined : 'num',
+                        !compared && 'text-muted-foreground',
+                      )}
+                    >
                       {mine}
                     </TableCell>
                   ) : null}
@@ -912,16 +1009,32 @@ function RemoveBody({
     }
   }, [result]);
 
-  const send = (atVersion: number) =>
+  const send = (atVersion: number, confirm = false) =>
     fetcher.submit(
       {
         intent: 'remove',
         allocationId: target.allocation.id,
         version: String(atVersion),
         projectName: name,
+        ...(confirm ? { confirm: 'true' } : {}),
       },
       { method: 'post', action: ALLOCATION_ACTION },
     );
+
+  // Removing time before today pulls the chain back in the past too (D-05, D-09, D-10, AC-06).
+  if (failure?.kind === 'confirm-past') {
+    return (
+      <PastChangeView
+        personName={target.employeeName}
+        affected={failure.affected}
+        confirmLabel="Remove"
+        backLabel="Keep it"
+        submitting={submitting}
+        onBack={() => onDone(`${name} for ${target.employeeName} kept.`)}
+        onConfirm={() => send(version, true)}
+      />
+    );
+  }
 
   if (failure?.kind === 'conflict') {
     return (
@@ -1076,7 +1189,7 @@ export function DateInput({
 }: {
   id: string;
   value: string;
-  min: string;
+  min?: string;
   readOnly?: boolean;
   onChange: (value: string) => void;
   'aria-describedby': string;

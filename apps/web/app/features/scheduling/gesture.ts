@@ -249,6 +249,7 @@ export function failureText(result: Extract<AllocationActionResult, { ok: false 
     case 'conflict':
       return `${result.changedBy} changed this allocation meanwhile. It is shown where they left it.`;
     case 'confirm':
+    case 'confirm-past':
       return 'This change needs a confirmation.';
   }
 }

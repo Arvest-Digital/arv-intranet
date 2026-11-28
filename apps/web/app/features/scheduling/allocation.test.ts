@@ -1,16 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
   ALLOCATION_MESSAGE,
-  END_TIMES,
+  effortOf,
+  estimateText,
+  instantText,
   type OverWeek,
   overlapText,
   prefilledDates,
   ruleErrors,
   START_TIMES,
-  timeSummary,
+  termsRuleErrors,
   weekdayDate,
   weekOverDays,
   weekOverHours,
+  withEffort,
+  workTerms,
   worseText,
 } from './allocation';
 
@@ -85,55 +89,124 @@ describe('ruleErrors (schedule-daily-view AC-24, T19)', () => {
   });
 });
 
-describe('the daily time in the form (schedule-daily-view AC-23)', () => {
-  it('offers the start and end in 15-minute steps, the end up to 24:00', () => {
+describe('the work form (schedule-effort-allocations D-01)', () => {
+  const input = { startsOn: '2026-11-16', startsAt: '10:00', estimate: '20', title: '' };
+
+  it('offers the start in 15-minute steps, 00:00 to 23:45', () => {
     expect(START_TIMES).toHaveLength(96);
     expect(START_TIMES.slice(0, 3)).toEqual(['00:00', '00:15', '00:30']);
     expect(START_TIMES.at(-1)).toBe('23:45');
-    expect(END_TIMES).toHaveLength(96);
-    expect(END_TIMES[0]).toBe('00:15');
-    expect(END_TIMES.at(-1)).toBe('24:00');
   });
 
-  it('gives the hours per day, the weekdays and the total', () => {
-    expect(
-      timeSummary({
-        startsAt: '09:00',
-        endsAt: '13:00',
-        startsOn: '2026-11-23',
-        endsOn: '2026-12-04',
-      }),
-    ).toBe('4h per day · 10 weekdays · 40h in total');
-    expect(
-      timeSummary({
-        startsAt: '9:00',
-        endsAt: '17:30',
-        startsOn: '2026-11-25',
-        endsOn: '2026-11-25',
-      }),
-    ).toBe('8.5h per day · 1 weekday · 8.5h in total');
+  it('turns Mon 10:00 + 20 h into the body values, with no title when left blank (AC-01)', () => {
+    expect(workTerms(input)).toEqual({
+      ok: true,
+      terms: { startsOn: '2026-11-16', startsAtMinute: 600, estimateMinutes: 1200, title: null },
+    });
+    expect(workTerms({ ...input, estimate: '6,25', title: '  Login page  ' })).toEqual({
+      ok: true,
+      terms: {
+        startsOn: '2026-11-16',
+        startsAtMinute: 600,
+        estimateMinutes: 375,
+        title: 'Login page',
+      },
+    });
   });
 
-  it('counts from today for an allocation that has started', () => {
+  it('refuses an off-step start, an estimate off 0.25 h or not above 0, and a title over 200', () => {
     expect(
-      timeSummary({
-        startsAt: '09:00',
-        endsAt: '17:00',
-        startsOn: '2026-11-18',
-        endsOn: '2026-11-29',
-        fromToday: true,
-      }),
-    ).toBe('8h per day · 8 weekdays from today · 64h in total');
+      workTerms({ ...input, startsAt: '10:10', estimate: '6.1', title: 'x'.repeat(201) }),
+    ).toEqual({
+      ok: false,
+      errors: {
+        time: [ALLOCATION_MESSAGE.startStep],
+        estimate: [ALLOCATION_MESSAGE.estimateStep],
+        title: [ALLOCATION_MESSAGE.titleTooLong],
+      },
+    });
+    expect(workTerms({ ...input, estimate: '0' })).toEqual({
+      ok: false,
+      errors: { estimate: [ALLOCATION_MESSAGE.estimatePositive] },
+    });
+    expect(workTerms({ startsOn: '', startsAt: '24:00', estimate: 'soon', title: '' })).toEqual({
+      ok: false,
+      errors: {
+        startsOn: [ALLOCATION_MESSAGE.date],
+        time: [ALLOCATION_MESSAGE.startTime],
+        estimate: [ALLOCATION_MESSAGE.estimate],
+      },
+    });
+    expect(workTerms({ ...input, title: 'x'.repeat(200) }).ok).toBe(true);
   });
 
-  it('gives the hours per day alone without dates, and nothing for times the form refuses', () => {
-    expect(timeSummary({ startsAt: '09:00', endsAt: '13:00', startsOn: '', endsOn: '' })).toBe(
-      '4h per day',
-    );
-    const dates = { startsOn: '2026-11-23', endsOn: '2026-11-27' };
-    expect(timeSummary({ startsAt: '13:00', endsAt: '09:00', ...dates })).toBeNull();
-    expect(timeSummary({ startsAt: '09:10', endsAt: '13:00', ...dates })).toBeNull();
-    expect(timeSummary({ startsAt: '', endsAt: '', ...dates })).toBeNull();
+  it('allows a start before today: the api asks to confirm it (D-09)', () => {
+    expect(workTerms({ ...input, startsOn: '2026-01-05' }).ok).toBe(true);
+  });
+
+  it('names a computed end as «Wed 14:00» and an estimate as «20h»', () => {
+    expect(instantText('2026-11-18', 840)).toBe('Wed 14:00');
+    expect(instantText('2026-11-18', 839.6)).toBe('Wed 14:00');
+    expect(estimateText(1200)).toBe('20h');
+    expect(estimateText(375)).toBe('6.25h');
+  });
+
+  it('puts each start + estimate rule under its field (ADR-0001)', () => {
+    expect(
+      termsRuleErrors(
+        [
+          'start_off_quarter_hour',
+          'estimate_off_quarter_hour',
+          'title_too_long',
+          'outside_employment_period',
+        ],
+        '2026-12-15',
+      ),
+    ).toEqual({
+      time: [ALLOCATION_MESSAGE.terms.start_off_quarter_hour],
+      estimate: [ALLOCATION_MESSAGE.terms.estimate_off_quarter_hour],
+      title: [ALLOCATION_MESSAGE.terms.title_too_long],
+      startsOn: [ALLOCATION_MESSAGE.startOutsideEmployment('2026-12-15')],
+    });
+  });
+});
+
+describe('effortOf', () => {
+  const base = {
+    id: '01933b8e-0000-7000-8000-000000000701',
+    project: null,
+    away: false,
+    segments: [
+      { startsOn: '2026-11-16', endsOn: '2026-11-20', startsAtMinute: 540, endsAtMinute: 1020 },
+    ],
+    minutesPerWeek: [],
+    needsAttention: false,
+    version: 1,
+    lastChangedBy: { id: '01933b8e-0000-7000-8000-000000000201', name: 'Marko Ivanov' },
+    lastChangedAt: new Date('2026-11-18T14:32:00Z'),
+  };
+
+  it('reads the span, estimate and title the read carried', () => {
+    const effort = {
+      startsOn: '2026-11-16',
+      startsAtMinute: 600,
+      endsOn: '2026-11-18',
+      endsAtMinute: 840,
+      estimateMinutes: 1200,
+      title: 'Login page',
+    };
+    expect(effortOf(withEffort(base, effort))).toEqual(effort);
+  });
+
+  it('falls back to the segments: the daily time on each weekday', () => {
+    expect(effortOf(base)).toEqual({
+      startsOn: '2026-11-16',
+      startsAtMinute: 540,
+      endsOn: '2026-11-20',
+      endsAtMinute: 1020,
+      estimateMinutes: 5 * 480,
+      title: null,
+    });
   });
 });
 
