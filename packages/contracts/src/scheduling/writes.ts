@@ -1,6 +1,16 @@
 import { Schema } from 'effect';
 import { IsoDate, strict } from '../org/values';
-import { Allocation, DayOver, MinuteOfDay, Minutes, ProjectRef, TimeOverlap } from './reads';
+import {
+  Allocation,
+  AllocationDetail,
+  AllocationMove,
+  AllocationTitle,
+  DayOver,
+  MinuteOfDay,
+  Minutes,
+  ProjectRef,
+  TimeOverlap,
+} from './reads';
 
 // The scheduling write bodies and their error details (openapi.yaml `createAllocation`,
 // `updateAllocation`, `removeAllocation`, `bookLeave`; ADR-0010). A save that overbooks answers
@@ -151,3 +161,103 @@ export type AllocationImpact = typeof AllocationImpact.Type;
 export const AllocationConflictDetails = Schema.Struct({ current: Allocation });
 export type AllocationConflictDetails = typeof AllocationConflictDetails.Type;
 export type AllocationConflictDetailsEncoded = typeof AllocationConflictDetails.Encoded;
+
+// ───────────── schedule-effort-allocations (T07): start + estimate + title ─────────────
+// docs/features/schedule-effort-allocations/contracts/openapi.yaml (ADR-0001). Work saves carry
+// no overbooking or time-overlap confirmation any more (D-16, AC-18); a save that touches days
+// before today answers `scheduling.past_change_needs_confirmation` until it is re-sent with
+// `confirmPast: true` (D-09, AC-06). These sit beside the date-range bodies above until T08 / T14
+// move the consumers over, which then remove `AllocationCreate`, `AllocationChange`,
+// `AllocationImpact` and friends.
+
+/**
+ * OpenAPI `EstimateMinutes` (D-01): the estimate as entered, whole minutes above 0. The 0.25 h step
+ * is a domain rule (`estimate_off_quarter_hour`), like the start's 15-minute step.
+ */
+export const EstimateMinutes = Schema.Int.pipe(Schema.positive());
+
+/**
+ * `createAllocation` body from this feature on (D-01, AC-01): a start (date + minute of day) and an
+ * estimate; the end is computed. `confirmPast`: the planner confirmed what a create touching days
+ * before today moves.
+ */
+export const AllocationTerms = strict(
+  Schema.Struct({
+    employeeId: Schema.UUID,
+    projectId: Schema.UUID,
+    startsOn: IsoDate,
+    startsAtMinute: MinuteOfDay,
+    estimateMinutes: EstimateMinutes,
+    title: Schema.optional(AllocationTitle),
+    confirmPast: Schema.optional(Schema.Boolean),
+  }),
+);
+export type AllocationTerms = typeof AllocationTerms.Type;
+
+/**
+ * `updateAllocation` body from this feature on (D-01, D-09, D-14): fields left out keep their value;
+ * `title: null` clears the title. A drop sends the version the bar showed (AC-17).
+ */
+export const AllocationTermsChange = strict(
+  Schema.Struct({
+    version: Version,
+    startsOn: Schema.optional(IsoDate),
+    startsAtMinute: Schema.optional(MinuteOfDay),
+    estimateMinutes: Schema.optional(EstimateMinutes),
+    title: Schema.optional(Schema.NullOr(AllocationTitle)),
+    confirmPast: Schema.optional(Schema.Boolean),
+  }),
+);
+export type AllocationTermsChange = typeof AllocationTermsChange.Type;
+
+/** `removeAllocation` query from this feature on: the version, and the past confirmation as a query string. */
+export const AllocationTermsRemovalQuery = Schema.Struct({
+  version: Schema.NumberFromString.pipe(Schema.int(), Schema.greaterThanOrEqualTo(1)),
+  confirmPast: Schema.optional(Schema.transformLiterals(['true', true], ['false', false])),
+});
+export type AllocationTermsRemovalQuery = typeof AllocationTermsRemovalQuery.Type;
+
+/**
+ * `createAllocation` / `updateAllocation` / `bookLeave` 200 from this feature on (D-04–D-06): the
+ * saved allocation, and every other allocation of the person the save moved or split, in queue
+ * order (AC-03–AC-05). Empty when nothing else moved.
+ */
+export const AllocationSaveResult = Schema.Struct({
+  allocation: AllocationDetail,
+  shifted: Schema.Array(AllocationMove),
+});
+export type AllocationSaveResult = typeof AllocationSaveResult.Type;
+export type AllocationSaveResultEncoded = typeof AllocationSaveResult.Encoded;
+
+/** `removeAllocation` 200 from this feature on (D-05, AC-05): the chain pulled back behind it. */
+export const AllocationRemovalResult = Schema.Struct({
+  allocationId: Schema.UUID,
+  shifted: Schema.Array(AllocationMove),
+});
+export type AllocationRemovalResult = typeof AllocationRemovalResult.Type;
+export type AllocationRemovalResultEncoded = typeof AllocationRemovalResult.Encoded;
+
+/**
+ * The rules a start + estimate save can break (OpenAPI `AllocationTermsRule`, ADR-0001): the
+ * 15-minute steps, and the period rules kept for the edited allocation (employment period, project
+ * open at the start). There is no past rule any more: the past is confirmed, not refused (D-09).
+ */
+export const AllocationTermsRule = Schema.Literal(
+  'start_off_quarter_hour',
+  'estimate_off_quarter_hour',
+  'outside_employment_period',
+  'past_project_close_date',
+);
+export type AllocationTermsRule = typeof AllocationTermsRule.Type;
+
+/** `details` of `scheduling.invalid_allocation` and friends for a start + estimate save. */
+export const AllocationTermsRuleViolations = Schema.Struct({
+  rules: Schema.NonEmptyArray(AllocationTermsRule),
+  lastBookableDate: Schema.optional(Schema.NullOr(IsoDate)),
+});
+export type AllocationTermsRuleViolations = typeof AllocationTermsRuleViolations.Type;
+
+/** `details` of `scheduling.version_conflict` from this feature on (AC-17): the current values. */
+export const AllocationTermsConflictDetails = Schema.Struct({ current: AllocationDetail });
+export type AllocationTermsConflictDetails = typeof AllocationTermsConflictDetails.Type;
+export type AllocationTermsConflictDetailsEncoded = typeof AllocationTermsConflictDetails.Encoded;

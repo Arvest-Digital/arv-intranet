@@ -398,3 +398,216 @@ export type AllocationHistoryQuery = typeof AllocationHistoryQuery.Type;
 
 /** `allocationId` path parameter. */
 export const AllocationIdPath = Schema.Struct({ allocationId: Schema.UUID });
+
+// ───────────── schedule-effort-allocations (T07): start + estimate + title, project rows ─────────────
+// docs/features/schedule-effort-allocations/contracts/openapi.yaml (ADR-0001, ADR-0003). These
+// schemas sit beside the date-range + daily-interval ones above until their consumers move over:
+// T12 switches the reads to the person rows, T08 / T14 the detail and the save result. The old row,
+// bar and detail schemas are removed then.
+
+/** OpenAPI `AllocationTitle` (BRIEF D-18, AC-16): what the allocation is about, 1–200 chars, trimmed. */
+export const AllocationTitle = Schema.NonEmptyTrimmedString.pipe(Schema.maxLength(200));
+export type AllocationTitle = typeof AllocationTitle.Type;
+
+/**
+ * OpenAPI `AllocationInstant`: a point on the company-time-zone calendar, a date and minutes from
+ * midnight. A start sits on a 15-minute step (a domain rule); a computed end may fall off it, even
+ * off a whole minute, for part-timers (resource-scheduling ADR-0009), so `minute` is exact.
+ */
+export const AllocationInstant = Schema.Struct({
+  date: IsoDate,
+  minute: Schema.Number.pipe(Schema.between(0, 1440)),
+});
+export type AllocationInstant = typeof AllocationInstant.Type;
+
+/** OpenAPI `AllocationSpan`: where an estimate is laid out, from its start to its computed end. */
+export const AllocationSpan = Schema.Struct({
+  startsAt: AllocationInstant,
+  endsAt: AllocationInstant,
+});
+export type AllocationSpan = typeof AllocationSpan.Type;
+
+/**
+ * OpenAPI `LayoutPiece` (ADR-0001, D-02, D-03): one day of an allocation's stored layout, the
+ * working time it takes that day, in exact minutes like `TimeSpan`.
+ */
+export const LayoutPiece = Schema.Struct({ date: IsoDate, ...TimeSpan.fields });
+export type LayoutPiece = typeof LayoutPiece.Type;
+
+/**
+ * OpenAPI `AllocationOverflow` (D-17, AC-08): the span runs past the employment end or the project
+ * close date. It is saved anyway and the part past the limit is marked needs attention.
+ */
+export const AllocationOverflow = Schema.Struct({
+  pastEmploymentEnd: Schema.Boolean,
+  pastProjectClose: Schema.Boolean,
+});
+export type AllocationOverflow = typeof AllocationOverflow.Type;
+
+/**
+ * What a save does to one allocation (OpenAPI `AllocationMoveKind`, ADR-0001): the edited one is
+ * `created`, `changed` or `removed`; a neighbour the queue moved is `shifted`; an allocation the new
+ * start fell inside is `split`, and its second part is `created` (AC-03).
+ */
+export const AllocationMoveKind = Schema.Literal(
+  'created',
+  'changed',
+  'removed',
+  'split',
+  'shifted',
+);
+export type AllocationMoveKind = typeof AllocationMoveKind.Type;
+
+/**
+ * OpenAPI `AllocationMove` (D-04–D-06, D-09, D-17): one work allocation a save or a gesture step
+ * moves, from `before` to `after`. `allocationId` is null for a part that does not exist yet (the
+ * second part of a split in a preview, or the allocation being created); `before` is null for a
+ * created one and `after` for a removed one. `touchesPast`: either span reaches before today
+ * (AC-06).
+ */
+export const AllocationMove = Schema.Struct({
+  allocationId: Schema.NullOr(Schema.UUID),
+  kind: AllocationMoveKind,
+  project: ProjectRef,
+  title: Schema.NullOr(AllocationTitle),
+  before: Schema.NullOr(AllocationSpan),
+  after: Schema.NullOr(AllocationSpan),
+  touchesPast: Schema.Boolean,
+  overflow: AllocationOverflow,
+});
+export type AllocationMove = typeof AllocationMove.Type;
+export type AllocationMoveEncoded = typeof AllocationMove.Encoded;
+
+const AllocationVersion = Schema.Int.pipe(Schema.greaterThanOrEqualTo(1));
+
+/**
+ * OpenAPI `AllocationBar` (AC-01, AC-08, AC-14, AC-16): a work allocation on a project row. `pieces`
+ * and `minutesPerWeek` cover the window only; `startsAt` / `endsAt` are the whole span and may lie
+ * outside it. `estimateMinutes` is exact: a trimmed estimate may carry a fraction (D-17). `title`
+ * null = no title (titles follow allocation visibility, AC-21). `needsAttention` null when the
+ * viewer may not see why (resource-scheduling AC-22).
+ */
+export const AllocationBar = Schema.Struct({
+  id: Schema.UUID,
+  project: ProjectRef,
+  title: Schema.NullOr(AllocationTitle),
+  startsAt: AllocationInstant,
+  endsAt: AllocationInstant,
+  estimateMinutes: Minutes,
+  pieces: Schema.Array(LayoutPiece),
+  minutesPerWeek: Schema.Array(WeekMinutes),
+  needsAttention: Schema.NullOr(Schema.Boolean),
+  version: AllocationVersion,
+  lastChangedBy: UserRef,
+  lastChangedAt: Schema.Date,
+});
+export type AllocationBar = typeof AllocationBar.Type;
+export type AllocationBarEncoded = typeof AllocationBar.Encoded;
+
+/**
+ * OpenAPI `LeaveBar` (D-11, AC-20, AC-29): leave stays a whole-day range on the person's leave row.
+ * `project` is null when the viewer may not see the leave type («away»).
+ */
+export const LeaveBar = Schema.Struct({
+  id: Schema.UUID,
+  project: Schema.NullOr(ProjectRef),
+  startsOn: IsoDate,
+  endsOn: IsoDate,
+  minutesPerWeek: Schema.Array(WeekMinutes),
+  needsAttention: Schema.NullOr(Schema.Boolean),
+  version: AllocationVersion,
+  lastChangedBy: UserRef,
+  lastChangedAt: Schema.Date,
+});
+export type LeaveBar = typeof LeaveBar.Type;
+
+/**
+ * OpenAPI `ProjectRow` (D-15, AC-14): every bar of one project for one person. A row exists only for
+ * a project with allocations in the window, so it is never empty; two projects never share a row.
+ */
+export const ProjectRow = Schema.Struct({
+  project: ProjectRef,
+  allocations: Schema.NonEmptyArray(AllocationBar),
+});
+export type ProjectRow = typeof ProjectRow.Type;
+
+/** The rows under a person's summary on every view (D-15): one per project, then the leave row. */
+const PersonRowsFields = {
+  projects: Schema.Array(ProjectRow),
+  leave: Schema.Array(LeaveBar),
+};
+
+/** OpenAPI `BoardPersonRow` (weeks): week cells as the summary, then project rows and leave. */
+export const BoardPersonRow = Schema.Struct({
+  employee: EmployeeRef,
+  employmentEnd: Schema.NullOr(IsoDate),
+  incomplete: Schema.Boolean,
+  cells: Schema.Array(BoardCell),
+  ...PersonRowsFields,
+});
+export type BoardPersonRow = typeof BoardPersonRow.Type;
+export type BoardPersonRowEncoded = typeof BoardPersonRow.Encoded;
+
+/** OpenAPI `DayViewPersonRow` (week): day and week figures as the summary, then the rows. */
+export const DayViewPersonRow = Schema.Struct({
+  employee: EmployeeRef,
+  employmentEnd: Schema.NullOr(IsoDate),
+  incomplete: Schema.Boolean,
+  days: Schema.Array(DayCell),
+  weeks: Schema.Array(BoardCell),
+  ...PersonRowsFields,
+});
+export type DayViewPersonRow = typeof DayViewPersonRow.Type;
+
+/**
+ * OpenAPI `TimelinePersonRow` (day): the day's figures, working hours and free time as the summary,
+ * then the rows. Work never overlaps under the queue (D-04), so there are no overlaps to list.
+ */
+export const TimelinePersonRow = Schema.Struct({
+  employee: EmployeeRef,
+  employmentEnd: Schema.NullOr(IsoDate),
+  incomplete: Schema.Boolean,
+  day: DayCell,
+  workingHours: Schema.NullOr(TimeSpan),
+  freeTime: Schema.Array(TimeSpan),
+  ...PersonRowsFields,
+});
+export type TimelinePersonRow = typeof TimelinePersonRow.Type;
+
+const DetailFields = {
+  id: Schema.UUID,
+  employee: EmployeeRef,
+  needsAttention: Schema.NullOr(Schema.Boolean),
+  version: AllocationVersion,
+  lastChangedBy: UserRef,
+  lastChangedAt: Schema.Date,
+  createdAt: Schema.Date,
+};
+
+/** OpenAPI `WorkAllocationDetail`: a work allocation by its start, estimate and title (D-01). */
+export const WorkAllocationDetail = Schema.Struct({
+  ...DetailFields,
+  away: Schema.Literal(false),
+  project: ProjectRef,
+  title: Schema.NullOr(AllocationTitle),
+  startsAt: AllocationInstant,
+  endsAt: AllocationInstant,
+  estimateMinutes: Minutes,
+  pieces: Schema.NonEmptyArray(LayoutPiece),
+});
+export type WorkAllocationDetail = typeof WorkAllocationDetail.Type;
+
+/** OpenAPI `LeaveAllocationDetail`: leave by whole days (D-11); `project` null when the type is hidden. */
+export const LeaveAllocationDetail = Schema.Struct({
+  ...DetailFields,
+  away: Schema.Literal(true),
+  project: Schema.NullOr(ProjectRef),
+  startsOn: IsoDate,
+  endsOn: IsoDate,
+});
+export type LeaveAllocationDetail = typeof LeaveAllocationDetail.Type;
+
+/** OpenAPI `AllocationDetail` (`getAllocation` 200 from this feature on), told apart by `away`. */
+export const AllocationDetail = Schema.Union(WorkAllocationDetail, LeaveAllocationDetail);
+export type AllocationDetail = typeof AllocationDetail.Type;
+export type AllocationDetailEncoded = typeof AllocationDetail.Encoded;
