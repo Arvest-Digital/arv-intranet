@@ -8,7 +8,7 @@ files_hint: ["docs/features/schedule-effort-allocations/adr/0003-drive-gestures-
 owner: "TBD lead"
 estimate: "S"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T02 — Revise the gesture ADRs: one gesture layer for all views, step by view scale, outcome table with ripple, right-edge resize = estimate
@@ -27,8 +27,8 @@ Files: `docs/features/schedule-effort-allocations/adr/0003-drive-gestures-on-eve
 
 ## Definition of Done
 
-- [ ] ADR-0003 is Accepted with the step per view, the outcome-table shape (sketch) and its size bound per scale (≤ ~200 steps per gesture), and the two older ADRs point to it.
-- [ ] `pnpm lint && pnpm typecheck && pnpm test` clean
+- [x] ADR-0003 is Accepted with the step per view, the outcome-table shape (sketch) and its size bound per scale (≤ ~200 steps per gesture), and the two older ADRs point to it.
+- [x] `pnpm lint && pnpm typecheck && pnpm test` clean
 
 ## Notes
 
