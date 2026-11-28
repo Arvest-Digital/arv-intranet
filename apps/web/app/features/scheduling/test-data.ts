@@ -14,7 +14,6 @@ import {
   type LeaveBar,
   type MyDayView,
   MyDayViewByPerson,
-  type MySchedule,
   MyScheduleByPerson,
   type MyTimeline,
   MyTimelineByPerson,
@@ -165,8 +164,55 @@ export function everyStateBoard(): Board {
   ]);
 }
 
-/** Olena's own schedule for W47–W48: work, and her own sick leave named with its type (AC-17). */
-export function mySchedule(): MySchedule {
+const MARKO_REF = { id: '01933b8e-0000-7000-8000-000000000201', name: 'Marko Ivanov' };
+
+/** A work bar laid out 09:00–17:00 (to `endMinute` on its last day) on each of `dates`. */
+const ownBar = (
+  n: number,
+  project: AllocationBar['project'],
+  title: string | null,
+  dates: ReadonlyArray<string>,
+  endMinute = 1020,
+): AllocationBar => {
+  const pieces = dates.map((date, i) => ({
+    date,
+    startMinute: 540,
+    endMinute: i === dates.length - 1 ? endMinute : 1020,
+    needsAttention: false,
+  }));
+  const perWeek = new Map<string, number>();
+  for (const p of pieces) {
+    const d = new Date(`${p.date}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+    const monday = d.toISOString().slice(0, 10);
+    perWeek.set(monday, (perWeek.get(monday) ?? 0) + p.endMinute - p.startMinute);
+  }
+  const first = pieces[0];
+  const last = pieces[pieces.length - 1];
+  if (!first || !last) throw new Error('a bar needs a day');
+  return {
+    id: `01933b8e-0000-7000-8000-${String(1100 + n).padStart(12, '0')}`,
+    project,
+    title,
+    startsAt: { date: first.date, minute: first.startMinute },
+    endsAt: { date: last.date, minute: last.endMinute },
+    estimateMinutes: pieces.reduce((sum, p) => sum + p.endMinute - p.startMinute, 0),
+    pieces,
+    minutesPerWeek: [...perWeek].map(([weekStart, minutes]) => ({ weekStart, minutes })),
+    needsAttention: false,
+    version: 1,
+    lastChangedBy: MARKO_REF,
+    lastChangedAt: new Date('2026-11-10T09:00:00Z'),
+  };
+};
+
+/**
+ * Olena's own schedule for W47–W48 as the api sends it (schedule-effort-allocations AC-15, AC-16):
+ * an Atlas CRM row with «CRM discovery» Mon 16 09:00 – Wed 18 17:00 (24h) and an untitled bar
+ * Mon 23 – Tue 24 (16h), a Cobalt billing row with «Invoice export» Thu 19 09:00–13:00 (4h), and
+ * her own sick leave Wed 25 – Thu 26 named with its type (AC-17).
+ */
+export function mySchedule(): MyScheduleByPerson {
   return {
     employee: {
       id: '01933b8e-0000-7000-8000-000000000301',
@@ -176,13 +222,32 @@ export function mySchedule(): MySchedule {
     from: W47,
     to: '2026-11-29',
     weeks: [W47, W48],
-    cells: [cell(W47, 'partly-booked', 24, 40), cell(W48, 'partly-booked', 32, 40, 2)],
-    allocations: [
-      allocation(ATLAS, [
-        [W47, 24],
-        [W48, 16],
-      ]),
-      allocation(SICK, [[W48, 16]], true),
+    cells: [cell(W47, 'partly-booked', 28, 40), cell(W48, 'partly-booked', 32, 40, 2)],
+    projects: [
+      {
+        project: ATLAS,
+        allocations: [
+          ownBar(1, ATLAS, 'CRM discovery', [W47, '2026-11-17', '2026-11-18']),
+          ownBar(2, ATLAS, null, [W48, '2026-11-24']),
+        ],
+      },
+      {
+        project: COBALT,
+        allocations: [ownBar(3, COBALT, 'Invoice export', ['2026-11-19'], 780)],
+      },
+    ],
+    leave: [
+      {
+        id: '01933b8e-0000-7000-8000-000000001104',
+        project: SICK,
+        startsOn: '2026-11-25',
+        endsOn: '2026-11-26',
+        minutesPerWeek: [{ weekStart: W48, minutes: 960 }],
+        needsAttention: false,
+        version: 1,
+        lastChangedBy: MARKO_REF,
+        lastChangedAt: new Date('2026-11-10T09:00:00Z'),
+      },
     ],
   };
 }
@@ -720,8 +785,8 @@ export const boardAnswer = (b: Board) =>
   Schema.encodeSync(BoardByPerson)({ ...b, rows: b.rows.map(withPersonRows) });
 
 /** `getMySchedule`'s answer for a my-schedule fixture. */
-export const myScheduleAnswer = (mine: MySchedule) =>
-  Schema.encodeSync(MyScheduleByPerson)(withPersonRows(mine));
+export const myScheduleAnswer = (mine: MyScheduleByPerson) =>
+  Schema.encodeSync(MyScheduleByPerson)(mine);
 
 /** `getDayView`'s answer for a day-view fixture. */
 export const dayViewAnswer = (view: DayView) =>
@@ -744,3 +809,13 @@ export const myTimelineAnswer = (mine: MyTimeline) =>
     date: mine.date,
     row: timelinePersonRow(mine.date, mine.row),
   });
+
+/** An own day-view fixture as the api's person rows, decoded (T20). */
+export const myDayViewByPerson = (view: MyDayView): MyDayViewByPerson =>
+  Schema.decodeUnknownSync(MyDayViewByPerson)(myDayViewAnswer(view));
+
+/** An own timeline fixture as the api's person rows, decoded (T20). */
+export const myTimelineByPerson = (
+  who: 'iryna' | 'taras' | 'sofia' = 'iryna',
+): MyTimelineByPerson =>
+  Schema.decodeUnknownSync(MyTimelineByPerson)(myTimelineAnswer(myTimelineFixture(who)));

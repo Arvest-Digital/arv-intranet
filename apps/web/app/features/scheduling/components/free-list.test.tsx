@@ -184,17 +184,16 @@ describe('my schedule', () => {
       .filter((li) => li.parentElement?.tagName === 'OL');
     expect(cards).toHaveLength(2);
     expect(cards[0]?.textContent).toContain('This week');
-    expect(cards[0]?.textContent).toContain('24/40');
+    expect(cards[0]?.textContent).toContain('28/40');
     expect(cards[1]?.textContent).toContain('Away · 2d · Sick leave');
     expect(cards[1]?.textContent).toContain('Atlas CRM16h');
     cleanup();
 
     render(<MyAllocations schedule={schedule} />);
-    const rows = screen.getAllByRole('row').slice(1);
-    expect(rows[1]?.textContent).toContain('Sick leave');
-    expect(rows[1]?.textContent).toContain('Leave');
-    expect(rows[1]?.textContent).toContain('Full working days');
-    expect(rows[0]?.textContent).toContain('8h / day');
+    const sick = screen.getByRole('row', { name: /Sick leave/ });
+    expect(sick.textContent).toContain('Leave');
+    expect(sick.textContent).toContain('Full working days');
+    expect(screen.getByRole('row', { name: /CRM discovery/ }).textContent).toContain('24h');
     expect(
       screen.getByText('Your schedule is read-only. Ask a planner to change an allocation.'),
     ).toBeTruthy();

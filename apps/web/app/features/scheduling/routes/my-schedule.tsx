@@ -1,4 +1,4 @@
-import { type MyTimeline, SchedulingErrorCodes } from '@arv/contracts/scheduling';
+import { type MyTimelineByPerson, SchedulingErrorCodes } from '@arv/contracts/scheduling';
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
 import { data, Link } from 'react-router';
 import type { ApiResult } from '~/shared/lib/api.server';
@@ -31,6 +31,7 @@ import {
 } from '../components/my-schedule';
 import { MyTimelineList } from '../components/my-timeline-list';
 import { TimelineGrid, TimelineLegend } from '../components/timeline-grid';
+import { myTimelineFromPersonRows } from '../person-rows';
 import { getMyDayView, getMyTimeline, schedulingGateway } from '../scheduling.server';
 import { dayNav, myTimelineHref, timelineDayName } from '../timeline';
 import type { Route } from './+types/my-schedule';
@@ -342,7 +343,9 @@ export default function MyScheduleRoute({ loaderData }: Route.ComponentProps) {
           <MyDayCards view={view} today={today} />
         </div>
         <div className="max-sm:hidden">
-          <MyAllocations schedule={{ allocations: view.row.allocations, weeks: view.weeks }} />
+          <MyAllocations
+            schedule={{ projects: view.row.projects, leave: view.row.leave, weeks: view.weeks }}
+          />
         </div>
       </main>
     );
@@ -396,8 +399,10 @@ export default function MyScheduleRoute({ loaderData }: Route.ComponentProps) {
  * vertical list of time blocks (PRD §6 Device support). Steps one day at a time within the day
  * view's limits (AC-02).
  */
-function MyTimelineScreen({ today, timeline }: { today: string; timeline: MyTimeline }) {
+function MyTimelineScreen({ today, timeline }: { today: string; timeline: MyTimelineByPerson }) {
   const { date, row } = timeline;
+  // The shared timeline grid still draws timeline blocks until it moves to project rows (T18).
+  const grid = myTimelineFromPersonRows(timeline).row;
   const nav = dayNav(today, date);
   const team = row.employee.team?.name ?? 'No team';
   const dayLabel = timelineDayName(date);
@@ -432,8 +437,8 @@ function MyTimelineScreen({ today, timeline }: { today: string; timeline: MyTime
           tabIndex={0}
           className="overflow-x-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
         >
-          <TimelineGrid data={{ date, rows: [row] }} label={`My timeline for ${dayLabel}`} />
-          {row.blocks.length === 0 ? (
+          <TimelineGrid data={{ date, rows: [grid] }} label={`My timeline for ${dayLabel}`} />
+          {grid.blocks.length === 0 ? (
             <p
               role="status"
               className="sticky left-0 w-max px-4 py-2.5 text-sm text-muted-foreground"
