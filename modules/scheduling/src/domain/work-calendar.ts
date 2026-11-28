@@ -1,0 +1,60 @@
+import { Option } from 'effect';
+import {
+  dailyCapacity,
+  dailyShare,
+  type EmploymentTerms,
+  type Holidays,
+  type IsoDate,
+  isIncompleteRecord,
+} from './capacity';
+import { TICKS_PER_MINUTE, type Ticks } from './ticks';
+import type { TimeSpan } from './working-hours';
+
+/**
+ * A resource's work calendar (schedule-effort-allocations ADR-0001, BRIEF D-02, AC-02): the
+ * working time an estimate can be laid out over. A day's working time is one slot from the
+ * working-day start for the day's capacity (schedule-daily-view AC-27), and none on a non-working
+ * day, a public holiday, a leave day or outside the employment period.
+ *
+ * Leave is whole days (D-11), so it is handed over as the set of dates it covers.
+ */
+export interface WorkCalendar {
+  readonly terms: EmploymentTerms;
+  readonly holidays: Holidays;
+  readonly leaveDays: ReadonlySet<IsoDate>;
+  /** Minutes from midnight (schedule-daily-view AC-27). */
+  readonly workingDayStartMinute: number;
+}
+
+const MINUTES_PER_DAY = 1440;
+
+/** Whole minutes in `ticks`, rounded down: a layout books whole minutes only (ADR-0009). */
+const wholeMinutes = (ticks: Ticks): number => Math.floor(ticks / TICKS_PER_MINUTE);
+
+/**
+ * The working slot on `date` in whole minutes, `None` when the day has no working time. An end
+ * off a whole minute (e.g. 38 h over 7 days) is cut to the minute before it, and an end past
+ * 24:00 is cut at 24:00, so the slot never reaches outside the working hours or the day.
+ */
+export const workingSlotOn = (calendar: WorkCalendar, date: IsoDate): Option.Option<TimeSpan> => {
+  if (calendar.leaveDays.has(date)) return Option.none();
+  return dailyCapacity(calendar.terms, calendar.holidays, date).pipe(
+    Option.map((capacity) => ({
+      startMinute: calendar.workingDayStartMinute,
+      endMinute: Math.min(calendar.workingDayStartMinute + wholeMinutes(capacity), MINUTES_PER_DAY),
+    })),
+    Option.filter((slot) => slot.endMinute > slot.startMinute),
+  );
+};
+
+/**
+ * Whether any day can have working time: false for an incomplete record (unknown capacity,
+ * AC-06), no working days, or a daily share under one whole minute. Bounds the layout's search.
+ */
+export const canEverWork = (calendar: WorkCalendar): boolean =>
+  !isIncompleteRecord(calendar.terms) &&
+  calendar.workingDayStartMinute < MINUTES_PER_DAY &&
+  Option.match(dailyShare(calendar.terms), {
+    onNone: () => false,
+    onSome: (share) => wholeMinutes(share) > 0,
+  });
