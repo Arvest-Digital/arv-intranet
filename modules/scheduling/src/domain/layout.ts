@@ -1,6 +1,11 @@
 import { Option } from 'effect';
 import { addDays, type IsoDate } from './capacity';
-import { canEverWork, type WorkCalendar, workingSlotOn } from './work-calendar';
+import {
+  canEverWork,
+  type WorkCalendar,
+  withoutEmploymentEnd,
+  workingSlotOn,
+} from './work-calendar';
 
 /**
  * The layout (schedule-effort-allocations ADR-0001, BRIEF D-01, D-02, D-13, D-14): where an
@@ -92,6 +97,57 @@ export const layout = (start: Instant, estimateMinutes: number, calendar: WorkCa
     }
   }
   return { pieces, end, overflowMinutes: remaining };
+};
+
+/** The D-17 limits a piece can run past; null means no limit. Both dates are the last allowed. */
+export interface Limits {
+  readonly employmentEnd: IsoDate | null;
+  readonly projectCloseDate: IsoDate | null;
+}
+
+/** A piece and the limits it runs past (D-17, AC-08: needs attention, never dropped). */
+export interface FlaggedPiece extends DayPiece {
+  readonly pastEmploymentEnd: boolean;
+  readonly pastProjectClose: boolean;
+}
+
+export const flagPiece = (piece: DayPiece, limits: Limits): FlaggedPiece => ({
+  date: piece.date,
+  startsAtMinute: piece.startsAtMinute,
+  endsAtMinute: piece.endsAtMinute,
+  pastEmploymentEnd: limits.employmentEnd !== null && piece.date > limits.employmentEnd,
+  pastProjectClose: limits.projectCloseDate !== null && piece.date > limits.projectCloseDate,
+});
+
+export interface FlaggedLayout {
+  readonly pieces: ReadonlyArray<FlaggedPiece>;
+  readonly end: Instant;
+  /**
+   * Minutes no working time can take even past the limits: only for a calendar that can never
+   * work (incomplete record, no working days). Zero otherwise.
+   */
+  readonly unplacedMinutes: number;
+}
+
+/**
+ * Lays `estimateMinutes` out like `layout`, but keeps going past the employment end over the
+ * person's usual working pattern, as if employment continued (holidays and leave still skipped),
+ * and flags every piece past the employment end or `projectCloseDate` (ruling 2026-11-28 on D-17,
+ * option B; ADR-0001 «Rulings after acceptance»). This is the layout reflow stores.
+ */
+export const layoutPastLimits = (
+  start: Instant,
+  estimateMinutes: number,
+  calendar: WorkCalendar,
+  projectCloseDate: IsoDate | null = null,
+): FlaggedLayout => {
+  const laid = layout(start, estimateMinutes, withoutEmploymentEnd(calendar));
+  const limits = { employmentEnd: calendar.terms.employmentEnd, projectCloseDate };
+  return {
+    pieces: laid.pieces.map((p) => flagPiece(p, limits)),
+    end: laid.end,
+    unplacedMinutes: laid.overflowMinutes,
+  };
 };
 
 /**

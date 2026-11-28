@@ -82,6 +82,13 @@ This ADR fixes the model every later task of the epic builds on: what an allocat
 - Load figures, needs-attention marks and the free list stay (D-16), but work saves never ask to confirm overbooking or a time overlap (AC-18).
 - Leave keeps its shape: a whole-day date range, dragged by whole days (D-11, AC-20).
 
+## Rulings after acceptance (2026-11-28)
+
+The owner ruled on two points left open by the decision above. They refine it and do not change the chosen option. Implemented in T04 (`modules/scheduling/src/domain/reflow.ts`, `layout.ts`).
+
+1. **Overflow past the employment end keeps laying out (option B).** A ripple or reflow that pushes work past the employment end lays it out further over the person's usual working pattern, as if employment continued (same terms and weekly pattern, public holidays and leave still skipped). Each piece past the end is flagged `pastEmploymentEnd`, and each piece past the project close date `pastProjectClose`: the «part past the limit» of D-17, marked needs attention. Nothing is dropped. `layout` keeps its behaviour (stops at the end, reports `overflowMinutes`), and `layoutPastLimits` is the variant reflow stores.
+2. **No ripple on closed projects.** A ripple or reflow never moves an allocation of a project closed before today. Such allocations are fixed blocks in the queue: reflow treats their pieces like non-working time, and the pushed or pulled chain flows around them. An allocation that would run through one is split around it under the D-06 rule (same project and title, estimates summed; the part after the block is `createdBySplit`). A fixed block never makes a gap (D-05). Whether the operation's own allocation may be edited when its project is closed stays the aggregate's rule (T05), not reflow's.
+
 ## Links
 
 - Brief: [../BRIEF.md](../BRIEF.md) §1, §2 R-1, R-2, R-4, R-9; §3 D-01–D-11, D-16–D-18 and defaults; §4 AC-01–AC-08, AC-17, AC-18; §5
