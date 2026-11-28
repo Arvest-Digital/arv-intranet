@@ -82,7 +82,8 @@ describe('import action', () => {
       projectsToCreate: 12,
       allocationsToCreate: 168,
       incompleteRecords: 3,
-      overbookedWeeks: [{ fullName: 'Olena Kovalenko', weekStart: '2026-12-07', overMinutes: 240 }],
+      overbookedWeeks: [],
+      rows: [],
     };
     const api = fakeApi(() =>
       apiError(

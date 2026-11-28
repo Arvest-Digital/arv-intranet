@@ -15,6 +15,7 @@ import {
   type WorkAllocation,
 } from '../../domain/effort-allocation';
 import { EmployeeRecordNotFound } from '../../domain/errors';
+import type { ImportQueue } from '../../domain/import-queue';
 import type { WorkCalendar } from '../../domain/work-calendar';
 import { PastChangeNeedsConfirmation } from '../errors';
 import { newAllocationId } from '../new-id';
@@ -57,7 +58,8 @@ export interface PersonQueue {
   readonly leaveContext: (project: ProjectInfo) => LeaveContext;
 }
 
-const leaveDaysOf = (leave: ReadonlyArray<LeaveAllocation>): ReadonlySet<IsoDate> => {
+/** Every day `leave` covers. */
+export const leaveDaysOf = (leave: ReadonlyArray<LeaveAllocation>): ReadonlySet<IsoDate> => {
   const days = new Set<IsoDate>();
   for (const l of leave) {
     for (let d = l.startsOn; d <= l.endsOn; d = addDays(d, 1)) days.add(d);
@@ -143,6 +145,23 @@ export const loadQueue = (
     return queue;
   });
 
+/** The person's queue as the import lays its rows out through it (T11, `queueImport`). */
+export const importQueueOf = (queue: PersonQueue): ImportQueue => ({
+  work: queue.work,
+  leave: queue.leave,
+  calendarWith: queue.calendarWith,
+  context: (calendar) => queue.context(calendar),
+  leaveContext: (projectCloseDate) => ({
+    today: queue.today,
+    employeeId: queue.employeeId,
+    employment: {
+      startsOn: queue.resource.employmentStart,
+      endsOn: queue.resource.employmentEnd,
+    },
+    projectCloseDate,
+  }),
+});
+
 /**
  * A leave save's writes plus the reflow of the person's work around the new leave (D-07, D-11,
  * AC-20): the work queue laid out again from today on (D-08), moved allocations `reflowed`.
@@ -220,8 +239,8 @@ export const storeWrites = (
 /**
  * `storeWrites` for a save that creates the allocation it is about (create, book leave): no
  * version was sent, and the person's queue was read under their lock, so a guarded write that
- * misses is a defect. (The date range model's writers — project-closing hook, import — take no lock
- * yet; T09 / T11 move them onto it.)
+ * misses is a defect. The import stores through it too (T11). (The project-closing hook takes no
+ * lock yet; T09 moves it onto it.)
  */
 export const storeNewWrites = (
   queue: Pick<PersonQueue, 'employeeId'>,

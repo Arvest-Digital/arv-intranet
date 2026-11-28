@@ -9,12 +9,14 @@ import {
   ImportFileInvalid,
   ImportPermissionsMissing,
 } from '../domain/errors';
+import { INTERVAL_ROW_MESSAGE, RANGE_ROW_MESSAGE } from '../domain/import-rows';
 import { EDIT_ALLOCATIONS, VIEW_WHOLE_BOARD } from '../permissions';
 import { getImportStatus, importSpreadsheet, MAX_IMPORT_BYTES } from './import-commit';
 import { makeSchedulingFakes, type SchedulingFakes } from './testing';
 
+/** schedule-effort-allocations rows (AC-22): start date, start time, estimate in hours, title; End for leave. */
 const HEADER =
-  'Employee,Team,Contract hours,Working days,Employment start,Employment end,Project,Project type,Start,End,Start time,End time';
+  'Employee,Team,Contract hours,Working days,Employment start,Employment end,Project,Project type,Start,Start time,Estimate,Title,End';
 const line = (...cells: string[]) => cells.join(',');
 const csv = (...rows: string[]) => [HEADER, ...rows].join('\n');
 
@@ -28,10 +30,11 @@ const CLEAN = csv(
     '',
     'Atlas',
     'client',
-    '2026-09-07',
-    '2026-11-27',
-    '09:00',
-    '14:00',
+    '2026-11-02',
+    '10:00',
+    '20',
+    '',
+    '',
   ),
   line(
     'Ada Lovelace',
@@ -43,9 +46,10 @@ const CLEAN = csv(
     'Orion',
     '',
     '2026-11-02',
-    '2026-11-27',
-    '14:00',
-    '18:00',
+    '13:00',
+    '4',
+    'Login page',
+    '',
   ),
   line(
     'Grace Hopper',
@@ -57,9 +61,10 @@ const CLEAN = csv(
     'Atlas',
     '',
     '2026-11-02',
-    '2026-11-27',
     '09:00',
-    '13:00',
+    '7.5',
+    '',
+    '',
   ),
   line(
     'Alan Turing',
@@ -71,9 +76,10 @@ const CLEAN = csv(
     'Annual leave',
     'leave',
     '2026-12-21',
+    '',
+    '',
+    '',
     '2026-12-24',
-    '',
-    '',
   ),
 );
 
@@ -162,15 +168,31 @@ describe('importSpreadsheet — preview, then confirm (AC-30, ADR-0010)', () => 
     expect(error).toMatchObject({
       employeeRecordsToCreate: 3,
       projectsToCreate: 3,
-      allocationsToCreate: 4,
+      // Orion (row 3) splits Atlas (row 2) in two: five allocations from four rows.
+      allocationsToCreate: 5,
       incompleteRecords: 1,
+      overbookedWeeks: [],
     });
+    // Atlas: Mon 10–13, then after Orion (Mon 13–17) its other 17 h end Thu 10:00.
+    expect(
+      (error as ImportConfirmationRequired).rows.map((r) => [
+        r.row,
+        r.endsOn,
+        r.endsAtMinute,
+        r.parts,
+      ]),
+    ).toEqual([
+      [2, '2026-11-05', 600, 2],
+      [3, '2026-11-02', 1020, 1],
+      [4, null, null, 1],
+      [5, '2026-12-24', null, 1],
+    ]);
     expect(fakes.resources()).toEqual([]);
-    expect(fakes.allocations()).toEqual([]);
+    expect(fakes.effortAllocations()).toEqual([]);
     expect(fakes.importRun()).toBeNull();
   });
 
-  it('a confirmed upload creates records, projects, allocations, imported history and the run', async () => {
+  it('a confirmed upload stores records, projects, the laid-out queue with imported history, and the run', async () => {
     const orion = fakes.seedProject({ name: 'Orion', type: 'internal' });
 
     const completed = await succeeded(
@@ -182,7 +204,7 @@ describe('importSpreadsheet — preview, then confirm (AC-30, ADR-0010)', () => 
       importedBy: actorId,
       employeeRecordsCreated: 3,
       projectsCreated: 2,
-      allocationsCreated: 4,
+      allocationsCreated: 5,
     });
     expect(fakes.importRun()).toEqual(completed);
 
@@ -190,76 +212,108 @@ describe('importSpreadsheet — preview, then confirm (AC-30, ADR-0010)', () => 
     expect([...people.keys()]).toEqual(['Ada Lovelace', 'Grace Hopper', 'Alan Turing']);
     // «platform » matches the team «Platform» the first record created (AC-19d).
     expect(people.get('Grace Hopper')?.teamId).toBe(people.get('Ada Lovelace')?.teamId);
+    // Each person's save took their lock, as every save does (T08).
+    expect(fakes.locks()).toEqual(
+      ['Ada Lovelace', 'Grace Hopper', 'Alan Turing'].map((n) => people.get(n)?.employeeId),
+    );
 
     const projects = new Map(fakes.projects().map((p) => [p.name, p]));
     expect([...projects.keys()].sort()).toEqual(['Annual leave', 'Atlas', 'Orion']);
+    const atlas = projects.get('Atlas')?.id;
 
-    const booked = fakes
-      .allocations()
-      .map(({ allocation, lastChangedBy }) => [
-        allocation.employeeId,
-        allocation.projectId,
-        allocation.version,
+    const stored = fakes
+      .effortAllocations()
+      .map(({ allocation: a, lastChangedBy }) => [
+        a.employeeId,
+        a.projectId,
+        a.version,
         lastChangedBy,
-        allocation.segments.map((s) => [s.startsOn, s.endsOn, s.startsAtMinute, s.endsAtMinute]),
+        a.kind === 'work'
+          ? [
+              a.startsOn,
+              a.startsAtMinute,
+              a.estimateMinutes,
+              a.title,
+              a.pieces.map((p) => [p.date, p.startsAtMinute, p.endsAtMinute]),
+            ]
+          : [a.startsOn, a.endsOn],
       ]);
-    expect(booked).toEqual([
+    const ada = people.get('Ada Lovelace')?.employeeId;
+    expect(stored).toEqual([
+      // Atlas Mon 10–13, Orion Mon 13–17 (split, D-06), then Atlas's other 17 h Tue 09 – Thu 10.
+      // Grace's record is incomplete: nothing laid out (AC-06).
+      [ada, atlas, 1, actorId, ['2026-11-02', 600, 180, null, [['2026-11-02', 600, 780]]]],
       [
-        people.get('Ada Lovelace')?.employeeId,
-        projects.get('Atlas')?.id,
-        1,
-        actorId,
-        [['2026-09-07', '2026-11-27', 540, 840]],
-      ],
-      [
-        people.get('Ada Lovelace')?.employeeId,
+        ada,
         orion.id,
         1,
         actorId,
-        [['2026-11-02', '2026-11-27', 840, 1080]],
+        ['2026-11-02', 780, 240, 'Login page', [['2026-11-02', 780, 1020]]],
+      ],
+      [
+        ada,
+        atlas,
+        1,
+        actorId,
+        [
+          '2026-11-03',
+          540,
+          1020,
+          null,
+          [
+            ['2026-11-03', 540, 1020],
+            ['2026-11-04', 540, 1020],
+            ['2026-11-05', 540, 600],
+          ],
+        ],
       ],
       [
         people.get('Grace Hopper')?.employeeId,
-        projects.get('Atlas')?.id,
+        atlas,
         1,
         actorId,
-        [['2026-11-02', '2026-11-27', 540, 780]],
+        ['2026-11-02', 540, 450, null, []],
       ],
       [
         people.get('Alan Turing')?.employeeId,
         projects.get('Annual leave')?.id,
         1,
         actorId,
-        [['2026-12-21', '2026-12-24', null, null]],
+        ['2026-12-21', '2026-12-24'],
       ],
     ]);
 
-    const history = fakes.history();
-    expect(history).toHaveLength(4);
-    expect(history.every((h) => h.entry.changeKind === 'imported' && h.changedBy === actorId)).toBe(
-      true,
+    const history = fakes.termsHistory();
+    expect(history).toHaveLength(5);
+    expect(
+      history.every(
+        (h) =>
+          h.entry.changeKind === 'imported' && h.entry.before === null && h.changedBy === actorId,
+      ),
+    ).toBe(true);
+    expect(history.map((h) => h.allocationId).sort()).toEqual(
+      fakes
+        .effortAllocations()
+        .map((a) => a.allocation.id)
+        .sort(),
     );
-    expect(history.map((h) => h.allocationId)).toEqual(
-      fakes.allocations().map((a) => a.allocation.id),
-    );
-    expect(history[0]?.entry).toMatchObject({ effectiveFrom: null, before: null });
   });
 
-  it('a failing row mid-commit leaves nothing behind', async () => {
-    let inserted = 0;
-    fakes.hooks.beforeInsertMany = () => {
-      inserted += 1;
-      if (inserted === 3) throw new Error('row 4 failed');
+  it('a failing save mid-commit leaves nothing behind', async () => {
+    let saves = 0;
+    fakes.hooks.beforeWrite = () => {
+      saves += 1;
+      if (saves === 2) throw new Error('the second person failed');
     };
 
     const exit = await run(importSpreadsheet({ file: upload(CLEAN), confirm: true }));
 
     expect(Exit.isFailure(exit) && Cause.isDie(exit.cause)).toBe(true);
-    expect(inserted).toBe(3);
+    expect(saves).toBe(2);
     expect(fakes.resources()).toEqual([]);
     expect(fakes.projects()).toEqual([]);
-    expect(fakes.allocations()).toEqual([]);
-    expect(fakes.history()).toEqual([]);
+    expect(fakes.effortAllocations()).toEqual([]);
+    expect(fakes.termsHistory()).toEqual([]);
     expect(fakes.importRun()).toBeNull();
   });
 
@@ -279,7 +333,8 @@ describe('importSpreadsheet — preview, then confirm (AC-30, ADR-0010)', () => 
                 'Atlas',
                 '',
                 '2026-11-02',
-                '2026-11-06',
+                '',
+                '',
                 '',
                 '',
               ),
@@ -293,15 +348,15 @@ describe('importSpreadsheet — preview, then confirm (AC-30, ADR-0010)', () => 
     expect(fakes.importRun()).toBeNull();
   });
 
-  it('a confirmed upload with a rate row or an off-step time creates nothing (PRD §8, AC-24)', async () => {
+  it('a confirmed upload with a range or interval row creates nothing (AC-22)', async () => {
     const error = await failed(
       run(
         importSpreadsheet({
           file: upload(
             [
-              'Employee,Contract hours,Employment start,Project,Start,End,Start time,End time,Hours,Per',
-              'Ada Lovelace,40,2025-01-06,Atlas,2026-11-02,2026-11-06,09:00,13:00,4,day',
-              'Grace Hopper,40,2025-01-06,Atlas,2026-11-02,2026-11-06,09:00,12:50,,',
+              'Employee,Contract hours,Employment start,Project,Start,Start time,Estimate,End,End time',
+              'Ada Lovelace,40,2025-01-06,Atlas,2026-11-02,09:00,8,2026-11-06,',
+              'Grace Hopper,40,2025-01-06,Atlas,2026-11-02,09:00,4,,13:00',
             ].join('\n'),
           ),
           confirm: true,
@@ -311,20 +366,12 @@ describe('importSpreadsheet — preview, then confirm (AC-30, ADR-0010)', () => 
     expect(error).toMatchObject({
       _tag: 'ImportProblemRows',
       rows: [
-        {
-          row: 2,
-          reason: 'invalid_allocation',
-          message: expect.stringContaining('Hours per day or week can no longer be imported'),
-        },
-        {
-          row: 3,
-          reason: 'invalid_allocation',
-          message: 'Start time 09:00 and end time 12:50: times go in 15-minute steps',
-        },
+        { row: 2, reason: 'invalid_allocation', message: RANGE_ROW_MESSAGE },
+        { row: 3, reason: 'invalid_allocation', message: INTERVAL_ROW_MESSAGE },
       ],
     });
     expect(fakes.resources()).toEqual([]);
-    expect(fakes.allocations()).toEqual([]);
+    expect(fakes.effortAllocations()).toEqual([]);
     expect(fakes.importRun()).toBeNull();
   });
 });

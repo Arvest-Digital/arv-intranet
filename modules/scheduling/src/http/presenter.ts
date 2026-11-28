@@ -723,6 +723,7 @@ export const toSchedulingContractError = (error: SchedulingError) => {
         allocationsToCreate: error.allocationsToCreate,
         incompleteRecords: error.incompleteRecords,
         overbookedWeeks: error.overbookedWeeks,
+        rows: error.rows,
       });
       return new ConfirmationRequired({
         message: 'Review the import before confirming',
