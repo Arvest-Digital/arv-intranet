@@ -1,5 +1,10 @@
 import { env } from 'cloudflare:test';
-import { DayView, MyDayView, MyTimeline, Timeline } from '@arv/contracts/scheduling';
+import {
+  DayViewByPerson as DayView,
+  MyDayViewByPerson as MyDayView,
+  MyTimelineByPerson as MyTimeline,
+  TimelineByPerson as Timeline,
+} from '@arv/contracts/scheduling';
 import { ApiErrorBody } from '@arv/contracts/shared';
 import {
   makeAccessRole,
@@ -193,7 +198,7 @@ const setup = () =>
   });
 
 describe('GET /scheduling/timeline (AC-21, AC-22, AC-25, AC-29)', () => {
-  it('answers 200 with the AC-21 row: working hours 09:00–17:00, two blocks, 6/8 and the free time', async () => {
+  it('answers 200 with the AC-21 row: working hours 09:00–17:00, a row per project, 6/8 and the free time', async () => {
     const s = await setup();
     const res = await call(`/scheduling/timeline?date=${NEXT_TUESDAY()}`, s.token);
     expect(res.status).toBe(200);
@@ -219,26 +224,36 @@ describe('GET /scheduling/timeline (AC-21, AC-22, AC-25, AC-29)', () => {
         timeOverlap: false,
       },
       workingHours: span(540, 1020),
-      blocks: [
+      freeTime: [span(780, 840), span(960, 1020)],
+      projects: [
         {
-          allocationId: s.annAtlas.id,
           project: { id: s.atlas.id, name: 'Atlas', type: 'client' },
-          away: false,
-          span: span(540, 780),
-          minutes: 240,
-          outsideWorkingHours: false,
+          allocations: [
+            expect.objectContaining({
+              id: s.annAtlas.id,
+              title: null,
+              startsAt: { date: NEXT_TUESDAY(), minute: 540 },
+              endsAt: { date: NEXT_TUESDAY(), minute: 780 },
+              estimateMinutes: 240,
+              pieces: [
+                { date: NEXT_TUESDAY(), startMinute: 540, endMinute: 780, needsAttention: null },
+              ],
+            }),
+          ],
         },
         {
-          allocationId: s.annBeacon.id,
           project: { id: s.beacon.id, name: 'Beacon', type: 'internal' },
-          away: false,
-          span: span(840, 960),
-          minutes: 120,
-          outsideWorkingHours: false,
+          allocations: [
+            expect.objectContaining({
+              id: s.annBeacon.id,
+              pieces: [
+                { date: NEXT_TUESDAY(), startMinute: 840, endMinute: 960, needsAttention: null },
+              ],
+            }),
+          ],
         },
       ],
-      freeTime: [span(780, 840), span(960, 1020)],
-      overlaps: [],
+      leave: [],
     });
   });
 
@@ -249,12 +264,13 @@ describe('GET /scheduling/timeline (AC-21, AC-22, AC-25, AC-29)', () => {
       await call(`/scheduling/timeline?date=${NEXT_TUESDAY()}`, s.token),
     );
     const bob = tuesday.rows.find((r) => r.employee.id === s.bob.id)!;
-    expect(bob.blocks.map((b) => [b.project?.name ?? null, b.away, b.span, b.minutes])).toEqual([
-      [null, true, span(540, 1020), 480],
-      ['Atlas', false, span(600, 720), 120],
+    expect(bob.leave.map((b) => [b.project, b.startsOn, b.endsOn])).toEqual([
+      [null, NEXT_TUESDAY(), NEXT_TUESDAY()],
     ]);
+    expect(
+      bob.projects.map((r) => [r.project.name, r.allocations[0]!.pieces.map((p) => p.date)]),
+    ).toEqual([['Atlas', [NEXT_TUESDAY()]]]);
     expect(bob.day).toMatchObject({ away: true, state: 'overbooked', timeOverlap: false });
-    expect(bob.overlaps).toEqual([]);
     expect(bob.freeTime).toEqual([]);
 
     // The leave type for a viewer allowed to see it (AC-05).
@@ -262,7 +278,7 @@ describe('GET /scheduling/timeline (AC-21, AC-22, AC-25, AC-29)', () => {
       Timeline,
       await call(`/scheduling/timeline?date=${NEXT_TUESDAY()}`, s.reasonsToken),
     );
-    expect(named.rows.find((r) => r.employee.id === s.bob.id)?.blocks[0]?.project).toEqual({
+    expect(named.rows.find((r) => r.employee.id === s.bob.id)?.leave[0]?.project).toEqual({
       id: s.annual.id,
       name: 'Annual leave',
       type: 'leave',
@@ -273,11 +289,12 @@ describe('GET /scheduling/timeline (AC-21, AC-22, AC-25, AC-29)', () => {
       await call(`/scheduling/timeline?date=${NEXT_WEDNESDAY()}`, s.token),
     );
     const holiday = wednesday.rows.find((r) => r.employee.id === s.bob.id)!;
-    expect(holiday).toMatchObject({ workingHours: null, blocks: [], freeTime: [] });
+    // The date range row covers the holiday but books nothing on it: no bar.
+    expect(holiday).toMatchObject({ workingHours: null, projects: [], leave: [], freeTime: [] });
     expect(holiday.day).toMatchObject({ state: 'non-working', capacityMinutes: 0 });
   });
 
-  it('names the overlap with both projects and marks the day (AC-25)', async () => {
+  it('marks the day of an overlap left by date range rows, each project on its row (AC-25, D-15)', async () => {
     const s = await setup();
     const timeline = await body(
       Timeline,
@@ -286,22 +303,9 @@ describe('GET /scheduling/timeline (AC-21, AC-22, AC-25, AC-29)', () => {
     expect(timeline.rows.map((r) => r.employee.id)).toEqual([s.cleo.id]);
     const [cleo] = timeline.rows;
     expect(cleo!.day.timeOverlap).toBe(true);
-    expect(cleo!.overlaps).toEqual([
-      {
-        date: NEXT_TUESDAY(),
-        startMinute: 660,
-        endMinute: 720,
-        allocations: [
-          {
-            allocationId: s.cleoWeek.id,
-            project: { id: s.atlas.id, name: 'Atlas', type: 'client' },
-          },
-          {
-            allocationId: s.cleoTuesday.id,
-            project: { id: s.beacon.id, name: 'Beacon', type: 'internal' },
-          },
-        ],
-      },
+    expect(cleo!.projects.map((r) => [r.project.name, r.allocations.map((b) => b.id)])).toEqual([
+      ['Atlas', [s.cleoWeek.id]],
+      ['Beacon', [s.cleoTuesday.id]],
     ]);
   });
 
@@ -365,7 +369,10 @@ describe('GET /scheduling/my-schedule/timeline (AC-29, AC-30)', () => {
     expect(mine.date).toBe(NEXT_TUESDAY());
     expect(mine.row.employee.id).toBe(s.ann.id);
     expect(mine.row.workingHours).toEqual(span(540, 1020));
-    expect(mine.row.blocks.map((b) => b.allocationId)).toEqual([s.annAtlas.id, s.annBeacon.id]);
+    expect(mine.row.projects.flatMap((r) => r.allocations.map((b) => b.id))).toEqual([
+      s.annAtlas.id,
+      s.annBeacon.id,
+    ]);
     expect(mine.row.day).toMatchObject({ allocatedMinutes: 360, capacityMinutes: 480 });
   });
 

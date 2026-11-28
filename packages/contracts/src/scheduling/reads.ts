@@ -481,11 +481,24 @@ export type AllocationMoveEncoded = typeof AllocationMove.Encoded;
 const AllocationVersion = Schema.Int.pipe(Schema.greaterThanOrEqualTo(1));
 
 /**
+ * OpenAPI `BarPiece` (D-17, AC-08, ADR-0001 ruling 1): a layout piece on a bar, marked when it lies
+ * past the employment end or the project close date — the «part past the limit» of a bar.
+ * `needsAttention` null when the viewer may not see the mark (resource-scheduling AC-22).
+ */
+export const BarPiece = Schema.Struct({
+  ...LayoutPiece.fields,
+  needsAttention: Schema.NullOr(Schema.Boolean),
+});
+export type BarPiece = typeof BarPiece.Type;
+
+/**
  * OpenAPI `AllocationBar` (AC-01, AC-08, AC-14, AC-16): a work allocation on a project row. `pieces`
  * and `minutesPerWeek` cover the window only; `startsAt` / `endsAt` are the whole span and may lie
  * outside it. `estimateMinutes` is exact: a trimmed estimate may carry a fraction (D-17). `title`
- * null = no title (titles follow allocation visibility, AC-21). `needsAttention` null when the
- * viewer may not see why (resource-scheduling AC-22).
+ * null = no title (titles follow allocation visibility, AC-21). `needsAttention` (some part of the
+ * span is past a limit; each piece says which part) null when the viewer may not see why
+ * (resource-scheduling AC-22). For a viewer who may not see the employment end, the span, estimate
+ * and pieces stop at that end (AC-21).
  */
 export const AllocationBar = Schema.Struct({
   id: Schema.UUID,
@@ -494,7 +507,7 @@ export const AllocationBar = Schema.Struct({
   startsAt: AllocationInstant,
   endsAt: AllocationInstant,
   estimateMinutes: Minutes,
-  pieces: Schema.Array(LayoutPiece),
+  pieces: Schema.Array(BarPiece),
   minutesPerWeek: Schema.Array(WeekMinutes),
   needsAttention: Schema.NullOr(Schema.Boolean),
   version: AllocationVersion,
@@ -573,6 +586,60 @@ export const TimelinePersonRow = Schema.Struct({
   ...PersonRowsFields,
 });
 export type TimelinePersonRow = typeof TimelinePersonRow.Type;
+
+const WeekWindowFields = { from: IsoDate, to: IsoDate, weeks: Schema.Array(IsoDate) };
+
+/**
+ * `getBoard` 200 from this feature on (OpenAPI `Board`, AC-14): one person row per resource. Named
+ * apart from the old `Board` until the web moves over (T16).
+ */
+export const BoardByPerson = Schema.Struct({
+  ...WeekWindowFields,
+  rows: Schema.Array(BoardPersonRow),
+});
+export type BoardByPerson = typeof BoardByPerson.Type;
+export type BoardByPersonEncoded = typeof BoardByPerson.Encoded;
+
+/**
+ * `getMySchedule` 200 from this feature on (OpenAPI `MySchedule`, AC-15): the own week cells, then
+ * the own project rows and leave, read only.
+ */
+export const MyScheduleByPerson = Schema.Struct({
+  employee: EmployeeRef,
+  ...WeekWindowFields,
+  cells: Schema.Array(BoardCell),
+  ...PersonRowsFields,
+});
+export type MyScheduleByPerson = typeof MyScheduleByPerson.Type;
+export type MyScheduleByPersonEncoded = typeof MyScheduleByPerson.Encoded;
+
+const DayWindowFields = { from: IsoDate, to: IsoDate, days: DayViewDays, weeks: DayViewWeeks };
+
+/** `getDayView` 200 from this feature on (OpenAPI `DayView`, AC-14). */
+export const DayViewByPerson = Schema.Struct({
+  ...DayWindowFields,
+  rows: Schema.Array(DayViewPersonRow),
+});
+export type DayViewByPerson = typeof DayViewByPerson.Type;
+export type DayViewByPersonEncoded = typeof DayViewByPerson.Encoded;
+
+/** `getMyDayView` 200 from this feature on (OpenAPI `MyDayView`, AC-15). */
+export const MyDayViewByPerson = Schema.Struct({ ...DayWindowFields, row: DayViewPersonRow });
+export type MyDayViewByPerson = typeof MyDayViewByPerson.Type;
+export type MyDayViewByPersonEncoded = typeof MyDayViewByPerson.Encoded;
+
+/** `getTimeline` 200 from this feature on (OpenAPI `Timeline`, AC-14). */
+export const TimelineByPerson = Schema.Struct({
+  date: IsoDate,
+  rows: Schema.Array(TimelinePersonRow),
+});
+export type TimelineByPerson = typeof TimelineByPerson.Type;
+export type TimelineByPersonEncoded = typeof TimelineByPerson.Encoded;
+
+/** `getMyTimeline` 200 from this feature on (OpenAPI `MyTimeline`, AC-15). */
+export const MyTimelineByPerson = Schema.Struct({ date: IsoDate, row: TimelinePersonRow });
+export type MyTimelineByPerson = typeof MyTimelineByPerson.Type;
+export type MyTimelineByPersonEncoded = typeof MyTimelineByPerson.Encoded;
 
 const DetailFields = {
   id: Schema.UUID,

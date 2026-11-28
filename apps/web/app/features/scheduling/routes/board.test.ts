@@ -1,4 +1,4 @@
-import { Board, DayView, FreeList, MySchedule } from '@arv/contracts/scheduling';
+import { FreeList } from '@arv/contracts/scheduling';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Schema } from 'effect';
@@ -9,9 +9,12 @@ import { PATHS } from '~/shared/paths';
 import { fakeApi, json } from '../../../test/fake-api';
 import {
   ATLAS,
+  boardAnswer,
+  dayViewAnswer,
   dayViewFixture,
   everyStateBoard,
   mySchedule,
+  myScheduleAnswer,
   TEAM_DELIVERY,
   W47,
   W48,
@@ -24,7 +27,7 @@ const args = (extra: { context: unknown; request: Request }) => ({ params: {}, .
 const apiError = (_tag: string, code: string, message: string, status: number) =>
   json({ error: { _tag, code, message } }, status);
 
-const encodedBoard = Schema.encodeSync(Board)(everyStateBoard());
+const encodedBoard = boardAnswer(everyStateBoard());
 const page = (items: unknown[]) =>
   json({ items, hasNext: false, hasPrev: false, nextCursor: null });
 
@@ -189,8 +192,8 @@ describe('board loader', () => {
 
 // ---------- the day zoom (schedule-daily-view T09) ----------
 
-const encodedDayView = Schema.encodeSync(DayView)(dayViewFixture());
-const encodedMine = Schema.encodeSync(MySchedule)(mySchedule());
+const encodedDayView = dayViewAnswer(dayViewFixture());
+const encodedMine = myScheduleAnswer(mySchedule());
 
 /** The board's answers plus the day view and the own schedule; `day` / `mine` override those. */
 function dayApi(

@@ -10,6 +10,7 @@ import type {
 import type {
   AllocationWrite,
   Allocation as EffortAllocation,
+  LayoutPiece,
   HistoryEntry as TermsHistoryEntry,
 } from '../domain/effort-allocation';
 import type { AllocationNotFound, AllocationVersionConflict } from '../domain/errors';
@@ -70,6 +71,22 @@ export interface AllocationInWindow {
   readonly lastChangedBy: UserId;
   readonly lastChangedAt: Date;
   readonly segments: ReadonlyArray<Segment>;
+  /**
+   * Start + estimate work (schedule-effort-allocations ADR-0001, T12): its terms and its whole
+   * stored layout, beyond the window too, so a bar shows its whole span. Absent for leave and for a
+   * work row of the date range model (written by the old methods until T08–T11).
+   */
+  readonly work?: WorkInWindow;
+}
+
+/** The terms and whole stored layout of a start + estimate work allocation (`AllocationInWindow.work`). */
+export interface WorkInWindow {
+  readonly startsOn: IsoDate;
+  readonly startsAtMinute: number;
+  readonly estimateMinutes: number;
+  readonly title: string | null;
+  /** Every laid-out day, in date order; never empty. */
+  readonly layout: ReadonlyArray<LayoutPiece>;
 }
 
 /**
@@ -121,7 +138,8 @@ export class AllocationRepository extends Context.Tag('scheduling/AllocationRepo
     readonly findById: (id: AllocationId) => Effect.Effect<Option.Option<StoredAllocation>>;
     /**
      * Allocations with at least one segment overlapping `window` (`ends_on >= from AND starts_on
-     * <= to`), each with only those segments; by resource, then project, then id.
+     * <= to`), each with only those segments; by resource, then project, then id. Start + estimate
+     * work also carries its terms and whole layout (`work`).
      */
     readonly listInWindow: (
       window: DateWindow,

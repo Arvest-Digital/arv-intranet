@@ -1,5 +1,8 @@
 import { env } from 'cloudflare:test';
-import { DayView, MyDayView } from '@arv/contracts/scheduling';
+import {
+  DayViewByPerson as DayView,
+  MyDayViewByPerson as MyDayView,
+} from '@arv/contracts/scheduling';
 import { ApiErrorBody } from '@arv/contracts/shared';
 import {
   makeAccessRole,
@@ -230,29 +233,33 @@ describe('GET /scheduling/day-view (AC-01, AC-03, AC-04)', () => {
         daysOver: [],
       },
     ]);
-    // The allocation as one bar (its segment), the leave as «away» with no type for this viewer.
-    const work = row!.allocations.find((a) => a.id === s.work.id);
+    // The allocation as one bar on its project row (a date range row: a piece per working day,
+    // none on the holiday), the leave on the leave row as «away» with no type for this viewer.
+    expect(row!.projects.map((r) => r.project.id)).toEqual([s.atlas.id]);
+    const work = row!.projects[0]!.allocations.find((a) => a.id === s.work.id);
     expect(work).toMatchObject({
       project: { id: s.atlas.id, name: 'Atlas', type: 'client' },
-      away: false,
-      segments: [
-        {
-          startsOn: monday,
-          endsOn: addDays(NEXT_MONDAY(), 2),
-          startsAtMinute: 540,
-          endsAtMinute: 780,
-        },
-      ],
+      startsAt: { date: monday, minute: 540 },
+      endsAt: { date: addDays(NEXT_MONDAY(), 2), minute: 780 },
       lastChangedBy: { name: 'Test Planner' },
     });
-    const leave = row!.allocations.find((a) => a.id === s.leave.id);
-    expect(leave).toMatchObject({ project: null, away: true });
+    expect(work!.pieces.map((p) => p.date)).toEqual([
+      monday,
+      addDays(monday, 1),
+      addDays(monday, 2),
+      addDays(monday, 3),
+      addDays(monday, 4),
+      addDays(NEXT_MONDAY(), 1),
+      addDays(NEXT_MONDAY(), 2),
+    ]);
+    const leave = row!.leave.find((a) => a.id === s.leave.id);
+    expect(leave).toMatchObject({ project: null });
   });
 
   it('shows the leave type to a holder of see-leave-reasons (AC-01)', async () => {
     const s = await setup();
     const view = await body(DayView, await call('/scheduling/day-view', s.reasonsToken));
-    const leave = view.rows[0]!.allocations.find((a) => a.id === s.leave.id);
+    const leave = view.rows[0]!.leave.find((a) => a.id === s.leave.id);
     expect(leave?.project).toEqual({ id: s.annual.id, name: 'Annual leave', type: 'leave' });
   });
 
@@ -324,7 +331,7 @@ describe('GET /scheduling/my-schedule/day-view (AC-04, AC-12)', () => {
     expect(mine.row.days.map((d) => [d.allocatedMinutes, d.away])).toEqual(
       AC01_DAYS.map(([, , allocated, , away]) => [allocated, away]),
     );
-    const leave = mine.row.allocations.find((a) => a.id === s.leave.id);
+    const leave = mine.row.leave.find((a) => a.id === s.leave.id);
     expect(leave?.project).toEqual({ id: s.annual.id, name: 'Annual leave', type: 'leave' });
   });
 

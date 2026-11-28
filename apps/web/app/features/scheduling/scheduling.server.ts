@@ -8,31 +8,51 @@ import {
   AllocationSaveResult,
   type AllocationTerms,
   type AllocationTermsChange,
-  Board,
-  DayView,
+  type Board,
+  BoardByPerson,
+  type DayView,
+  DayViewByPerson,
   FreeList,
   type GestureKind,
   GestureOutcomeTable,
   ImportResult,
   ImportStatus,
   type LeaveBooking,
-  MyDayView,
-  MySchedule,
-  MyTimeline,
-  Timeline,
+  type MyDayView,
+  MyDayViewByPerson,
+  type MySchedule,
+  MyScheduleByPerson,
+  type MyTimeline,
+  MyTimelineByPerson,
+  type Timeline,
+  TimelineByPerson,
 } from '@arv/contracts/scheduling';
 import { PAGE_LIMIT_MAX } from '@arv/contracts/shared';
 import { Schema } from 'effect';
 import { hc } from 'hono/client';
 import { API_BASE_URL, type ApiResult, bindingFetch, failure } from '../../shared/lib/api.server';
 import type { BoardParams, FilterOption, FreeParams } from './board';
+import {
+  boardFromPersonRows,
+  dayViewFromPersonRows,
+  myDayViewFromPersonRows,
+  myScheduleFromPersonRows,
+  myTimelineFromPersonRows,
+  timelineFromPersonRows,
+} from './person-rows';
 import type { TimelineParams } from './timeline';
 
-const decodeBoard = Schema.decodeUnknownSync(Board);
-const decodeDayView = Schema.decodeUnknownSync(DayView);
-const decodeTimeline = Schema.decodeUnknownSync(Timeline);
+// The schedule reads answer person rows (schedule-effort-allocations T12); the views still draw
+// the flat allocation list until T16–T20, so `person-rows.ts` bridges the two.
+const decodeBoard = (json: unknown): Board =>
+  boardFromPersonRows(Schema.decodeUnknownSync(BoardByPerson)(json));
+const decodeDayView = (json: unknown): DayView =>
+  dayViewFromPersonRows(Schema.decodeUnknownSync(DayViewByPerson)(json));
+const decodeTimeline = (json: unknown): Timeline =>
+  timelineFromPersonRows(Schema.decodeUnknownSync(TimelineByPerson)(json));
 const decodeFreeList = Schema.decodeUnknownSync(FreeList);
-const decodeMySchedule = Schema.decodeUnknownSync(MySchedule);
+const decodeMySchedule = (json: unknown): MySchedule =>
+  myScheduleFromPersonRows(Schema.decodeUnknownSync(MyScheduleByPerson)(json));
 const decodeSaveResult = Schema.decodeUnknownSync(AllocationSaveResult);
 const decodeRemoval = Schema.decodeUnknownSync(AllocationRemovalResult);
 const decodeGestureOutcomes = Schema.decodeUnknownSync(GestureOutcomeTable);
@@ -312,7 +332,8 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
   };
 }
 
-const decodeMyDayView = Schema.decodeUnknownSync(MyDayView);
+const decodeMyDayView = (json: unknown): MyDayView =>
+  myDayViewFromPersonRows(Schema.decodeUnknownSync(MyDayViewByPerson)(json));
 
 /**
  * The signed-in user's own schedule by day for 1 to 4 weeks (schedule-daily-view AC-12, flow 8):
@@ -335,7 +356,8 @@ export async function getMyDayView(
   return { ok: true, value: decodeMyDayView(await res.json()) };
 }
 
-const decodeMyTimeline = Schema.decodeUnknownSync(MyTimeline);
+const decodeMyTimeline = (json: unknown): MyTimeline =>
+  myTimelineFromPersonRows(Schema.decodeUnknownSync(MyTimelineByPerson)(json));
 
 /**
  * The signed-in user's own day on the timeline (schedule-daily-view AC-30, flow 10 own branch):

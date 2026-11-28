@@ -46,6 +46,7 @@ import {
 } from './day-view-presenter';
 import {
   allocationVersionConflict,
+  changersOf,
   mapSchedulingErrors,
   pastChangeNeedsConfirmation,
   presentAllocation,
@@ -127,7 +128,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
         Effect.flatMap(
           withRefs((board) => ({
             teamIds: board.rows.map((row) => row.teamId),
-            userIds: board.rows.flatMap((row) => row.allocations.map((a) => a.lastChangedBy)),
+            userIds: board.rows.flatMap(changersOf),
           })),
         ),
         Effect.map(presentBoard),
@@ -160,7 +161,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
         Effect.flatMap(
           withRefs((mine) => ({
             teamIds: [mine.teamId],
-            userIds: mine.allocations.map((a) => a.lastChangedBy),
+            userIds: changersOf(mine),
           })),
         ),
         Effect.map(presentMySchedule),
@@ -176,7 +177,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
         Effect.flatMap(
           withRefs((view) => ({
             teamIds: view.rows.map((row) => row.teamId),
-            userIds: view.rows.flatMap((row) => row.allocations.map((a) => a.lastChangedBy)),
+            userIds: view.rows.flatMap(changersOf),
           })),
         ),
         Effect.map(presentDayView),
@@ -192,7 +193,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
         Effect.flatMap(
           withRefs((mine) => ({
             teamIds: [mine.row.teamId],
-            userIds: mine.row.allocations.map((a) => a.lastChangedBy),
+            userIds: changersOf(mine.row),
           })),
         ),
         Effect.map(presentMyDayView),
@@ -208,7 +209,10 @@ export const schedulingRoutes = new Hono<HttpEnv>()
       c,
       getTimeline({ date, ...boardQueryFrom(filters) }).pipe(
         Effect.flatMap(
-          withRefs((timeline) => ({ teamIds: timeline.rows.map((row) => row.teamId) })),
+          withRefs((timeline) => ({
+            teamIds: timeline.rows.map((row) => row.teamId),
+            userIds: timeline.rows.flatMap(changersOf),
+          })),
         ),
         Effect.map(presentTimeline),
         Effect.catchTag('DayWindowOutOfRange', (error) => Effect.fail(dayWindowOutOfRange(error))),
@@ -220,7 +224,9 @@ export const schedulingRoutes = new Hono<HttpEnv>()
     runEffect(
       c,
       getMyTimeline(c.req.valid('query')).pipe(
-        Effect.flatMap(withRefs((mine) => ({ teamIds: [mine.row.teamId] }))),
+        Effect.flatMap(
+          withRefs((mine) => ({ teamIds: [mine.row.teamId], userIds: changersOf(mine.row) })),
+        ),
         Effect.map(presentMyTimeline),
         Effect.catchTag('DayWindowOutOfRange', (error) => Effect.fail(dayWindowOutOfRange(error))),
         mapSchedulingErrors,

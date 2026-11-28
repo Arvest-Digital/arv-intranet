@@ -7,9 +7,15 @@ import {
   AllocationBar,
   AllocationDetail,
   AllocationMove,
+  BoardByPerson,
   BoardPersonRow,
+  DayViewByPerson,
   DayViewPersonRow,
+  MyDayViewByPerson,
+  MyScheduleByPerson,
+  MyTimelineByPerson,
   ProjectRow,
+  TimelineByPerson,
   TimelinePersonRow,
 } from './reads';
 import {
@@ -158,6 +164,7 @@ const pastConfirmation = {
   },
 };
 
+const barPieces = pieces.map((p) => ({ ...p, needsAttention: false }));
 const bar1 = {
   id: '01933b8e-0000-7000-8000-000000000601',
   project,
@@ -165,7 +172,7 @@ const bar1 = {
   startsAt: { date: '2026-11-30', minute: 600 },
   endsAt: { date: '2026-12-02', minute: 840 },
   estimateMinutes: 1200,
-  pieces,
+  pieces: barPieces,
   minutesPerWeek: [{ weekStart: '2026-11-30', minutes: 1200 }],
   needsAttention: false,
   version: 1,
@@ -180,8 +187,8 @@ const bar2 = {
   endsAt: { date: '2026-12-03', minute: 840 },
   estimateMinutes: 480,
   pieces: [
-    { date: '2026-12-02', startMinute: 840, endMinute: 1020 },
-    { date: '2026-12-03', startMinute: 540, endMinute: 840 },
+    { date: '2026-12-02', startMinute: 840, endMinute: 1020, needsAttention: false },
+    { date: '2026-12-03', startMinute: 540, endMinute: 840, needsAttention: null },
   ],
   minutesPerWeek: [{ weekStart: '2026-11-30', minutes: 480 }],
   needsAttention: false,
@@ -462,6 +469,61 @@ describe('schedule-effort-allocations reads', () => {
     roundTrips(AllocationBar, { ...bar1, estimateMinutes: 1012.5, needsAttention: true });
     expect(fails(AllocationBar, { ...bar1, title: 'x'.repeat(201) })).toBe(true);
     expect(fails(AllocationBar, { ...bar1, project: null })).toBe(true);
+  });
+
+  it('marks the part of a bar past a limit per piece, and refuses a piece without the mark (AC-08)', () => {
+    const overflowing = clone(bar1);
+    overflowing.needsAttention = true;
+    overflowing.pieces[2]!.needsAttention = true;
+    roundTrips(AllocationBar, overflowing);
+    expect(fails(AllocationBar, { ...bar1, pieces })).toBe(true);
+  });
+
+  it('round-trips every read answer as person rows (AC-14, AC-15)', () => {
+    const window = { from: '2026-11-30', to: '2026-12-06', weeks: ['2026-11-30'] };
+    roundTrips(BoardByPerson, { ...window, rows: [boardPersonRow] });
+    roundTrips(MyScheduleByPerson, {
+      employee,
+      ...window,
+      cells: [weekCell],
+      projects,
+      leave: [leaveBar],
+    });
+    const days = [
+      '2026-11-30',
+      '2026-12-01',
+      '2026-12-02',
+      '2026-12-03',
+      '2026-12-04',
+      '2026-12-05',
+      '2026-12-06',
+    ];
+    const dayRow = {
+      employee,
+      employmentEnd: null,
+      incomplete: false,
+      days: [dayCell],
+      weeks: [weekCell],
+      projects,
+      leave: [leaveBar],
+    };
+    roundTrips(DayViewByPerson, { ...window, days, rows: [dayRow] });
+    roundTrips(MyDayViewByPerson, { ...window, days, row: dayRow });
+    const timelineRow = {
+      employee,
+      employmentEnd: null,
+      incomplete: false,
+      day: dayCell,
+      workingHours: null,
+      freeTime: [],
+      projects,
+      leave: [],
+    };
+    roundTrips(TimelineByPerson, { date: '2026-12-01', rows: [timelineRow] });
+    roundTrips(MyTimelineByPerson, { date: '2026-12-01', row: timelineRow });
+    expect(
+      fails(BoardByPerson, { ...window, rows: [{ ...boardPersonRow, projects: undefined }] }),
+    ).toBe(true);
   });
 });
 

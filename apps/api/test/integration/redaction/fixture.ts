@@ -35,7 +35,9 @@ import { withDb } from '../../helpers';
  *   with one segment per working day (schedule-effort-allocations ADR-0001) — it runs past `END`
  *   (needs attention, AC-21) and is cut at `END` for viewers who may not see the end (AC-22);
  * - `late`: 10 h a week on Atlas wholly after `END` — invisible to those viewers; at 09:00–11:00
- *   it overlaps `work` on each of its working days (schedule-daily-view AC-25);
+ *   it overlaps `work` on each of its working days (schedule-daily-view AC-25). It is stored by
+ *   start + estimate with a title (schedule-effort-allocations ADR-0001), one segment per working
+ *   day, so the title's redaction is checked too (AC-21);
  * - `leave`: a whole week of leave three weeks ahead, before `END`. The other resource's leave
  *   is «Sick leave», every own resource's «Parental leave», so a leaked «Sick leave» anywhere in
  *   a body is always someone else's leave type (AC-29).
@@ -168,6 +170,8 @@ export const LATE_START = day(50);
 /** The last day of every resource's `late` allocation. */
 export const LATE_END = day(70);
 const lateLayout = laidOut(LATE_START, LATE_END, 540, 660);
+/** The title of every resource's `late` allocation: it follows the allocation's visibility (AC-21). */
+export const LATE_TITLE = 'Late redaction title';
 /** The Monday of every resource's week of leave (Monday to Friday). */
 export const LEAVE_MONDAY = addDays(mondayOf(day(0)), 21);
 const leaveMonday = LEAVE_MONDAY;
@@ -248,6 +252,7 @@ export const seedFixture = (): Promise<Fixture> =>
           employeeId: record!.id,
           projectId: atlas!.id,
           ...lateLayout,
+          title: LATE_TITLE,
           lastChangedBy: changedBy,
         }),
         makeAllocation({

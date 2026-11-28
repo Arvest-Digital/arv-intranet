@@ -1,12 +1,20 @@
-import { MySchedule, Timeline } from '@arv/contracts/scheduling';
+import type { Timeline } from '@arv/contracts/scheduling';
 import { cleanup, render, screen, within } from '@testing-library/react';
-import { Schema } from 'effect';
 import { createElement } from 'react';
 import { createRoutesStub } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PATHS } from '~/shared/paths';
 import { fakeApi, json } from '../../../test/fake-api';
-import { ATLAS, mySchedule, TEAM_DELIVERY, TIMELINE_DAY, timelineFixture, W48 } from '../test-data';
+import {
+  ATLAS,
+  mySchedule,
+  myScheduleAnswer,
+  TEAM_DELIVERY,
+  TIMELINE_DAY,
+  timelineAnswer,
+  timelineFixture,
+  W48,
+} from '../test-data';
 import TimelineRoute, { loader } from './timeline';
 
 const WEB = 'http://web.test';
@@ -17,8 +25,7 @@ const apiError = (_tag: string, code: string, message: string, status: number) =
 const page = (items: unknown[]) =>
   json({ items, hasNext: false, hasPrev: false, nextCursor: null });
 
-const encoded = (timeline: Timeline = timelineFixture()) =>
-  json(Schema.encodeSync(Timeline)(timeline));
+const encoded = (timeline: Timeline = timelineFixture()) => json(timelineAnswer(timeline));
 /** The api's answer for another day. */
 const on = (date: string) => () => encoded({ ...timelineFixture(), date });
 
@@ -125,7 +132,7 @@ describe('timeline loader (schedule-daily-view AC-21, flow 10)', () => {
   it('offers the own day view to a viewer without view-whole-board (AC-29 → AC-04)', async () => {
     const fake = api(
       () => apiError('Forbidden', 'platform.permission_denied', 'Missing permission', 403),
-      () => json(Schema.encodeSync(MySchedule)(mySchedule())),
+      () => json(myScheduleAnswer(mySchedule())),
     );
     const loaded = await renderRoute(fake, `?date=${TIMELINE_DAY}`);
     const own = `${PATHS.mySchedule}?zoom=day&from=${W48}`;

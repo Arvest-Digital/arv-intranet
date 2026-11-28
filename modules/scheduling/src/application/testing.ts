@@ -12,12 +12,14 @@ import {
 import { type Holiday, OrgApi, type ResourceTerms, TeamId, type TeamRef } from '@arv/org';
 import { isOpenOn, type ProjectInfo, ProjectsApi, type ProjectType } from '@arv/projects';
 import { Effect, Exit, Layer, Option } from 'effect';
-import { Allocation, AllocationId, type Segment } from '../domain/allocation';
+import { Allocation, AllocationId, Segment } from '../domain/allocation';
 import { type LayoutPiece, LeaveAllocation, WorkAllocation } from '../domain/effort-allocation';
 import { AllocationNotFound, AllocationVersionConflict } from '../domain/errors';
 import {
   AllocationHistoryRepository,
+  type AllocationInWindow,
   AllocationRepository,
+  type DateWindow,
   ImportRunRepository,
   type NewHistoryEntry,
   type NewTermsHistoryEntry,
@@ -66,6 +68,51 @@ const cloneStore = (store: Store): Store => ({
   userNames: new Map(store.userNames),
   importRun: store.importRun,
 });
+
+/** A start + estimate allocation as `listInWindow` returns it (T12). */
+const effortInWindow =
+  (window: DateWindow) =>
+  ({ allocation: a, lastChangedBy, lastChangedAt }: StoredEffortAllocation): AllocationInWindow => {
+    const segments =
+      a.kind === 'work'
+        ? a.pieces.map(
+            (p) =>
+              new Segment({
+                startsOn: p.date,
+                endsOn: p.date,
+                startsAtMinute: p.startsAtMinute,
+                endsAtMinute: p.endsAtMinute,
+              }),
+          )
+        : [
+            new Segment({
+              startsOn: a.startsOn,
+              endsOn: a.endsOn,
+              startsAtMinute: null,
+              endsAtMinute: null,
+            }),
+          ];
+    return {
+      id: a.id,
+      employeeId: a.employeeId,
+      projectId: a.projectId,
+      version: a.version,
+      lastChangedBy,
+      lastChangedAt,
+      segments: segments.filter((s) => s.endsOn >= window.from && s.startsOn <= window.to),
+      ...(a.kind === 'work'
+        ? {
+            work: {
+              startsOn: a.startsOn,
+              startsAtMinute: a.startsAtMinute,
+              estimateMinutes: a.estimateMinutes,
+              title: a.title,
+              layout: a.pieces,
+            },
+          }
+        : {}),
+    };
+  };
 
 export const makeSchedulingFakes = () => {
   let store: Store = {
@@ -175,17 +222,22 @@ export const makeSchedulingFakes = () => {
     listInWindow: (window, filter = {}) =>
       Effect.sync(() =>
         [...store.allocations.values()]
-          .map(({ allocation, lastChangedBy, lastChangedAt }) => ({
-            id: allocation.id,
-            employeeId: allocation.employeeId,
-            projectId: allocation.projectId,
-            version: allocation.version,
-            lastChangedBy,
-            lastChangedAt,
-            segments: allocation.segments.filter(
-              (s) => s.endsOn >= window.from && s.startsOn <= window.to,
-            ),
-          }))
+          .map(
+            ({ allocation, lastChangedBy, lastChangedAt }): AllocationInWindow => ({
+              id: allocation.id,
+              employeeId: allocation.employeeId,
+              projectId: allocation.projectId,
+              version: allocation.version,
+              lastChangedBy,
+              lastChangedAt,
+              segments: allocation.segments.filter(
+                (s) => s.endsOn >= window.from && s.startsOn <= window.to,
+              ),
+            }),
+          )
+          // Start + estimate allocations (T06) as the adapter reads them: work as one-day
+          // segments with its terms and whole layout, leave as its whole-day segment (T12).
+          .concat([...store.effortAllocations.values()].map(effortInWindow(window)))
           .filter(
             (a) =>
               a.segments.length > 0 &&

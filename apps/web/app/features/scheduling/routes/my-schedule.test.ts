@@ -1,11 +1,17 @@
-import { MyDayView, MySchedule, MyTimeline } from '@arv/contracts/scheduling';
+import type { MyDayView } from '@arv/contracts/scheduling';
 import { cleanup, render, screen, within } from '@testing-library/react';
-import { Schema } from 'effect';
 import { createElement } from 'react';
 import { createRoutesStub } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
 import { fakeApi, json } from '../../../test/fake-api';
-import { dayViewFixture, mySchedule, myTimelineFixture } from '../test-data';
+import {
+  dayViewFixture,
+  myDayViewAnswer,
+  mySchedule,
+  myScheduleAnswer,
+  myTimelineAnswer,
+  myTimelineFixture,
+} from '../test-data';
 import MyScheduleRoute, { loader } from './my-schedule';
 
 const WEB = 'http://web.test';
@@ -49,7 +55,7 @@ const myDayView = (): MyDayView => {
   return { from: view.from, to: view.to, days: view.days, weeks: view.weeks, row };
 };
 
-const dayViewAnswer = () => json(Schema.encodeSync(MyDayView)(myDayView()));
+const dayViewAnswer = () => json(myDayViewAnswer(myDayView()));
 
 /** The day-view call the loader made: its path and query. */
 const dayCall = (fake: ReturnType<typeof fakeApi>) => {
@@ -60,7 +66,7 @@ const dayCall = (fake: ReturnType<typeof fakeApi>) => {
 describe('my schedule loader', () => {
   it('asks for the URL window and returns the own schedule (AC-17)', async () => {
     const { fake, result } = load(
-      () => json(Schema.encodeSync(MySchedule)(mySchedule())),
+      () => json(myScheduleAnswer(mySchedule())),
       '?from=2026-11-18&weeks=4',
     );
     expect(body(await result)).toMatchObject({
@@ -174,7 +180,7 @@ describe('my schedule loader, day zoom (schedule-daily-view AC-12)', () => {
 });
 
 describe('my schedule loader, own timeline (schedule-daily-view AC-30, flow 10)', () => {
-  const timelineAnswer = () => json(Schema.encodeSync(MyTimeline)(myTimelineFixture('taras')));
+  const timelineAnswer = () => json(myTimelineAnswer(myTimelineFixture('taras')));
 
   it('reads the own timeline for the day in the URL and returns it read only', async () => {
     const { fake, result } = load(timelineAnswer, '?zoom=timeline&date=2026-11-24');
