@@ -1,5 +1,5 @@
 ---
-status: Accepted
+status: Superseded
 owner: "dmitro.b"
 reviewers: ["Tech Lead"]
 updated_at: "2026-11-27"
@@ -10,7 +10,8 @@ ticket: "T28 (docs/features/schedule-daily-view/tasks/t28-decide-drag-and-drop-s
 
 # 0006 — Build the gesture island on native pointer events, without a drag-and-drop package
 
-- **Status:** Accepted
+- **Status:** Superseded
+- **Superseded by:** [schedule-effort-allocations ADR-0003](../../schedule-effort-allocations/adr/0003-drive-gestures-on-every-view-from-one-time-scaled-layer.md) (2026-11-28). Still native Pointer Events with no drag-and-drop package, but one shared gesture layer driven by a per-view time scale replaces the day-view-only island, the gestures are `move` and right-edge `end` only (keys M / E), and capture moves from the pressed element to one stable element owned by the layer, with no silent cancel on `lostpointercapture` (BRIEF D-12–D-14, R-3, R-6; T13 finding).
 - **Date:** 2026-11-27
 - **Deciders:** dmitro.b (author) for the Tech Lead, who owns PRD §8's drag-and-drop question. No dependency is added, so no package approval is needed.
 
