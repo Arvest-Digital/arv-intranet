@@ -17,7 +17,7 @@ import { api, resetDb, withDb } from '../../helpers';
 /**
  * T12 — employee-record endpoints (openapi.yaml `listEmployeeRecords`, `createEmployeeRecord`,
  * `getEmployeeRecord`, `updateEmployeeRecord`; AC-19a, AC-19b, AC-19, AC-20, AC-22) through the
- * real Worker and its own composition, with `CapacityImpactCheck` still on its no-op default.
+ * real Worker and its own composition, with `ScheduleReflowHook` still on its no-op default.
  */
 
 beforeEach(resetDb);

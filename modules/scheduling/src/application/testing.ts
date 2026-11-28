@@ -171,6 +171,31 @@ export const makeSchedulingFakes = () => {
       Effect.sync(() => {
         locks.push(employeeId);
       }),
+    lockEmployees: (employeeIds) =>
+      Effect.sync(() => {
+        locks.push(...[...new Set(employeeIds)].sort());
+      }),
+    employeesWithWorkFrom: (from, filter = {}) =>
+      Effect.sync(() =>
+        [
+          ...new Set(
+            [...store.effortAllocations.values()]
+              .map(({ allocation }) => allocation)
+              .filter(
+                (a) =>
+                  a.kind === 'work' &&
+                  (filter.projectId === undefined || a.projectId === filter.projectId) &&
+                  a.pieces.some((p) => p.date >= from),
+              )
+              .map((a) => a.employeeId),
+          ),
+        ].sort(),
+      ),
+    listForEmployees: (employeeIds) =>
+      Effect.flatMap(
+        Effect.forEach([...new Set(employeeIds)], (id) => allocations.listForEmployee(id)),
+        (queues) => Effect.succeed(queues.flat()),
+      ),
     findAllocation: (id) => Effect.sync(() => Option.fromNullable(store.effortAllocations.get(id))),
     listForEmployee: (employeeId) =>
       Effect.sync(() =>

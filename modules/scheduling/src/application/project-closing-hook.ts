@@ -1,59 +1,58 @@
 import { type ProjectId, Today, type UserId } from '@arv/kernel';
 import { OrgApi } from '@arv/org';
-import { type ClosingAllocation, type ClosingImpact, ProjectClosingHook } from '@arv/projects';
-import { Effect, Layer, Option } from 'effect';
 import {
-  type Allocation,
-  type AllocationUpdate,
-  addDays,
-  type IsoDate,
-  type Segment,
-  trimAt,
-} from '../domain/allocation';
-import { AllocationHistoryRepository, AllocationRepository } from './ports';
-
-/** No allocation runs past this date: the open end of «after the close date». */
-const END_OF_TIME: IsoDate = '9999-12-31';
+  type ClosingAllocation,
+  type ClosingImpact,
+  ProjectClosingHook,
+  type ProjectsApi,
+} from '@arv/projects';
+import { Effect, Either, Layer, Option } from 'effect';
+import { addDays, type IsoDate } from '../domain/allocation';
+import { type AllocationWrite, trimAt, type WorkAllocation } from '../domain/effort-allocation';
+import { loadEventQueues, storeEventWrites } from './allocations/events';
+import { type AllocationHistoryRepository, AllocationRepository } from './ports';
 
 /** An allocation of the closing project and what the close does to it. */
 interface Trim {
-  readonly allocation: Allocation;
-  readonly update: AllocationUpdate;
+  readonly allocation: WorkAllocation;
+  readonly write: AllocationWrite;
 }
 
 /**
- * The project's allocations running past `closeDate`, each with what `trimAt` makes of it: ended
- * on the close date (`trimmed`) or removed when it starts after it (`removed`). By resource, then
- * id. `trimAt` refuses a close date before today; projects checks that first, so it is a defect.
+ * The project's work running past `closeDate`, each with what `trimAt` makes of it: its estimate
+ * cut at the close date (`trimmed`) or removed when nothing is left (`removed`, D-17). By person,
+ * then start. The chain behind a cut allocation is not pulled back: other projects' work stays
+ * where it is (T09 ruling). `trimAt` refuses a close date before today; projects checks that
+ * first, so it is a defect. Read under the people's locks when `lock`.
  */
-const trimsFor = (projectId: ProjectId, closeDate: IsoDate) =>
+const trimsFor = (projectId: ProjectId, closeDate: IsoDate, lock: boolean) =>
   Effect.gen(function* () {
     const today = yield* (yield* Today).date;
-    const allocations = yield* AllocationRepository;
-    const after = yield* allocations.listInWindow(
-      { from: addDays(closeDate, 1), to: END_OF_TIME },
+    const employeeIds = yield* (yield* AllocationRepository).employeesWithWorkFrom(
+      addDays(closeDate, 1),
       { projectId },
     );
+    const queues = yield* loadEventQueues(employeeIds, today, lock);
     const trims: Trim[] = [];
-    for (const { id } of after) {
-      // The window read holds only the segments past the close date; the trim needs them all.
-      const stored = yield* allocations.findById(id);
-      if (Option.isNone(stored)) continue;
-      const { allocation } = stored.value;
-      const update = yield* Effect.orDie(trimAt(allocation, closeDate, today));
-      if (Option.isSome(update)) trims.push({ allocation, update: update.value });
+    for (const person of queues.people) {
+      for (const allocation of person.work) {
+        if (allocation.projectId !== projectId) continue;
+        const cut = trimAt(allocation, closeDate, { today });
+        if (Either.isLeft(cut)) return yield* Effect.die(cut.left);
+        if (Option.isSome(cut.right)) trims.push({ allocation, write: cut.right.value });
+      }
     }
     return trims;
   });
 
 /**
- * Critical flow 2, AC-25: what closing `projectId` on `closeDate` would do — the allocations that
- * will end on the close date and those starting after it that will be removed, each with its
- * resource and current dates. Read-only.
+ * Critical flow 2, AC-25: what closing `projectId` on `closeDate` would do — the allocations whose
+ * estimate will be cut at the close date and those that will be removed, each with its person and
+ * current dates. Read-only.
  */
 export const previewProjectClose = (projectId: ProjectId, closeDate: IsoDate) =>
   Effect.gen(function* () {
-    const trims = yield* trimsFor(projectId, closeDate);
+    const trims = yield* trimsFor(projectId, closeDate, false);
     if (trims.length === 0) return { endingAtCloseDate: [], removed: [] } as ClosingImpact;
     const org = yield* OrgApi;
 
@@ -76,11 +75,11 @@ export const previewProjectClose = (projectId: ProjectId, closeDate: IsoDate) =>
           fullName: resource?.fullName ?? '',
           team: team === undefined ? null : { id: team.id, name: team.name },
         },
-        startsOn: allocation.segments[0].startsOn,
-        endsOn: allocation.segments[allocation.segments.length - 1]?.endsOn ?? closeDate,
+        startsOn: allocation.startsOn,
+        endsOn: allocation.pieces[allocation.pieces.length - 1]?.date ?? allocation.startsOn,
       };
     };
-    const isRemoval = (t: Trim) => t.update.history.changeKind === 'removed';
+    const isRemoval = (t: Trim) => t.write.after === null;
     const impact: ClosingImpact = {
       endingAtCloseDate: trims.filter((t) => !isRemoval(t)).map(toClosing),
       removed: trims.filter(isRemoval).map(toClosing),
@@ -89,52 +88,31 @@ export const previewProjectClose = (projectId: ProjectId, closeDate: IsoDate) =>
   });
 
 /**
- * Critical flow 2, AC-25, AC-16: ends the project's allocations on `closeDate`, removes those
- * starting after it, and records each trim and removal in its history attributed to `closedBy`.
+ * Critical flow 2, AC-25, AC-16, schedule-effort-allocations D-17, AC-08: under the locks of the
+ * people with work of the project past `closeDate`, cuts each such estimate at the close date
+ * (`trimmed`) or removes it when nothing is left (`removed`), history attributed to `closedBy`.
  * Opens no transaction of its own: called inside the close's `UnitOfWork` (ADR-0006), it commits
- * or rolls back with the close date. A version changed meanwhile is a defect, rolling the close
- * back with it.
+ * or rolls back with the close date.
  */
 export const applyProjectClose = (projectId: ProjectId, closeDate: IsoDate, closedBy: UserId) =>
   Effect.gen(function* () {
-    const trims = yield* trimsFor(projectId, closeDate);
-    const allocations = yield* AllocationRepository;
-    const history = yield* AllocationHistoryRepository;
-
-    for (const { allocation, update } of trims) {
-      const [first, ...rest] = update.segments;
-      if (first === undefined) {
-        yield* Effect.orDie(allocations.delete(allocation.id, allocation.version));
-      } else {
-        yield* Effect.orDie(
-          allocations.update(
-            allocation.id,
-            allocation.version,
-            [first, ...rest] as [Segment, ...Segment[]],
-            closedBy,
-          ),
-        );
-      }
-      yield* history.append({
-        allocationId: allocation.id,
-        employeeId: allocation.employeeId,
-        projectId: allocation.projectId,
-        entry: update.history,
-        changedBy: closedBy,
-      });
-    }
+    const trims = yield* trimsFor(projectId, closeDate, true);
+    yield* storeEventWrites(
+      trims.map((t) => t.write),
+      closedBy,
+    );
   });
 
 /**
  * Scheduling's `ProjectClosingHook` for projects (ADR-0007), wired by the host. Captures the
- * repositories, the org facade and `Today` when built, so the port's methods need nothing; their
- * reads and writes join the caller's open `UnitOfWork`.
+ * repositories, the org and projects facades and `Today` when built, so the port's methods need
+ * nothing; their reads and writes join the caller's open `UnitOfWork`.
  */
 export const ProjectClosingHookLive = Layer.effect(
   ProjectClosingHook,
   Effect.gen(function* () {
     const context = yield* Effect.context<
-      AllocationRepository | AllocationHistoryRepository | OrgApi | Today
+      AllocationRepository | AllocationHistoryRepository | OrgApi | ProjectsApi | Today
     >();
     return {
       preview: (projectId, closeDate) =>

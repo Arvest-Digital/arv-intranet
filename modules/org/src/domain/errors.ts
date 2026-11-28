@@ -116,77 +116,17 @@ export class DuplicateHolidayDate extends Schema.TaggedError<DuplicateHolidayDat
   { holidayDate: Schema.String },
 ) {}
 
-const NonNegative = Schema.Number.pipe(Schema.nonNegative());
-
-/** Why a day stops being worked with the change: a new public holiday or a weekday no longer worked. */
-export const DayLossReason = Schema.Literal('public_holiday', 'not_a_working_day');
-export type DayLossReason = typeof DayLossReason.Type;
-
-/** An overbooked day of an `OverbookedWeek` after the change, in minutes («Thu 24 Dec (+4h)»). */
-export const OverbookedDayOfWeek = Schema.Struct({
-  /** `YYYY-MM-DD`. */
-  date: Schema.String,
-  capacityMinutes: NonNegative,
-  allocatedMinutes: NonNegative,
-  overMinutes: NonNegative,
-});
-export type OverbookedDayOfWeek = typeof OverbookedDayOfWeek.Type;
-
 /**
- * A day of an `OverbookedWeek`, from today on, that the change takes out of the working week while
- * hours were booked on it (design V3: «Fri 27 Nov — no longer a working day, 8h booked»). Its hours
- * lapse, or spread over the remaining working days for a weekly rate when the working days change.
+ * `org.capacity_confirmation_required`: a holiday or terms change would move scheduled work
+ * (schedule-effort-allocations D-07, T09) — `allocations` of `people`; nothing was saved until the
+ * user confirms. Replaces the overbooked-weeks warning (D-16); the contract code stays.
  */
-export const LostDayOfWeek = Schema.Struct({
-  /** `YYYY-MM-DD`. */
-  date: Schema.String,
-  reason: DayLossReason,
-  /** What was booked on it before the change. */
-  bookedMinutes: NonNegative,
-});
-export type LostDayOfWeek = typeof LostDayOfWeek.Type;
-
-/**
- * A resource's week that a capacity change would overbook (AC-19c), judged per day and per week
- * (schedule-daily-view AC-07): its own minutes over (0 when only its days are), the days that would
- * become overbooked and — unless withheld, see `withoutFigures` — its allocated and capacity minutes
- * after the change, those days' figures and the booked days it stops working (design V3).
- */
-export const OverbookedWeek = Schema.Struct({
-  employeeId: Schema.String,
-  /** The Monday of the week, `YYYY-MM-DD`. */
-  weekStart: Schema.String,
-  allocatedMinutes: Schema.optional(NonNegative),
-  capacityMinutes: Schema.optional(NonNegative),
-  overMinutes: NonNegative,
-  /** `YYYY-MM-DD`, in date order. */
-  overbookedDays: Schema.Array(Schema.String),
-  /** The same days with their figures, in date order. */
-  daysOver: Schema.optional(Schema.Array(OverbookedDayOfWeek)),
-  /** Booked days the change takes out of the working week, in date order. */
-  daysLost: Schema.optional(Schema.Array(LostDayOfWeek)),
-});
-export type OverbookedWeek = typeof OverbookedWeek.Type;
-
-/**
- * The week without the figures behind its verdict — only its minutes over and its overbooked
- * days, as before schedule-daily-view T34. A week's capacity and booked hours reveal an employment
- * end (a full-timer at 16 of 40 hours) to whoever may not see one (AC-22, QG-2).
- */
-export const withoutFigures = ({
-  employeeId,
-  weekStart,
-  overMinutes,
-  overbookedDays,
-}: OverbookedWeek): OverbookedWeek => ({ employeeId, weekStart, overMinutes, overbookedDays });
-
-/**
- * `org.capacity_confirmation_required`: a change to contract hours, working days or the holiday
- * list would overbook these weeks; nothing was saved until the user confirms (AC-19c, AC-27).
- */
-export class CapacityConfirmationRequired extends Schema.TaggedError<CapacityConfirmationRequired>()(
-  'CapacityConfirmationRequired',
-  { overbookedWeeks: Schema.NonEmptyArray(OverbookedWeek) },
+export class ReflowConfirmationRequired extends Schema.TaggedError<ReflowConfirmationRequired>()(
+  'ReflowConfirmationRequired',
+  {
+    allocations: Schema.Int.pipe(Schema.positive()),
+    people: Schema.Int.pipe(Schema.positive()),
+  },
 ) {}
 
 // --- Import (AC-30, AC-31) -----------------------------------------------------------------------

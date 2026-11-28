@@ -114,6 +114,24 @@ export class AllocationRepository extends Context.Tag('scheduling/AllocationRepo
      * inside `UnitOfWork.transactional`, before reading the person's queue.
      */
     readonly lockEmployee: (employeeId: EmployeeId) => Effect.Effect<void>;
+    /**
+     * `lockEmployee` for several people at once (events, schedule-effort-allocations T09): one
+     * statement, the locks taken in id order so two events never deadlock. Same rules: inside the
+     * unit of work, before reading the queues.
+     */
+    readonly lockEmployees: (employeeIds: ReadonlyArray<EmployeeId>) => Effect.Effect<void>;
+    /**
+     * The people with start + estimate work laid out on `from` or later (optionally only work of
+     * `projectId`), by id: whom an event from `from` on can move or trim.
+     */
+    readonly employeesWithWorkFrom: (
+      from: IsoDate,
+      filter?: { readonly projectId?: ProjectId },
+    ) => Effect.Effect<ReadonlyArray<EmployeeId>>;
+    /** `listForEmployee` for several people in one read: their allocations, ordered by start. */
+    readonly listForEmployees: (
+      employeeIds: ReadonlyArray<EmployeeId>,
+    ) => Effect.Effect<ReadonlyArray<EffortAllocation>>;
     /** The allocation on start + estimate with its stored layout. */
     readonly findAllocation: (
       id: AllocationId,

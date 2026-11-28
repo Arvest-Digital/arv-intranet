@@ -14,7 +14,7 @@ import {
   seedUserAccessRoles,
   seedUsers,
 } from '@arv/db/testing';
-import { CapacityImpactCheck, type OverbookedWeek } from '@arv/org';
+import { type ReflowPreview, ScheduleReflowHook } from '@arv/org';
 import { orgRoutes } from '@arv/org/http';
 import { Effect, Layer } from 'effect';
 import { Hono } from 'hono';
@@ -28,9 +28,9 @@ import { api, resetDb, withDb } from '../../helpers';
 /**
  * T13 — team and public-holiday endpoints (openapi.yaml `listTeams`, `createTeam`, `updateTeam`,
  * `deleteTeam`, `listPublicHolidays`, `createPublicHoliday`, `deletePublicHoliday`; AC-19d,
- * AC-27, AC-28, api-sync-report D-5) through the real Worker. The capacity warning is checked
- * against the host's own composition with `CapacityImpactCheck` stubbed; scheduling's real
- * check is covered in `composition/ports.test.ts`.
+ * AC-27, AC-28, api-sync-report D-5) through the real Worker. The «what will move» confirmation
+ * is checked against the host's own composition with `ScheduleReflowHook` stubbed; scheduling's
+ * real hook is covered in `scheduling/event-reflow.test.ts`.
  */
 
 beforeEach(resetDb);
@@ -49,13 +49,13 @@ const request = ({ method = 'GET', token, body }: Call = {}) => {
 const call = (path: string, init: Call = {}) => api(path, request(init));
 
 /**
- * The host's authenticate + composition with org's routes, but `CapacityImpactCheck` reporting
- * `weeks` for every change (the stub merges last, so it wins over scheduling's).
+ * The host's authenticate + composition with org's routes, but `ScheduleReflowHook` reporting
+ * `moves` for every change (the stub merges last, so it wins over scheduling's).
  */
-const callWithImpact = (weeks: ReadonlyArray<OverbookedWeek>, path: string, init: Call = {}) => {
-  const stub = Layer.succeed(CapacityImpactCheck, {
-    termsChange: () => Effect.succeed(weeks),
-    holidayAdded: () => Effect.succeed(weeks),
+const callWithMoves = (moves: ReflowPreview, path: string, init: Call = {}) => {
+  const stub = Layer.succeed(ScheduleReflowHook, {
+    preview: () => Effect.succeed(moves),
+    apply: () => Effect.succeed(moves),
   });
   const app = new Hono<AppEnv>()
     .use(authenticate())
@@ -329,22 +329,11 @@ describe('public holidays (AC-27, AC-28)', () => {
     expect((await rows('public_holidays')).map((h) => h.name)).toEqual(['Last day']);
   });
 
-  it('409 org.capacity_confirmation_required when the check reports impact; saved on confirm (AC-19c)', async () => {
-    const { keeper, lead } = await setup();
-    const weeks: OverbookedWeek[] = [
-      {
-        employeeId: lead.id,
-        weekStart: '2026-12-28',
-        allocatedMinutes: 2400,
-        capacityMinutes: 1920,
-        overMinutes: 480,
-        overbookedDays: [],
-        daysOver: [],
-        daysLost: [],
-      },
-    ];
+  it('409 org.capacity_confirmation_required naming what the holiday moves; saved on confirm (T09)', async () => {
+    const { keeper } = await setup();
+    const moves = { allocations: 4, people: 2 };
 
-    const warned = await callWithImpact(weeks, '/org/public-holidays', {
+    const warned = await callWithMoves(moves, '/org/public-holidays', {
       method: 'POST',
       token: keeper,
       body: monday,
@@ -353,90 +342,18 @@ describe('public holidays (AC-27, AC-28)', () => {
     expect(await errorOf(warned)).toEqual({
       _tag: 'ConfirmationRequired',
       code: 'org.capacity_confirmation_required',
-      message: '1 resource-week would become overbooked',
-      details: {
-        overbookedWeeks: [
-          {
-            employee: {
-              id: lead.id,
-              fullName: 'Test User 1',
-              team: expect.objectContaining({ name: 'Platform' }),
-            },
-            weekStart: '2026-12-28',
-            // The keeper does not manage employee records: no figures (QG-2, test below).
-            overMinutes: 480,
-            overbookedDays: [],
-          },
-        ],
-      },
+      message: '4 allocations of 2 people will move',
+      details: { overbookedWeeks: [], reflow: moves },
     });
     expect(await rows('public_holidays')).toEqual([]);
 
-    const confirmed = await callWithImpact(weeks, '/org/public-holidays', {
+    const confirmed = await callWithMoves(moves, '/org/public-holidays', {
       method: 'POST',
       token: keeper,
       body: { ...monday, confirm: true },
     });
     expect(confirmed.status).toBe(201);
     expect(await rows('public_holidays')).toHaveLength(1);
-  });
-
-  it('sends the impact figures only to a holiday keeper who also manages employee records (QG-2)', async () => {
-    const { keeper, lead } = await setup();
-    // A keeper who also holds org:manage-employee-records, and so may see employment ends.
-    const both = await withDb(async (db) => {
-      const [user] = await seedUsers(db, [makeUser()]);
-      const [role] = await seedAccessRoles(db, [
-        makeAccessRole({
-          name: 'Keeping managers',
-          permissionKeys: ['org:manage-holiday-list', 'org:manage-employee-records'],
-        }),
-      ]);
-      await seedUserAccessRoles(db, [{ userId: user!.id, accessRoleId: role!.id }]);
-      const [session] = await seedSessions(db, [makeSession({ userId: user!.id })]);
-      return session!.token;
-    });
-    // 16 of 32 hours: an employment end on Wednesday would show in the capacity.
-    const figures = {
-      allocatedMinutes: 1200,
-      capacityMinutes: 960,
-      daysOver: [
-        { date: '2026-12-30', capacityMinutes: 480, allocatedMinutes: 720, overMinutes: 240 },
-      ],
-      daysLost: [{ date: '2026-12-28', reason: 'public_holiday' as const, bookedMinutes: 480 }],
-    };
-    const week = {
-      employeeId: lead.id,
-      weekStart: '2026-12-28',
-      overMinutes: 240,
-      overbookedDays: ['2026-12-30'],
-    };
-    const weekOf = async (token: string) => {
-      const res = await callWithImpact([{ ...week, ...figures }], '/org/public-holidays', {
-        method: 'POST',
-        token,
-        body: monday,
-      });
-      expect(res.status).toBe(409);
-      const details = (await errorOf(res)).details as { overbookedWeeks: unknown[] };
-      return details.overbookedWeeks[0];
-    };
-    const employee = { id: lead.id, fullName: 'Test User 1', team: expect.anything() };
-
-    expect(await weekOf(keeper)).toStrictEqual({
-      employee,
-      weekStart: '2026-12-28',
-      overMinutes: 240,
-      overbookedDays: ['2026-12-30'],
-    });
-    expect(await weekOf(both)).toStrictEqual({
-      employee,
-      weekStart: '2026-12-28',
-      overMinutes: 240,
-      overbookedDays: ['2026-12-30'],
-      ...figures,
-    });
-    expect(await rows('public_holidays')).toEqual([]);
   });
 
   it('409 org.duplicate_holiday_date for a date already on the list', async () => {

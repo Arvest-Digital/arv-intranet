@@ -252,8 +252,8 @@ export const storeWrites = (
 /**
  * `storeWrites` for a save that creates the allocation it is about (create, book leave): no
  * version was sent, and the person's queue was read under their lock, so a guarded write that
- * misses is a defect. The import stores through it too (T11). (The project-closing hook takes no
- * lock yet; T09 moves it onto it.)
+ * misses is a defect. The import (T11) and the project-closing hook (T09) store through it
+ * too, under the same per-person locks.
  */
 export const storeNewWrites = (
   queue: Pick<PersonQueue, 'employeeId'>,

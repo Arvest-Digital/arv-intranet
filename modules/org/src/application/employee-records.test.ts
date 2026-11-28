@@ -114,7 +114,7 @@ describe('employee records: authorization (AC-22)', () => {
     });
     expect(reads).toEqual([]);
     expect(fakes.snapshot()).toEqual(before);
-    expect(fakes.impact.calls).toBe(0);
+    expect(fakes.reflow.previews).toEqual([]);
   });
 
   it('refuses an anonymous caller', async () => {
@@ -302,24 +302,23 @@ describe('changeEmployeeRecord', () => {
       version: 2,
       lastChangedBy: editor,
     });
-    expect(fakes.impact.calls).toBe(1);
+    expect(fakes.reflow.previews).toHaveLength(1);
+    expect(fakes.reflow.applied).toMatchObject([
+      {
+        change: {
+          kind: 'terms_changed',
+          employeeId: record.id,
+          before: { contractMinutes: record.contractMinutes },
+          after: { contractMinutes: 1440, workingDays: [1, 2, 3] },
+        },
+        changedBy: editor,
+      },
+    ]);
   });
 
-  it('AC-19c: asks for confirmation listing the weeks that would overbook, saving nothing', async () => {
+  it('T09: asks for confirmation naming what the change moves, saving and reflowing nothing', async () => {
     const { fakes, manager, record } = seeded();
-    const weeks = [
-      {
-        employeeId: record.id,
-        weekStart: '2026-11-23',
-        allocatedMinutes: 2400,
-        capacityMinutes: 1920,
-        overMinutes: 480,
-        overbookedDays: [],
-        daysOver: [],
-        daysLost: [],
-      },
-    ];
-    fakes.impact.weeks = weeks;
+    fakes.reflow.moves = { allocations: 3, people: 1 };
     const before = fakes.snapshot();
 
     const result = await run(
@@ -329,26 +328,17 @@ describe('changeEmployeeRecord', () => {
     );
 
     expect(left(result)).toMatchObject({
-      _tag: 'CapacityConfirmationRequired',
-      overbookedWeeks: weeks,
+      _tag: 'ReflowConfirmationRequired',
+      allocations: 3,
+      people: 1,
     });
     expect(fakes.snapshot()).toEqual(before);
+    expect(fakes.reflow.applied).toEqual([]);
   });
 
-  it('AC-19c: saves once confirmed, whatever the impact', async () => {
+  it('T09: saves once confirmed without a preview, and reflows', async () => {
     const { fakes, manager, record } = seeded();
-    fakes.impact.weeks = [
-      {
-        employeeId: record.id,
-        weekStart: '2026-11-23',
-        allocatedMinutes: 2400,
-        capacityMinutes: 1920,
-        overMinutes: 480,
-        overbookedDays: [],
-        daysOver: [],
-        daysLost: [],
-      },
-    ];
+    fakes.reflow.moves = { allocations: 3, people: 1 };
 
     const saved = right(
       await run(
@@ -359,23 +349,12 @@ describe('changeEmployeeRecord', () => {
     );
 
     expect(saved).toMatchObject({ contractMinutes: 1440, version: 2 });
-    expect(fakes.impact.calls).toBe(0);
+    expect(fakes.reflow.previews).toEqual([]);
+    expect(fakes.reflow.applied).toHaveLength(1);
   });
 
-  it('AC-21: a new end date saves without a capacity check, allocations untouched', async () => {
+  it('D-17: a new end date is previewed and applied (scheduling trims past it)', async () => {
     const { fakes, manager, record } = seeded();
-    fakes.impact.weeks = [
-      {
-        employeeId: record.id,
-        weekStart: '2026-12-07',
-        allocatedMinutes: 2460,
-        capacityMinutes: 2400,
-        overMinutes: 60,
-        overbookedDays: [],
-        daysOver: [],
-        daysLost: [],
-      },
-    ];
 
     const saved = right(
       await run(
@@ -386,10 +365,18 @@ describe('changeEmployeeRecord', () => {
     );
 
     expect(saved.employmentEnd).toBe('2026-12-15');
-    expect(fakes.impact.calls).toBe(0);
+    expect(fakes.reflow.applied).toMatchObject([
+      {
+        change: {
+          kind: 'terms_changed',
+          before: { employmentEnd: null },
+          after: { employmentEnd: '2026-12-15' },
+        },
+      },
+    ]);
   });
 
-  it('does not run the capacity check when hours and days are resent unchanged', async () => {
+  it('calls no hook when hours and days are resent unchanged', async () => {
     const { fakes, manager, record } = seeded();
     right(
       await run(
@@ -403,19 +390,12 @@ describe('changeEmployeeRecord', () => {
         managerActor(manager),
       ),
     );
-    expect(fakes.impact.calls).toBe(0);
+    expect(fakes.reflow.previews).toEqual([]);
+    expect(fakes.reflow.applied).toEqual([]);
   });
 
-  it('AC-27: sets the working-day start to 08:00, capacity unchanged and no capacity check', async () => {
+  it('AC-27: sets the working-day start to 08:00, capacity unchanged, work reflowed (T09)', async () => {
     const { fakes, manager, record } = seeded();
-    fakes.impact.weeks = [
-      {
-        employeeId: record.id,
-        weekStart: '2026-11-23',
-        overMinutes: 60,
-        overbookedDays: [],
-      },
-    ];
 
     const saved = right(
       await run(
@@ -432,7 +412,9 @@ describe('changeEmployeeRecord', () => {
       workingDays: record.workingDays,
       version: 2,
     });
-    expect(fakes.impact.calls).toBe(0);
+    expect(fakes.reflow.applied).toMatchObject([
+      { change: { kind: 'terms_changed', after: { workingDayStart: 480 } } },
+    ]);
   });
 
   it('AC-27: keeps the stored start when none is sent', async () => {
@@ -595,7 +577,7 @@ describe('changeEmployeeRecord', () => {
       _tag: 'EmployeeRecordVersionConflict',
       current: { fullName: 'Test User 5', version: 2, lastChangedBy: other },
     });
-    expect(fakes.impact.calls).toBe(0);
+    expect(fakes.reflow.previews).toEqual([]);
   });
 
   it('a save that loses the race re-reads and answers a conflict', async () => {

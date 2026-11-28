@@ -1,6 +1,6 @@
 import { Database, type DbError, type Executor, query } from '@arv/db';
 import { EmployeeId, ProjectId, UserId } from '@arv/kernel';
-import { and, asc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNotNull, lte, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { Effect, Layer, Option } from 'effect';
 import {
@@ -24,6 +24,8 @@ type AllocationRow = typeof allocations.$inferSelect;
 
 /** Rows per batched INSERT in `insertMany`: 5 bind parameters each, far below the 65,535 limit. */
 const BATCH_SIZE = 1000;
+/** Rows per guarded batch UPDATE / DELETE in `applyWrites`: 7 bind parameters each. */
+const GUARDED_BATCH_SIZE = 500;
 type SegmentRow = typeof allocationSegments.$inferSelect;
 type SegmentField = 'startsOn' | 'endsOn' | 'startsAtMinute' | 'endsAtMinute';
 
@@ -336,6 +338,61 @@ export const DrizzleAllocationRepositoryLive = Layer.effect(
           ),
         ).pipe(Effect.asVoid),
 
+      // One statement, ids in a fixed order: two events locking overlapping sets of people take
+      // the locks in the same order, so they wait for each other instead of deadlocking.
+      lockEmployees: (employeeIds) => {
+        const ids = [...new Set(employeeIds)].sort();
+        if (ids.length === 0) return Effect.void;
+        // A VALUES list is scanned in the order written, one lock per row.
+        const rows = sql.join(
+          ids.map((id) => sql`(${`scheduling.employee:${id}`})`),
+          sql`, `,
+        );
+        return run(
+          query((db) =>
+            db.execute(
+              sql`SELECT pg_advisory_xact_lock(hashtextextended(t.k, 0)) FROM (VALUES ${rows}) AS t(k)`,
+            ),
+          ),
+        ).pipe(Effect.asVoid);
+      },
+
+      // `idx_allocation_segments_ends_on_starts_on` finds the days, the join their owners.
+      employeesWithWorkFrom: (from, filter = {}) =>
+        run(
+          query((db) =>
+            db
+              .selectDistinct({ employeeId: allocations.employeeId })
+              .from(allocationSegments)
+              .innerJoin(allocations, eq(allocations.id, allocationSegments.allocationId))
+              .where(
+                and(
+                  gte(allocationSegments.endsOn, from),
+                  isNotNull(allocations.estimateMinutes),
+                  filter.projectId === undefined
+                    ? undefined
+                    : eq(allocations.projectId, filter.projectId),
+                ),
+              )
+              .orderBy(asc(allocations.employeeId)),
+          ),
+        ).pipe(Effect.map((rows) => rows.map((r) => EmployeeId.make(r.employeeId)))),
+
+      listForEmployees: (employeeIds) => {
+        const ids = [...new Set(employeeIds)];
+        if (ids.length === 0) return Effect.succeed([]);
+        return run(
+          query(async (db) => {
+            const rows = await db
+              .select()
+              .from(allocations)
+              .where(inArray(allocations.employeeId, ids));
+            const found = await withSegments(db, rows);
+            return found.map(({ row, segments }) => toEffort(row, segments)).sort(byStart);
+          }),
+        );
+      },
+
       findAllocation: (id) =>
         run(
           query(async (db) => {
@@ -364,8 +421,8 @@ export const DrizzleAllocationRepositoryLive = Layer.effect(
           }),
         ),
 
-      // Allocation rows one guarded statement each (a miss must name its allocation); segments of
-      // every updated or deleted allocation in one DELETE, the new layouts in batched INSERTs.
+      // Inserts in one statement, guarded updates and deletes in batched statements; segments of
+      // every updated allocation in one DELETE, the new layouts in batched INSERTs.
       applyWrites: (writes, changedBy) => {
         type Miss = { id: AllocationId; expectedVersion: number; currentVersion: number | null };
         const apply = async (db: Executor): Promise<Miss | null> => {
@@ -385,30 +442,47 @@ export const DrizzleAllocationRepositoryLive = Layer.effect(
               }),
             );
           }
-          const replaced: string[] = [];
-          for (const w of writes) {
-            if (w.before === null) continue;
-            const expectedVersion = w.before.version;
-            const where = byVersion(w.before.id, expectedVersion);
-            const [row] =
-              w.after === null
-                ? await db.delete(allocations).where(where).returning({ id: allocations.id })
-                : await db
-                    .update(allocations)
-                    .set({
-                      ...termsColumns(w.after),
-                      version: w.after.version,
-                      lastChangedBy: changedBy,
-                      lastChangedAt: sql`now()`,
-                    })
-                    .where(where)
-                    .returning({ id: allocations.id });
-            if (row === undefined) {
-              const { currentVersion } = (await missed(db, w.before.id)).missed;
-              return { id: w.before.id, expectedVersion, currentVersion };
-            }
-            if (w.after !== null) replaced.push(w.before.id);
+          // Guarded updates and deletes in batched statements (an event writes hundreds, T09):
+          // each matches only rows still at the expected version; the first write whose row did
+          // not match is then named by `missed`.
+          const updates = writes.filter((w) => w.before !== null && w.after !== null);
+          const deletes = writes.filter((w) => w.before !== null && w.after === null);
+          const matched = new Set<string>();
+          for (let i = 0; i < updates.length; i += GUARDED_BATCH_SIZE) {
+            const rows = sql.join(
+              updates.slice(i, i + GUARDED_BATCH_SIZE).map((w) => {
+                const after = w.after as EffortAllocation;
+                const t = termsColumns(after);
+                return sql`(${(w.before as EffortAllocation).id}::uuid, ${(w.before as EffortAllocation).version}::int, ${t.startsOn}::date, ${t.startsAtMinute}::int, ${t.estimateMinutes}::int, ${t.title}::varchar, ${after.version}::int)`;
+              }),
+              sql`, `,
+            );
+            const { rows: hit } = await db.execute<{ id: string }>(
+              sql`UPDATE ${allocations} AS a SET starts_on = v.starts_on, starts_at_minute = v.starts_at_minute, estimate_minutes = v.estimate_minutes, title = v.title, version = v.version, last_changed_by = ${changedBy}::uuid, last_changed_at = now() FROM (VALUES ${rows}) AS v(id, expected, starts_on, starts_at_minute, estimate_minutes, title, version) WHERE a.id = v.id AND a.version = v.expected RETURNING a.id`,
+            );
+            for (const r of hit) matched.add(r.id);
           }
+          for (let i = 0; i < deletes.length; i += GUARDED_BATCH_SIZE) {
+            const rows = sql.join(
+              deletes
+                .slice(i, i + GUARDED_BATCH_SIZE)
+                .map(
+                  (w) =>
+                    sql`(${(w.before as EffortAllocation).id}::uuid, ${(w.before as EffortAllocation).version}::int)`,
+                ),
+              sql`, `,
+            );
+            const { rows: hit } = await db.execute<{ id: string }>(
+              sql`DELETE FROM ${allocations} AS a USING (VALUES ${rows}) AS v(id, expected) WHERE a.id = v.id AND a.version = v.expected RETURNING a.id`,
+            );
+            for (const r of hit) matched.add(r.id);
+          }
+          for (const w of writes) {
+            if (w.before === null || matched.has(w.before.id)) continue;
+            const { currentVersion } = (await missed(db, w.before.id)).missed;
+            return { id: w.before.id, expectedVersion: w.before.version, currentVersion };
+          }
+          const replaced = updates.map((w) => (w.before as EffortAllocation).id);
           // Deleted allocations lose their segments by ON DELETE CASCADE.
           if (replaced.length > 0)
             await db

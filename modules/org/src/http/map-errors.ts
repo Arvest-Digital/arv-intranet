@@ -2,7 +2,6 @@ import { EmployeeId } from '@arv/kernel';
 import { Effect } from 'effect';
 import { describeEmployeeRecord, employeeRefs } from '../application/employee-records';
 import {
-  capacityConfirmationRequired,
   type DescribedOrgError,
   employeeRecordVersionConflict,
   isDescribedOrgError,
@@ -27,11 +26,6 @@ const describeFailure = (error: DescribedOrgError) =>
         return yield* Effect.fail(
           employeeRecordVersionConflict(yield* describeEmployeeRecord(error.current)),
         );
-      case 'CapacityConfirmationRequired': {
-        const weeks = error.overbookedWeeks;
-        const refs = yield* employeeRefs(weeks.map((w) => EmployeeId.make(w.employeeId)));
-        return yield* Effect.fail(capacityConfirmationRequired(weeks, refs));
-      }
     }
   });
 
