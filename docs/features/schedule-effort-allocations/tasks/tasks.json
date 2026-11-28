@@ -17,7 +17,7 @@
       ],
       "estimate": "S",
       "stage": "S1",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T02",
@@ -33,7 +33,7 @@
       ],
       "estimate": "S",
       "stage": "S1",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T03",
@@ -52,7 +52,7 @@
       ],
       "estimate": "M",
       "stage": "S1",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T04",
@@ -68,7 +68,7 @@
       ],
       "estimate": "L",
       "stage": "S1",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T05",
@@ -84,7 +84,7 @@
       ],
       "estimate": "M",
       "stage": "S1",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T06",
@@ -103,7 +103,7 @@
       ],
       "estimate": "L",
       "stage": "S1",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T07",
@@ -123,7 +123,7 @@
       ],
       "estimate": "M",
       "stage": "S1",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T08",
@@ -144,7 +144,7 @@
       ],
       "estimate": "L",
       "stage": "S1",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T09",
@@ -165,7 +165,7 @@
       ],
       "estimate": "L",
       "stage": "S1",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T10",
@@ -183,7 +183,7 @@
       ],
       "estimate": "M",
       "stage": "S1",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T11",
@@ -201,7 +201,7 @@
       ],
       "estimate": "S",
       "stage": "S1",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T12",
@@ -221,7 +221,7 @@
       ],
       "estimate": "M",
       "stage": "S1",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T13",
@@ -236,7 +236,7 @@
       ],
       "estimate": "S",
       "stage": "S2",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T14",
@@ -254,7 +254,7 @@
       ],
       "estimate": "M",
       "stage": "S2",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T15",
@@ -366,7 +366,7 @@
       ],
       "estimate": "S",
       "stage": "S2",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T21",

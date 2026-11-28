@@ -8,7 +8,7 @@ files_hint: ["docs/features/schedule-effort-allocations/adr/0001-lay-out-allocat
 owner: "TBD lead"
 estimate: "S"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T01 — Record the effort-allocation model as ADRs: start + estimate laid out over working hours, per-person queue with ripple and split
