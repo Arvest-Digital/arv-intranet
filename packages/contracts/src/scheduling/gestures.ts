@@ -1,7 +1,15 @@
 import { Schema } from 'effect';
 import { IsoDate } from '../org/values';
-import { BoardCell, MyDayViewQuery, WeekMinutes } from './reads';
-import { AllocationImpact } from './writes';
+import {
+  AllocationInstant,
+  AllocationMove,
+  AllocationOverflow,
+  BoardCell,
+  Minutes,
+  MyDayViewQuery,
+  WeekMinutes,
+} from './reads';
+import { AllocationImpact, AllocationTermsRule } from './writes';
 
 // The stage 2 gesture outcome table (openapi.yaml `getGestureOutcomes`; schedule-daily-view
 // AC-13–AC-16, AC-19; ADR-0004). Read only: the drop is the ordinary `updateAllocation`.
@@ -67,3 +75,81 @@ export type GestureOutcomeTableEncoded = typeof GestureOutcomeTable.Encoded;
 /** `getGestureOutcomes` query: the gesture kind and the day view's window (`WindowFrom`, `DayWindowWeeks`). */
 export const GestureOutcomesQuery = Schema.Struct({ kind: GestureKind, ...MyDayViewQuery.fields });
 export type GestureOutcomesQuery = typeof GestureOutcomesQuery.Type;
+
+// ───────────── schedule-effort-allocations (T07): outcome table with ripple, per view scale ─────────────
+// docs/features/schedule-effort-allocations/contracts/openapi.yaml; ADR-0003. Served by T10 at
+// `GET /scheduling/allocations/{id}/gesture-outcomes?kind=move|end&scale=week|day|quarter`. Sits
+// beside the stage 2 table above until T10 / T15 move over and remove it.
+
+/** OpenAPI `GestureStepKind` (D-14): move the start (estimate kept), or drag the right edge (estimate). */
+export const GestureStepKind = Schema.Literal('move', 'end');
+export type GestureStepKind = typeof GestureStepKind.Type;
+
+/**
+ * OpenAPI `GestureScale` (D-13, ADR-0003 «Steps per view»): `week` = one working day (weeks board),
+ * `day` = one working hour (week view), `quarter` = 15 working minutes (day timeline).
+ */
+export const GestureScale = Schema.Literal('week', 'day', 'quarter');
+export type GestureScale = typeof GestureScale.Type;
+
+/**
+ * OpenAPI `GestureStepRefusal`: what the drop would refuse at this step — the period rules kept for
+ * the edited allocation (employment period, project open at the start) and a closed project. The
+ * past is not refused any more: it is confirmed (`touchesPast`, D-09).
+ */
+export const GestureStepRefusal = Schema.Struct({
+  code: Schema.Literal(
+    'scheduling.outside_employment_period',
+    'scheduling.past_project_close_date',
+    'scheduling.project_closed',
+  ),
+  rules: Schema.Array(AllocationTermsRule),
+  lastBookableDate: Schema.NullOr(IsoDate),
+});
+export type GestureStepRefusal = typeof GestureStepRefusal.Type;
+
+/**
+ * OpenAPI `GestureStepOutcome` (AC-09, AC-10, D-16): the allocation after letting go at this step,
+ * every other allocation of the person that would move (`shifted`, D-05, D-06), whether the change
+ * touches days before today (`touchesPast`: the drop asks to confirm, AC-06) and whether the
+ * allocation would run past a limit (`overflow`: saved, marked needs attention, AC-08).
+ * `estimateMinutes` is null for leave, which drags by whole days (D-11).
+ */
+export const GestureStepOutcome = Schema.Struct({
+  /** Signed steps of the scale from the current position. */
+  steps: Schema.Int,
+  startsAt: AllocationInstant,
+  endsAt: AllocationInstant,
+  estimateMinutes: Schema.NullOr(Minutes),
+  shifted: Schema.Array(AllocationMove),
+  touchesPast: Schema.Boolean,
+  overflow: AllocationOverflow,
+  refusal: Schema.NullOr(GestureStepRefusal),
+});
+export type GestureStepOutcome = typeof GestureStepOutcome.Type;
+
+/** `getGestureOutcomes` 200 from this feature on: the table for one allocation, kind, scale and window. */
+export const GestureStepTable = Schema.Struct({
+  allocationId: Schema.UUID,
+  /** Informational: the drop sends the version the bar showed (AC-17). */
+  version: Schema.Int.pipe(Schema.greaterThanOrEqualTo(1)),
+  kind: GestureStepKind,
+  scale: GestureScale,
+  from: IsoDate,
+  to: IsoDate,
+  positions: Schema.Array(GestureStepOutcome),
+});
+export type GestureStepTable = typeof GestureStepTable.Type;
+export type GestureStepTableEncoded = typeof GestureStepTable.Encoded;
+
+/**
+ * `getGestureOutcomes` query from this feature on: kind, scale and the view's window. `weeks` is a
+ * whole number; its range per scale is the server's rule (`scheduling.window_out_of_range`).
+ */
+export const GestureStepsQuery = Schema.Struct({
+  kind: GestureStepKind,
+  scale: GestureScale,
+  from: Schema.optional(IsoDate),
+  weeks: Schema.optional(Schema.NumberFromString.pipe(Schema.int())),
+});
+export type GestureStepsQuery = typeof GestureStepsQuery.Type;

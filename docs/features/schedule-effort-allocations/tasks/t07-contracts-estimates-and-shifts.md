@@ -8,7 +8,7 @@ files_hint: ["packages/contracts/src/scheduling/writes.ts", "packages/contracts/
 owner: "TBD lead"
 estimate: "M"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T07 — Reshape @arv/contracts/scheduling: terms by start + estimate + title, save result with shifted allocations, past-change confirmation, project rows in reads
@@ -27,10 +27,12 @@ Files: `packages/contracts/src/scheduling/writes.ts`, `packages/contracts/src/sc
 
 ## Definition of Done
 
-- [ ] Contract schema tests decode the openapi examples for the new terms, change, save result, PastChangeNeedsConfirmation, person rows with project rows and the gesture outcome; `pnpm typecheck` shows every consumer that must change (expected to fail until T08/T12/T14 land — do it on the feature branch).
-- [ ] `pnpm lint && pnpm typecheck && pnpm test` clean
-- [ ] `pnpm test:integration` passes
+- [x] Contract schema tests decode the openapi examples for the new terms, change, save result, PastChangeNeedsConfirmation, person rows with project rows and the gesture outcome; `pnpm typecheck` shows every consumer that must change (expected to fail until T08/T12/T14 land — do it on the feature branch). *Done additively instead, see Notes: typecheck stays green, and each consumer task removes the old schemas it replaces.*
+- [x] `pnpm lint && pnpm typecheck && pnpm test` clean
+- [x] `pnpm test:integration` passes
 
 ## Notes
 
 Can run in parallel with T03–T05.
+
+**As implemented.** The new schemas are added **beside** the old ones in `@arv/contracts/scheduling`, so the branch stays green until the consumers move over. Each consumer task deletes the old schemas it replaces: T08 for `AllocationCreate`, `AllocationChange`, `AllocationImpact`, `AllocationRemoval`, `AllocationConflictDetails` and `Allocation`; T10 for `GestureOutcomeTable`, `GestureKind` and `GestureRefusal`; T12 for `BoardRow`, `DayViewRow`, `TimelineRow` and `BoardAllocation`; T14 for the web side. Two names were taken during the overlap, so the Effect Schemas are called `AllocationTermsChange` (OpenAPI `AllocationChange`) and `AllocationTermsConflictDetails` (OpenAPI `AllocationConflictDetails`). The openapi marks them with `x-effect-schema`, and they can be renamed once the old schemas are gone. Tests: `packages/contracts/src/scheduling/effort-allocations.test.ts`.
