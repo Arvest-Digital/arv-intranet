@@ -338,6 +338,56 @@ test('two planners drop the same allocation: the first is kept, the second is re
   }
 });
 
+test('a planner starts a gesture on a board loaded before someone else saved: refused, not overwritten (AC-17)', async ({
+  browser,
+  page,
+  baseURL,
+}) => {
+  const { first, second } = await seedTwoPlanners(hoursPerDay(4, nextMonday, nextWednesday));
+  await signIn(page, baseURL, first);
+  const otherContext = await browser.newContext();
+  try {
+    if (!baseURL) throw new Error('missing baseURL');
+    await useSession(otherContext, baseURL, second);
+    const other = await otherContext.newPage();
+    await open(page, DAY_VIEW);
+    await open(other, DAY_VIEW);
+    const asItWas = range(nextMonday, nextWednesday);
+    await expect(workBar(other, ALPHA, asItWas)).toBeVisible();
+
+    // The first planner moves it two days later and saves; the second's board still shows it as it was.
+    await dragBar(page, workBar(page, ALPHA, asItWas), {
+      grab: nextMonday,
+      to: nextWednesday,
+      expected: range(nextWednesday, nextFriday),
+    });
+    await page.mouse.up();
+    const firstChange = range(nextWednesday, nextFriday);
+    await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${firstChange}.`);
+
+    // Only now does the second start a gesture on the bar as it was (its outcome table is read
+    // fresh, after the save) and save it: refused, because the drop carries the version shown.
+    const stale = workBar(other, ALPHA, asItWas);
+    await tabTo(other, stale);
+    await other.keyboard.press('m');
+    await expect(preview(other)).not.toContainText('Calculating');
+    await other.keyboard.press('ArrowRight');
+    await other.keyboard.press('Enter');
+    await expect(other.getByRole('alert').filter({ hasText: 'meanwhile' })).toHaveText(
+      'Test Planner changed this allocation meanwhile. It is shown where they left it.',
+    );
+    await expect(savedNotice(other)).toHaveCount(0);
+    await expect(workBar(other, ALPHA, firstChange)).toBeVisible();
+
+    // Only the first change is stored.
+    await open(other, DAY_VIEW);
+    await expect(workBar(other, ALPHA, firstChange)).toBeVisible();
+    await expect(workBar(other, ALPHA, asItWas)).toHaveCount(0);
+  } finally {
+    await otherContext.close();
+  }
+});
+
 test('a planner moves and stretches an allocation with the keyboard only, with no accessibility violations (AC-20, QS-7)', async ({
   page,
   baseURL,

@@ -220,19 +220,19 @@ function GestureIsland({ children }: { children: React.ReactNode }) {
     return () => abort.abort();
   }, [loading, from, weeks, store]);
 
-  // The drop: the ordinary change with the table's version, then with `confirm` (AC-15).
+  // The drop: the ordinary change with the version the bar showed (AC-17), then with `confirm` (AC-15).
   const saving = state.phase === 'saving' ? state : null;
   // biome-ignore lint/correctness/useExhaustiveDependencies: one send per saving state
   useEffect(() => {
     if (!saving) return;
-    const { gesture, outcome, table, confirm } = saving;
+    const { gesture, outcome, confirm } = saving;
     sent.current = { data: fetcher.data };
     fetcher.submit(
       {
         intent: 'gesture',
         kind: gesture.kind,
         allocationId: gesture.allocationId,
-        version: String(table.version),
+        version: String(gesture.version),
         ...(gesture.kind === 'end-edge' ? {} : { startsOn: outcome.startsOn }),
         endsOn: outcome.endsOn,
         projectName: gesture.projectName,
@@ -471,6 +471,7 @@ function GestureBarIsland({
     keyboard: boolean,
   ): Gesture => ({
     allocationId: allocation.id,
+    version: allocation.version,
     kind,
     origin,
     grab,

@@ -51,7 +51,10 @@ export type GestureOutcome = typeof GestureOutcome.Type;
 /** `getGestureOutcomes` 200: the table for one allocation, gesture kind and day window. */
 export const GestureOutcomeTable = Schema.Struct({
   allocationId: Schema.UUID,
-  /** The version the table was computed at; the drop sends it back (AC-17). */
+  /**
+   * The version the table was computed at. The drop does not send it back: it sends the version
+   * the board showed, so a change saved before the gesture started is refused too (AC-17).
+   */
   version: Schema.Int.pipe(Schema.greaterThanOrEqualTo(1)),
   kind: GestureKind,
   from: IsoDate,

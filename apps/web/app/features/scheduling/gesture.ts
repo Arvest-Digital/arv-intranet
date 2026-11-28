@@ -30,6 +30,12 @@ export type Span = { readonly startsOn: string; readonly endsOn: string };
 /** What a gesture drags, and from where. */
 export type Gesture = {
   readonly allocationId: string;
+  /**
+   * The version of the allocation as the bar showed it; the drop sends it (AC-17). Not the outcome
+   * table's: that is read fresh at the gesture start, so a change saved before the gesture began
+   * would otherwise go unnoticed and be overwritten.
+   */
+  readonly version: number;
   readonly kind: GestureKind;
   /** The allocation's whole span before the gesture (not clipped to the window). */
   readonly origin: Span;

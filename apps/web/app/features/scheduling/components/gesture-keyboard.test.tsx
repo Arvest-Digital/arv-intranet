@@ -55,7 +55,7 @@ const position = (
 /** Step 2 (Wed 18 – Fri 27 Nov) overbooks Thu 26 (AC-13, AC-15). */
 const moveTable = (extra: Partial<GestureOutcomeTable> = {}): GestureOutcomeTable => ({
   allocationId: atlas.id,
-  version: 4,
+  version: atlas.version,
   kind: 'move',
   from: '2026-11-16' as never,
   to: '2026-11-29' as never,
@@ -220,7 +220,7 @@ describe('moving with the keyboard (AC-20)', () => {
     await waitFor(() => expect(s.bar.dataset.shownFrom).toBe('2026-11-17'));
   });
 
-  it('Enter saves through the board action with the table’s version, focus kept', async () => {
+  it('Enter saves through the board action with the version the bar showed, focus kept', async () => {
     const s = setup({
       table: moveTable({ positions: [position(1, '2026-11-17', '2026-11-26')] }),
     });
@@ -231,7 +231,7 @@ describe('moving with the keyboard (AC-20)', () => {
       intent: 'gesture',
       kind: 'move',
       allocationId: atlas.id,
-      version: '4',
+      version: String(atlas.version),
       startsOn: '2026-11-17',
       endsOn: '2026-11-26',
       projectName: 'Atlas CRM',
@@ -301,7 +301,11 @@ describe('same rules and warnings as dragging (AC-20)', () => {
     expect(warning.textContent).toContain('This change makes 1 day worse.');
     await s.user.click(within(warning).getByRole('button', { name: 'Save anyway' }));
     await waitFor(() => expect(s.sent).toHaveLength(2));
-    expect(s.sent[1]).toMatchObject({ confirm: 'true', version: '4', startsOn: '2026-11-18' });
+    expect(s.sent[1]).toMatchObject({
+      confirm: 'true',
+      version: String(atlas.version),
+      startsOn: '2026-11-18',
+    });
     await waitFor(() =>
       expect(s.report).toHaveBeenCalledWith(expect.objectContaining({ tone: 'done' })),
     );
@@ -385,7 +389,11 @@ describe('changing the start or end with the keyboard (AC-19, AC-20)', () => {
     expect(preview().textContent).toContain('Mon 16 Nov – Fri 27 Nov');
     await s.user.keyboard('{Enter}');
     await waitFor(() => expect(s.sent).toHaveLength(1));
-    expect(s.sent[0]).toMatchObject({ kind: 'end-edge', endsOn: '2026-11-27', version: '4' });
+    expect(s.sent[0]).toMatchObject({
+      kind: 'end-edge',
+      endsOn: '2026-11-27',
+      version: String(atlas.version),
+    });
     expect(s.sent[0]).not.toHaveProperty('startsOn');
   });
 

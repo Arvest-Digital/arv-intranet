@@ -55,7 +55,7 @@ const position = (
 /** Two working days later (Wed 18 – Fri 27 Nov) overbooks Thu 26, Olena's leave day (AC-13). */
 const moveTable = (extra: Partial<GestureOutcomeTable> = {}): GestureOutcomeTable => ({
   allocationId: atlas.id,
-  version: 4,
+  version: atlas.version,
   kind: 'move',
   from: '2026-11-16' as never,
   to: '2026-11-29' as never,
@@ -209,7 +209,23 @@ describe('moving a bar by pointer (AC-13)', () => {
     expect(fetchTable).toHaveBeenCalledTimes(1);
   });
 
-  it('saves a drop through the board action with the table’s version, no confirmation', async () => {
+  it('sends the version the bar showed, not the fresher table’s, so a change saved before the gesture is refused (AC-17)', async () => {
+    // Someone saved after this board was loaded: the table, read at the gesture start, is newer.
+    const { bar, sent } = setup({
+      table: moveTable({
+        version: atlas.version + 1,
+        positions: [position(2, '2026-11-18', '2026-11-27')],
+      }),
+    });
+    press(bar, 0);
+    moveTo(bar, 2);
+    await waitFor(() => expect(bar.dataset.shownFrom).toBe('2026-11-18'));
+    release(bar, 2);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ version: String(atlas.version) });
+  });
+
+  it('saves a drop through the board action with the version the bar showed, no confirmation', async () => {
     const { bar, sent, report } = setup({
       table: moveTable({ positions: [position(2, '2026-11-18', '2026-11-27')] }),
     });
@@ -222,7 +238,7 @@ describe('moving a bar by pointer (AC-13)', () => {
       intent: 'gesture',
       kind: 'move',
       allocationId: atlas.id,
-      version: '4',
+      version: String(atlas.version),
       startsOn: '2026-11-18',
       endsOn: '2026-11-27',
       projectName: 'Atlas CRM',
@@ -281,7 +297,11 @@ describe('edges (AC-19)', () => {
     expect(within(preview()).getByText('W48').closest('li')?.textContent).toContain('8h of this');
     release(handle, 11);
     await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({ kind: 'end-edge', endsOn: '2026-11-27', version: '4' });
+    expect(sent[0]).toMatchObject({
+      kind: 'end-edge',
+      endsOn: '2026-11-27',
+      version: String(atlas.version),
+    });
   });
 });
 
@@ -303,7 +323,11 @@ describe('confirm or put back (AC-15)', () => {
     expect(bar.dataset.shownFrom).toBe('2026-11-18');
     await userEvent.setup().click(within(warning).getByRole('button', { name: 'Save anyway' }));
     await waitFor(() => expect(sent).toHaveLength(2));
-    expect(sent[1]).toMatchObject({ confirm: 'true', version: '4', startsOn: '2026-11-18' });
+    expect(sent[1]).toMatchObject({
+      confirm: 'true',
+      version: String(atlas.version),
+      startsOn: '2026-11-18',
+    });
     await waitFor(() =>
       expect(report).toHaveBeenCalledWith(expect.objectContaining({ tone: 'done' })),
     );

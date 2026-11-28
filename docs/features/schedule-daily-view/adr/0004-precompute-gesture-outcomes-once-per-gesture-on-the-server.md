@@ -49,6 +49,7 @@ The step must also show when the change would be refused: past plans, employment
 **Negative**
 - The first step waits for one request (fired at gesture start). A slow response shows a brief «calculating» state.
 - The table can go stale if someone else saves meanwhile. The drop's `version` check catches this and refuses with the current values (AC-17); open views do not update live.
+- The drop sends the version the bar was shown at, not the table's. The table is read fresh at the gesture start, so its version would miss a change saved after the board loaded but before the gesture began, and the drop would overwrite it (amended 2026-11-28, found by the T33 e2e).
 - A new read on the scheduling contract (the outcome table) for api-forge to define.
 
 **Neutral**

@@ -237,7 +237,8 @@ paths:
         the resulting dates, the resource's week figures, what the change would make worse, or why it
         would be refused. Read only: nothing is saved. The drop is the ordinary `updateAllocation`
         with `version` and `confirm`, recomputed on fresh data (AC-17, AC-18). The table is not
-        refreshed live; a stale table is caught by the drop's `version` check.
+        refreshed live; a change saved meanwhile is caught by the drop's `version` check, which
+        carries the version the board showed.
       operationId: getGestureOutcomes
       parameters:
         - in: query
@@ -467,7 +468,8 @@ paths:
         CHANGED by AC-08, AC-10, AC-13–AC-19, AC-23, AC-25 (critical flows 2–3, flows 7, 9, 11).
         Requires `scheduling:edit-allocations`, checked at this moment — including each drop or
         keyboard confirmation (AC-18). A gesture drop sends `startsOn`/`endsOn` (move: both; edge: one)
-        with the `version` the outcome table was computed against. A started allocation cannot move or
+        with the `version` the board showed the allocation at (not the outcome table's, which is read
+        fresh at gesture start and would miss a change saved before it). A started allocation cannot move or
         change its start; its end may move to today or later (AC-14). A changed interval on a started
         allocation applies from today, past days keeping the old one (AC-23). Stretching keeps the
         interval and hours per day (AC-19); leave gains or loses whole working days, and an interval
@@ -1365,7 +1367,7 @@ components:
         startsAtMinute: [endsAtMinute]
         endsAtMinute: [startsAtMinute]
       properties:
-        version: { type: integer, minimum: 1, description: The version the form or the outcome table was read at (AC-17) }
+        version: { type: integer, minimum: 1, description: The version the form or the board showed the allocation at (AC-17) }
         startsOn: { type: string, format: date, description: Only while the allocation has not started (AC-14) }
         endsOn: { type: string, format: date, description: Today or later (AC-14) }
         startsAtMinute: { $ref: "#/components/schemas/MinuteOfDay" }
@@ -1696,7 +1698,7 @@ components:
         version:
           type: integer
           minimum: 1
-          description: The allocation version the table was computed at; the drop sends it back (AC-17)
+          description: The allocation version the table was computed at. The drop sends the version the board showed instead, so a change saved before the gesture is refused (AC-17)
         kind: { $ref: "#/components/schemas/GestureKind" }
         from: { type: string, format: date }
         to: { type: string, format: date }

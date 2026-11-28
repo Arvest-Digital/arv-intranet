@@ -85,6 +85,7 @@ const moveTable = (): GestureOutcomeTable => ({
 
 const gesture = (extra: Partial<Gesture> = {}): Gesture => ({
   allocationId: ID,
+  version: 4,
   kind: 'move',
   origin: ORIGIN,
   grab: '2026-11-30',
