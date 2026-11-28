@@ -28,9 +28,10 @@ import {
   IDLE,
   type Span,
 } from '../gesture';
-import { ALLOCATION_ACTION, OverbookingView } from './allocation-dialog';
+import { ALLOCATION_ACTION } from './allocation-dialog';
 import { useAllocationEditing } from './allocation-popover';
 import { GestureAnnouncer, GesturePreview, useHydrated } from './gesture-preview';
+import { OverbookingView } from './overbooking-tables';
 
 // The gesture island over the day grid (schedule-daily-view stage 2, critical flow 3, flow 9;
 // ADR-0001, ADR-0004, ADR-0006): an editor above the phone breakpoint drags a bar to move it, or

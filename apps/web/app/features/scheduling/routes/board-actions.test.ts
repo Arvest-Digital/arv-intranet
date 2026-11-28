@@ -61,9 +61,45 @@ const create = {
   projectId: ATLAS.id,
   projectName: ATLAS.name,
   startsOn: '2026-11-23',
-  endsOn: '2026-12-04',
   startsAt: '09:00',
-  endsAt: '13:00',
+  estimate: '4',
+  title: '',
+};
+
+/** The span the saved allocation runs (`allocationBody`): Mon 23 Nov 09:00–13:00, 4 h. */
+const SAVED_SPAN = {
+  startsOn: '2026-11-23',
+  startsAtMinute: 540,
+  endsOn: '2026-11-23',
+  endsAtMinute: 780,
+};
+
+/** Cobalt moved a day later by the save (OpenAPI `AllocationMove`). */
+const cobaltShifted = {
+  allocationId: '01933b8e-0000-7000-8000-000000000702',
+  kind: 'shifted',
+  project: COBALT,
+  title: 'Invoices',
+  before: {
+    startsAt: { date: '2026-11-23', minute: 540 },
+    endsAt: { date: '2026-11-23', minute: 1020 },
+  },
+  after: {
+    startsAt: { date: '2026-11-23', minute: 780 },
+    endsAt: { date: '2026-11-24', minute: 780 },
+  },
+  touchesPast: false,
+  overflow: { pastEmploymentEnd: false, pastProjectClose: false },
+};
+const cobaltShiftedValues = {
+  allocationId: '01933b8e-0000-7000-8000-000000000702',
+  kind: 'shifted',
+  projectId: COBALT.id,
+  projectName: COBALT.name,
+  title: 'Invoices',
+  before: { startsOn: '2026-11-23', startsAtMinute: 540, endsOn: '2026-11-23', endsAtMinute: 1020 },
+  after: { startsOn: '2026-11-23', startsAtMinute: 780, endsOn: '2026-11-24', endsAtMinute: 780 },
+  touchesPast: false,
 };
 
 const overbooking = () =>
@@ -92,10 +128,22 @@ const overbooking = () =>
   );
 
 describe('allocation action: create', () => {
-  it('sends the start time and the daily hours over the weekdays as the estimate (until T14)', async () => {
-    const api = fakeApi(() => json(saved(), 201));
-    const result = await submit(api, create);
-    expect(result).toEqual({ ok: true, intent: 'create', allocationId: ALLOCATION });
+  it('sends the start, the estimate in minutes and the title, and answers the end and what moved (AC-01, AC-16)', async () => {
+    const api = fakeApi(() =>
+      json({ allocation: allocationBody({ title: 'Login' }), shifted: [cobaltShifted] }, 201),
+    );
+    const result = await submit(api, { ...create, title: ' Login ' });
+    expect(result).toEqual({
+      ok: true,
+      intent: 'create',
+      allocationId: ALLOCATION,
+      saved: {
+        span: SAVED_SPAN,
+        estimateMinutes: 240,
+        title: 'Login',
+        shifted: [cobaltShiftedValues],
+      },
+    });
     const sent = api.requests[0]!;
     expect(sent.method).toBe('POST');
     expect(new URL(sent.url).pathname).toBe('/scheduling/allocations');
@@ -104,43 +152,18 @@ describe('allocation action: create', () => {
       projectId: ATLAS.id,
       startsOn: '2026-11-23',
       startsAtMinute: 540,
-      // 4 h on each of the 10 weekdays from 23 Nov to 4 Dec.
-      estimateMinutes: 2400,
+      estimateMinutes: 240,
+      title: 'Login',
     });
   });
 
-  it('lists the overbooked days and weeks, then saves only with confirm (AC-10, schedule-daily-view AC-06)', async () => {
-    let calls = 0;
-    const api = fakeApi(() => {
-      calls += 1;
-      return calls === 1 ? overbooking() : json(saved(), 201);
-    });
-    const first = await submit(api, create);
-    expect(status(first)).toBe(409);
-    expect(body(first)).toEqual({
-      ok: false,
-      kind: 'confirm',
-      days: [{ date: '2026-11-25', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 }],
-      weeks: [
-        {
-          weekStart: '2026-11-23',
-          capacityMinutes: 1920,
-          allocatedMinutes: 2400,
-          overMinutes: 480,
-          overbookedDays: ['2026-11-25'],
-          existingMinutes: 1440,
-          changeMinutes: 960,
-        },
-      ],
-      onLeave: [],
-      overlaps: [],
-    });
-    const second = await submit(api, { ...create, confirm: 'true' });
-    expect(second).toMatchObject({ ok: true, intent: 'create' });
-    expect(await api.requests[1]!.json()).toMatchObject({ confirmPast: true });
+  it('sends no title when it is left blank', async () => {
+    const api = fakeApi(() => json(saved(), 201));
+    await submit(api, create);
+    expect(await api.requests[0]!.json()).not.toHaveProperty('title');
   });
 
-  it('asks to confirm a past change, then resends it with confirmPast (schedule-effort-allocations AC-06)', async () => {
+  it('lists every allocation a past change moves, then resends it with confirmPast (schedule-effort-allocations AC-06)', async () => {
     let calls = 0;
     const api = fakeApi(() => {
       calls += 1;
@@ -150,7 +173,7 @@ describe('allocation action: create', () => {
             'scheduling.past_change_needs_confirmation',
             'This change touches days before today; confirm to save it',
             409,
-            { affected: [] },
+            { affected: [cobaltShifted] },
           )
         : json(saved(), 201);
     });
@@ -158,98 +181,49 @@ describe('allocation action: create', () => {
     expect(status(first)).toBe(409);
     expect(body(first)).toEqual({
       ok: false,
-      kind: 'confirm',
-      days: [],
-      weeks: [],
-      onLeave: [],
-      overlaps: [],
+      kind: 'confirm-past',
+      affected: [cobaltShiftedValues],
     });
     await submit(api, { ...create, confirm: 'true' });
     expect(await api.requests[1]!.json()).toMatchObject({ confirmPast: true });
-  });
-
-  it('names the time overlaps with both projects to confirm (schedule-daily-view AC-25)', async () => {
-    const api = fakeApi(() =>
-      apiError(
-        'ConfirmationRequired',
-        'scheduling.overbooking_confirmation_required',
-        'The resource will be booked twice on 1 day',
-        409,
-        {
-          overbookedDays: [],
-          overbookedWeeks: [],
-          workOnLeaveDays: [],
-          timeOverlaps: [
-            {
-              date: '2026-11-24',
-              startMinute: 660,
-              endMinute: 720,
-              allocations: [
-                { allocationId: ALLOCATION, project: ATLAS },
-                { allocationId: null, project: COBALT },
-              ],
-            },
-          ],
-        },
-      ),
-    );
-    const result = await submit(api, create);
-    expect(status(result)).toBe(409);
-    expect(body(result)).toEqual({
-      ok: false,
-      kind: 'confirm',
-      days: [],
-      weeks: [],
-      onLeave: [],
-      overlaps: [
-        {
-          date: '2026-11-24',
-          startMinute: 660,
-          endMinute: 720,
-          projects: [ATLAS.name, COBALT.name],
-        },
-      ],
-    });
   });
 
   it('refuses plain mistakes without calling the api (AC-09)', async () => {
     const api = fakeApi(() => json({}, 500));
     const result = await submit(api, {
       ...create,
-      startsOn: '2027-01-04',
-      endsOn: '2026-12-31',
+      startsOn: '2027-02-30',
       startsAt: '13:10',
-      endsAt: '09:00',
+      estimate: '6.1',
+      title: 'x'.repeat(201),
     });
     expect(status(result)).toBe(400);
     expect(body(result)).toEqual({
       ok: false,
       kind: 'invalid',
       fieldErrors: {
-        endsOn: ['End date is before start date'],
-        time: ['The end must be after the start', 'Times go in 15-minute steps'],
+        startsOn: [ALLOCATION_MESSAGE.date],
+        time: [ALLOCATION_MESSAGE.startStep],
+        estimate: [ALLOCATION_MESSAGE.estimateStep],
+        title: [ALLOCATION_MESSAGE.titleTooLong],
       },
     });
     expect(api.requests).toHaveLength(0);
   });
 
-  it('puts each broken rule under its field (AC-09, AC-09b)', async () => {
+  it('puts each broken start + estimate rule under its field (AC-09)', async () => {
     const api = fakeApi(() =>
-      apiError(
-        'ValidationError',
-        'scheduling.invalid_allocation',
-        'The end date is before the start date',
-        400,
-        { rules: ['end_before_start', 'interval_end_not_after_start', 'starts_before_today'] },
-      ),
+      apiError('ValidationError', 'scheduling.invalid_allocation', 'Invalid allocation', 400, {
+        rules: ['start_off_quarter_hour', 'estimate_off_quarter_hour', 'work_on_leave_project'],
+      }),
     );
     expect(body(await submit(api, create))).toEqual({
       ok: false,
       kind: 'invalid',
       fieldErrors: {
-        endsOn: ['End date is before start date'],
-        time: ['The end must be after the start'],
-        startsOn: ['Past plans are not rewritten — choose a start date from today.'],
+        time: [ALLOCATION_MESSAGE.terms.start_off_quarter_hour],
+        estimate: [ALLOCATION_MESSAGE.terms.estimate_off_quarter_hour],
+        projectId: [ALLOCATION_MESSAGE.terms.work_on_leave_project],
       },
     });
   });
@@ -268,8 +242,8 @@ describe('allocation action: create', () => {
       ok: false,
       kind: 'invalid',
       fieldErrors: {
-        endsOn: [
-          'The range ends after the employment period — the last date to allocate is 15 Dec 2026.',
+        startsOn: [
+          'The start is outside the employment period — the last date to allocate is 15 Dec 2026.',
         ],
       },
     });
@@ -306,44 +280,34 @@ describe('allocation action: change and remove', () => {
     allocationId: ALLOCATION,
     version: '3',
     projectName: ATLAS.name,
-    endsOn: '2027-02-05',
-    startsAt: '09:00',
-    endsAt: '13:00',
+    startsOn: '2026-11-02',
+    startsAt: '10:00',
+    estimate: '20',
+    title: '',
   };
 
-  it('sends the version it was opened at with the start and the estimate (AC-17, until T14)', async () => {
+  it('sends the version it was opened at with the start, the estimate and a cleared title (AC-17, D-09)', async () => {
     const api = fakeApi(() => json(saved(allocationBody({ version: 4 }))));
-    expect(await submit(api, { ...change, startsOn: '2027-01-04' })).toEqual({
+    expect(await submit(api, change)).toMatchObject({
       ok: true,
       intent: 'change',
       allocationId: ALLOCATION,
+      saved: { span: SAVED_SPAN, estimateMinutes: 240, title: null, shifted: [] },
     });
     const sent = api.requests[0]!;
     expect(sent.method).toBe('PATCH');
     expect(new URL(sent.url).pathname).toBe(`/scheduling/allocations/${ALLOCATION}`);
+    // A start before today goes too: the api asks to confirm it (D-09).
     expect(await sent.json()).toEqual({
       version: 3,
-      startsOn: '2027-01-04',
-      startsAtMinute: 540,
-      // 4 h on each of the 25 weekdays from 4 Jan to 5 Feb.
-      estimateMinutes: 6000,
+      startsOn: '2026-11-02',
+      startsAtMinute: 600,
+      estimateMinutes: 1200,
+      title: null,
     });
   });
 
-  it('does not change a started allocation without its start until the start + estimate form (T14)', async () => {
-    const api = fakeApi(() => json(saved()));
-    const result = await submit(api, change);
-    expect(status(result)).toBe(400);
-    expect(body(result)).toEqual({
-      ok: false,
-      kind: 'invalid',
-      fieldErrors: {},
-      error: ALLOCATION_MESSAGE.startedNotEditable,
-    });
-    expect(api.requests).toHaveLength(0);
-  });
-
-  it('shows the other user’s current values on a conflict (AC-07b)', async () => {
+  it('shows the other user’s current values on a conflict (AC-07b, AC-17)', async () => {
     const api = fakeApi(() =>
       apiError(
         'Conflict',
@@ -353,13 +317,14 @@ describe('allocation action: change and remove', () => {
         {
           current: allocationBody({
             version: 4,
+            title: 'Login',
             startsAt: { date: '2026-11-02', minute: 600 },
             endsAt: { date: '2027-01-15', minute: 960 },
           }),
         },
       ),
     );
-    expect(body(await submit(api, { ...change, startsOn: '2027-01-04' }))).toEqual({
+    expect(body(await submit(api, change))).toEqual({
       ok: false,
       kind: 'conflict',
       message: 'Marko Ivanov changed this allocation meanwhile',
@@ -372,6 +337,8 @@ describe('allocation action: change and remove', () => {
         endsOn: '2027-01-15',
         startsAtMinute: 600,
         endsAtMinute: 960,
+        estimateMinutes: 240,
+        title: 'Login',
       },
     });
   });
@@ -635,6 +602,28 @@ describe('allocation action: gesture drop (AC-13–AC-19)', () => {
     expect(first.kind).toBe('confirm');
     await submit(api, { ...drop, confirm: 'true' });
     expect(await api.requests[1]!.json()).toMatchObject({ version: 3, confirmPast: true });
+  });
+
+  it('answers a past drop as the island’s confirm until it lists what moves (T15)', async () => {
+    const api = fakeApi(() =>
+      apiError(
+        'ConfirmationRequired',
+        'scheduling.past_change_needs_confirmation',
+        'Confirm the past change',
+        409,
+        { affected: [cobaltShifted] },
+      ),
+    );
+    const result = await submit(api, drop);
+    expect(status(result)).toBe(409);
+    expect(body(result)).toEqual({
+      ok: false,
+      kind: 'confirm',
+      days: [],
+      weeks: [],
+      onLeave: [],
+      overlaps: [],
+    });
   });
 
   it('answers the server’s refusals as the dialog gets them (AC-16, AC-18)', async () => {

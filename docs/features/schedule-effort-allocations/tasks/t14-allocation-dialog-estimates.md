@@ -8,7 +8,7 @@ files_hint: ["apps/web/app/features/scheduling/components/allocation-dialog.tsx"
 owner: "TBD lead"
 estimate: "M"
 stage: "S2"
-status: "todo"
+status: "done"
 ---
 
 # T14 — Rework the allocation dialog: start date + time, estimate in hours, optional title, computed end, past-change confirmation listing what moves
@@ -27,8 +27,8 @@ Files: `apps/web/app/features/scheduling/components/allocation-dialog.tsx`, `app
 
 ## Definition of Done
 
-- [ ] Component tests show the AC-01 entry saving with the end «Wed 14:00» shown, title validation, no interval/rate/overbooking UI for work, the past confirmation listing affected allocations then saving with confirmPast, and cancel leaving nothing changed.
-- [ ] `pnpm lint && pnpm typecheck && pnpm test` clean
+- [x] Component tests show the AC-01 entry saving with the end «Wed 14:00» shown, title validation, no interval/rate/overbooking UI for work, the past confirmation listing affected allocations then saving with confirmPast, and cancel leaving nothing changed.
+- [x] `pnpm lint && pnpm typecheck && pnpm test` clean
 
 ## Notes
 

@@ -23,6 +23,7 @@ import type {
   TimelineRow,
   TimeOverlap,
 } from '@arv/contracts/scheduling';
+import { withEffort } from './allocation';
 
 // Bridge, until the views move to project rows (schedule-effort-allocations T16–T20): the api now
 // answers every schedule read with person rows (projects[] + leave[], T12); the components still
@@ -62,17 +63,29 @@ const segmentsOf = (bar: AllocationBar): BoardAllocation['segments'] => {
   return segments;
 };
 
-const workAllocation = (bar: AllocationBar): BoardAllocation => ({
-  id: bar.id,
-  project: bar.project,
-  away: false,
-  segments: segmentsOf(bar),
-  minutesPerWeek: bar.minutesPerWeek,
-  needsAttention: bar.needsAttention,
-  version: bar.version,
-  lastChangedBy: bar.lastChangedBy,
-  lastChangedAt: bar.lastChangedAt,
-});
+/** With the whole span, estimate and title the allocation form opens with (T14). */
+const workAllocation = (bar: AllocationBar): BoardAllocation =>
+  withEffort(
+    {
+      id: bar.id,
+      project: bar.project,
+      away: false,
+      segments: segmentsOf(bar),
+      minutesPerWeek: bar.minutesPerWeek,
+      needsAttention: bar.needsAttention,
+      version: bar.version,
+      lastChangedBy: bar.lastChangedBy,
+      lastChangedAt: bar.lastChangedAt,
+    },
+    {
+      startsOn: bar.startsAt.date,
+      startsAtMinute: bar.startsAt.minute,
+      endsOn: bar.endsAt.date,
+      endsAtMinute: bar.endsAt.minute,
+      estimateMinutes: bar.estimateMinutes,
+      title: bar.title,
+    },
+  );
 
 const leaveAllocation = (bar: LeaveBar): BoardAllocation => ({
   id: bar.id,

@@ -1,3 +1,4 @@
+import type { AllocationSaveResult } from '@arv/contracts/scheduling';
 import { data } from 'react-router';
 import { foreignOriginResponse, isAllowedOrigin } from '~/shared/lib/origin-check.server';
 import { refusalResponse } from '~/shared/lib/refusal.server';
@@ -7,8 +8,9 @@ import {
   type AllocationActionResult,
   dateErrors,
   type FieldErrors,
-  parseTimes,
-  weekdayCount,
+  moveValues,
+  type SavedWork,
+  workTerms,
 } from '../allocation';
 import { allocationFailure } from '../allocation-action.server';
 import { isIsoDate } from '../board';
@@ -28,16 +30,29 @@ const invalid = (fieldErrors: FieldErrors, error?: string) =>
 
 const tableAnswer = (body: GestureTableResult, status = 200) => Response.json(body, { status });
 
-/**
- * Until the dialog asks for a start and an estimate (schedule-effort-allocations T14), its dates
- * and daily time become start + estimate: the start time on the first day, and the daily hours on
- * each weekday of the range. The api lays the estimate out over the person's working time.
- */
-const estimateOf = (
-  startsOn: string,
-  endsOn: string,
-  time: { readonly startsAtMinute: number; readonly endsAtMinute: number },
-) => (time.endsAtMinute - time.startsAtMinute) * weekdayCount(startsOn, endsOn);
+/** The form's start, estimate and title as typed (schedule-effort-allocations D-01). */
+const workInput = (form: FormData) => ({
+  startsOn: field(form, 'startsOn'),
+  startsAt: field(form, 'startsAt'),
+  estimate: field(form, 'estimate'),
+  title: String(form.get('title') ?? ''),
+});
+
+/** What a work save answers the form: the computed end and every allocation it moved (D-02, D-04). */
+const savedWork = ({ allocation, shifted }: AllocationSaveResult): SavedWork | undefined =>
+  allocation.away
+    ? undefined
+    : {
+        span: {
+          startsOn: allocation.startsAt.date,
+          startsAtMinute: allocation.startsAt.minute,
+          endsOn: allocation.endsAt.date,
+          endsAtMinute: allocation.endsAt.minute,
+        },
+        estimateMinutes: allocation.estimateMinutes,
+        title: allocation.title,
+        shifted: shifted.map(moveValues),
+      };
 
 /**
  * Not a page. With `gesture` set it answers the gesture island's one read at gesture start
@@ -69,9 +84,11 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 /**
  * The board's allocation writes (ADR-0002: edits are route actions): `create` (AC-07), `change`,
  * `remove` (AC-07a) and `leave` (AC-15), each sent first without `confirm`; a past-change answer
- * (schedule-effort-allocations AC-06) is resent with `confirm=true`, sent as `confirmPast`. Change and remove carry the `version` the
- * allocation was opened at, so a concurrent save is refused (AC-07b). The dates and the daily
- * start and end time (schedule-daily-view AC-23, AC-24) are checked here too, so plain mistakes never reach the api (AC-09).
+ * (schedule-effort-allocations AC-06) is resent with `confirm=true`, sent as `confirmPast`. Change
+ * and remove carry the `version` the allocation was opened at, so a concurrent save is refused
+ * (AC-07b, AC-17). Work is a start date and time, an estimate and an optional title
+ * (schedule-effort-allocations D-01), checked here too, so plain mistakes never reach the api
+ * (AC-09); a work save answers its computed end and what moved (D-02, D-04).
  */
 export async function action({ request, context }: Route.ActionArgs) {
   if (!isAllowedOrigin(request)) throw foreignOriginResponse();
@@ -81,9 +98,9 @@ export async function action({ request, context }: Route.ActionArgs) {
   const projectName = field(form, 'projectName') || undefined;
   const gateway = schedulingGateway(context.cloudflare.env.API, await getSessionToken(request));
 
-  const refused = async (failed: Parameters<typeof allocationFailure>[0]) => {
+  const refused = async (failed: Parameters<typeof allocationFailure>[0], work = false) => {
     if (failed.status === 401) throw await refusalResponse(failed, request);
-    return data<AllocationActionResult>(allocationFailure(failed, { projectName }), {
+    return data<AllocationActionResult>(allocationFailure(failed, { projectName, work }), {
       status: failed.status,
     });
   };
@@ -91,32 +108,31 @@ export async function action({ request, context }: Route.ActionArgs) {
   if (intent === 'create') {
     const employeeId = field(form, 'employeeId');
     const projectId = field(form, 'projectId');
-    const startsOn = field(form, 'startsOn');
-    const endsOn = field(form, 'endsOn');
-    const time = parseTimes(field(form, 'startsAt'), field(form, 'endsAt'));
+    const checked = workTerms(workInput(form));
     const fieldErrors: FieldErrors = {
       ...(UUID.test(employeeId) ? {} : { employeeId: [ALLOCATION_MESSAGE.employee] }),
       ...(UUID.test(projectId) ? {} : { projectId: [ALLOCATION_MESSAGE.project] }),
-      ...dateErrors(startsOn, endsOn),
-      ...(time.ok ? {} : { time: time.errors }),
+      ...(checked.ok ? {} : checked.errors),
     };
-    if (Object.keys(fieldErrors).length > 0 || !time.ok) return invalid(fieldErrors);
+    if (Object.keys(fieldErrors).length > 0 || !checked.ok) return invalid(fieldErrors);
+    const { title, ...terms } = checked.terms;
     const result = await gateway.createAllocation({
       employeeId,
       projectId,
-      startsOn,
-      startsAtMinute: time.startsAtMinute,
-      estimateMinutes: estimateOf(startsOn, endsOn, time),
+      ...terms,
+      ...(title === null ? {} : { title }),
       ...(confirm ? { confirmPast: true } : {}),
     });
     if (result.ok) {
+      const saved = savedWork(result.value);
       return {
         ok: true,
         intent: 'create',
         allocationId: result.value.allocation.id,
+        ...(saved ? { saved } : {}),
       } satisfies AllocationActionResult;
     }
-    return refused(result);
+    return refused(result, true);
   }
 
   if (intent === 'leave') {
@@ -151,37 +167,25 @@ export async function action({ request, context }: Route.ActionArgs) {
   }
 
   if (intent === 'change') {
-    // The start goes only when it may still change: a started allocation keeps its start (AC-09b).
-    const startsOn = form.has('startsOn') ? field(form, 'startsOn') : null;
-    const endsOn = field(form, 'endsOn');
-    const time = parseTimes(field(form, 'startsAt'), field(form, 'endsAt'));
-    const fieldErrors: FieldErrors = {
-      ...(startsOn === null
-        ? isIsoDate(endsOn)
-          ? {}
-          : { endsOn: [ALLOCATION_MESSAGE.date] }
-        : dateErrors(startsOn, endsOn)),
-      ...(time.ok ? {} : { time: time.errors }),
-    };
-    if (Object.keys(fieldErrors).length > 0 || !time.ok) return invalid(fieldErrors);
-    // Without its start the range gives no estimate: a started allocation waits for the start +
-    // estimate form (T14).
-    if (startsOn === null) return invalid({}, ALLOCATION_MESSAGE.startedNotEditable);
+    // Work by start, estimate and title; a blank title clears it (D-01, D-18). The past may change
+    // too, once confirmed (D-09).
+    const checked = workTerms(workInput(form));
+    if (!checked.ok) return invalid(checked.errors);
     const result = await gateway.changeAllocation(allocationId, {
       version,
-      startsOn,
-      startsAtMinute: time.startsAtMinute,
-      estimateMinutes: estimateOf(startsOn, endsOn, time),
+      ...checked.terms,
       ...(confirm ? { confirmPast: true } : {}),
     });
     if (result.ok) {
+      const saved = savedWork(result.value);
       return {
         ok: true,
         intent: 'change',
         allocationId: result.value.allocation.id,
+        ...(saved ? { saved } : {}),
       } satisfies AllocationActionResult;
     }
-    return refused(result);
+    return refused(result, true);
   }
 
   if (intent === 'gesture') {
@@ -216,7 +220,15 @@ export async function action({ request, context }: Route.ActionArgs) {
         allocationId: result.value.allocation.id,
       } satisfies AllocationActionResult;
     }
-    return refused(result);
+    // The gesture island confirms a past drop with its overbooking view until it lists what moves
+    // (T15): it gets the past change as an empty legacy confirm, as before T14.
+    const answer = await refused(result);
+    return answer.data.ok === false && answer.data.kind === 'confirm-past'
+      ? data<AllocationActionResult>(
+          { ok: false, kind: 'confirm', days: [], weeks: [], onLeave: [], overlaps: [] },
+          answer.init ?? undefined,
+        )
+      : answer;
   }
 
   if (intent === 'remove') {
