@@ -7,7 +7,7 @@
 |---|---|---|---|---|---|---|---|
 | [T01](./t01-adr-effort-allocation-and-queue.md) | Record the effort-allocation model as ADRs: start + estimate laid out over working hours, per-person queue with ripple and split | S1 | docs | TBD lead | S | — | done |
 | [T02](./t02-adr-gestures-on-every-view.md) | Revise the gesture ADRs: one gesture layer for all views, step by view scale, outcome table with ripple, right-edge resize = estimate | S1 | docs | TBD lead | S | T01 | todo |
-| [T03](./t03-work-calendar-and-layout-domain.md) | Lay out an estimate over a person's working time: work calendar (hours, non-working days, holidays, leave, employment) and layout/estimateUntil in scheduling/domain | S1 | domain | TBD lead | M | T01 | todo |
+| [T03](./t03-work-calendar-and-layout-domain.md) | Lay out an estimate over a person's working time: work calendar (hours, non-working days, holidays, leave, employment) and layout/estimateUntil in scheduling/domain | S1 | domain | TBD lead | M | T01 | done |
 | [T04](./t04-queue-reflow-domain.md) | Reflow a person's queue in scheduling/domain: insert with split, move, resize, remove, chain push/pull with gaps, reflow from a floor instant | S1 | domain | TBD lead | L | T03 | todo |
 | [T05](./t05-allocation-aggregate-on-estimates.md) | Rewrite the Allocation aggregate on start + estimate + title: create/change/remove through reflow, drop the past freeze, flag past changes, keep leave as dates | S1 | domain | TBD lead | M | T04 | todo |
 | [T06](./t06-migration-allocation-estimates.md) | Migrate scheduling storage to start + estimate + title with segments as the stored layout; guard and drop test work allocations | S1 | migration | TBD lead | L | T05 | todo |

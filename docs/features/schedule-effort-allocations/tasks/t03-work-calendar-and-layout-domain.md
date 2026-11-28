@@ -8,7 +8,7 @@ files_hint: ["modules/scheduling/src/domain/work-calendar.ts", "modules/scheduli
 owner: "TBD lead"
 estimate: "M"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T03 — Lay out an estimate over a person's working time: work calendar (hours, non-working days, holidays, leave, employment) and layout/estimateUntil in scheduling/domain
@@ -27,8 +27,8 @@ Files: `modules/scheduling/src/domain/work-calendar.ts`, `modules/scheduling/src
 
 ## Definition of Done
 
-- [ ] Rule-table tests pass: AC-01 (Mon 10:00 + 20 h over 09–17 → 7/8/5 h, end Wed 14:00), AC-02 rows skipping weekend, holiday, leave day, non-working weekday and a part-timer's 6 h 24 min day, estimateUntil being the inverse of layout, and snap for day/hour/15-min; lint + typecheck clean.
-- [ ] `pnpm lint && pnpm typecheck && pnpm test` clean
+- [x] Rule-table tests pass: AC-01 (Mon 10:00 + 20 h over 09–17 → 7/8/5 h, end Wed 14:00), AC-02 rows skipping weekend, holiday, leave day, non-working weekday and a part-timer's 6 h 24 min day, estimateUntil being the inverse of layout, and snap for day/hour/15-min; lint + typecheck clean.
+- [x] `pnpm lint && pnpm typecheck && pnpm test` clean
 
 ## Notes
 
