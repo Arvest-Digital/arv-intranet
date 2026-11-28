@@ -43,6 +43,6 @@
 **Total:** 34 tasks, ~19.25 person-days (stage 1: ~8 · stage 3: ~7.5 · stage 2: ~3.75).
 
 **Gates outside the DAG:**
-- **T21** waits for the PRD §8 import decision (PM + Tech Lead, before stage 3).
+- **T21** waited for the PRD §8 import decision (PM + Tech Lead, before stage 3); resolved with the default in `07ba6c3`.
 - **T28–T33 (stage 2)** start only if the spreadsheet recount funds stage 2 (PRD §7; SAD §11 moves the recount to 2 weeks after the first production launch).
 - **Stage 3 release** follows the [T27](./t27-s3-release-runbook-and-docs.md) runbook. The ADR-0003 guard stops production if real allocations exist.
