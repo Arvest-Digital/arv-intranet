@@ -6,8 +6,15 @@ import {
   type AllocationInWindow,
   AllocationRepository,
   type StoredAllocation,
+  type StoredEffortAllocation,
 } from '../application/ports';
 import { Allocation, AllocationId, Segment } from '../domain/allocation';
+import {
+  type AllocationWrite,
+  type Allocation as EffortAllocation,
+  LeaveAllocation,
+  WorkAllocation,
+} from '../domain/effort-allocation';
 import { AllocationNotFound, AllocationVersionConflict } from '../domain/errors';
 import { allocationSegments, allocations } from './schema';
 
@@ -42,6 +49,113 @@ const toStored = (row: AllocationRow, segments: ReadonlyArray<SegmentRow>): Stor
     lastChangedAt: row.lastChangedAt,
     createdAt: row.createdAt,
   };
+};
+
+// ─── Start + estimate (schedule-effort-allocations ADR-0001) ─────────────────────────────────
+
+/**
+ * Rows as the start + estimate aggregate. Work: start, estimate and title on the allocation and one
+ * segment per laid-out day. Leave: no estimate and one whole-day segment with no time. Anything
+ * else is a defect, including a work allocation written by the date range model (estimate null,
+ * segments with a time), which only exists until its use cases move (T08).
+ */
+const toEffort = (row: AllocationRow, segments: ReadonlyArray<SegmentRow>): EffortAllocation => {
+  const common = {
+    id: AllocationId.make(row.id),
+    employeeId: EmployeeId.make(row.employeeId),
+    projectId: ProjectId.make(row.projectId),
+    version: row.version,
+  };
+  if (row.estimateMinutes !== null && row.startsOn !== null && row.startsAtMinute !== null) {
+    return new WorkAllocation({
+      ...common,
+      startsOn: row.startsOn,
+      startsAtMinute: row.startsAtMinute,
+      estimateMinutes: row.estimateMinutes,
+      title: row.title,
+      pieces: segments.map((s) => {
+        if (s.startsOn !== s.endsOn || s.startsAtMinute === null || s.endsAtMinute === null)
+          throw new Error(`work allocation ${row.id} has a segment that is not one laid-out day`);
+        return { date: s.startsOn, startsAtMinute: s.startsAtMinute, endsAtMinute: s.endsAtMinute };
+      }),
+    });
+  }
+  const [leave, ...more] = segments;
+  if (
+    row.startsOn !== null ||
+    row.startsAtMinute !== null ||
+    row.estimateMinutes !== null ||
+    row.title !== null ||
+    leave === undefined ||
+    more.length > 0 ||
+    leave.startsAtMinute !== null ||
+    leave.endsAtMinute !== null
+  )
+    throw new Error(`allocation ${row.id} is neither start + estimate work nor leave`);
+  return new LeaveAllocation({ ...common, startsOn: leave.startsOn, endsOn: leave.endsOn });
+};
+
+/** The allocation columns of a start + estimate aggregate; all null for leave. */
+const termsColumns = (a: EffortAllocation) =>
+  a.kind === 'work'
+    ? {
+        startsOn: a.startsOn,
+        startsAtMinute: a.startsAtMinute,
+        estimateMinutes: a.estimateMinutes,
+        title: a.title,
+      }
+    : { startsOn: null, startsAtMinute: null, estimateMinutes: null, title: null };
+
+/** Its stored layout: a segment per laid-out day for work, one whole-day segment for leave. */
+type LayoutRow = Pick<
+  typeof allocationSegments.$inferInsert,
+  'allocationId' | 'startsOn' | 'endsOn' | 'startsAtMinute' | 'endsAtMinute'
+>;
+const layoutRows = (a: EffortAllocation): LayoutRow[] =>
+  a.kind === 'work'
+    ? a.pieces.map((p) => ({
+        allocationId: a.id,
+        startsOn: p.date,
+        endsOn: p.date,
+        startsAtMinute: p.startsAtMinute,
+        endsAtMinute: p.endsAtMinute,
+      }))
+    : [
+        {
+          allocationId: a.id,
+          startsOn: a.startsOn,
+          endsOn: a.endsOn,
+          startsAtMinute: null,
+          endsAtMinute: null,
+        },
+      ];
+
+/** Work by start date and minute, leave by its first day; ids break ties. */
+const byStart = (a: EffortAllocation, b: EffortAllocation) =>
+  a.startsOn.localeCompare(b.startsOn) ||
+  (a.kind === 'work' ? a.startsAtMinute : -1) - (b.kind === 'work' ? b.startsAtMinute : -1) ||
+  a.id.localeCompare(b.id);
+
+/** The rows of `rows`' allocations, grouped by allocation, segments by date. */
+const withSegments = async (db: Executor, rows: ReadonlyArray<AllocationRow>) => {
+  if (rows.length === 0) return [];
+  const segments = await db
+    .select()
+    .from(allocationSegments)
+    .where(
+      inArray(
+        allocationSegments.allocationId,
+        rows.map((r) => r.id),
+      ),
+    )
+    .orderBy(asc(allocationSegments.startsOn));
+  const byAllocation = new Map<string, SegmentRow[]>();
+  for (const s of segments) {
+    const list = byAllocation.get(s.allocationId) ?? [];
+    list.push(s);
+    byAllocation.set(s.allocationId, list);
+  }
+  return rows.map((row) => ({ row, segments: byAllocation.get(row.id) ?? [] }));
 };
 
 /** Identifies a segment by its values, so an unchanged stored segment keeps its row. */
@@ -164,6 +278,110 @@ export const DrizzleAllocationRepositoryLive = Layer.effect(
     };
 
     return {
+      findAllocation: (id) =>
+        run(
+          query(async (db) => {
+            const rows = await db.select().from(allocations).where(eq(allocations.id, id));
+            const [found] = await withSegments(db, rows);
+            if (found === undefined) return Option.none<StoredEffortAllocation>();
+            return Option.some<StoredEffortAllocation>({
+              allocation: toEffort(found.row, found.segments),
+              lastChangedBy: UserId.make(found.row.lastChangedBy),
+              lastChangedAt: found.row.lastChangedAt,
+              createdAt: found.row.createdAt,
+            });
+          }),
+        ),
+
+      // `idx_allocations_employee_id`; a person's queue is small, so it is sorted here.
+      listForEmployee: (employeeId) =>
+        run(
+          query(async (db) => {
+            const rows = await db
+              .select()
+              .from(allocations)
+              .where(eq(allocations.employeeId, employeeId));
+            const found = await withSegments(db, rows);
+            return found.map(({ row, segments }) => toEffort(row, segments)).sort(byStart);
+          }),
+        ),
+
+      // Allocation rows one guarded statement each (a miss must name its allocation); segments of
+      // every updated or deleted allocation in one DELETE, the new layouts in batched INSERTs.
+      applyWrites: (writes, changedBy) => {
+        type Miss = { id: AllocationId; expectedVersion: number; currentVersion: number | null };
+        const apply = async (db: Executor): Promise<Miss | null> => {
+          const inserts = writes.filter((w) => w.before === null && w.after !== null);
+          if (inserts.length > 0) {
+            await db.insert(allocations).values(
+              inserts.map((w) => {
+                const after = w.after as EffortAllocation;
+                return {
+                  id: after.id,
+                  employeeId: after.employeeId,
+                  projectId: after.projectId,
+                  ...termsColumns(after),
+                  version: after.version,
+                  lastChangedBy: changedBy,
+                };
+              }),
+            );
+          }
+          const replaced: string[] = [];
+          for (const w of writes) {
+            if (w.before === null) continue;
+            const expectedVersion = w.before.version;
+            const where = byVersion(w.before.id, expectedVersion);
+            const [row] =
+              w.after === null
+                ? await db.delete(allocations).where(where).returning({ id: allocations.id })
+                : await db
+                    .update(allocations)
+                    .set({
+                      ...termsColumns(w.after),
+                      version: w.after.version,
+                      lastChangedBy: changedBy,
+                      lastChangedAt: sql`now()`,
+                    })
+                    .where(where)
+                    .returning({ id: allocations.id });
+            if (row === undefined) {
+              const { currentVersion } = (await missed(db, w.before.id)).missed;
+              return { id: w.before.id, expectedVersion, currentVersion };
+            }
+            if (w.after !== null) replaced.push(w.before.id);
+          }
+          // Deleted allocations lose their segments by ON DELETE CASCADE.
+          if (replaced.length > 0)
+            await db
+              .delete(allocationSegments)
+              .where(inArray(allocationSegments.allocationId, replaced));
+          const layout = writes.flatMap((w: AllocationWrite) =>
+            w.after === null ? [] : layoutRows(w.after),
+          );
+          for (let i = 0; i < layout.length; i += BATCH_SIZE)
+            await db.insert(allocationSegments).values(layout.slice(i, i + BATCH_SIZE));
+          return null;
+        };
+        return run(query(apply)).pipe(
+          Effect.flatMap(
+            (miss): Effect.Effect<void, AllocationVersionConflict | AllocationNotFound> => {
+              if (miss === null) return Effect.void;
+              const { currentVersion } = miss;
+              return currentVersion === null
+                ? Effect.fail(new AllocationNotFound({ allocationId: miss.id }))
+                : Effect.fail(
+                    new AllocationVersionConflict({
+                      allocationId: miss.id,
+                      expectedVersion: miss.expectedVersion,
+                      currentVersion,
+                    }),
+                  );
+            },
+          ),
+        );
+      },
+
       findById: (id) =>
         run(
           query(async (db) => {

@@ -14,14 +14,21 @@ import {
 /** This module's Postgres schema. Define its tables with `scheduling.table(...)`. */
 export const scheduling = pgSchema('scheduling');
 
-// The allocation aggregate root (ADR-0008). employee_id / project_id point into the org /
-// projects schemas: no cross-schema foreign keys.
+// The allocation aggregate root (schedule-effort-allocations ADR-0001). employee_id / project_id
+// point into the org / projects schemas: no cross-schema foreign keys.
 export const allocations = scheduling.table(
   'allocations',
   {
     id: uuid().primaryKey().default(sql`uuidv7()`),
     employeeId: uuid().notNull(),
     projectId: uuid().notNull(),
+    // A work allocation's start (date + minute of day), estimate in minutes and optional title
+    // (BRIEF D-01, D-18). All four null exactly for leave, which is the whole-day range of its
+    // segment (D-11); invariants live in the domain.
+    startsOn: date({ mode: 'string' }),
+    startsAtMinute: integer(),
+    estimateMinutes: integer(),
+    title: varchar({ length: 200 }),
     // Optimistic concurrency (AC-07b) and «last changed by» (AC-07).
     version: integer().notNull(),
     lastChangedBy: uuid().notNull(),
@@ -34,7 +41,9 @@ export const allocations = scheduling.table(
   ],
 );
 
-// Effective-dated segments of an allocation; they go with it.
+// The stored layout of an allocation (ADR-0001, D-03); it goes with the allocation. Work: one row
+// per laid-out day (starts_on = ends_on) with that day's minutes. Leave: one row for its whole-day
+// range with no minutes.
 export const allocationSegments = scheduling.table(
   'allocation_segments',
   {
@@ -44,8 +53,8 @@ export const allocationSegments = scheduling.table(
       .references(() => allocations.id, { onDelete: 'cascade' }),
     startsOn: date({ mode: 'string' }).notNull(),
     endsOn: date({ mode: 'string' }).notNull(),
-    // Daily time interval in minutes from midnight, 1440 = 24:00 (ADR-0002). Both null exactly for
-    // leave, which takes the full daily capacity (AC-15); invariants live in the domain.
+    // Minutes from midnight, 1440 = 24:00. Both null exactly for leave, which takes the full daily
+    // capacity (AC-15); invariants live in the domain.
     startsAtMinute: integer(),
     endsAtMinute: integer(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
@@ -66,8 +75,11 @@ export const allocationHistory = scheduling.table(
     allocationId: uuid().notNull(),
     employeeId: uuid().notNull(),
     projectId: uuid().notNull(),
-    // created | imported | changed | trimmed | removed; validated in the domain.
+    // created | imported | changed | split | shifted | reflowed | trimmed | removed; validated in
+    // the domain.
     changeKind: varchar({ length: 16 }).notNull(),
+    // A part created by a split: the allocation it was cut from (AC-03). No foreign key, as above.
+    splitOf: uuid(),
     effectiveFrom: date({ mode: 'string' }),
     // Opaque snapshots of the allocation before / after the change.
     beforeValues: jsonb(),
