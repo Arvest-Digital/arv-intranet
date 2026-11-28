@@ -34,3 +34,6 @@
 **Gates outside the DAG:**
 - **T13** can start today on the current code. Its root cause feeds T02/T15.
 - **Release** follows the T23 runbook. The guard stops it if any non-test work allocation exists (BRIEF D-19).
+
+**Changes outside the tasks:**
+- 2026-11-29 — Owner rulings: the T10 step rules are accepted into ADR-0003 (`09cba74`), and leave changes that touch days before today are confirmed like work (`80e7abc`: api for leave book/change/remove, leave dialog). Leave drags still show the legacy empty confirm until T15 (see T15 Notes).
