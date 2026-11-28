@@ -37,7 +37,7 @@
 | [T30](./t30-gesture-outcomes-read-and-drop.md) | Serve GET /scheduling/allocations/{id}/gesture-outcomes and harden the gesture drop on PATCH (version, confirm, permission at drop) | S2 | ports | TBD lead | M | T29, T19 | done |
 | [T31](./t31-pointer-gesture-island.md) | Build the pointer gesture island over the day grid: move and edge drags with a live preview, drop to save, confirm or revert | S2 | ui | TBD lead | L | T28, T30, T10 | done |
 | [T32](./t32-keyboard-gestures.md) | Add keyboard move and stretch to the gesture island (arrow keys, confirm, Escape to cancel) | S2 | ui | TBD lead | M | T31 | done |
-| [T33](./t33-s2-e2e-and-perf.md) | Add stage 2 e2e: drag and keyboard specs, a keyboard-only axe run, and the 300 ms preview performance test | S2 | tests | TBD lead | M | T32 | todo |
+| [T33](./t33-s2-e2e-and-perf.md) | Add stage 2 e2e: drag and keyboard specs, a keyboard-only axe run, and the 300 ms preview performance test | S2 | tests | TBD lead | M | T32 | done |
 | [T34](./t34-overbooking-details-in-confirms-and-cells.md) | Carry the hours behind overbooked days into the API and show them as in design V3 (availability chart, allocated/capacity, per-day hours over) | S1 | ports | TBD lead | L | T12 | done |
 
 **Total:** 34 tasks, ~19.25 person-days (stage 1: ~8 · stage 3: ~7.5 · stage 2: ~3.75).

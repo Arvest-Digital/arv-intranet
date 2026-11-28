@@ -8,7 +8,7 @@ files_hint: ["e2e/tests/scheduling/gestures.spec.ts", "e2e/tests/scheduling/gest
 owner: "TBD lead"
 estimate: "M"
 stage: "S2"
-status: "todo"
+status: "done"
 ---
 
 # T33 — Add stage 2 e2e: drag and keyboard specs, a keyboard-only axe run, and the 300 ms preview performance test
