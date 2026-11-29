@@ -274,7 +274,7 @@
       ],
       "estimate": "L",
       "stage": "S2",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T16",
@@ -383,7 +383,7 @@
       ],
       "estimate": "M",
       "stage": "S2",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T22",
@@ -435,7 +435,7 @@
       ],
       "estimate": "S",
       "stage": "S3",
-      "status": "todo"
+      "status": "done"
     }
   ]
 }

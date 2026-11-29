@@ -19,15 +19,15 @@
 | [T12](./t12-reads-with-project-rows.md) | Serve board, day view, timeline and own schedule as person → project rows with allocation bars (start, end, estimate, title, needs attention) | S1 | ports | TBD lead | M | T06, T07 | done |
 | [T13](./t13-investigate-drop-bug.md) | Reproduce and root-cause the «drag up to make the drop apply» bug on the current gesture island; add a failing e2e | S2 | ui | TBD lead | S | — | done |
 | [T14](./t14-allocation-dialog-estimates.md) | Rework the allocation dialog: start date + time, estimate in hours, optional title, computed end, past-change confirmation listing what moves | S2 | ui | TBD lead | M | T07, T08 | done |
-| [T15](./t15-shared-gesture-layer.md) | Build the shared gesture layer: time scale per view, move and right-edge resize, live ripple preview from the outcome table, drop, past confirm, keyboard | S2 | ui | TBD lead | L | T10, T13, T02 | todo |
+| [T15](./t15-shared-gesture-layer.md) | Build the shared gesture layer: time scale per view, move and right-edge resize, live ripple preview from the outcome table, drop, past confirm, keyboard | S2 | ui | TBD lead | L | T10, T13, T02 | done |
 | [T16](./t16-weeks-board-project-rows-and-dnd.md) | Rebuild the weeks board as person summary + project rows + leave row with bars across weeks, and wire drag/resize at a working-day step | S2 | ui | TBD lead | L | T12, T15 | todo |
 | [T17](./t17-day-view-project-rows-dnd-create.md) | Day view (week): replace lane packing with project rows, drag/resize at an hour step, select days to create with start + estimate | S2 | ui | TBD lead | M | T12, T15 | todo |
 | [T18](./t18-timeline-project-rows-dnd-create.md) | Timeline (day): project rows, drag/resize at 15 minutes, and select a time range to create an allocation | S2 | ui | TBD lead | M | T12, T15, T14 | todo |
 | [T19](./t19-projects-view-dnd.md) | Projects view: same bars and gestures on the board grouped by project (weeks and week zoom) | S2 | ui | TBD lead | M | T16, T17 | todo |
 | [T20](./t20-own-schedule-project-rows.md) | Own schedule (week and day): project rows and titles, read-only | S2 | ui | TBD lead | S | T12 | done |
-| [T21](./t21-history-and-reflow-notices.md) | Show the new history kinds and estimates, and replace overbooking warnings in employee-record and holiday dialogs with «what will move» | S2 | ui | TBD lead | M | T09, T12 | todo |
+| [T21](./t21-history-and-reflow-notices.md) | Show the new history kinds and estimates, and replace overbooking warnings in employee-record and holiday dialogs with «what will move» | S2 | ui | TBD lead | M | T09, T12 | done |
 | [T22](./t22-e2e-effort-allocations.md) | E2E for the new model on every view, keyboard and axe; retire the obsolete overbooking/overlap specs; keep the 300 ms preview perf test | S3 | tests | TBD lead | L | T14, T16, T17, T18, T19, T20, T21 | todo |
-| [T23](./t23-release-runbook-and-doc-folding.md) | Write the release runbook (guard, drop test allocations, migrate, re-seed with estimates) and fold the delta into base docs | S3 | docs | TBD lead | S | T06, T09, T12 | todo |
+| [T23](./t23-release-runbook-and-doc-folding.md) | Write the release runbook (guard, drop test allocations, migrate, re-seed with estimates) and fold the delta into base docs | S3 | docs | TBD lead | S | T06, T09, T12 | done |
 
 **Total:** 23 tasks, ~13.5 person-days (S1 backend core: ~7.25 · S2 UI: ~5 · S3 verify and release: ~1.25).
 
@@ -37,3 +37,4 @@
 
 **Changes outside the tasks:**
 - 2026-11-29 — Owner rulings: the T10 step rules are accepted into ADR-0003 (`09cba74`), and leave changes that touch days before today are confirmed like work (`80e7abc`: api for leave book/change/remove, leave dialog). Leave drags still show the legacy empty confirm until T15 (see T15 Notes).
+- 2026-11-29 — T15, T21 and T23 merged. The base openapi now matches T21: `CapacityImpact` carries only `reflow` (`ResourceWeekOver` and its day shapes removed), and the history entry has `beforeSpan` / `afterSpan`. The 8 e2e failures in `day-view`, `board` and `timeline` specs (old date-range seeds, overbooking/overlap confirms) predate these merges and fail the same way on `f47b72e`. They are left for T22.

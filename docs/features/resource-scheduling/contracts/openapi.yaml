@@ -217,7 +217,7 @@ paths:
         concurrency, SAD §8). From schedule-effort-allocations (T09; D-07, D-08, D-17): a change to
         contract hours, working days, working-day start or the employment end that would move
         allocations answers `org.capacity_confirmation_required` with `reflow` («N allocations of M
-        people will move», `overbookedWeeks` empty) until re-sent with `confirm: true`; the save
+        people will move») until re-sent with `confirm: true`; the save
         then recalculates the person's work from today on (history `reflowed`), and a new
         employment end trims work running past it (history `trimmed`). Nothing in the past moves.
         The working hours (start + daily capacity) must end by 24:00; this
@@ -441,7 +441,7 @@ paths:
         AC-27, AC-19c, AC-28 (flow 12). Requires `org:manage-holiday-list`. From
         schedule-effort-allocations (T09; D-07, D-08): if the holiday would move any allocation,
         answers `org.capacity_confirmation_required` with `reflow` (counts only, so no employment
-        end is revealed; `overbookedWeeks` empty) until re-sent with `confirm: true`; the save then
+        end is revealed) until re-sent with `confirm: true`; the save then
         recalculates the affected work from today on (history `reflowed`).
       operationId: createPublicHoliday
       requestBody:
@@ -1750,20 +1750,16 @@ components:
           minItems: 1
           items: { $ref: "#/components/schemas/AllocationMove" }
     CapacityImpact:
-      x-stage: effort-allocations (`reflow`, T09)
+      x-stage: effort-allocations (`reflow`, T09, T21)
       description: |
         `org.capacity_confirmation_required` (AC-19c, AC-27) on `createPublicHoliday` and
-        `updateEmployeeRecord`. Since schedule-effort-allocations (T09, D-07, D-16) the api sends
-        `reflow` — what the change would move — with `overbookedWeeks` empty: the overbooking
-        warning is gone. `overbookedWeeks` stays in the body (empty) and `reflow` stays optional in
-        the schema until every reader has moved over.
+        `updateEmployeeRecord`. Since schedule-effort-allocations (T09, T21; D-07, D-16) it carries
+        only `reflow` — what the change would move. The overbooking warning (`overbookedWeeks`,
+        `ResourceWeekOver`) is gone.
       type: object
-      required: [overbookedWeeks]
+      required: [reflow]
       additionalProperties: false
       properties:
-        overbookedWeeks:
-          type: array
-          items: { $ref: "#/components/schemas/ResourceWeekOver" }
         reflow: { $ref: "#/components/schemas/ReflowPreview" }
     ReflowPreview:
       x-stage: effort-allocations (T09, D-07)
@@ -1959,67 +1955,6 @@ components:
         capacityMinutes: { $ref: "#/components/schemas/Minutes" }
         allocatedMinutes: { $ref: "#/components/schemas/Minutes" }
         overMinutes: { $ref: "#/components/schemas/Minutes" }
-    DayLossReason:
-      x-stage: S1 (schedule-daily-view, design V3)
-      description: Why a day stops being worked with the change — a new public holiday or a weekday no longer worked
-      type: string
-      enum: [public_holiday, not_a_working_day]
-    ResourceWeekDayOver:
-      x-stage: S1 (schedule-daily-view, design V3)
-      description: An overbooked day of a resource-week after the change («Thu 24 Dec (+4h)»)
-      type: object
-      required: [date, capacityMinutes, allocatedMinutes, overMinutes]
-      additionalProperties: false
-      properties:
-        date: { type: string, format: date }
-        capacityMinutes: { $ref: "#/components/schemas/Minutes" }
-        allocatedMinutes: { $ref: "#/components/schemas/Minutes" }
-        overMinutes: { $ref: "#/components/schemas/Minutes" }
-    ResourceWeekDayLost:
-      x-stage: S1 (schedule-daily-view, design V3)
-      description: |
-        A booked day of a resource-week, from today on, that the change takes out of the working
-        week, with what was booked on it before («Fri 27 Nov — no longer a working day, 8h booked»).
-        Not sent since schedule-effort-allocations (see `ResourceWeekOver`).
-      type: object
-      required: [date, reason, bookedMinutes]
-      additionalProperties: false
-      properties:
-        date: { type: string, format: date }
-        reason: { $ref: "#/components/schemas/DayLossReason" }
-        bookedMinutes: { $ref: "#/components/schemas/Minutes" }
-    ResourceWeekOver:
-      x-stage: S1 (schedule-daily-view `overbookedDays`, `allocatedMinutes`, `capacityMinutes`, `daysOver`, `daysLost`)
-      description: |
-        A resource-week after the change: allocated and capacity minutes, its own minutes over (0
-        when only its days are), the days that would become overbooked and their figures, and the
-        booked days it stops working (design V3).
-        `allocatedMinutes`, `capacityMinutes`, `daysOver` and `daysLost` are present only for a
-        caller holding `org:manage-employee-records` (always, on `updateEmployeeRecord`); on
-        `createPublicHoliday` without it they are absent (all four together), since a lower capacity
-        reveals an employment end (AC-22, QG-2) — the week carries its `overMinutes` and
-        `overbookedDays` only. Since schedule-effort-allocations T09 the api sends
-        `CapacityImpact.overbookedWeeks` empty, so this shape (with `ResourceWeekDayOver`,
-        `ResourceWeekDayLost`, `DayLossReason`) is no longer sent; it stays while @arv/contracts
-        keeps it in `CapacityImpact`.
-      type: object
-      required: [employee, weekStart, overMinutes, overbookedDays]
-      additionalProperties: false
-      properties:
-        employee: { $ref: "#/components/schemas/EmployeeRef" }
-        weekStart: { type: string, format: date }
-        allocatedMinutes: { $ref: "#/components/schemas/Minutes" }
-        capacityMinutes: { $ref: "#/components/schemas/Minutes" }
-        overMinutes: { $ref: "#/components/schemas/Minutes" }
-        overbookedDays:
-          type: array
-          items: { type: string, format: date }
-        daysOver:
-          type: array
-          items: { $ref: "#/components/schemas/ResourceWeekDayOver" }
-        daysLost:
-          type: array
-          items: { $ref: "#/components/schemas/ResourceWeekDayLost" }
     ClosingAllocation:
       type: object
       required: [allocationId, employee, startsOn, endsOn]
@@ -2470,7 +2405,7 @@ components:
       enum: [created, imported, changed, split, shifted, reflowed, trimmed, removed]
     AllocationHistoryEntry:
       type: object
-      required: [id, allocationId, employee, project, away, changeKind, effectiveFrom, before, after, changedBy, createdAt]
+      required: [id, allocationId, employee, project, away, changeKind, effectiveFrom, before, after, beforeSpan, afterSpan, changedBy, createdAt]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -2492,8 +2427,35 @@ components:
           type: [array, "null"]
           description: Segments after the change; null for removed
           items: { $ref: "#/components/schemas/AllocationSegment" }
+        beforeSpan:
+          description: The work allocation before the change (T21); null for leave, `created`, `imported`
+          oneOf:
+            - $ref: "#/components/schemas/HistorySpan"
+            - type: "null"
+        afterSpan:
+          description: The work allocation after the change (T21); null for leave and `removed`
+          oneOf:
+            - $ref: "#/components/schemas/HistorySpan"
+            - type: "null"
         changedBy: { $ref: "#/components/schemas/UserRef" }
         createdAt: { type: string, format: date-time, description: When the change was made }
+    HistorySpan:
+      x-stage: effort-allocations (T21, AC-16)
+      description: |
+        A work allocation as a history entry shows it: start, computed end, estimate and title.
+        Cut at an employment end the viewer may not see (end and estimate stop there, like
+        `AllocationBar`).
+      type: object
+      required: [startsAt, endsAt, estimateMinutes, title]
+      additionalProperties: false
+      properties:
+        startsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        endsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        estimateMinutes: { type: number, minimum: 0 }
+        title:
+          oneOf:
+            - $ref: "#/components/schemas/AllocationTitle"
+            - type: "null"
     AllocationHistoryPage:
       type: object
       required: [items, hasNext, hasPrev, nextCursor]
@@ -3138,7 +3100,6 @@ components:
           code: org.capacity_confirmation_required
           message: 3 allocations of 2 people will move
           details:
-            overbookedWeeks: []
             reflow: { allocations: 3, people: 2 }
 
     TeamCreate:
