@@ -429,6 +429,12 @@ export const AllocationHistoryEntry = Schema.Struct({
   beforeSpan: Schema.NullOr(HistorySpan),
   /** The work allocation after the change (T21); null for leave and `removed`. */
   afterSpan: Schema.NullOr(HistorySpan),
+  /**
+   * The allocation this part was split off from (D-06, owner ruling 2026-11-29): set only on the
+   * `created` entry of a part a split made; null otherwise. A part shares its origin's project and
+   * title, so the entry's own `project` and `afterSpan.title` name the origin.
+   */
+  splitOf: Schema.NullOr(Schema.UUID),
   changedBy: UserRef,
   createdAt: Schema.Date,
 });

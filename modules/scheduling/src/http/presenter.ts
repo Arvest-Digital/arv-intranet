@@ -412,6 +412,7 @@ export const presentAllocationHistoryPage = ({
       after: item.after === null ? null : item.after.map(segmentDto),
       beforeSpan: item.beforeSpan,
       afterSpan: item.afterSpan,
+      splitOf: item.splitOf,
       changedBy: userRef(refs.user(item.changedBy)),
       createdAt: item.changedAt,
     })),

@@ -165,6 +165,7 @@ const historyPage = {
         estimateMinutes: 10080,
         title: 'Discovery',
       },
+      splitOf: null,
       changedBy: changer,
       createdAt: '2026-09-30T09:00:00Z',
     },
@@ -183,8 +184,30 @@ const historyPage = {
       ],
       beforeSpan: null,
       afterSpan: null,
+      splitOf: null,
       changedBy: { id: '01933b8e-0000-7000-8000-000000000103', name: 'Test User 3' },
       createdAt: '2026-10-28T09:00:00Z',
+    },
+    {
+      id: '01933b8e-0000-7000-8000-000000000703',
+      allocationId: '01933b8e-0000-7000-8000-000000000604',
+      employee,
+      project: { id: '01933b8e-0000-7000-8000-000000000501', name: 'Test Project', type: 'client' },
+      away: false,
+      changeKind: 'created',
+      effectiveFrom: null,
+      before: null,
+      after: [{ ...workSegment, startsOn: '2026-12-01', endsOn: '2026-12-01' }],
+      beforeSpan: null,
+      afterSpan: {
+        startsAt: { date: '2026-12-01', minute: 540 },
+        endsAt: { date: '2026-12-01', minute: 780 },
+        estimateMinutes: 240,
+        title: 'Discovery',
+      },
+      splitOf: '01933b8e-0000-7000-8000-000000000601',
+      changedBy: changer,
+      createdAt: '2026-11-20T09:00:00Z',
     },
   ],
   hasNext: false,
@@ -260,6 +283,13 @@ describe('scheduling read contracts accept the OpenAPI examples', () => {
 describe('scheduling read responses refuse what the contract forbids', () => {
   it('a time past 24:00', () => {
     expect(decodes(AllocationSegment, { ...workSegment, endsAtMinute: 1455 })).toBe(false);
+  });
+
+  it('a history entry without splitOf, or with one that is not a uuid', () => {
+    const { splitOf: _, ...withoutSplitOf } = historyPage.items[0] ?? {};
+    expect(decodes(AllocationHistoryPage, { ...historyPage, items: [withoutSplitOf] })).toBe(false);
+    const notUuid = { ...historyPage.items[2], splitOf: 'A1' };
+    expect(decodes(AllocationHistoryPage, { ...historyPage, items: [notUuid] })).toBe(false);
   });
 
   it('an unknown cell state', () => {

@@ -38,6 +38,12 @@ export interface AllocationHistoryItem {
   readonly beforeSpan: HistorySpan | null;
   /** The same after the change; `null` for leave and `removed`. */
   readonly afterSpan: HistorySpan | null;
+  /**
+   * The allocation a part was split off from (D-06): set only on the `created` entry of a part a
+   * split made, so it reads «Split off from …»; `null` otherwise. The part keeps its origin's
+   * project and title, so the entry's own (already redacted) values name the origin.
+   */
+  readonly splitOf: AllocationId | null;
   /** Who made the change: for a trim the user who closed the project, for an import the importer. */
   readonly changedBy: UserId;
   /** When the change was made. */
@@ -186,6 +192,7 @@ export const getAllocationHistory = (allocationId: AllocationId) =>
           after,
           beforeSpan: spanOf(entry.before, until),
           afterSpan: spanOf(entry.after, until),
+          splitOf: entry.splitOf,
           changedBy: stored.changedBy,
           changedAt: stored.createdAt,
         },

@@ -222,6 +222,42 @@ describe('getAllocationHistory — order and attribution (AC-16; schedule-effort
     expect(items[2]).toMatchObject({ after: null });
   });
 
+  it('names the allocation a split part was split off from on its creation (D-06)', async () => {
+    const ada = fakes.seedResource();
+    const client = fakes.seedProject();
+    const by = fakes.user([EDIT_ALLOCATIONS]);
+    const origin = AllocationId.make('00000000-0000-7000-8000-00000000a111');
+    const tail = work(client.id, [piece('2026-11-04')], 'Spec');
+    record(
+      allocationId,
+      ada.employeeId,
+      client.id,
+      by,
+      '2026-10-02T09:00:00Z',
+      'created',
+      null,
+      tail,
+      origin,
+    );
+    record(
+      allocationId,
+      ada.employeeId,
+      client.id,
+      by,
+      '2026-10-03T09:00:00Z',
+      'shifted',
+      tail,
+      work(client.id, [piece('2026-11-05')], 'Spec'),
+    );
+
+    const items = right(await run(getAllocationHistory(allocationId)));
+    expect(items.map((i) => [i.changeKind, i.splitOf])).toEqual([
+      ['created', origin],
+      ['shifted', null],
+    ]);
+    expect(items[0]?.afterSpan?.title).toBe('Spec');
+  });
+
   it('gives no entries for an unknown allocation', async () => {
     expect(right(await run(getAllocationHistory(allocationId)))).toEqual([]);
   });
