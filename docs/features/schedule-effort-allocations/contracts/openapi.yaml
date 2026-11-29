@@ -264,8 +264,9 @@ paths:
         CHANGED (T21, AC-07, AC-08, AC-16). Request, permissions and errors are those of the
         resource-scheduling contract; only the entry changes: the new change kinds and, for a work
         allocation, its start, end, estimate and title before and after (`beforeSpan`,
-        `afterSpan`). Past an employment end the viewer may not see, spans stop at that end like
-        `before` / `after`.
+        `afterSpan`), and on a split part's creation the allocation it was split off from
+        (`splitOf`, D-06). Past an employment end the viewer may not see, spans stop at that end
+        like `before` / `after`.
       operationId: listAllocationHistory
       responses:
         "200":
@@ -523,11 +524,12 @@ components:
             - type: "null"
     AllocationHistoryEntry:
       description: |
-        CHANGED (T21). The resource-scheduling entry plus `beforeSpan` / `afterSpan`. `before` /
+        CHANGED (T21). The resource-scheduling entry plus `beforeSpan` / `afterSpan`, and
+        `splitOf` (owner ruling 2026-11-29). `before` /
         `after` stay: a work allocation's laid-out days (one segment per day), leave's whole days.
         `effectiveFrom` is always null from this feature on.
       type: object
-      required: [id, allocationId, employee, project, away, changeKind, effectiveFrom, before, after, beforeSpan, afterSpan, changedBy, createdAt]
+      required: [id, allocationId, employee, project, away, changeKind, effectiveFrom, before, after, beforeSpan, afterSpan, splitOf, changedBy, createdAt]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -557,6 +559,14 @@ components:
           oneOf:
             - $ref: "#/components/schemas/HistorySpan"
             - type: "null"
+        splitOf:
+          type: [string, "null"]
+          format: uuid
+          description: |
+            The allocation this part was split off from (D-06, ADR-0001): set only on the `created`
+            entry of a part a split made, so the panel reads «Split off from …»; null otherwise.
+            The part keeps its origin's project and title, so the entry's own `project` and
+            `afterSpan.title` name it, under the same redaction.
         changedBy: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/UserRef" }
         createdAt: { type: string, format: date-time }
     AllocationHistoryPage:

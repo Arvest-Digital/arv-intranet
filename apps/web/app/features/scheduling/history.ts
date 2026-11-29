@@ -139,6 +139,9 @@ export function spanFields(
  */
 function noteFor(entry: HistoryEntry): string | null {
   const who = firstName(entry.changedBy.name);
+  if (entry.splitOf !== null) {
+    return `Split off from ${splitOriginName(entry)} by an allocation ${who} placed inside it`;
+  }
   switch (entry.changeKind) {
     case 'split':
       return `Split by an allocation ${who} placed inside it`;
@@ -157,6 +160,20 @@ function noteFor(entry: HistoryEntry): string | null {
   }
 }
 
+/** The badge of a part a split made: «Split off» rather than a plain «Created» (D-06). */
+export const SPLIT_OFF_LABEL = 'Split off';
+
+/**
+ * The allocation a part was split off from, as the panel names it (owner ruling 2026-11-29): a part
+ * keeps its origin's project and title, so the entry's own name them — «Atlas CRM · Discovery»,
+ * the project alone without a title.
+ */
+function splitOriginName(entry: HistoryEntry): string {
+  const project = entry.project?.name ?? 'another allocation';
+  const title = entry.afterSpan?.title;
+  return title ? `${project} · ${title}` : project;
+}
+
 /** One entry as the panel shows it (AC-16). */
 export function entryView(entry: HistoryEntry): EntryView {
   const redacted = isRedacted(entry);
@@ -168,7 +185,7 @@ export function entryView(entry: HistoryEntry): EntryView {
   return {
     id: entry.id,
     kind: entry.changeKind,
-    label: KIND_LABEL[entry.changeKind],
+    label: entry.splitOf === null ? KIND_LABEL[entry.changeKind] : SPLIT_OFF_LABEL,
     who: entry.changedBy.name,
     when: changedAtText(entry.createdAt),
     note: noteFor(entry),

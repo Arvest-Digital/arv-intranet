@@ -180,13 +180,15 @@ const read = async (s: Setup, id: string) => {
   return body(AllocationDetail, res);
 };
 
-const kinds = async (s: Setup, id: string) =>
+const history = async (s: Setup, id: string) =>
   (
     await body(
       AllocationHistoryPage,
       await send('GET', `/scheduling/allocations/${id}/history`, s.plannerToken),
     )
-  ).items.map((item) => item.changeKind);
+  ).items;
+
+const kinds = async (s: Setup, id: string) => (await history(s, id)).map((item) => item.changeKind);
 
 const countWork = () =>
   withDb(async (db) => {
@@ -243,8 +245,19 @@ describe('POST /scheduling/allocations (AC-01, AC-03, AC-04, AC-18)', () => {
     expect(await read(s, a.id)).toMatchObject({ estimateMinutes: 8 * H, version: 2 });
     const a2 = await read(s, rest!.allocationId!);
     expect(a2).toMatchObject({ estimateMinutes: 16 * H, title: 'Feature', version: 1 });
-    expect(await kinds(s, a.id)).toEqual(['created', 'split']);
-    expect(await kinds(s, a2.id)).toEqual(['created']);
+    expect((await history(s, a.id)).map((i) => [i.changeKind, i.splitOf])).toEqual([
+      ['created', null],
+      ['split', null],
+    ]);
+    // The rest's creation names the allocation it was split off from (D-06).
+    expect(await history(s, a2.id)).toMatchObject([
+      {
+        changeKind: 'created',
+        splitOf: a.id,
+        project: { id: s.atlas.id },
+        afterSpan: { title: 'Feature' },
+      },
+    ]);
   });
 
   it('never asks to confirm overbooking or a time overlap; the queue moves instead (AC-18)', async () => {

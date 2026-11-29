@@ -2400,7 +2400,7 @@ components:
       enum: [created, imported, changed, split, shifted, reflowed, trimmed, removed]
     AllocationHistoryEntry:
       type: object
-      required: [id, allocationId, employee, project, away, changeKind, effectiveFrom, before, after, beforeSpan, afterSpan, changedBy, createdAt]
+      required: [id, allocationId, employee, project, away, changeKind, effectiveFrom, before, after, beforeSpan, afterSpan, splitOf, changedBy, createdAt]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -2432,6 +2432,14 @@ components:
           oneOf:
             - $ref: "#/components/schemas/HistorySpan"
             - type: "null"
+        splitOf:
+          type: [string, "null"]
+          format: uuid
+          description: |
+            schedule-effort-allocations (D-06, owner ruling 2026-11-29): the allocation this part was
+            split off from, set only on the `created` entry of a part a split made; null otherwise.
+            A part keeps its origin's project and title, so the entry's own `project` and
+            `afterSpan.title` name the origin under the same redaction.
         changedBy: { $ref: "#/components/schemas/UserRef" }
         createdAt: { type: string, format: date-time, description: When the change was made }
     HistorySpan:
@@ -3663,6 +3671,9 @@ components:
             before: null
             after:
               - { startsOn: "2026-12-02", endsOn: "2026-12-02", startsAtMinute: 540, endsAtMinute: 1020 }
+            beforeSpan: null
+            afterSpan: { startsAt: { date: "2026-12-02", minute: 540 }, endsAt: { date: "2026-12-02", minute: 1020 }, estimateMinutes: 480, title: null }
+            splitOf: null
             changedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
             createdAt: "2026-11-27T09:00:00Z"
           - id: 01933b8e-0000-7000-8000-000000000702
@@ -3677,6 +3688,9 @@ components:
             after:
               - { startsOn: "2026-12-02", endsOn: "2026-12-02", startsAtMinute: 840, endsAtMinute: 1020 }
               - { startsOn: "2026-12-03", endsOn: "2026-12-03", startsAtMinute: 540, endsAtMinute: 840 }
+            beforeSpan: { startsAt: { date: "2026-12-02", minute: 540 }, endsAt: { date: "2026-12-02", minute: 1020 }, estimateMinutes: 480, title: null }
+            afterSpan: { startsAt: { date: "2026-12-02", minute: 840 }, endsAt: { date: "2026-12-03", minute: 840 }, estimateMinutes: 480, title: null }
+            splitOf: null
             changedBy: { id: 01933b8e-0000-7000-8000-000000000103, name: Test User 3 }
             createdAt: "2026-11-28T09:00:00Z"
         hasNext: false
