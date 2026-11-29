@@ -1,5 +1,4 @@
 import {
-  AllocationImpact,
   AllocationRuleViolations,
   AllocationTermsConflictDetails,
   AllocationTermsRuleViolations,
@@ -21,7 +20,6 @@ import {
 const decodeRules = Schema.decodeUnknownOption(AllocationRuleViolations);
 const decodeTermsRules = Schema.decodeUnknownOption(AllocationTermsRuleViolations);
 const decodePast = Schema.decodeUnknownOption(PastChangeNeedsConfirmation);
-const decodeImpact = Schema.decodeUnknownOption(AllocationImpact);
 const decodeConflict = Schema.decodeUnknownOption(AllocationTermsConflictDetails);
 const decodeIssues = Schema.decodeUnknownOption(ValidationIssues);
 
@@ -40,9 +38,9 @@ const ISSUE_FIELD: Record<string, AllocationField> = {
 /**
  * A refused allocation write as the dialog shows it: rule errors under their fields (AC-09, AC-13),
  * the allocations a past change moves, to confirm (schedule-effort-allocations AC-06), the other
- * user's values (AC-07b, AC-17), a closed project (AC-11) and the missing permission (AC-12). The
- * overbooking answer is kept for leave and the gesture island until T15; work saves no longer get
- * it (D-16). A 401 is the route's to turn into sign-in.
+ * user's values (AC-07b, AC-17), a closed project (AC-11) and the missing permission (AC-12). No
+ * save answers an overbooking confirmation any more (D-16). A 401 is the route's to turn into
+ * sign-in.
  */
 export function allocationFailure(
   failed: ApiFailure,
@@ -55,40 +53,6 @@ export function allocationFailure(
   if (failed.status === 403)
     return { ok: false, kind: 'error', error: ALLOCATION_MESSAGE.forbidden };
   switch (failed.code) {
-    case SchedulingErrorCodes.overbookingConfirmationRequired:
-      return Option.match(decodeImpact(failed.details), {
-        onNone: () => ({ ok: false, kind: 'error', error: failed.message }),
-        onSome: (impact) => ({
-          ok: false,
-          kind: 'confirm',
-          days: impact.overbookedDays.map((d) => ({
-            date: d.date,
-            capacityMinutes: d.capacityMinutes,
-            allocatedMinutes: d.allocatedMinutes,
-            overMinutes: d.overMinutes,
-          })),
-          weeks: impact.overbookedWeeks.map((w) => ({
-            weekStart: w.weekStart,
-            capacityMinutes: w.capacityMinutes,
-            allocatedMinutes: w.allocatedMinutes,
-            overMinutes: w.overMinutes,
-            overbookedDays: [...w.overbookedDays],
-            existingMinutes: w.existingMinutes,
-            changeMinutes: w.changeMinutes,
-          })),
-          onLeave: impact.workOnLeaveDays.map((w) => ({
-            projectId: w.project.id,
-            projectName: w.project.name,
-            days: [...w.days],
-          })),
-          overlaps: impact.timeOverlaps.map((o) => ({
-            date: o.date,
-            startMinute: o.startMinute,
-            endMinute: o.endMinute,
-            projects: [o.allocations[0].project.name, o.allocations[1].project.name] as const,
-          })),
-        }),
-      });
     // Confirming re-sends the save with `confirm`, which the action sends as `confirmPast` (D-09).
     case SchedulingErrorCodes.pastChangeNeedsConfirmation:
       return Option.match(decodePast(failed.details), {
@@ -137,8 +101,8 @@ export function allocationFailure(
     case SchedulingErrorCodes.outsideEmploymentPeriod:
     case SchedulingErrorCodes.pastProjectCloseDate:
     case SchedulingErrorCodes.notALeaveProject:
-      // A work save from the form breaks start + estimate rules (ADR-0001); leave, removals and
-      // gestures keep the date-range wording until they move over.
+      // A work save from the form or a drag breaks start + estimate rules (ADR-0001); leave and
+      // removals keep the date-range wording.
       return context.work
         ? Option.match(decodeTermsRules(failed.details), {
             onNone: () => ({ ok: false, kind: 'invalid', fieldErrors: {}, error: failed.message }),

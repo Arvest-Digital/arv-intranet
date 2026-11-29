@@ -1,462 +1,343 @@
-import type { GestureOutcome, GestureOutcomeTable } from '@arv/contracts/scheduling';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createRoutesStub, data } from 'react-router';
+import { createRoutesStub } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PATHS } from '~/shared/paths';
 import { ALLOCATION_MESSAGE } from '../allocation';
 import { dayViewFixture } from '../test-data';
-import { type AllocationEditing, AllocationEditingContext } from './allocation-popover';
+import { AllocationEditingContext } from './allocation-popover';
 import { PeopleDayGrid } from './day-grid';
+import {
+  at,
+  atlas,
+  cobalt,
+  moveTable,
+  moveTo,
+  press,
+  preview,
+  release,
+  setupLayer,
+  step,
+  stubLayout,
+  TODAY,
+} from './gesture-test-kit';
 
-// schedule-daily-view T31: the pointer gesture island over the day grid (AC-13–AC-19, ADR-0006).
-// jsdom has no layout: the bar's cell is given 72px a day, pointer events carry `clientX` and
-// `pointerId`, and pointer capture is stubbed (ADR-0006, Consequences).
+// schedule-effort-allocations T15: the shared gesture layer by pointer (ADR-0003; AC-06, AC-09–
+// AC-11, AC-17), on a stub time scale (`gesture-test-kit.tsx`, 100 px a day): no grid, so the
+// layer is shown to know nothing of the view beyond the scale. jsdom has no layout: pointer
+// capture is stubbed and bar roots are 100 px wide.
 
-const TODAY = '2026-11-16';
-const COL = 72;
-const H = 60;
-const BAR = 'Atlas CRM, Client, 4h/day, Mon 16 Nov – Wed 25 Nov. Edit allocation';
-
-const view = dayViewFixture();
-/** Olena's Atlas CRM: Mon 16 – Wed 25 Nov, the window's first ten days. */
-const atlas = view.rows[0]!.allocations[0]!;
-
-const weekCell = (weekStart: string, hours: number, capacity: number, overbooked = false) => ({
-  weekStart: weekStart as never,
-  state: overbooked ? ('overbooked' as const) : ('partly-booked' as const),
-  allocatedMinutes: hours * H,
-  capacityMinutes: capacity * H,
-  leaveDays: 0,
-  ...(overbooked ? { overbookedDays: ['2026-11-26' as never] } : {}),
-});
-
-const noImpact = { overbookedDays: [], overbookedWeeks: [], workOnLeaveDays: [], timeOverlaps: [] };
-
-const position = (
-  steps: number,
-  startsOn: string,
-  endsOn: string,
-  extra: Partial<GestureOutcome> = {},
-): GestureOutcome => ({
-  steps,
-  startsOn: startsOn as never,
-  endsOn: endsOn as never,
-  weeks: [weekCell('2026-11-16', 16, 40), weekCell('2026-11-23', 20, 32)],
-  minutesPerWeek: [
-    { weekStart: '2026-11-16' as never, minutes: 12 * H },
-    { weekStart: '2026-11-23' as never, minutes: 8 * H },
-  ],
-  impact: noImpact,
-  refusal: null,
-  ...extra,
-});
-
-/** Two working days later (Wed 18 – Fri 27 Nov) overbooks Thu 26, Olena's leave day (AC-13). */
-const moveTable = (extra: Partial<GestureOutcomeTable> = {}): GestureOutcomeTable => ({
-  allocationId: atlas.id,
-  version: atlas.version,
-  kind: 'move',
-  from: '2026-11-16' as never,
-  to: '2026-11-29' as never,
-  positions: [
-    position(1, '2026-11-17', '2026-11-26'),
-    position(2, '2026-11-18', '2026-11-27', {
-      weeks: [weekCell('2026-11-16', 12, 40), weekCell('2026-11-23', 36, 32, true)],
-      impact: {
-        ...noImpact,
-        overbookedDays: [
-          {
-            date: '2026-11-26' as never,
-            capacityMinutes: 8 * H,
-            allocatedMinutes: 16 * H,
-            overMinutes: 8 * H,
-          },
-        ],
-      },
-    }),
-    position(3, '2026-11-19', '2026-11-30'),
-  ],
-  ...extra,
-});
-
-const confirmResult = {
-  ok: false,
-  kind: 'confirm',
-  days: [{ date: '2026-11-26', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 }],
-  weeks: [],
-  onLeave: [],
-  overlaps: [],
-};
-
-type Answer = { body: unknown; status?: number };
-
-function setup({
-  table = moveTable(),
-  tableStatus = 200,
-  answers = [{ body: { ok: true, intent: 'change', allocationId: atlas.id } }] as Answer[],
-  editing = {} as Partial<AllocationEditing>,
-} = {}) {
-  const fetchTable = vi.fn(async () =>
-    Response.json(
-      tableStatus === 200 ? { ok: true, table } : { ok: false, text: ALLOCATION_MESSAGE.forbidden },
-      { status: tableStatus },
-    ),
-  );
-  vi.stubGlobal('fetch', fetchTable);
-  const sent: Array<Record<string, FormDataEntryValue>> = [];
-  const report = vi.fn();
-  const value: AllocationEditing = {
-    canEdit: true,
-    today: TODAY,
-    open: vi.fn(),
-    openHistory: vi.fn(),
-    startFromDays: vi.fn(),
-    gestures: { from: '2026-11-16', weeks: 2, report },
-    ...editing,
-  };
-  const Stub = createRoutesStub([
-    {
-      path: '/schedule',
-      Component: () => (
-        <AllocationEditingContext.Provider value={value}>
-          <PeopleDayGrid data={view} today={TODAY} />
-        </AllocationEditingContext.Provider>
-      ),
-    },
-    {
-      path: PATHS.allocations,
-      action: async ({ request }) => {
-        sent.push(Object.fromEntries(await request.formData()));
-        const answer = answers.shift() ?? answers[answers.length - 1];
-        return data(answer?.body ?? null, { status: answer?.status ?? 200 });
-      },
-    },
-  ]);
-  render(<Stub initialEntries={['/schedule']} />);
-  const button = screen.getByRole('button', { name: BAR });
-  const bar = button.closest<HTMLElement>('[data-gesture-bar]');
-  const cellOf = button.closest('td');
-  if (!bar || !cellOf) throw new Error('no gesture island on the bar');
-  // Mon 16 – Wed 25 Nov: ten 72px days from x = 0.
-  cellOf.getBoundingClientRect = () =>
-    ({ left: 0, top: 0, width: 10 * COL, height: 32, right: 10 * COL, bottom: 32 }) as DOMRect;
-  return { button, bar, fetchTable, sent, report, value };
-}
-
-/** The middle of a day column, counted from Mon 16 Nov. */
-const x = (day: number) => day * COL + COL / 2;
-
-const press = (el: Element, day: number, extra: PointerEventInit = {}) =>
-  fireEvent.pointerDown(el, {
-    clientX: x(day),
-    pointerId: 1,
-    button: 0,
-    isPrimary: true,
-    ...extra,
-  });
-const moveTo = (el: Element, day: number, extra: PointerEventInit = {}) =>
-  fireEvent.pointerMove(el, { clientX: x(day), pointerId: 1, ...extra });
-const release = (el: Element, day: number) =>
-  fireEvent.pointerUp(el, { clientX: x(day), pointerId: 1 });
-
-const preview = () => screen.getByRole('region', { name: 'Change preview' });
-
-beforeEach(() => {
-  Element.prototype.setPointerCapture = vi.fn();
-  Element.prototype.releasePointerCapture = vi.fn();
-  Element.prototype.hasPointerCapture = vi.fn(() => true);
-});
+beforeEach(stubLayout);
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
 
-describe('moving a bar by pointer (AC-13)', () => {
-  it('fetches the outcome table once at gesture start and previews every step from it', async () => {
-    const { bar, fetchTable } = setup();
+describe('moving a bar (AC-09)', () => {
+  it('fetches the table once per gesture and updates the bar and the shifted neighbours on each step', async () => {
+    const { bar, neighbour, fetchTable } = setupLayer();
     press(bar, 0);
     moveTo(bar, 1);
-    await waitFor(() => expect(preview().textContent).toContain('Tue 17 Nov – Thu 26 Nov'));
+    await waitFor(() => expect(preview().textContent).toContain('Tue 17 Nov – Wed 18 Nov'));
     expect(fetchTable).toHaveBeenCalledTimes(1);
-    const url = new URL(String(fetchTable.mock.calls[0]![0 as never]), 'http://web.test');
+    const url = new URL(String(fetchTable.mock.calls[0]![0]), 'http://web.test');
     expect(url.pathname).toBe(PATHS.allocations);
     expect(Object.fromEntries(url.searchParams)).toEqual({
       gesture: 'move',
-      allocationId: atlas.id,
+      scale: 'week',
+      allocationId: atlas.allocationId,
       from: '2026-11-16',
       weeks: '2',
     });
 
-    // Each one-day step is a lookup: dates, each week against capacity, the days made worse.
+    // Each step is a lookup: the dragged bar, the estimate kept, and every allocation that moves.
     moveTo(bar, 2);
     const shown = preview();
-    expect(shown.textContent).toContain('Wed 18 Nov – Fri 27 Nov');
-    expect(within(shown).getByText('W48').closest('li')?.textContent).toContain('36/32');
-    expect(shown.textContent).toContain('Overbooked');
-    expect(shown.textContent).toContain('Thu 26 Nov +8h');
+    expect(shown.textContent).toContain('Wed 18 Nov – Thu 19 Nov');
+    expect(shown.textContent).toContain('Estimate 16h');
+    const moves = within(shown).getByRole('list', { name: 'Allocations that move' });
+    expect(within(moves).getByRole('listitem').textContent).toBe(`${cobalt.projectName}Fri 20 Nov`);
     expect(bar.dataset.shownFrom).toBe('2026-11-18');
-    expect(bar.dataset.shownTo).toBe('2026-11-27');
-    // The live region states the domain result (ADR-0006).
-    expect(screen.getByTestId('gesture-announcement').textContent).toContain(
-      'W48: 36 of 32 hours, overbooked',
+    expect(bar.dataset.shownTo).toBe('2026-11-19');
+    const moved = bar.querySelector<HTMLElement>('[style]');
+    expect(moved?.style.transform).toBe('translateX(200px)');
+    // The neighbour is drawn where the step pushes it: two days later.
+    expect(neighbour.dataset.shifted).toBe('');
+    expect(neighbour.dataset.shownFrom).toBe('2026-11-20');
+    expect(neighbour.querySelector<HTMLElement>('[style]')?.style.transform).toBe(
+      'translateX(200px)',
     );
-    moveTo(bar, 3);
-    expect(preview().textContent).toContain('Thu 19 Nov – Mon 30 Nov');
-    moveTo(bar, 0);
-    expect(preview().textContent).toContain('nothing changes');
+
+    // Vertical travel changes nothing (D-12): only x is read.
+    moveTo(bar, 3, { clientY: 400 });
+    expect(neighbour.dataset.shownFrom).toBe('2026-11-23');
+    moveTo(bar, 1);
+    moveTo(bar, 2);
     expect(fetchTable).toHaveBeenCalledTimes(1);
   });
 
-  it('sends the version the bar showed, not the fresher table’s, so a change saved before the gesture is refused (AC-17)', async () => {
-    // Someone saved after this board was loaded: the table, read at the gesture start, is newer.
-    const { bar, sent } = setup({
-      table: moveTable({
-        version: atlas.version + 1,
-        positions: [position(2, '2026-11-18', '2026-11-27')],
-      }),
-    });
+  it('saves a plain horizontal drag released at once at the pointer’s step, with the version the bar showed (AC-11, AC-17)', async () => {
+    const { bar, sent, report, opened } = setupLayer();
     press(bar, 0);
+    moveTo(bar, 1);
     moveTo(bar, 2);
-    await waitFor(() => expect(bar.dataset.shownFrom).toBe('2026-11-18'));
+    // Let go before the table has loaded: the drop waits for it.
     release(bar, 2);
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({ version: String(atlas.version) });
-  });
-
-  it('saves a drop through the board action with the version the bar showed, no confirmation', async () => {
-    const { bar, sent, report } = setup({
-      table: moveTable({ positions: [position(2, '2026-11-18', '2026-11-27')] }),
-    });
-    press(bar, 0);
-    moveTo(bar, 2);
-    await waitFor(() => expect(bar.dataset.shownFrom).toBe('2026-11-18'));
-    release(bar, 2);
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toEqual({
-      intent: 'gesture',
-      kind: 'move',
-      allocationId: atlas.id,
-      version: String(atlas.version),
-      startsOn: '2026-11-18',
-      endsOn: '2026-11-27',
-      projectName: 'Atlas CRM',
-    });
     await waitFor(() =>
       expect(report).toHaveBeenCalledWith({
         tone: 'done',
-        text: 'Atlas CRM for Olena Kovalenko now runs Wed 18 Nov – Fri 27 Nov.',
+        text: `${atlas.projectName} for Olena Kovalenko now runs Wed 18 Nov – Thu 19 Nov.`,
       }),
     );
-    expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Change preview' })).toBeNull();
+    expect(sent).toEqual([
+      {
+        intent: 'gesture',
+        kind: 'move',
+        allocationId: atlas.allocationId,
+        version: '2',
+        projectName: atlas.projectName,
+        startsOn: '2026-11-18',
+        startsAtMinute: '540',
+      },
+    ]);
+    expect(opened).not.toHaveBeenCalled();
   });
 
-  it('a click without a drag still opens the edit form (AC-10)', async () => {
-    const { button, fetchTable, value } = setup();
-    await userEvent.setup().click(button);
-    expect(value.open).toHaveBeenCalledTimes(1);
-    expect(fetchTable).not.toHaveBeenCalled();
-  });
-
-  it('a click after a drag does not open the form', async () => {
-    const { bar, button, value } = setup();
+  it('captures on the bar’s root, not the pressed element (T13)', async () => {
+    const { bar, button } = setupLayer();
     press(button, 0);
-    moveTo(button, 2);
-    await waitFor(() => expect(bar.dataset.shownFrom).toBe('2026-11-18'));
-    fireEvent.keyDown(window, { key: 'Escape' });
-    release(button, 2);
-    fireEvent.click(button);
-    expect(value.open).not.toHaveBeenCalled();
+    expect(Element.prototype.setPointerCapture).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(Element.prototype.setPointerCapture).mock.contexts[0]).toBe(bar);
   });
-});
 
-describe('edges (AC-19)', () => {
-  it('drags the end edge and sends only the end', async () => {
-    const table = moveTable({
-      kind: 'end-edge',
-      positions: [position(1, '2026-11-16', '2026-11-27'), position(2, '2026-11-16', '2026-11-30')],
-    });
-    const { bar, sent, fetchTable } = setup({ table });
-    const handle = bar.querySelector('[data-gesture-handle="end"]');
-    if (!handle) throw new Error('no end handle');
-    press(handle, 9);
-    // Captured from the press: an edge pulled outward leaves the bar at once.
-    expect(Element.prototype.setPointerCapture).toHaveBeenCalledWith(1);
-    expect(vi.mocked(Element.prototype.setPointerCapture).mock.contexts[0]).toBe(handle);
-    moveTo(handle, 11);
-    await waitFor(() => expect(bar.dataset.shownTo).toBe('2026-11-27'));
-    expect(
-      new URL(String(fetchTable.mock.calls[0]![0 as never]), 'http://web.test').searchParams.get(
-        'gesture',
-      ),
-    ).toBe('end-edge');
-    expect(preview().textContent).toContain('Mon 16 Nov – Fri 27 Nov');
-    // AC-19: the following week's own hours.
-    expect(within(preview()).getByText('W48').closest('li')?.textContent).toContain('8h of this');
-    release(handle, 11);
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({
-      kind: 'end-edge',
-      endsOn: '2026-11-27',
-      version: String(atlas.version),
-    });
-  });
-});
-
-describe('confirm or put back (AC-15)', () => {
-  it('shows the form’s overbooking warning and saves only after confirming', async () => {
-    const { bar, sent, report } = setup({
-      answers: [
-        { body: confirmResult, status: 409 },
-        { body: { ok: true, intent: 'change', allocationId: atlas.id } },
-      ],
-    });
+  it('a capture lost mid-drag drops where the pointer aimed, never a silent cancel (T13)', async () => {
+    const { bar, sent, report } = setupLayer();
     press(bar, 0);
     moveTo(bar, 2);
     await waitFor(() => expect(bar.dataset.shownFrom).toBe('2026-11-18'));
-    release(bar, 2);
-    const warning = await screen.findByRole('alertdialog', { name: 'Olena will be overbooked' });
-    expect(warning.textContent).toContain('This change makes 1 day worse.');
-    // The allocation stays at the dropped position while the user decides.
-    expect(bar.dataset.shownFrom).toBe('2026-11-18');
-    await userEvent.setup().click(within(warning).getByRole('button', { name: 'Save anyway' }));
-    await waitFor(() => expect(sent).toHaveLength(2));
-    expect(sent[1]).toMatchObject({
-      confirm: 'true',
-      version: String(atlas.version),
-      startsOn: '2026-11-18',
-    });
+    fireEvent.lostPointerCapture(bar, { pointerId: 1 });
     await waitFor(() =>
       expect(report).toHaveBeenCalledWith(expect.objectContaining({ tone: 'done' })),
     );
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ startsOn: '2026-11-18' });
   });
 
-  it('puts the allocation back when the user cancels', async () => {
-    const { bar, sent, report } = setup({ answers: [{ body: confirmResult, status: 409 }] });
+  it('a short press opens the bar’s own control and reads no table', () => {
+    const { bar, fetchTable, opened } = setupLayer();
     press(bar, 0);
+    moveTo(bar, 0);
+    release(bar, 0);
+    expect(opened).toHaveBeenCalledWith(atlas.allocationId);
+    expect(fetchTable).not.toHaveBeenCalled();
+  });
+
+  it('letting go where it was saves nothing', async () => {
+    const { bar, sent } = setupLayer();
+    press(bar, 0);
+    moveTo(bar, 1);
+    await waitFor(() => expect(bar.dataset.shownFrom).toBe('2026-11-17'));
+    moveTo(bar, 0);
+    expect(preview().textContent).toContain('Where it was — nothing changes.');
+    release(bar, 0);
+    expect(bar.dataset.shownFrom).toBeUndefined();
+    expect(sent).toHaveLength(0);
+  });
+});
+
+describe('the right edge (AC-10, D-14)', () => {
+  it('has no left-edge handle: only the right edge resizes', () => {
+    const { bar } = setupLayer();
+    expect(bar.querySelectorAll('[data-gesture-handle]')).toHaveLength(1);
+    expect(bar.querySelector('[data-gesture-handle="end"]')).not.toBeNull();
+    expect(bar.querySelector('[data-gesture-handle="start"]')).toBeNull();
+  });
+
+  it('changes the estimate, keeps the start and saves the new estimate', async () => {
+    const { bar, neighbour, fetchTable, sent } = setupLayer();
+    const handle = bar.querySelector('[data-gesture-handle="end"]')!;
+    press(handle, 1);
     moveTo(bar, 2);
-    await waitFor(() => expect(bar.dataset.shownFrom).toBe('2026-11-18'));
+    await waitFor(() => expect(preview().textContent).toContain('Mon 16 Nov – Wed 18 Nov'));
+    expect(
+      new URL(String(fetchTable.mock.calls[0]![0]), 'http://web.test').searchParams.get('gesture'),
+    ).toBe('end');
+    expect(preview().textContent).toContain('Changing the end of');
+    expect(preview().textContent).toContain('Estimate 16h → 24h');
+    expect(bar.dataset.shownFrom).toBe('2026-11-16');
+    // Wider by a day, not moved.
+    const shown = bar.querySelector<HTMLElement>('[style]');
+    expect(shown?.style.transform).toBe('translateX(0px)');
+    expect(shown?.style.width).toBe('200px');
+    expect(neighbour.dataset.shownFrom).toBe('2026-11-19');
     release(bar, 2);
-    const warning = await screen.findByRole('alertdialog');
-    await userEvent.setup().click(within(warning).getByRole('button', { name: 'Put back' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ kind: 'end', estimateMinutes: '1440' });
+    expect(sent[0]).not.toHaveProperty('startsOn');
+  });
+
+  it('shows no handle when the end lies outside the window', () => {
+    const { bar } = setupLayer({ targets: [{ ...atlas, endInWindow: false }, cobalt] });
+    expect(bar.querySelector('[data-gesture-handle]')).toBeNull();
+  });
+});
+
+describe('the past and refusals (AC-06, AC-17)', () => {
+  const past = moveTable({
+    positions: [step(-1, at('2026-11-13', 540), at('2026-11-16', 1020), { touchesPast: true })],
+  });
+  const pastAnswer = {
+    body: {
+      ok: false,
+      kind: 'confirm-past',
+      affected: [
+        {
+          allocationId: atlas.allocationId,
+          kind: 'changed',
+          projectId: 'p-atlas',
+          projectName: atlas.projectName,
+          title: null,
+          before: {
+            startsOn: '2026-11-16',
+            startsAtMinute: 540,
+            endsOn: '2026-11-17',
+            endsAtMinute: 1020,
+          },
+          after: {
+            startsOn: '2026-11-13',
+            startsAtMinute: 540,
+            endsOn: '2026-11-16',
+            endsAtMinute: 1020,
+          },
+          touchesPast: true,
+        },
+      ],
+    },
+    status: 409,
+  };
+
+  it('warns while dragging, asks to confirm what moves at the drop, then saves with confirm', async () => {
+    const { bar, sent, report } = setupLayer({
+      tables: { move: past },
+      answers: [
+        pastAnswer,
+        { body: { ok: true, intent: 'change', allocationId: atlas.allocationId } },
+      ],
+    });
+    // Grabbed on Wednesday, let go on Monday: two days earlier lands on Friday 13, before today.
+    press(bar, 2);
+    moveTo(bar, 0);
+    await waitFor(() =>
+      expect(preview().textContent).toContain(
+        'Changes time before today: you will be asked to confirm.',
+      ),
+    );
+    release(bar, 0);
+    const confirm = await screen.findByRole('alertdialog', { name: 'Change time before today?' });
+    expect(within(confirm).getByRole('table', { name: 'Allocations that move' })).toBeTruthy();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toHaveProperty('confirm');
+    await userEvent.setup().click(within(confirm).getByRole('button', { name: 'Save change' }));
+    await waitFor(() =>
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ tone: 'done' })),
+    );
+    expect(sent[1]).toMatchObject({ confirm: 'true', startsOn: '2026-11-13' });
+  });
+
+  it('«Put back» on the confirmation changes nothing', async () => {
+    const { bar, sent, report } = setupLayer({ tables: { move: past }, answers: [pastAnswer] });
+    // Grabbed on Wednesday, let go on Monday: two days earlier lands on Friday 13, before today.
+    press(bar, 2);
+    moveTo(bar, 0);
+    await waitFor(() => expect(bar.dataset.shownFrom).toBe('2026-11-13'));
+    release(bar, 0);
+    const confirm = await screen.findByRole('alertdialog', { name: 'Change time before today?' });
+    await userEvent.setup().click(within(confirm).getByRole('button', { name: 'Put back' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(bar.dataset.shownFrom).toBeUndefined();
     expect(sent).toHaveLength(1);
     expect(report).not.toHaveBeenCalled();
   });
-});
 
-describe('refused: the allocation goes back with the server’s reason', () => {
-  const dropAt = async (answers: Answer[]) => {
-    const s = setup({ answers });
-    press(s.bar, 0);
-    moveTo(s.bar, 2);
-    await waitFor(() => expect(s.bar.dataset.shownFrom).toBe('2026-11-18'));
-    release(s.bar, 2);
-    await waitFor(() => expect(s.report).toHaveBeenCalled());
-    expect(s.bar.dataset.shownFrom).toBeUndefined();
-    return s;
-  };
-
-  it('a refused position in the table sends nothing (AC-14)', async () => {
-    const refused = (p: GestureOutcome): GestureOutcome => ({
-      ...p,
-      weeks: [],
-      minutesPerWeek: [],
-      impact: null,
-      refusal: {
-        code: 'scheduling.past_not_rewritable',
-        rules: ['starts_before_today'],
-        lastBookableDate: null,
-      },
-    });
-    const { bar, sent, report } = setup({
-      table: moveTable({ positions: moveTable().positions.map(refused) }),
+  it('reverts with who changed it when the version is stale (AC-17)', async () => {
+    const { bar, report } = setupLayer({
+      answers: [
+        {
+          body: {
+            ok: false,
+            kind: 'conflict',
+            message: 'Changed meanwhile',
+            version: 3,
+            changedBy: 'Marko Ivanov',
+            changedAt: '2026-11-16T10:00:00.000Z',
+            current: {
+              projectName: atlas.projectName,
+              startsOn: '2026-11-18',
+              endsOn: '2026-11-19',
+              startsAtMinute: 540,
+              endsAtMinute: 1020,
+              estimateMinutes: 960,
+              title: null,
+            },
+          },
+          status: 409,
+        },
+      ],
     });
     press(bar, 0);
-    moveTo(bar, 2);
+    moveTo(bar, 1);
+    await waitFor(() => expect(bar.dataset.shownFrom).toBe('2026-11-17'));
+    release(bar, 1);
     await waitFor(() =>
-      expect(preview().textContent).toContain(ALLOCATION_MESSAGE.rules.starts_before_today),
+      expect(report).toHaveBeenCalledWith({
+        tone: 'refused',
+        text: 'Marko Ivanov changed this allocation meanwhile. It is shown where they left it.',
+      }),
     );
-    release(bar, 2);
+    expect(bar.dataset.shownFrom).toBeUndefined();
+  });
+
+  it('puts the bar back with the reason on a refused position, sending nothing', async () => {
+    const refused = moveTable({
+      positions: [
+        step(1, at('2026-11-17', 540), at('2026-11-18', 1020), {
+          refusal: { code: 'scheduling.project_closed', rules: [], lastBookableDate: null },
+        }),
+      ],
+    });
+    const { bar, sent, report } = setupLayer({ tables: { move: refused } });
+    press(bar, 0);
+    moveTo(bar, 1);
+    await waitFor(() => expect(preview().textContent).toContain('Letting go here puts it back.'));
+    release(bar, 1);
     expect(report).toHaveBeenCalledWith({
       tone: 'refused',
-      text: ALLOCATION_MESSAGE.rules.starts_before_today,
+      text: ALLOCATION_MESSAGE.closed(atlas.projectName),
     });
-    expect(bar.dataset.shownFrom).toBeUndefined();
     expect(sent).toHaveLength(0);
   });
 
-  it('a closed project or employment end refused at the drop (AC-16)', async () => {
-    const { report } = await dropAt([
-      {
-        body: { ok: false, kind: 'error', error: ALLOCATION_MESSAGE.closed('Atlas CRM') },
-        status: 409,
-      },
-    ]);
-    expect(report).toHaveBeenCalledWith({
-      tone: 'refused',
-      text: ALLOCATION_MESSAGE.closed('Atlas CRM'),
-    });
-  });
-
-  it('a concurrent change names who changed it (AC-17)', async () => {
-    const { report } = await dropAt([
-      {
-        body: {
-          ok: false,
-          kind: 'conflict',
-          message: 'Changed meanwhile',
-          version: 5,
-          changedBy: 'Marko Ivanov',
-          changedAt: '2026-11-18T14:32:00.000Z',
-          current: {
-            projectName: 'Atlas CRM',
-            startsOn: '2026-11-17',
-            endsOn: '2026-11-26',
-            startsAtMinute: 540,
-            endsAtMinute: 780,
-          },
-        },
-        status: 409,
-      },
-    ]);
-    expect(report).toHaveBeenCalledWith({
-      tone: 'refused',
-      text: 'Marko Ivanov changed this allocation meanwhile. It is shown where they left it.',
-    });
-  });
-
-  it('a permission lost since the page opened, at the drop (AC-18)', async () => {
-    const { report } = await dropAt([
-      { body: { ok: false, kind: 'error', error: ALLOCATION_MESSAGE.forbidden }, status: 403 },
-    ]);
-    expect(report).toHaveBeenCalledWith({ tone: 'refused', text: ALLOCATION_MESSAGE.forbidden });
-  });
-
-  it('a permission lost before the gesture: the table read is refused (AC-18)', async () => {
-    const { bar, report, sent } = setup({ tableStatus: 403 });
+  it('says why when the table cannot be read', async () => {
+    const { bar, sent, report } = setupLayer({ tableStatus: 403 });
     press(bar, 0);
     moveTo(bar, 2);
     await waitFor(() =>
       expect(report).toHaveBeenCalledWith({ tone: 'refused', text: ALLOCATION_MESSAGE.forbidden }),
     );
     release(bar, 2);
-    expect(bar.dataset.shownFrom).toBeUndefined();
     expect(sent).toHaveLength(0);
   });
 });
 
-describe('pointer edge cases (ADR-0006)', () => {
+describe('pointer edge cases', () => {
   it('pointercancel, a lost window focus or Escape put it back without saving', async () => {
     for (const end of [
       (el: Element) => fireEvent.pointerCancel(el, { pointerId: 1 }),
       () => fireEvent.blur(window),
       () => fireEvent.keyDown(window, { key: 'Escape' }),
     ]) {
-      const { bar, sent, report } = setup();
+      const { bar, sent, report } = setupLayer();
       press(bar, 0);
       moveTo(bar, 2);
       await waitFor(() => expect(bar.dataset.shownFrom).toBe('2026-11-18'));
@@ -472,7 +353,7 @@ describe('pointer edge cases (ADR-0006)', () => {
   });
 
   it('a second pointer cancels the gesture', async () => {
-    const { bar } = setup();
+    const { bar } = setupLayer();
     press(bar, 0);
     moveTo(bar, 2);
     await waitFor(() => expect(bar.dataset.shownFrom).toBe('2026-11-18'));
@@ -481,7 +362,7 @@ describe('pointer edge cases (ADR-0006)', () => {
   });
 
   it('ignores the right button and modified presses', () => {
-    const { bar, fetchTable } = setup();
+    const { bar, fetchTable } = setupLayer();
     press(bar, 0, { button: 2 });
     moveTo(bar, 2);
     press(bar, 0, { ctrlKey: true });
@@ -490,8 +371,36 @@ describe('pointer edge cases (ADR-0006)', () => {
   });
 });
 
-describe('where the island renders', () => {
-  it('renders no island on a phone (390 px)', () => {
+describe('where the layer renders', () => {
+  const dayGrid = (canEdit: boolean) => {
+    vi.stubGlobal('fetch', vi.fn());
+    const Stub = createRoutesStub([
+      {
+        path: '/schedule',
+        Component: () => (
+          <AllocationEditingContext.Provider
+            value={{
+              canEdit,
+              today: TODAY,
+              open: vi.fn(),
+              openHistory: vi.fn(),
+              gestures: { report: vi.fn() },
+            }}
+          >
+            <PeopleDayGrid data={dayViewFixture()} today={TODAY} />
+          </AllocationEditingContext.Provider>
+        ),
+      },
+    ]);
+    return render(<Stub initialEntries={['/schedule']} />).container;
+  };
+
+  it('wraps the day view’s bars for an editor on a desktop', () => {
+    const container = dayGrid(true);
+    expect(container.querySelectorAll('[data-gesture-bar]').length).toBeGreaterThan(0);
+  });
+
+  it('renders no layer on a phone (390 px)', () => {
     vi.stubGlobal(
       'matchMedia',
       (query: string) =>
@@ -501,53 +410,12 @@ describe('where the island renders', () => {
           removeEventListener: () => {},
         }) as unknown as MediaQueryList,
     );
-    const fetchTable = vi.fn();
-    vi.stubGlobal('fetch', fetchTable);
-    const Stub = createRoutesStub([
-      {
-        path: '/schedule',
-        Component: () => (
-          <AllocationEditingContext.Provider
-            value={{
-              canEdit: true,
-              today: TODAY,
-              open: vi.fn(),
-              openHistory: vi.fn(),
-              gestures: { from: '2026-11-16', weeks: 2, report: vi.fn() },
-            }}
-          >
-            <PeopleDayGrid data={view} today={TODAY} />
-          </AllocationEditingContext.Provider>
-        ),
-      },
-    ]);
-    const { container } = render(<Stub initialEntries={['/schedule']} />);
+    const container = dayGrid(true);
     expect(container.querySelector('[data-gesture-bar]')).toBeNull();
     expect(container.querySelector('[data-gesture-handle]')).toBeNull();
   });
 
-  it('renders no island without edit-allocations', () => {
-    const fetchTable = vi.fn();
-    vi.stubGlobal('fetch', fetchTable);
-    const Stub = createRoutesStub([
-      {
-        path: '/schedule',
-        Component: () => (
-          <AllocationEditingContext.Provider
-            value={{
-              canEdit: false,
-              today: TODAY,
-              open: vi.fn(),
-              openHistory: vi.fn(),
-              gestures: { from: '2026-11-16', weeks: 2, report: vi.fn() },
-            }}
-          >
-            <PeopleDayGrid data={view} today={TODAY} />
-          </AllocationEditingContext.Provider>
-        ),
-      },
-    ]);
-    const { container } = render(<Stub initialEntries={['/schedule']} />);
-    expect(container.querySelector('[data-gesture-bar]')).toBeNull();
+  it('renders no layer without edit-allocations', () => {
+    expect(dayGrid(false).querySelector('[data-gesture-bar]')).toBeNull();
   });
 });

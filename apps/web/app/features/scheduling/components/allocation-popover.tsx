@@ -41,19 +41,16 @@ export type AllocationEditing = {
    */
   readonly startFromDays?: (kind: 'allocation' | 'leave', days: DayRange) => void;
   /**
-   * Moving and stretching bars on the day view (schedule-daily-view stage 2): the day window the
-   * outcome table covers, and where the board tells the user how a gesture ended. Absent where the
-   * grid offers no gestures.
+   * Dragging bars (schedule-effort-allocations ADR-0003): where the board tells the user how a
+   * gesture ended. Absent where the board offers no gestures; the grid's time scale gives the
+   * window and the step.
    */
   readonly gestures?: GestureSettings;
 };
 
-/** The board's day window and its message slot, for the gesture island. */
+/** The board's message slot, for the gesture layer. */
 export type GestureSettings = {
-  /** The window's first day and its number of weeks, as the day view read them. */
-  readonly from: string;
-  readonly weeks: number;
-  /** Saved, or why the allocation went back (AC-14, AC-16–AC-18). */
+  /** Saved, or why the allocation went back (AC-06, AC-17). */
   readonly report: (notice: Notice) => void;
 };
 

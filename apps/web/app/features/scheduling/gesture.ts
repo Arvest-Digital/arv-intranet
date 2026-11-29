@@ -1,31 +1,65 @@
 import type {
-  GestureKind,
-  GestureOutcome,
-  GestureOutcomeTable,
-  GestureRefusal,
+  GestureScale,
+  GestureStepKind,
+  GestureStepOutcome,
+  GestureStepRefusal,
+  GestureStepTable,
 } from '@arv/contracts/scheduling';
 import {
   ALLOCATION_MESSAGE,
   type AllocationActionResult,
-  firstName,
-  overlapText,
-  ruleErrors,
-  worseText,
+  clockText,
+  estimateText,
+  type MoveValues,
+  termsRuleErrors,
 } from './allocation';
-import { cellView, hours, isoWeek } from './board';
 import { dayName, dayRangeName } from './day-view';
 
-// Moving and stretching an allocation on the day view (schedule-daily-view AC-13–AC-19, critical
-// flow 3, flow 9; ADR-0004, ADR-0006). One state machine for every input: pointer input (T31) and
-// keys (T32) only aim — at a day under the pointer, or a number of working-day steps — and every
-// step is a lookup in the outcome table fetched once at gesture start. Nothing here touches the DOM.
+// The shared gesture layer's model (schedule-effort-allocations ADR-0003; D-12–D-14, D-16; AC-06,
+// AC-09–AC-11, AC-17, AC-19). One state machine for every view and every input: the pointer and the
+// keys only aim — at an instant under the pointer, or a number of steps — and every step is a
+// lookup in the outcome table fetched once at gesture start. The view supplies a `TimeScale`
+// (pointer x ↔ instant on its grid, its step and window); nothing here touches the DOM.
 //
 //   idle ─start→ loading ─loaded→ stepping ─drop→ saving ─settled→ idle
-//                   │                 │              └─confirm-required→ confirming ─confirm→ saving
+//                   │                 │              └─confirm-past→ confirming ─confirm→ saving
 //                   └─cancel/failed→ idle ←cancel─────────────────────────────┘ (cancel)
 
-/** An allocation's first and last day. */
-export type Span = { readonly startsOn: string; readonly endsOn: string };
+/** A point on the company calendar: a date and minutes from midnight (OpenAPI `AllocationInstant`). */
+export type Instant = { readonly date: string; readonly minute: number };
+
+/** Where an allocation lies, from its start to its (computed) end. */
+export type Span = { readonly startsAt: Instant; readonly endsAt: Instant };
+
+/** `move` (start moves, estimate kept) or `end` (right edge, estimate changes); no left edge (D-14). */
+export type GestureKind = GestureStepKind;
+
+/** A rectangle's horizontal extent in viewport pixels. */
+export type Extent = { readonly left: number; readonly right: number };
+
+/**
+ * What a view supplies to the layer (ADR-0003 «Steps per view»): its step (`scale`, the outcome
+ * table's query), the window the table covers, and its geometry — the instant under a pointer and
+ * where a span is drawn. The layer knows nothing of weeks, days or hours beyond this.
+ */
+export type TimeScale = {
+  /** weeks board / day columns: `week` (one working day); week view: `day` (one hour); timeline: `quarter`. */
+  readonly scale: GestureScale;
+  /** The window's first day and its number of weeks, as the view read them. */
+  readonly from: string;
+  readonly weeks: number;
+  /** The instant under `clientX`, kept inside the window (no auto-scroll); null before layout. */
+  readonly at: (clientX: number) => Instant | null;
+  /** Where `span` is drawn, clipped to the window; null before layout. */
+  readonly extent: (span: Span) => Extent | null;
+};
+
+/** One step of each scale, as the keyboard help and the mode announcement say it (AC-19). */
+export const STEP_NAME: Record<GestureScale, string> = {
+  week: 'one working day',
+  day: 'one working hour',
+  quarter: '15 working minutes',
+};
 
 /** What a gesture drags, and from where. */
 export type Gesture = {
@@ -37,55 +71,61 @@ export type Gesture = {
    */
   readonly version: number;
   readonly kind: GestureKind;
-  /** The allocation's whole span before the gesture (not clipped to the window). */
+  /** Leave: whole days (D-11); a work allocation: start + estimate (D-01). */
+  readonly leave: boolean;
+  /** The allocation before the gesture (not clipped to the window). */
   readonly origin: Span;
-  /** The day the pointer grabbed a moved bar at; null for edges and keys. */
-  readonly grab: string | null;
-  /** The project or leave type as the bar names it: the closed-project message (AC-16), the confirm. */
+  /** Work's estimate before the gesture; null for leave. */
+  readonly estimateMinutes: number | null;
+  /** The instant the pointer grabbed a moved bar at; null for the end and for keys. */
+  readonly grab: Instant | null;
+  /** The view's step (the table's `scale`). */
+  readonly scale: GestureScale;
+  /** The project or leave type as the bar names it. */
   readonly projectName: string;
-  readonly projectId: string | null;
-  /** The resource, for the overlap line and the confirm (AC-15, AC-25). */
   readonly personName: string;
-  /** The daily time as the confirm shows it, «09:00–13:00 (4h/day)» or «Full days». */
-  readonly time: string;
-  /** Run with the keys (AC-20): announced by mode, stepped with arrows, focus kept on the bar. */
+  /** Run with the keys (AC-19): announced by mode, stepped with arrows, focus kept on the bar. */
   readonly keyboard?: boolean;
 };
 
 /** What each kind is called while it runs: the preview's title, the keyboard mode announcement. */
 export const GESTURE_TITLE: Record<GestureKind, string> = {
   move: 'Moving',
-  'start-edge': 'Changing the start of',
-  'end-edge': 'Changing the end of',
+  end: 'Changing the end of',
 };
 
-/** The keys of a keyboard gesture (AC-20; ADR-0006: Enter on an idle bar opens its form). */
-export const GESTURE_KEYS: Readonly<Record<string, GestureKind>> = {
-  m: 'move',
-  s: 'start-edge',
-  e: 'end-edge',
-};
+/** The keys of a keyboard gesture (AC-19; Enter on an idle bar opens its form). */
+export const GESTURE_KEYS: Readonly<Record<string, GestureKind>> = { m: 'move', e: 'end' };
 
 /** The bar's description for keyboard users (`aria-describedby`). */
-export const GESTURE_KEYS_HELP =
-  'Press M to move, S to change the start or E to change the end. Then the left and right arrow keys step one working day, Enter saves, Escape cancels.';
+export const gestureKeysHelp = (scale: GestureScale) =>
+  `Press M to move or E to change the end. Then the left and right arrow keys step ${STEP_NAME[scale]}, Enter saves, Escape cancels.`;
 
-/** What the live region says when a keyboard mode is chosen (AC-20). */
+const isMidnightEnd = (span: Span) =>
+  span.endsAt.minute === 0 && span.endsAt.date > span.startsAt.date;
+
+/** «Wed 18 Nov – Fri 20 Nov» on a day step or for leave; «Wed 18 Nov 10:00 – Thu 19 Nov 14:00» finer. */
+export function spanName(span: Span, scale: GestureScale, leave: boolean): string {
+  if (leave || scale === 'week') return dayRangeName(span.startsAt.date, span.endsAt.date);
+  const start = `${dayName(span.startsAt.date)} ${clockText(Math.round(span.startsAt.minute))}`;
+  const end = `${dayName(span.endsAt.date)} ${clockText(Math.round(span.endsAt.minute))}`;
+  return `${start} – ${end}`;
+}
+
+/** What the live region says when a keyboard mode is chosen (AC-19). */
 export const gestureModeText = (gesture: Gesture) =>
-  `${GESTURE_TITLE[gesture.kind]} ${gesture.projectName}, ${dayRangeName(gesture.origin.startsOn, gesture.origin.endsOn)}. Left and right arrow keys: one working day. Enter saves, Escape cancels.`;
+  `${GESTURE_TITLE[gesture.kind]} ${gesture.projectName}, ${spanName(gesture.origin, gesture.scale, gesture.leave)}. Left and right arrow keys: ${STEP_NAME[gesture.scale]}. Enter saves, Escape cancels.`;
 
 /**
- * Where the input points: the day under the pointer, or a signed number of working-day steps from
- * the start (0 = where it was). T32's arrow keys aim by steps.
+ * Where the input points: the instant under the pointer, or a signed number of steps from the
+ * current position (0 = where it was).
  */
 export type Aim =
-  | { readonly by: 'date'; readonly date: string }
+  | { readonly by: 'point'; readonly at: Instant }
   | { readonly by: 'steps'; readonly steps: number };
 
-/** What the board tells the user after a gesture: saved, or why it went back. */
+/** What the view tells the user after a gesture: saved, or why it went back. */
 export type Notice = { readonly tone: 'done' | 'refused'; readonly text: string };
-
-export type ConfirmImpact = Extract<AllocationActionResult, { kind: 'confirm' }>;
 
 export type GestureState =
   | { readonly phase: 'idle'; readonly notice: Notice | null }
@@ -100,62 +140,66 @@ export type GestureState =
   | {
       readonly phase: 'stepping';
       readonly gesture: Gesture;
-      readonly table: GestureOutcomeTable;
-      readonly outcome: GestureOutcome | null;
+      readonly table: GestureStepTable;
+      readonly outcome: GestureStepOutcome | null;
     }
   /** The drop is sent (`attempt` tells two sends of one gesture apart). */
   | {
       readonly phase: 'saving';
       readonly gesture: Gesture;
-      readonly table: GestureOutcomeTable;
-      readonly outcome: GestureOutcome;
+      readonly table: GestureStepTable;
+      readonly outcome: GestureStepOutcome;
       readonly confirm: boolean;
       readonly attempt: number;
+      /** Sent after the past-change confirmation: what it listed, shown until the answer. */
+      readonly affected?: ReadonlyArray<MoveValues>;
     }
-  /** The server asks to confirm what the drop makes worse (AC-15). */
+  /** The drop touches days before today: confirm what it moves first (D-09, AC-06). */
   | {
       readonly phase: 'confirming';
       readonly gesture: Gesture;
-      readonly table: GestureOutcomeTable;
-      readonly outcome: GestureOutcome;
-      readonly impact: ConfirmImpact;
+      readonly table: GestureStepTable;
+      readonly outcome: GestureStepOutcome;
+      readonly affected: ReadonlyArray<MoveValues>;
     };
 
 export type GestureEvent =
   | { readonly type: 'start'; readonly gesture: Gesture; readonly aim: Aim }
   | { readonly type: 'aim'; readonly aim: Aim }
-  | { readonly type: 'loaded'; readonly table: GestureOutcomeTable }
+  | { readonly type: 'loaded'; readonly table: GestureStepTable }
   | { readonly type: 'failed'; readonly text: string }
   | { readonly type: 'drop' }
-  | { readonly type: 'cancel' }
-  | { readonly type: 'confirm-required'; readonly impact: ConfirmImpact }
+  | { readonly type: 'cancel'; readonly notice?: Notice }
+  | { readonly type: 'confirm-past'; readonly affected: ReadonlyArray<MoveValues> }
   | { readonly type: 'confirm' }
   | { readonly type: 'settled'; readonly notice: Notice | null };
 
 export const IDLE: GestureState = { phase: 'idle', notice: null };
 
-/** The kinds a gesture takes (OpenAPI `GestureKind`). */
-export const GESTURE_KINDS: ReadonlyArray<GestureKind> = ['move', 'start-edge', 'end-edge'];
 export const isGestureKind = (value: string): value is GestureKind =>
-  (GESTURE_KINDS as ReadonlyArray<string>).includes(value);
+  value === 'move' || value === 'end';
+export const isGestureScale = (value: string): value is GestureScale =>
+  value === 'week' || value === 'day' || value === 'quarter';
 
-/** What the board's allocation route answers the island's table read (JSON). */
+/** What the board's allocation route answers the layer's table read (JSON). */
 export type GestureTableResult =
-  | { readonly ok: true; readonly table: GestureOutcomeTable }
+  | { readonly ok: true; readonly table: GestureStepTable }
   | { readonly ok: false; readonly text: string };
 
-/** The island's table read: the board's allocation route with `gesture` set. */
+/** The layer's table read: the board's allocation route with `gesture` set. */
 export const gestureTableHref = (
   base: string,
   query: {
     readonly allocationId: string;
     readonly kind: GestureKind;
+    readonly scale: GestureScale;
     readonly from: string;
     readonly weeks: number;
   },
 ) =>
   `${base}?${new URLSearchParams({
     gesture: query.kind,
+    scale: query.scale,
     allocationId: query.allocationId,
     from: query.from,
     weeks: String(query.weeks),
@@ -165,23 +209,27 @@ export const gestureTableHref = (
 export const gestureOf = (state: GestureState): Gesture | null =>
   state.phase === 'idle' ? null : state.gesture;
 
+/** The position a state shows: null while loading, at the start, or idle. */
+export const outcomeOf = (state: GestureState): GestureStepOutcome | null =>
+  state.phase === 'idle' || state.phase === 'loading' ? null : state.outcome;
+
 const DAY = 86_400_000;
-const dayDiff = (a: string, b: string) =>
-  Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / DAY);
-const addDays = (iso: string, days: number) =>
-  new Date(Date.parse(`${iso}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10);
+const dayNumber = (date: string) => Math.round(Date.parse(`${date}T00:00:00Z`) / DAY);
+/** Minutes since the epoch on the company calendar, to compare instants. */
+export const minutesOf = (at: Instant) => dayNumber(at.date) * 1440 + at.minute;
 
 /**
- * The position the input points at; null for the starting position. By date: a moved bar keeps
- * the calendar days between the grabbed day and its start, an edge follows the pointer, and the
- * nearest position in the table wins (a weekend lands on the closer working day; ties keep the
- * smaller step). By steps: that position, or the last one reachable that way.
+ * The position the input points at; null for the starting position. By point: a moved bar keeps
+ * the distance between the grabbed instant and its start, an end follows the pointer, and the
+ * nearest position in the table wins (ties keep the smaller step). On a day step and for leave the
+ * distance counts whole calendar days (a weekend lands on the closer working day); on the hour and
+ * 15-minute steps it counts minutes. By steps: that position, or the last one reachable that way.
  */
 export function resolveAim(
-  table: GestureOutcomeTable,
+  table: GestureStepTable,
   gesture: Gesture,
   aim: Aim,
-): GestureOutcome | null {
+): GestureStepOutcome | null {
   if (aim.by === 'steps') {
     if (aim.steps === 0) return null;
     const exact = table.positions.find((p) => p.steps === aim.steps);
@@ -192,21 +240,23 @@ export function resolveAim(
       Math.abs(p.steps - aim.steps) < Math.abs(best.steps - aim.steps) ? p : best,
     );
   }
+  const byDay = gesture.leave || gesture.scale === 'week';
+  const value = (at: Instant) => (byDay ? dayNumber(at.date) * 1440 : minutesOf(at));
   const { origin } = gesture;
-  const [field, wanted] =
+  const field = gesture.kind === 'move' ? 'startsAt' : 'endsAt';
+  const wanted =
     gesture.kind === 'move'
-      ? ([
-          'startsOn',
-          addDays(origin.startsOn, dayDiff(aim.date, gesture.grab ?? aim.date)),
-        ] as const)
-      : gesture.kind === 'start-edge'
-        ? (['startsOn', aim.date] as const)
-        : (['endsOn', aim.date] as const);
-  let best: GestureOutcome | null = null;
-  let bestDistance = Math.abs(dayDiff(origin[field], wanted));
+      ? value(origin.startsAt) + value(aim.at) - value(gesture.grab ?? aim.at)
+      : value(aim.at);
+  // An end at midnight belongs to the day before (its last working minute is there).
+  const endValue = (span: Span) =>
+    byDay && isMidnightEnd(span) ? value(span.endsAt) - 1440 : value(span.endsAt);
+  const at = (span: Span) => (field === 'startsAt' ? value(span.startsAt) : endValue(span));
+  let best: GestureStepOutcome | null = null;
+  let bestDistance = Math.abs(at(origin) - wanted);
   let bestSteps = 0;
   for (const p of table.positions) {
-    const distance = Math.abs(dayDiff(p[field], wanted));
+    const distance = Math.abs(at(p) - wanted);
     if (distance < bestDistance || (distance === bestDistance && Math.abs(p.steps) < bestSteps)) {
       best = p;
       bestDistance = distance;
@@ -216,22 +266,20 @@ export function resolveAim(
   return best;
 }
 
-/** A refused position in the user's words, as the form says it (AC-14, AC-16). */
-export function refusalText(refusal: GestureRefusal, projectName: string): string {
+/** A refused position in the user's words, as the form says it. */
+export function refusalText(refusal: GestureStepRefusal, projectName: string): string {
   if (refusal.code === 'scheduling.project_closed') return ALLOCATION_MESSAGE.closed(projectName);
-  const errors = ruleErrors(refusal.rules, refusal.lastBookableDate);
+  const errors = termsRuleErrors(refusal.rules, refusal.lastBookableDate);
   const messages = [...new Set(Object.values(errors).flat())];
   if (messages.length > 0) return messages.join(' ');
-  return refusal.code === 'scheduling.past_not_rewritable'
-    ? ALLOCATION_MESSAGE.rules.starts_before_today
-    : refusal.code === 'scheduling.outside_employment_period'
-      ? ALLOCATION_MESSAGE.outsideEmployment(refusal.lastBookableDate)
-      : ALLOCATION_MESSAGE.pastClose(refusal.lastBookableDate);
+  return refusal.code === 'scheduling.outside_employment_period'
+    ? ALLOCATION_MESSAGE.startOutsideEmployment(refusal.lastBookableDate)
+    : ALLOCATION_MESSAGE.startPastClose(refusal.lastBookableDate);
 }
 
 /**
- * A refused drop or table read in one sentence (AC-16, AC-17, AC-18): the server's reason; for a
- * concurrent change, who changed it — the board then shows where they left it.
+ * A refused drop or table read in one sentence (AC-17): the server's reason; for a concurrent
+ * change, who changed it — the view then shows where they left it.
  */
 export function failureText(result: Extract<AllocationActionResult, { ok: false }>): string {
   switch (result.kind) {
@@ -248,17 +296,45 @@ export function failureText(result: Extract<AllocationActionResult, { ok: false 
     }
     case 'conflict':
       return `${result.changedBy} changed this allocation meanwhile. It is shown where they left it.`;
-    case 'confirm':
     case 'confirm-past':
       return 'This change needs a confirmation.';
   }
 }
 
+/** The drop's form fields: the ordinary change with the version the bar showed (AC-17). */
+export function dropFields(gesture: Gesture, outcome: GestureStepOutcome): Record<string, string> {
+  const base = {
+    intent: 'gesture',
+    kind: gesture.kind,
+    allocationId: gesture.allocationId,
+    version: String(gesture.version),
+    projectName: gesture.projectName,
+  };
+  if (gesture.leave) {
+    // Leave keeps whole days (D-11): a move sends both days, an end only the last one.
+    return gesture.kind === 'move'
+      ? { ...base, leave: 'true', startsOn: outcome.startsAt.date, endsOn: outcome.endsAt.date }
+      : { ...base, leave: 'true', endsOn: outcome.endsAt.date };
+  }
+  // Work: a move sends the new start (the estimate is kept), an end the new estimate (D-14).
+  return gesture.kind === 'move'
+    ? {
+        ...base,
+        startsOn: outcome.startsAt.date,
+        startsAtMinute: String(Math.round(outcome.startsAt.minute)),
+      }
+    : { ...base, estimateMinutes: String(outcome.estimateMinutes ?? gesture.estimateMinutes ?? 0) };
+}
+
+/** What the view says after a saved drop. */
+export const savedText = (gesture: Gesture, outcome: GestureStepOutcome) =>
+  `${gesture.projectName} for ${gesture.personName} now runs ${spanName(outcome, gesture.scale, gesture.leave)}.`;
+
 /** Letting go at `outcome`: nothing at the start, the reason on a refused position, else a save. */
 function dropAt(
   gesture: Gesture,
-  table: GestureOutcomeTable,
-  outcome: GestureOutcome | null,
+  table: GestureStepTable,
+  outcome: GestureStepOutcome | null,
 ): GestureState {
   if (outcome === null) return IDLE;
   if (outcome.refusal !== null) {
@@ -304,16 +380,16 @@ export function gestureReducer(state: GestureState, event: GestureEvent): Gestur
       return state;
     case 'cancel':
       return state.phase === 'loading' || state.phase === 'stepping' || state.phase === 'confirming'
-        ? IDLE
+        ? { phase: 'idle', notice: event.notice ?? null }
         : state;
-    case 'confirm-required':
-      return state.phase === 'saving'
+    case 'confirm-past':
+      return state.phase === 'saving' && !state.confirm
         ? {
             phase: 'confirming',
             gesture: state.gesture,
             table: state.table,
             outcome: state.outcome,
-            impact: event.impact,
+            affected: event.affected,
           }
         : state;
     case 'confirm':
@@ -325,6 +401,7 @@ export function gestureReducer(state: GestureState, event: GestureEvent): Gestur
             outcome: state.outcome,
             confirm: true,
             attempt: 2,
+            affected: state.affected,
           }
         : state;
     case 'settled':
@@ -332,116 +409,142 @@ export function gestureReducer(state: GestureState, event: GestureEvent): Gestur
   }
 }
 
-/** One affected week as the preview lists it (AC-13: «total hours against capacity»). */
-export type PreviewWeek = {
-  readonly weekStart: string;
-  /** «W49». */
+/** One neighbour the step moves, as the preview lists it (D-05, D-06, D-16). */
+export type PreviewShift = {
+  readonly key: string;
   readonly name: string;
-  /** «44/40». */
-  readonly figure: string;
-  readonly label: string;
-  /** «+4h over», «Fri +4h». */
-  readonly note: string | null;
-  /** The moved allocation's own hours in the week (AC-19: «the following week gets 8 hours»). */
-  readonly own: string | null;
+  /** «Thu 19 Nov 09:00 – Fri 20 Nov 13:00», or «removed». */
+  readonly to: string;
 };
 
-/** What one step shows: dates, weeks, what it makes worse, or why it would be refused. */
+/** What one step shows: the new span and estimate, what moves, or why it would be refused. */
 export type Preview = {
-  /** «Wed 2 Dec – Fri 4 Dec». */
+  /** «Wed 18 Nov – Fri 20 Nov» (day step), «Wed 18 Nov 10:00 – Thu 19 Nov 14:00» (finer). */
   readonly dates: string;
+  /** «Estimate 12h», or «Estimate 12h → 16h» for an end; null for leave. */
+  readonly estimate: string | null;
   /** Back where it started: nothing would change. */
   readonly unchanged: boolean;
-  readonly weeks: ReadonlyArray<PreviewWeek>;
-  /** «Fri 4 Dec +4h»: each day the drop makes overbooked or worse. */
-  readonly worseDays: ReadonlyArray<string>;
-  /** «This change makes 1 day and 1 week worse.» */
-  readonly worse: string | null;
-  /** «Olena will be booked twice on 1 day.» (AC-25). */
-  readonly overlaps: string | null;
-  /** «Atlas CRM has hours on leave days: Fri 4 Dec» (AC-13, leave). */
-  readonly onLeave: ReadonlyArray<string>;
+  readonly shifted: ReadonlyArray<PreviewShift>;
+  /** The drop changes time before today: it will ask to confirm (AC-06). */
+  readonly touchesPast: boolean;
+  /** Saved anyway, marked needs attention (D-17, AC-08). */
+  readonly overflow: string | null;
   readonly refusal: string | null;
-  /** The one line the live region reads (ADR-0006: the domain result, not «item moved»). */
+  /** The one line the live region reads (the domain result, not «item moved»). */
   readonly announcement: string;
 };
 
-export function previewOf(gesture: Gesture, outcome: GestureOutcome | null): Preview {
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+export function previewOf(gesture: Gesture, outcome: GestureStepOutcome | null): Preview {
   const span = outcome ?? gesture.origin;
-  const dates = dayRangeName(span.startsOn, span.endsOn);
+  const dates = spanName(span, gesture.scale, gesture.leave);
+  const before = gesture.estimateMinutes;
+  const after = outcome?.estimateMinutes ?? before;
+  const estimate =
+    gesture.leave || after === null
+      ? null
+      : gesture.kind === 'end' && before !== null && after !== before
+        ? `Estimate ${estimateText(before)} → ${estimateText(after)}`
+        : `Estimate ${estimateText(after)}`;
   if (outcome === null) {
     return {
       dates,
+      estimate,
       unchanged: true,
-      weeks: [],
-      worseDays: [],
-      worse: null,
-      overlaps: null,
-      onLeave: [],
+      shifted: [],
+      touchesPast: false,
+      overflow: null,
       refusal: null,
       announcement: `${dates}. Where it was, nothing changes.`,
     };
   }
   const refusal =
     outcome.refusal === null ? null : refusalText(outcome.refusal, gesture.projectName);
-  const own = new Map(outcome.minutesPerWeek.map((w) => [w.weekStart, w.minutes]));
-  const weeks = outcome.weeks.map((cell): PreviewWeek => {
-    const view = cellView(cell);
-    const minutes = own.get(cell.weekStart);
-    return {
-      weekStart: cell.weekStart,
-      name: `W${isoWeek(cell.weekStart)}`,
-      figure: view.figure,
-      label: view.label,
-      note: view.note,
-      own: minutes === undefined ? null : hours(minutes),
-    };
-  });
-  const impact = outcome.impact;
-  const worseDays = (impact?.overbookedDays ?? []).map(
-    (d) => `${dayName(d.date)} +${hours(d.overMinutes)}h`,
-  );
-  const worse = impact
-    ? worseText(impact.overbookedDays.length, impact.overbookedWeeks.length)
+  const shifted = outcome.shifted
+    .filter((m) => m.allocationId !== gesture.allocationId)
+    .map(
+      (m, i): PreviewShift => ({
+        key: m.allocationId ?? `new-${i}`,
+        name: m.title ? `${m.project.name} · ${m.title}` : m.project.name,
+        to: m.after === null ? 'removed' : spanName(m.after, gesture.scale, false),
+      }),
+    );
+  const limits = [
+    outcome.overflow.pastEmploymentEnd ? 'the employment end' : null,
+    outcome.overflow.pastProjectClose ? 'the project close date' : null,
+  ].filter(Boolean);
+  const overflow =
+    limits.length > 0
+      ? `Runs past ${limits.join(' and ')}: it will be saved and marked needs attention.`
+      : null;
+  const moves =
+    shifted.length === 0
+      ? 'Nothing else moves.'
+      : `${plural(shifted.length, 'other allocation')} ${shifted.length === 1 ? 'moves' : 'move'}.`;
+  const past = outcome.touchesPast
+    ? 'Changes time before today: you will be asked to confirm.'
     : null;
-  const overlaps = impact
-    ? overlapText(
-        firstName(gesture.personName),
-        impact.timeOverlaps.map((o) => ({
-          date: o.date,
-          startMinute: o.startMinute,
-          endMinute: o.endMinute,
-          projects: [o.allocations[0].project.name, o.allocations[1].project.name] as const,
-        })),
-      )
-    : null;
-  const onLeave = (impact?.workOnLeaveDays ?? []).map(
-    (w) => `${w.project.name} has hours on leave days: ${w.days.map(dayName).join(', ')}`,
-  );
-  const weekWords = outcome.weeks.map((cell) => {
-    const view = cellView(cell);
-    const capacity = cell.capacityMinutes === null ? 'unknown' : hours(cell.capacityMinutes);
-    const state =
-      view.kind === 'overbooked' || view.kind === 'needs-attention'
-        ? `, ${view.label.toLowerCase()}`
-        : '';
-    return `W${isoWeek(cell.weekStart)}: ${hours(cell.allocatedMinutes)} of ${capacity} hours${state}.`;
-  });
   const announcement = [
     `${dates}.`,
-    ...(refusal ? [refusal] : [...weekWords, worse, overlaps, ...onLeave]),
+    ...(refusal ? [refusal] : [estimate ? `${estimate}.` : null, moves, past, overflow]),
   ]
     .filter(Boolean)
     .join(' ');
   return {
     dates,
+    estimate,
     unchanged: false,
-    weeks,
-    worseDays,
-    worse,
-    overlaps,
-    onLeave,
+    shifted,
+    touchesPast: outcome.touchesPast,
+    overflow,
     refusal,
     announcement,
+  };
+}
+
+/**
+ * The time scale of a grid of equal day columns (the day view today; the weeks board's days): each
+ * column one calendar day, a day's minutes spread over its width. `columns` measures the first day
+ * column and the column width at call time (it follows scroll); null before layout.
+ */
+export function dayColumnsScale({
+  scale,
+  days,
+  weeks,
+  columns,
+}: {
+  readonly scale: GestureScale;
+  readonly days: ReadonlyArray<string>;
+  readonly weeks: number;
+  readonly columns: () => { readonly left: number; readonly width: number } | null;
+}): TimeScale {
+  const first = days[0] ?? '';
+  const index = (date: string) =>
+    Math.min(days.length - 1, Math.max(0, dayNumber(date) - dayNumber(first)));
+  return {
+    scale,
+    from: first,
+    weeks,
+    at: (clientX) => {
+      const c = columns();
+      if (!c || c.width <= 0 || days.length === 0) return null;
+      const offset = Math.min(days.length * c.width - 1, Math.max(0, clientX - c.left));
+      const i = Math.floor(offset / c.width);
+      const minute = Math.round(((offset - i * c.width) / c.width) * 1440);
+      return { date: days[i] ?? first, minute: Math.min(1439, minute) };
+    },
+    extent: (span) => {
+      const c = columns();
+      if (!c || c.width <= 0 || days.length === 0) return null;
+      const lastDay = isMidnightEnd(span)
+        ? (days[index(span.endsAt.date) - 1] ?? span.endsAt.date)
+        : span.endsAt.date;
+      return {
+        left: c.left + index(span.startsAt.date) * c.width,
+        right: c.left + (index(lastDay) + 1) * c.width,
+      };
+    },
   };
 }

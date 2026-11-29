@@ -1,4 +1,4 @@
-import type { AllocationSaveResult } from '@arv/contracts/scheduling';
+import type { AllocationSaveResult, AllocationTermsChange } from '@arv/contracts/scheduling';
 import { data } from 'react-router';
 import { foreignOriginResponse, isAllowedOrigin } from '~/shared/lib/origin-check.server';
 import { refusalResponse } from '~/shared/lib/refusal.server';
@@ -14,7 +14,7 @@ import {
 } from '../allocation';
 import { allocationFailure } from '../allocation-action.server';
 import { isIsoDate } from '../board';
-import { failureText, type GestureTableResult, isGestureKind } from '../gesture';
+import { failureText, type GestureTableResult, isGestureKind, isGestureScale } from '../gesture';
 import { schedulingGateway } from '../scheduling.server';
 import type { Route } from './+types/board-actions';
 
@@ -55,23 +55,31 @@ const savedWork = ({ allocation, shifted }: AllocationSaveResult): SavedWork | u
       };
 
 /**
- * Not a page. With `gesture` set it answers the gesture island's one read at gesture start
- * (schedule-daily-view ADR-0004): the outcome table of `allocationId` for that kind over the day
- * window (`from`, `weeks`), as JSON, or why there is none — the missing permission (AC-18), the
- * allocation gone, or the api's message.
+ * Not a page. With `gesture` set it answers the gesture layer's one read at gesture start
+ * (schedule-effort-allocations ADR-0003): the outcome table of `allocationId` for that kind
+ * (`move` or `end`) at the view's `scale` over its window (`from`, `weeks`), as JSON, or why there
+ * is none — the missing permission, the allocation gone, or the api's message.
  */
 export async function loader({ request, context }: Route.LoaderArgs) {
   const query = new URL(request.url).searchParams;
   const kind = query.get('gesture');
   if (kind === null) throw data('Not found', { status: 404 });
+  const scale = query.get('scale') ?? '';
   const allocationId = query.get('allocationId') ?? '';
   const from = query.get('from') ?? '';
   const weeks = Number(query.get('weeks'));
-  if (!isGestureKind(kind) || !UUID.test(allocationId) || !isIsoDate(from) || !(weeks >= 1)) {
+  if (
+    !isGestureKind(kind) ||
+    !isGestureScale(scale) ||
+    !UUID.test(allocationId) ||
+    !isIsoDate(from) ||
+    !Number.isInteger(weeks) ||
+    weeks < 1
+  ) {
     return tableAnswer({ ok: false, text: 'Could not work out where the allocation can go.' }, 400);
   }
   const gateway = schedulingGateway(context.cloudflare.env.API, await getSessionToken(request));
-  const table = await gateway.getGestureOutcomes(allocationId, { kind, from, weeks });
+  const table = await gateway.getGestureOutcomes(allocationId, { kind, scale, from, weeks });
   if (table.ok) return tableAnswer({ ok: true, table: table.value });
   if (table.status === 401) throw await refusalResponse(table, request);
   const refused = allocationFailure(table, {});
@@ -196,28 +204,44 @@ export async function action({ request, context }: Route.ActionArgs) {
   }
 
   if (intent === 'gesture') {
-    // A drop (schedule-daily-view critical flow 3, flow 9): the ordinary change with the table's
-    // version and the position's dates. An end edge sends only the end, so a started allocation
-    // keeps its start and the change applies from today (AC-14, AC-19).
+    // A drop (schedule-effort-allocations ADR-0003 «Drop»): the ordinary change with the version
+    // the bar showed (AC-17). Work: a move sends the new start (the estimate is kept), an end the
+    // new estimate (D-14). Leave: whole days — a move both, an end the last one (D-11). A drop
+    // that touches days before today answers the past-change confirmation (AC-06), leave too.
     const kind = field(form, 'kind');
+    if (!isGestureKind(kind)) return invalid({}, 'Unknown gesture');
     const startsOn = field(form, 'startsOn');
     const endsOn = field(form, 'endsOn');
-    const endOnly = kind === 'end-edge';
-    const fieldErrors: FieldErrors = endOnly
-      ? isIsoDate(endsOn)
-        ? {}
-        : { endsOn: [ALLOCATION_MESSAGE.date] }
-      : dateErrors(startsOn, endsOn);
-    if (!isGestureKind(kind)) {
-      return invalid(fieldErrors, 'Unknown gesture');
+    let change: Omit<AllocationTermsChange, 'version' | 'confirmPast'>;
+    if (form.get('leave') === 'true') {
+      const fieldErrors: FieldErrors =
+        kind === 'move'
+          ? dateErrors(startsOn, endsOn)
+          : isIsoDate(endsOn)
+            ? {}
+            : { endsOn: [ALLOCATION_MESSAGE.date] };
+      if (Object.keys(fieldErrors).length > 0) return invalid(fieldErrors);
+      change = kind === 'move' ? { startsOn, endsOn } : { endsOn };
+    } else if (kind === 'move') {
+      const minute = Number(field(form, 'startsAtMinute'));
+      const fieldErrors: FieldErrors = {
+        ...(isIsoDate(startsOn) ? {} : { startsOn: [ALLOCATION_MESSAGE.date] }),
+        ...(Number.isInteger(minute) && minute >= 0 && minute < 1440
+          ? {}
+          : { time: [ALLOCATION_MESSAGE.startTime] }),
+      };
+      if (Object.keys(fieldErrors).length > 0) return invalid(fieldErrors);
+      change = { startsOn, startsAtMinute: minute };
+    } else {
+      const estimate = Number(field(form, 'estimateMinutes'));
+      if (!Number.isInteger(estimate) || estimate <= 0) {
+        return invalid({ estimate: [ALLOCATION_MESSAGE.estimatePositive] });
+      }
+      change = { estimateMinutes: estimate };
     }
-    if (Object.keys(fieldErrors).length > 0) return invalid(fieldErrors);
-    // A move keeps the estimate and moves the start to the position's first day. An end edge has
-    // no estimate to send until the outcome table names one (T10, T15): the api refuses work's
-    // end date (`end_date_on_work`).
     const result = await gateway.changeAllocation(allocationId, {
       version,
-      ...(endOnly ? { endsOn } : { startsOn }),
+      ...change,
       ...(confirm ? { confirmPast: true } : {}),
     });
     if (result.ok) {
@@ -227,15 +251,7 @@ export async function action({ request, context }: Route.ActionArgs) {
         allocationId: result.value.allocation.id,
       } satisfies AllocationActionResult;
     }
-    // The gesture island confirms a past drop with its overbooking view until it lists what moves
-    // (T15): it gets the past change as an empty legacy confirm, as before T14.
-    const answer = await refused(result);
-    return answer.data.ok === false && answer.data.kind === 'confirm-past'
-      ? data<AllocationActionResult>(
-          { ok: false, kind: 'confirm', days: [], weeks: [], onLeave: [], overlaps: [] },
-          answer.init ?? undefined,
-        )
-      : answer;
+    return refused(result, form.get('leave') !== 'true');
   }
 
   if (intent === 'remove') {

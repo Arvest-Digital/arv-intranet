@@ -291,8 +291,7 @@ function BoardScreen({
     setDialog(null);
     if (fromUrl) navigate(boardHref(params), { replace: true, preventScrollReset: true });
   };
-  const dayFrom = loaderData.kind === 'day' ? loaderData.view.from : null;
-  const dayWeeks = shown.weeks.length;
+  const dayView = loaderData.kind === 'day';
   const editing = useMemo<AllocationEditing>(
     () => ({
       canEdit,
@@ -302,13 +301,11 @@ function BoardScreen({
         setRefused(null);
         setDialog(state);
       },
-      // Moving and stretching bars on the day view (schedule-daily-view stage 2): the outcome
-      // table covers the day window; how a gesture ended shows above the grid.
-      ...(dayFrom
+      // Dragging bars (schedule-effort-allocations ADR-0003) on the day view until the weeks board
+      // joins (T16); how a gesture ended shows above the grid.
+      ...(dayView
         ? {
             gestures: {
-              from: dayFrom,
-              weeks: dayWeeks,
               report: (notice: Notice) => {
                 setDone(notice.tone === 'done' ? notice.text : null);
                 setRefused(notice.tone === 'refused' ? notice.text : null);
@@ -343,7 +340,7 @@ function BoardScreen({
         }
       },
     }),
-    [canEdit, today, projects, dayFrom, dayWeeks],
+    [canEdit, today, projects, dayView],
   );
   const resources = useMemo<ReadonlyArray<Resource>>(
     () =>

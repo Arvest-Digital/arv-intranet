@@ -5,7 +5,7 @@ import type {
   AllocationTermsRule,
   BoardAllocation,
 } from '@arv/contracts/scheduling';
-import { addDays, dayMonth, hours, isIsoDate, weekdayIndex, weekdayShort } from './board';
+import { addDays, dayMonth, isIsoDate, weekdayIndex, weekdayShort } from './board';
 
 // The allocation dialog's model (T41; schedule-effort-allocations T14): what the board action
 // answers, the field errors it maps the api's rule violations to (AC-09, AC-13, AC-21b), and the
@@ -80,48 +80,6 @@ export type SavedWork = {
   readonly shifted: ReadonlyArray<MoveValues>;
 };
 
-/** A day the save would overbook or make worse (schedule-daily-view AC-06), in exact minutes. */
-export type OverDay = {
-  readonly date: string;
-  readonly capacityMinutes: number;
-  readonly allocatedMinutes: number;
-  readonly overMinutes: number;
-};
-
-/**
- * A week the save would overbook or make worse (AC-10; schedule-daily-view AC-06), in exact minutes.
- * `overMinutes` is 0 when only its days are over («40/40»); `overbookedDays` names them.
- * `allocatedMinutes` = `existingMinutes` + `changeMinutes` (this change), for the availability
- * chart (design V3).
- */
-export type OverWeek = {
-  readonly weekStart: string;
-  readonly capacityMinutes: number;
-  readonly allocatedMinutes: number;
-  readonly overMinutes: number;
-  readonly overbookedDays: ReadonlyArray<string>;
-  readonly existingMinutes: number;
-  readonly changeMinutes: number;
-};
-
-/** A work allocation with hours on leave days (AC-15). */
-export type OnLeave = {
-  readonly projectId: string;
-  readonly projectName: string;
-  readonly days: ReadonlyArray<string>;
-};
-
-/**
- * A time overlap the save creates or lengthens (schedule-daily-view AC-25): the resource is booked
- * twice on `date` from `startMinute` to `endMinute`, on both projects named.
- */
-export type Overlap = {
-  readonly date: string;
-  readonly startMinute: number;
-  readonly endMinute: number;
-  readonly projects: readonly [string, string];
-};
-
 /**
  * An allocation's values as the conflict view compares them (AC-07b, AC-17): work by its start,
  * estimate, title and computed end; leave by its days, with null times, estimate and title.
@@ -167,19 +125,6 @@ export type AllocationActionResult =
       readonly ok: false;
       readonly kind: 'confirm-past';
       readonly affected: ReadonlyArray<MoveValues>;
-    }
-  /**
-   * Legacy, for leave and the gesture island until T15: these days and weeks would be overbooked,
-   * or these times booked twice (schedule-daily-view AC-25); resubmit with `confirm` (AC-10). Work
-   * saves never answer it any more (schedule-effort-allocations D-16, AC-18).
-   */
-  | {
-      readonly ok: false;
-      readonly kind: 'confirm';
-      readonly days: ReadonlyArray<OverDay>;
-      readonly weeks: ReadonlyArray<OverWeek>;
-      readonly onLeave: ReadonlyArray<OnLeave>;
-      readonly overlaps: ReadonlyArray<Overlap>;
     }
   /** Nothing saved: someone else changed it meanwhile; these are its current values (AC-07b). */
   | {
@@ -476,40 +421,6 @@ export function changedAtText(at: Date | string): string {
 
 /** «Wed 25 Nov». */
 export const weekdayDate = (iso: string) => `${weekdayShort(iso)} ${dayMonth(iso)}`;
-
-const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
-
-/**
- * What the overbooking confirm lists (schedule-daily-view AC-06, AC-08): «This change makes 1 day
- * and 1 week worse.», or null when it lists neither.
- */
-export function worseText(days: number, weeks: number): string | null {
-  const parts = [
-    ...(days > 0 ? [count(days, 'day')] : []),
-    ...(weeks > 0 ? [count(weeks, 'week')] : []),
-  ];
-  return parts.length > 0 ? `This change makes ${parts.join(' and ')} worse.` : null;
-}
-
-/**
- * The overlaps line of the confirm (schedule-daily-view AC-25): «Olena will be booked twice on 1
- * day.», or null when there are none.
- */
-export function overlapText(firstName: string, overlaps: ReadonlyArray<Overlap>): string | null {
-  const days = new Set(overlaps.map((o) => o.date)).size;
-  return days > 0 ? `${firstName} will be booked twice on ${count(days, 'day')}.` : null;
-}
-
-/**
- * A listed week's own hours over («+8h»), or null when only its days are over — a week within its
- * capacity never reads «+0h» (schedule-daily-view AC-06).
- */
-export const weekOverHours = (week: OverWeek): string | null =>
-  week.overMinutes > 0 ? `+${hours(week.overMinutes)}h` : null;
-
-/** A listed week's overbooked days, «Wed» or «Wed, Fri», or null when it names none. */
-export const weekOverDays = (week: OverWeek): string | null =>
-  week.overbookedDays.length > 0 ? week.overbookedDays.map(weekdayShort).join(', ') : null;
 
 /** The first name, for sentences: «Olena». */
 export const firstName = (fullName: string) => fullName.split(/\s+/)[0] ?? fullName;
