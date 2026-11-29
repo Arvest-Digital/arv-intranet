@@ -145,6 +145,33 @@ export const fullDay = (date: string): SegmentSeed => ({
   endsAtMinute: null,
 });
 
+/**
+ * Start + estimate work (schedule-effort-allocations ADR-0001) as the api stores it: the estimate
+ * laid out from `startsOn` at `startsAt` over a 40 h Monday-to-Friday week of 09:00–17:00 (the
+ * seeded employee's defaults, no holidays), one segment per working day.
+ */
+export function effortSeed(startsOn: string, estimateHours: number, startsAt = 9 * 60) {
+  const segments: SegmentSeed[] = [];
+  let day = startsOn;
+  let minute = startsAt;
+  let left = estimateHours * 60;
+  while (left > 0) {
+    if (weekdayIndex(day) < 5 && minute < 17 * 60) {
+      const take = Math.min(17 * 60 - minute, left);
+      segments.push({
+        startsOn: day,
+        endsOn: day,
+        startsAtMinute: minute,
+        endsAtMinute: minute + take,
+      });
+      left -= take;
+    }
+    day = addDays(day, 1);
+    minute = 9 * 60;
+  }
+  return { segments, startsOn, startsAtMinute: startsAt, estimateMinutes: estimateHours * 60 };
+}
+
 /** Switches the board or the own schedule between «Days» and «Weeks». */
 export const zoomTo = (page: Page, level: 'Days' | 'Weeks') =>
   page.getByRole('navigation', { name: 'Zoom level' }).getByRole('link', { name: level }).click();

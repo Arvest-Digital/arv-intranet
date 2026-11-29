@@ -13,7 +13,7 @@ import {
   addDays,
   DAY_TABLE,
   dayName,
-  hoursPerDay,
+  effortSeed,
   nextMonday,
   PLANNER_PERMISSIONS,
   resetWithSignedInUser,
@@ -41,8 +41,8 @@ const STEPS = 12;
 const BUDGET_MS = 300;
 
 const TARGET_PROJECT = 'Test Project Target';
-/** Next Monday to Wednesday on the target project, for «Test Resource 000». */
-const ORIGIN = { startsOn: nextMonday, endsOn: addDays(nextMonday, 2) };
+/** Monday to Wednesday of the second week on the target project (24 h), for «Test Resource 000». */
+const ORIGIN = { startsOn: addDays(nextMonday, 7), endsOn: addDays(nextMonday, 9) };
 
 /** `date` plus `n` working days (Monday to Friday; no holidays are seeded). */
 function addWorkingDays(date: string, n: number) {
@@ -56,9 +56,10 @@ function addWorkingDays(date: string, n: number) {
 }
 
 /**
- * A planner and 100 resources (40h, Monday to Friday), each with two 4h-a-day allocations that
- * fill the 4-week window (weeks 1–2 and weeks 3–4, spread over eight projects); «Test Resource
- * 000» also has the allocation that is moved.
+ * A planner and 100 resources (40h, Monday to Friday, 09:00–17:00), each with two 40 h allocations
+ * (start + estimate) filling weeks 1 and 3 of the 4-week window, spread over eight projects;
+ * «Test Resource 000» also has the 24 h allocation that is moved, in week 2, so each step ripples
+ * through a real queue.
  */
 function seedBoard() {
   return withDb(async (db) => {
@@ -83,27 +84,26 @@ function seedBoard() {
     const [target, ...others] = projects;
     const [first] = resources;
     if (!target || !first || others.length === 0) throw new Error('seedBoard: no seed');
-    const halfway = addDays(nextMonday, 14);
-    const last = addDays(nextMonday, WEEKS * 7 - 3);
+    const weekThree = addDays(nextMonday, 14);
     const projectOf = (i: number) => others[i % others.length]?.id ?? target.id;
     await seedAllocations(db, [
       makeAllocation({
         employeeId: first.id,
         projectId: target.id,
-        segments: [hoursPerDay(2, ORIGIN.startsOn, ORIGIN.endsOn, 14 * 60)],
+        ...effortSeed(ORIGIN.startsOn, 24),
         lastChangedBy: by,
       }),
       ...resources.flatMap((r, i) => [
         makeAllocation({
           employeeId: r.id,
           projectId: projectOf(i),
-          segments: [hoursPerDay(4, nextMonday, addDays(halfway, -3))],
+          ...effortSeed(nextMonday, 40),
           lastChangedBy: by,
         }),
         makeAllocation({
           employeeId: r.id,
           projectId: projectOf(i + 1),
-          segments: [hoursPerDay(4, halfway, last)],
+          ...effortSeed(weekThree, 40),
           lastChangedBy: by,
         }),
       ]),
