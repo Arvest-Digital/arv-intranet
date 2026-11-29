@@ -114,8 +114,7 @@ export type AllocationImpact = typeof AllocationImpact.Type;
 // docs/features/schedule-effort-allocations/contracts/openapi.yaml (ADR-0001). Work saves carry
 // no overbooking or time-overlap confirmation any more (D-16, AC-18); a save that touches days
 // before today answers `scheduling.past_change_needs_confirmation` until it is re-sent with
-// `confirmPast: true` (D-09, AC-06). T08 removed the date-range bodies they replaced;
-// `AllocationImpact` above stays for the stage 2 gesture table until T10.
+// `confirmPast: true` (D-09, AC-06). T08 removed the date-range bodies they replaced.
 
 /**
  * OpenAPI `EstimateMinutes` (D-01): the estimate as entered, whole minutes above 0. The 0.25 h step
