@@ -92,28 +92,6 @@ const schedulingExamples = {
       },
     },
   },
-  OverbookingConfirmationRequired: {
-    error: {
-      _tag: 'ConfirmationRequired',
-      code: 'scheduling.overbooking_confirmation_required',
-      message: 'The resource will be overbooked on 1 day and in 1 week',
-      details: {
-        overbookedDays: [
-          { date: '2026-11-11', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 },
-        ],
-        overbookedWeeks: [
-          {
-            weekStart: '2026-11-09',
-            capacityMinutes: 2400,
-            allocatedMinutes: 2400,
-            overMinutes: 0,
-            overbookedDays: ['2026-11-11'],
-          },
-        ],
-        workOnLeaveDays: [],
-      },
-    },
-  },
 };
 
 describe('ApiErrorBody', () => {

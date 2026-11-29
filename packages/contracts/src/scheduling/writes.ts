@@ -1,19 +1,11 @@
 import { Schema } from 'effect';
 import { IsoDate, strict } from '../org/values';
-import {
-  AllocationDetail,
-  AllocationMove,
-  AllocationTitle,
-  DayOver,
-  MinuteOfDay,
-  Minutes,
-  ProjectRef,
-  TimeOverlap,
-} from './reads';
+import { AllocationDetail, AllocationMove, AllocationTitle, MinuteOfDay } from './reads';
 
 // The scheduling write bodies and their error details (openapi.yaml `createAllocation`,
-// `updateAllocation`, `removeAllocation`, `bookLeave`; ADR-0010). A save that overbooks answers
-// `ConfirmationRequired` until it is re-sent with `confirm: true`.
+// `updateAllocation`, `removeAllocation`, `bookLeave`; ADR-0010). A save never asks to confirm
+// overbooking (schedule-effort-allocations D-16); one touching days before today answers
+// `ConfirmationRequired` until it is re-sent with `confirmPast: true`.
 
 const Version = Schema.Int.pipe(Schema.greaterThanOrEqualTo(1));
 
@@ -57,7 +49,7 @@ export const AllocationRule = Schema.Literal(
 export type AllocationRule = typeof AllocationRule.Type;
 
 /**
- * `details` of `scheduling.invalid_allocation`, `past_not_rewritable`, `outside_employment_period`,
+ * `details` of `scheduling.invalid_allocation`, `outside_employment_period`,
  * `past_project_close_date` and `not_a_leave_project` (OpenAPI `RuleViolations`): every rule the
  * input breaks, and the last date the resource or the project can be allocated (AC-13).
  */
@@ -66,49 +58,6 @@ export const AllocationRuleViolations = Schema.Struct({
   lastBookableDate: Schema.optional(Schema.NullOr(IsoDate)),
 });
 export type AllocationRuleViolations = typeof AllocationRuleViolations.Type;
-
-/**
- * OpenAPI `WeekOver`: a week the save would overbook, in exact minutes (AC-10). From the day view
- * (S1) it also names its overbooked days, and `overMinutes` is 0 when the week is named only for a
- * newly overbooked day («40/40»). `allocatedMinutes` splits into `existingMinutes` (the resource's
- * other allocations) and `changeMinutes` (the allocation being saved), for the availability chart
- * of the confirm (design V3).
- */
-export const WeekOver = Schema.Struct({
-  weekStart: IsoDate,
-  capacityMinutes: Minutes,
-  allocatedMinutes: Minutes,
-  overMinutes: Minutes,
-  overbookedDays: Schema.Array(IsoDate),
-  existingMinutes: Minutes,
-  changeMinutes: Minutes,
-});
-export type WeekOver = typeof WeekOver.Type;
-
-/**
- * OpenAPI `WorkOnLeaveDays` (AC-15): a work allocation with hours on leave days. `allocationId` is
- * null for the work allocation being created, which has no id yet.
- */
-export const WorkOnLeaveDays = Schema.Struct({
-  allocationId: Schema.NullOr(Schema.UUID),
-  project: ProjectRef,
-  days: Schema.Array(IsoDate),
-});
-export type WorkOnLeaveDays = typeof WorkOnLeaveDays.Type;
-
-/**
- * `details` of `scheduling.overbooking_confirmation_required` (OpenAPI `AllocationImpact`, AC-10,
- * AC-15, schedule-daily-view AC-06, AC-25): the days and weeks the save makes overbooked or worse,
- * the work on leave days and (S3) the time overlaps on the days it makes worse. The api always
- * sends `timeOverlaps`; a body from before S3 without it reads as no overlaps.
- */
-export const AllocationImpact = Schema.Struct({
-  overbookedDays: Schema.Array(DayOver),
-  overbookedWeeks: Schema.Array(WeekOver),
-  workOnLeaveDays: Schema.Array(WorkOnLeaveDays),
-  timeOverlaps: Schema.optionalWith(Schema.Array(TimeOverlap), { default: () => [] }),
-});
-export type AllocationImpact = typeof AllocationImpact.Type;
 
 // ───────────── schedule-effort-allocations (T07): start + estimate + title ─────────────
 // docs/features/schedule-effort-allocations/contracts/openapi.yaml (ADR-0001). Work saves carry

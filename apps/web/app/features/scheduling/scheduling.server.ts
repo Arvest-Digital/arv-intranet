@@ -242,9 +242,9 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
     },
 
     /**
-     * Books whole working days of leave on an open leave-type project (AC-15). Work on the leave
-     * days answers 409 `ConfirmationRequired` with `workOnLeaveDays` until re-sent with
-     * `confirm: true`; a work project answers 400 `not_a_leave_project`.
+     * Books whole working days of leave on an open leave-type project (AC-15); work flows around
+     * it (schedule-effort-allocations D-11). Days before today answer 409 `ConfirmationRequired`
+     * until re-sent with `confirmPast: true`; a work project answers 400 `not_a_leave_project`.
      */
     async bookLeave(body: LeaveBooking): Promise<ApiResult<AllocationSaveResult>> {
       const res = await scheduling.scheduling.leave.$post({ json: body });
