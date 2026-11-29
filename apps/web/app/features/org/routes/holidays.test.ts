@@ -60,45 +60,24 @@ describe('holidays action', () => {
     });
   });
 
-  it('answers with the weeks to confirm, then resends with confirm (AC-19c, AC-27)', async () => {
+  it('answers with what would move, then resends with confirm (AC-27, T21)', async () => {
     const api = fakeApi(() =>
       apiError('ConfirmationRequired', 'org.capacity_confirmation_required', 'x', 409, {
-        overbookedWeeks: [
-          {
-            employee: { id: olena.id, fullName: olena.fullName, team: null },
-            weekStart: '2026-12-21',
-            allocatedMinutes: 2400,
-            capacityMinutes: 1920,
-            overMinutes: 480,
-            overbookedDays: ['2026-12-24'],
-            daysOver: [
-              { date: '2026-12-24', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 },
-            ],
-            daysLost: [{ date: '2026-12-25', reason: 'public_holiday', bookedMinutes: 240 }],
-          },
-        ],
+        reflow: { allocations: 5, people: 2 },
       }),
     );
     expect(await submit(api, addFields)).toMatchObject({
-      data: {
-        ok: false,
-        kind: 'confirm',
-        weeks: [
-          {
-            employeeId: olena.id,
-            employeeName: 'Olena Kovalenko',
-            weekStart: '2026-12-21',
-            allocatedMinutes: 2400,
-            capacityMinutes: 1920,
-            overMinutes: 480,
-            overbookedDays: ['2026-12-24'],
-            daysOver: [
-              { date: '2026-12-24', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 },
-            ],
-            daysLost: [{ date: '2026-12-25', reason: 'public_holiday', bookedMinutes: 240 }],
-          },
-        ],
-      },
+      data: { ok: false, kind: 'confirm', reflow: { allocations: 5, people: 2 } },
+    });
+
+    // An old body without the counts is not a confirmation: shown as the api's message.
+    const old = fakeApi(() =>
+      apiError('ConfirmationRequired', 'org.capacity_confirmation_required', 'x', 409, {
+        overbookedWeeks: [],
+      }),
+    );
+    expect(await submit(old, addFields)).toMatchObject({
+      data: { ok: false, kind: 'error', error: 'x' },
     });
 
     const confirmed = fakeApi(() => json(christmas, 201));

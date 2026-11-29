@@ -1,4 +1,5 @@
-import { CalendarIcon, CircleAlertIcon, InfoIcon } from 'lucide-react';
+import type { ReflowPreview } from '@arv/contracts/org';
+import { CalendarIcon, CircleAlertIcon } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useFetcher } from 'react-router';
 import { Alert } from '~/shared/ui/alert';
@@ -13,13 +14,12 @@ import {
   DialogTitle,
 } from '~/shared/ui/dialog';
 import { Input } from '~/shared/ui/input';
-import type { OverbookedWeek } from '../employee-record';
-import { type HolidayActionResult, holidayImpactText, isIsoDate, longDateText } from '../holiday';
-import { CapacityImpactTable } from './capacity-impact-table';
+import { type HolidayActionResult, isIsoDate, longDateText } from '../holiday';
+import { ReflowNotice } from './reflow-notice';
 
 /**
- * «Add holiday»: date and name, then — when the holiday would overbook weeks — the list to confirm
- * (AC-27, AC-19c). Mounted inside the dialog's popup, so a reopened dialog starts clean.
+ * «Add holiday»: date and name, then — when the holiday would move scheduled work — what will move,
+ * to confirm (AC-27; schedule-effort-allocations D-07, T21). Mounted inside the dialog's popup, so a reopened dialog starts clean.
  */
 export function HolidayAddDialog({
   open,
@@ -90,7 +90,8 @@ function HolidayAddBody({ onDone }: { onDone: (holidayDate: string) => void }) {
         <DialogHeader>
           <DialogTitle>Add holiday</DialogTitle>
           <DialogDescription>
-            Applies to everyone who would work that day. Weekly capacity drops by one working day.
+            Applies to everyone who would work that day. Work booked on it moves to the next working
+            time.
           </DialogDescription>
         </DialogHeader>
         <input type="hidden" name="intent" value="add" />
@@ -149,7 +150,7 @@ function HolidayAddBody({ onDone }: { onDone: (holidayDate: string) => void }) {
       </fetcher.Form>
       {view === 'confirm' && failure?.kind === 'confirm' ? (
         <ConfirmHolidayImpact
-          weeks={failure.weeks}
+          reflow={failure.reflow}
           holidayDate={String(lastSubmit.current?.get('holidayDate') ?? date)}
           holidayName={String(lastSubmit.current?.get('name') ?? name).trim()}
           submitting={submitting}
@@ -161,16 +162,16 @@ function HolidayAddBody({ onDone }: { onDone: (holidayDate: string) => void }) {
   );
 }
 
-/** «Adding 25 Dec makes 3 weeks overbooked»: nothing is saved until the user confirms (AC-27). */
+/** «Adding 25 Dec moves scheduled work»: nothing is saved until the user confirms (AC-27, T21). */
 function ConfirmHolidayImpact({
-  weeks,
+  reflow,
   holidayDate,
   holidayName,
   submitting,
   onBack,
   onConfirm,
 }: {
-  weeks: ReadonlyArray<OverbookedWeek>;
+  reflow: ReflowPreview;
   holidayDate: string;
   holidayName: string;
   submitting: boolean;
@@ -183,28 +184,18 @@ function ConfirmHolidayImpact({
   return (
     <div role="alertdialog" aria-label="Confirm the holiday" className="flex flex-col gap-4">
       <DialogHeader>
-        <DialogTitle>Adding {short} makes these days and weeks overbooked or worse</DialogTitle>
+        <DialogTitle>Adding {short} moves scheduled work</DialogTitle>
         <DialogDescription>
-          {holidayName} · {day}{' '}
-          {isIsoDate(holidayDate)
-            ? holidayImpactText(holidayDate)
-            : 'lowers capacity for everyone who works that day'}
-          . These days and weeks would become overbooked.
+          {holidayName} · {day}
         </DialogDescription>
       </DialogHeader>
-      <div className="max-h-80 overflow-auto rounded-lg border border-border">
-        <CapacityImpactTable weeks={weeks} />
-      </div>
-      <Alert role="note" className="bg-muted">
-        <InfoIcon aria-hidden="true" />
-        <p>Allocations are not changed.</p>
-      </Alert>
+      <ReflowNotice reflow={reflow} from={`from ${short} on`} />
       <DialogFooter>
         <Button variant="outline" onClick={onBack}>
           Back
         </Button>
         <Button onClick={onConfirm} disabled={submitting}>
-          {submitting ? 'Adding…' : 'Add anyway'}
+          {submitting ? 'Adding…' : 'Add and move'}
         </Button>
       </DialogFooter>
     </div>

@@ -24,39 +24,11 @@ function renderWithAction(ui: React.ReactNode, ...answers: HolidayActionResult[]
   return forms;
 }
 
+// What the holiday would move: counts only, the same for every caller (schedule-effort-allocations T09).
 const confirm: HolidayActionResult = {
   ok: false,
   kind: 'confirm',
-  weeks: [
-    // 34/32 with Thursday 2h over; the 4h booked on the Friday lapse with the holiday (design V3).
-    {
-      employeeId: 'e2',
-      employeeName: 'Marko Ivanov',
-      weekStart: '2026-12-21',
-      allocatedMinutes: 2040,
-      capacityMinutes: 1920,
-      overMinutes: 120,
-      overbookedDays: ['2026-12-24'],
-      daysOver: [
-        { date: '2026-12-24', capacityMinutes: 480, allocatedMinutes: 600, overMinutes: 120 },
-      ],
-      daysLost: [{ date: '2026-12-25', reason: 'public_holiday', bookedMinutes: 240 }],
-    },
-    // Already at 32/32, only Thursday over: 0 hours over of its own (schedule-daily-view AC-07).
-    {
-      employeeId: 'e3',
-      employeeName: 'Olena Kovalenko',
-      weekStart: '2026-12-21',
-      allocatedMinutes: 1920,
-      capacityMinutes: 1920,
-      overMinutes: 0,
-      overbookedDays: ['2026-12-24'],
-      daysOver: [
-        { date: '2026-12-24', capacityMinutes: 480, allocatedMinutes: 720, overMinutes: 240 },
-      ],
-      daysLost: [],
-    },
-  ],
+  reflow: { allocations: 5, people: 2 },
 };
 
 async function fill(user: ReturnType<typeof userEvent.setup>) {
@@ -67,7 +39,7 @@ async function fill(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('HolidayAddDialog', () => {
-  it('lists the weeks it would overbook and adds only once confirmed (AC-27, AC-19c)', async () => {
+  it('shows what the holiday will move instead of overbooked weeks, and adds only once confirmed (AC-27, T21)', async () => {
     const onAdded = vi.fn();
     const forms = renderWithAction(
       <HolidayAddDialog open onOpenChange={() => {}} onAdded={onAdded} />,
@@ -81,31 +53,20 @@ describe('HolidayAddDialog', () => {
 
     const impact = await screen.findByRole('alertdialog');
     expect(
-      within(impact).getByRole('heading', {
-        name: 'Adding 25 Dec makes these days and weeks overbooked or worse',
-      }),
+      within(impact).getByRole('heading', { name: 'Adding 25 Dec moves scheduled work' }),
     ).toBeTruthy();
-    const rows = within(impact)
-      .getAllByRole('row')
-      .slice(1)
-      .map((row) => row.textContent);
-    // Each week's allocated of capacity, its own hours over («—» when within capacity), and per-day
-    // notes: hours over and the booked holiday (schedule-daily-view AC-07, design V3).
-    expect(rows).toEqual([
-      'Marko IvanovW52 · 21 Dec34/32+2hThu 24 Dec (+2h)Fri 25 Dec — public holiday, 4h booked',
-      'Olena KovalenkoW52 · 21 Dec32/32—Thu 24 Dec (+4h)',
-    ]);
-    expect(
-      within(impact).getByText(
-        'Christmas Day · Fri 25 Dec 2026 lowers capacity in W52 for everyone who works Fridays. These days and weeks would become overbooked.',
-      ),
-    ).toBeTruthy();
-    expect(impact.textContent).not.toContain('+0h');
-    expect(within(impact).getByText('Allocations are not changed.')).toBeTruthy();
+    expect(within(impact).getByText('Christmas Day · Fri 25 Dec 2026')).toBeTruthy();
+    expect(within(impact).getByText('5 allocations of 2 people will move')).toBeTruthy();
+    expect(within(impact).getByRole('note').textContent).toBe(
+      "Estimates stay the same: the work is laid out again over the new working time from 25 Dec on. Days before today don't move, and each moved allocation shows the change in its history.",
+    );
+    // No overbooking table any more (D-16).
+    expect(within(impact).queryByRole('table')).toBeNull();
+    expect(impact.textContent).not.toMatch(/overbooked|Allocations are not changed/);
     expect(onAdded).not.toHaveBeenCalled();
     expect(forms[0]!.get('confirm')).toBeNull();
 
-    await user.click(within(impact).getByRole('button', { name: 'Add anyway' }));
+    await user.click(within(impact).getByRole('button', { name: 'Add and move' }));
     await waitFor(() => expect(forms).toHaveLength(2));
     expect(forms[1]!.get('confirm')).toBe('true');
     expect(forms[1]!.get('holidayDate')).toBe('2026-12-25');
@@ -113,48 +74,17 @@ describe('HolidayAddDialog', () => {
     await waitFor(() => expect(onAdded).toHaveBeenCalledWith('2026-12-25'));
   });
 
-  it('lists the weeks and days without figures for a caller who may not see employment ends (QG-2)', async () => {
-    // The api withholds allocated, capacity, per-day hours and lost days from a holiday keeper who
-    // does not manage employee records.
-    const bare: HolidayActionResult = {
+  it('says one allocation of one person in the singular', async () => {
+    renderWithAction(<HolidayAddDialog open onOpenChange={() => {}} />, {
       ok: false,
       kind: 'confirm',
-      weeks: [
-        {
-          employeeId: 'e2',
-          employeeName: 'Marko Ivanov',
-          weekStart: '2026-12-21',
-          overMinutes: 120,
-          overbookedDays: ['2026-12-24'],
-        },
-        {
-          employeeId: 'e3',
-          employeeName: 'Olena Kovalenko',
-          weekStart: '2026-12-21',
-          overMinutes: 0,
-          overbookedDays: ['2026-12-24'],
-        },
-      ],
-    };
-    renderWithAction(<HolidayAddDialog open onOpenChange={() => {}} />, bare);
+      reflow: { allocations: 1, people: 1 },
+    });
     const user = userEvent.setup();
     const dialog = await fill(user);
     await user.click(within(dialog).getByRole('button', { name: 'Add holiday' }));
-
     const impact = await screen.findByRole('alertdialog');
-    expect(
-      within(impact)
-        .getAllByRole('columnheader')
-        .map((cell) => cell.textContent),
-    ).toEqual(['Resource', 'Week', 'Over', 'Overbooked days']);
-    expect(
-      within(impact)
-        .getAllByRole('row')
-        .slice(1)
-        .map((row) => row.textContent),
-    ).toEqual(['Marko IvanovW52 · 21 Dec+2hThu 24 Dec', 'Olena KovalenkoW52 · 21 Dec—Thu 24 Dec']);
-    expect(impact.textContent).not.toMatch(/h booked|Allocated/);
-    expect(within(impact).getByRole('button', { name: 'Add anyway' })).toBeTruthy();
+    expect(within(impact).getByText('1 allocation of 1 person will move')).toBeTruthy();
   });
 
   it('goes back to the form without adding', async () => {

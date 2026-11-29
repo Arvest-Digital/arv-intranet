@@ -113,53 +113,11 @@ describe('EmployeeRecordDialog', () => {
     expect(login.getAttribute('aria-invalid')).toBe('true');
   });
 
-  it('lists the overbooked weeks and resubmits the same form with confirm (AC-19c)', async () => {
+  it('shows what the save will move instead of overbooked weeks and resubmits the same form with confirm (AC-19c, T21)', async () => {
     const onSaved = vi.fn();
     const forms = renderWithAction(
       <EmployeeRecordDialog {...dialogProps} record={olena} onSaved={onSaved} />,
-      {
-        ok: false,
-        kind: 'confirm',
-        weeks: [
-          {
-            employeeId: olena.id,
-            employeeName: olena.fullName,
-            weekStart: '2026-11-23',
-            allocatedMinutes: 1920,
-            capacityMinutes: 1440,
-            overMinutes: 480,
-            overbookedDays: [],
-            daysOver: [],
-            daysLost: [],
-          },
-          {
-            employeeId: olena.id,
-            employeeName: olena.fullName,
-            weekStart: '2026-11-30',
-            allocatedMinutes: 1560,
-            capacityMinutes: 1440,
-            overMinutes: 120,
-            overbookedDays: [],
-            daysOver: [],
-            daysLost: [],
-          },
-          // Only its Thursday over, the week within capacity (schedule-daily-view AC-07); the
-          // Friday is no longer worked (design V3).
-          {
-            employeeId: olena.id,
-            employeeName: olena.fullName,
-            weekStart: '2026-12-07',
-            allocatedMinutes: 1440,
-            capacityMinutes: 1440,
-            overMinutes: 0,
-            overbookedDays: ['2026-12-10'],
-            daysOver: [
-              { date: '2026-12-10', capacityMinutes: 360, allocatedMinutes: 480, overMinutes: 120 },
-            ],
-            daysLost: [{ date: '2026-12-11', reason: 'not_a_working_day', bookedMinutes: 480 }],
-          },
-        ],
-      },
+      { ok: false, kind: 'confirm', reflow: { allocations: 3, people: 1 } },
       saved,
     );
     const user = userEvent.setup();
@@ -169,27 +127,20 @@ describe('EmployeeRecordDialog', () => {
     await user.type(hours, '24');
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
 
-    expect(
-      await within(dialog).findByText('These days and weeks would become overbooked or worse'),
-    ).toBeTruthy();
+    expect(await within(dialog).findByText('Saving moves scheduled work')).toBeTruthy();
     expect(
       within(dialog).getByText('Olena Kovalenko · contract hours 40h → 24h per week'),
     ).toBeTruthy();
-    const rows = within(dialog)
-      .getAllByRole('row')
-      .slice(1)
-      .map((row) => row.textContent);
-    // Each week's own hours over, «—» when within capacity, and the days named (schedule-daily-view AC-07).
-    expect(rows).toEqual([
-      'Olena KovalenkoW48 · 23 Nov32/24+8h—',
-      'Olena KovalenkoW49 · 30 Nov26/24+2h—',
-      'Olena KovalenkoW50 · 7 Dec24/24—Thu 10 Dec (+2h)Fri 11 Dec — no longer a working day, 8h booked',
-    ]);
-    expect(dialog.textContent).not.toContain('+0h');
-    expect(within(dialog).getByText('Allocations are not changed.')).toBeTruthy();
+    expect(within(dialog).getByText('3 allocations of 1 person will move')).toBeTruthy();
+    expect(within(dialog).getByRole('note').textContent).toBe(
+      "Estimates stay the same: the work is laid out again over the new working time from today on. Days before today don't move, and each moved allocation shows the change in its history.",
+    );
+    // No overbooking table any more (D-16).
+    expect(within(dialog).queryByRole('table')).toBeNull();
+    expect(dialog.textContent).not.toMatch(/overbooked|Allocations are not changed/);
     expect(forms[0]!.get('confirm')).toBeNull();
 
-    await user.click(within(dialog).getByRole('button', { name: 'Save anyway' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save and move' }));
     await waitFor(() => expect(forms).toHaveLength(2));
     expect(forms[1]!.get('confirm')).toBe('true');
     expect(forms[1]!.get('version')).toBe('3');
@@ -198,23 +149,28 @@ describe('EmployeeRecordDialog', () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved));
   });
 
+  it('says a new employment end trims the work after it (AC-08, T21)', async () => {
+    renderWithAction(<EmployeeRecordDialog {...dialogProps} record={olena} />, {
+      ok: false,
+      kind: 'confirm',
+      reflow: { allocations: 2, people: 1 },
+    });
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'Edit employee record' });
+    await user.type(within(dialog).getByLabelText(/^Employment end/), '2026-12-15');
+    await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+
+    expect(await within(dialog).findByText('2 allocations of 1 person will move')).toBeTruthy();
+    expect(within(dialog).getByRole('note').textContent).toContain(
+      'Work after the employment end is trimmed at that date.',
+    );
+  });
+
   it('goes back to the form from the confirmation without saving (AC-19c)', async () => {
     const forms = renderWithAction(<EmployeeRecordDialog {...dialogProps} record={olena} />, {
       ok: false,
       kind: 'confirm',
-      weeks: [
-        {
-          employeeId: olena.id,
-          employeeName: olena.fullName,
-          weekStart: '2026-11-23',
-          allocatedMinutes: 1920,
-          capacityMinutes: 1440,
-          overMinutes: 480,
-          overbookedDays: [],
-          daysOver: [],
-          daysLost: [],
-        },
-      ],
+      reflow: { allocations: 1, people: 1 },
     });
     const user = userEvent.setup();
     const dialog = await screen.findByRole('dialog');
@@ -280,7 +236,7 @@ describe('EmployeeRecordDialog', () => {
     const user = userEvent.setup();
     const dialog = await screen.findByRole('dialog', { name: 'Edit employee record' });
     expect(within(dialog).getByText('09:00–17:00')).toBeTruthy();
-    expect(within(dialog).queryByText('Allocations are not moved.')).toBeNull();
+    expect(within(dialog).queryByText('Work from today on moves to the new hours.')).toBeNull();
 
     await user.click(within(dialog).getByLabelText('Working day starts'));
     await user.click(await screen.findByRole('option', { name: '08:00' }));
@@ -288,7 +244,7 @@ describe('EmployeeRecordDialog', () => {
     expect(within(dialog).getByText('08:00–16:00')).toBeTruthy();
     expect(within(dialog).getByText('8h')).toBeTruthy();
     expect(within(dialog).getByText('40h')).toBeTruthy();
-    expect(within(dialog).getByText('Allocations are not moved.')).toBeTruthy();
+    expect(within(dialog).getByText('Work from today on moves to the new hours.')).toBeTruthy();
 
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(forms).toHaveLength(1));

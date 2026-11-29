@@ -150,7 +150,7 @@ function SavedNotice({ saved, onDismiss }: { saved: Saved; onDismiss: () => void
         <p className="font-medium">Employee record saved</p>
         <p className="text-muted-foreground">
           {saved.employmentEnd
-            ? `${saved.fullName}'s allocations after ${dateText(saved.employmentEnd)} are kept and marked as needing attention on the board.`
+            ? `${saved.fullName}'s work after ${dateText(saved.employmentEnd)} is trimmed at that date; work pushed past it later is marked as needing attention on the board.`
             : `${saved.fullName} is up to date on the board.`}
         </p>
       </div>

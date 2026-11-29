@@ -268,10 +268,10 @@ export const employeeRecordVersionConflict = (current: EmployeeRecordView) =>
 
 /**
  * schedule-effort-allocations T09: what a holiday or terms change would move; nothing was saved.
- * The overbooked weeks stay in the body, empty, until the dialogs read `reflow` (T21).
+ * The org dialogs show these counts instead of the old overbooked weeks (T21).
  */
 export const reflowConfirmationRequired = ({ allocations, people }: ReflowConfirmationRequired) => {
-  const details: CapacityImpact = { overbookedWeeks: [], reflow: { allocations, people } };
+  const details: CapacityImpact = { reflow: { allocations, people } };
   return new ConfirmationRequired({
     message: `${allocations} allocation${allocations === 1 ? '' : 's'} of ${people} ${
       people === 1 ? 'person' : 'people'
