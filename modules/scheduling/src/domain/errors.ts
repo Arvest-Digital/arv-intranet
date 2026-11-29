@@ -95,69 +95,6 @@ export class AllocationNotFound extends Schema.TaggedError<AllocationNotFound>()
   { allocationId: Schema.String },
 ) {}
 
-/** A week the save would overbook, in exact ticks (AC-10: «8 hours over in that week»). */
-export const OverbookedWeek = Schema.Struct({
-  /** The Monday of the week, `YYYY-MM-DD`. */
-  weekStart: Schema.String,
-  capacity: Schema.Number,
-  allocated: Schema.Number,
-  over: Schema.Number,
-});
-export type OverbookedWeek = typeof OverbookedWeek.Type;
-
-/** A day the save would overbook, in exact ticks (schedule-daily-view AC-06: «Wednesday by 8 hours»). */
-export const OverbookedDay = Schema.Struct({
-  /** `YYYY-MM-DD`. */
-  date: Schema.String,
-  capacity: Schema.Number,
-  allocated: Schema.Number,
-  over: Schema.Number,
-});
-export type OverbookedDay = typeof OverbookedDay.Type;
-
-/**
- * A week a save would overbook, naming its overbooked days (schedule-daily-view AC-06); `over` is
- * zero when only its days are overbooked («40/40»). `change` is the saved allocation's share of
- * `allocated`; the rest is the resource's other allocations (design V3 availability chart).
- */
-export const OverbookedWeekOfSave = Schema.Struct({
-  ...OverbookedWeek.fields,
-  overbookedDays: Schema.Array(Schema.String),
-  change: Schema.Number,
-});
-export type OverbookedWeekOfSave = typeof OverbookedWeekOfSave.Type;
-
-/**
- * A work allocation with hours on leave days (AC-15). `allocationId` is null for the allocation
- * being created, which has no id yet.
- */
-export const WorkOnLeaveDays = Schema.Struct({
-  allocationId: Schema.NullOr(Schema.String),
-  projectId: Schema.String,
-  days: Schema.NonEmptyArray(Schema.String),
-});
-export type WorkOnLeaveDays = typeof WorkOnLeaveDays.Type;
-
-/** One side of a time overlap: the allocation (null for the one being created) and its project. */
-export const OverlapSide = Schema.Struct({
-  allocationId: Schema.NullOr(Schema.String),
-  projectId: Schema.String,
-});
-export type OverlapSide = typeof OverlapSide.Type;
-
-/**
- * Two work allocations of the resource booked at the same time on `date`, from `startMinute` to
- * `endMinute` (minutes from midnight), naming both (schedule-daily-view AC-25).
- */
-export const TimeOverlapOfSave = Schema.Struct({
-  /** `YYYY-MM-DD`. */
-  date: Schema.String,
-  startMinute: Schema.Number,
-  endMinute: Schema.Number,
-  allocations: Schema.Tuple(OverlapSide, OverlapSide),
-});
-export type TimeOverlapOfSave = typeof TimeOverlapOfSave.Type;
-
 /** No employee record with this id: the resource to allocate is unknown. */
 export class EmployeeRecordNotFound extends Schema.TaggedError<EmployeeRecordNotFound>()(
   'EmployeeRecordNotFound',
