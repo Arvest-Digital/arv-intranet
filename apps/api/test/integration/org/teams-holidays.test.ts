@@ -343,7 +343,7 @@ describe('public holidays (AC-27, AC-28)', () => {
       _tag: 'ConfirmationRequired',
       code: 'org.capacity_confirmation_required',
       message: '4 allocations of 2 people will move',
-      details: { overbookedWeeks: [], reflow: moves },
+      details: { reflow: moves },
     });
     expect(await rows('public_holidays')).toEqual([]);
 

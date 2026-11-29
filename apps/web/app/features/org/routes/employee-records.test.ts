@@ -303,44 +303,14 @@ describe('employee records action', () => {
     });
   });
 
-  it('asks to confirm the weeks that would become overbooked (AC-19c)', async () => {
+  it('asks to confirm what the save would move (AC-19c, T21)', async () => {
     const api = fakeApi(() =>
       apiError('ConfirmationRequired', 'org.capacity_confirmation_required', 'x', 409, {
-        overbookedWeeks: [
-          {
-            employee: { id: olena.id, fullName: olena.fullName, team: null },
-            weekStart: '2026-11-23',
-            allocatedMinutes: 1920,
-            capacityMinutes: 1440,
-            overMinutes: 480,
-            overbookedDays: ['2026-11-25'],
-            daysOver: [
-              { date: '2026-11-25', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 },
-            ],
-            daysLost: [{ date: '2026-11-27', reason: 'not_a_working_day', bookedMinutes: 480 }],
-          },
-        ],
+        reflow: { allocations: 3, people: 1 },
       }),
     );
     expect(await submit(api, createFields)).toMatchObject({
-      data: {
-        kind: 'confirm',
-        weeks: [
-          {
-            employeeId: olena.id,
-            employeeName: olena.fullName,
-            weekStart: '2026-11-23',
-            allocatedMinutes: 1920,
-            capacityMinutes: 1440,
-            overMinutes: 480,
-            overbookedDays: ['2026-11-25'],
-            daysOver: [
-              { date: '2026-11-25', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 },
-            ],
-            daysLost: [{ date: '2026-11-27', reason: 'not_a_working_day', bookedMinutes: 480 }],
-          },
-        ],
-      },
+      data: { kind: 'confirm', reflow: { allocations: 3, people: 1 } },
     });
   });
 

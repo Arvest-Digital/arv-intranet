@@ -1,4 +1,4 @@
-import type { OverbookedWeek } from './employee-record';
+import type { ReflowPreview } from '@arv/contracts/org';
 
 /** The permission that adds and removes public holidays (AC-28); anyone signed in reads them. */
 export const MANAGE_HOLIDAY_LIST = 'org:manage-holiday-list';
@@ -18,8 +18,8 @@ export type HolidayActionResult =
       readonly fieldErrors: Partial<Record<HolidayField, string>>;
       readonly error?: string;
     }
-  /** Nothing saved: these weeks would become overbooked; resubmit with `confirm` (AC-19c, AC-27). */
-  | { readonly ok: false; readonly kind: 'confirm'; readonly weeks: ReadonlyArray<OverbookedWeek> }
+  /** Nothing saved: this much scheduled work would move; resubmit with `confirm` (AC-27, T21). */
+  | { readonly ok: false; readonly kind: 'confirm'; readonly reflow: ReflowPreview }
   | { readonly ok: false; readonly kind: 'error'; readonly error: string };
 
 export const HOLIDAY_MESSAGE = {
@@ -41,31 +41,6 @@ export function isIsoDate(value: string): boolean {
   const date = utc(value);
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
-
-const WEEKDAY_NAMES = [
-  'Sunday',
-  'Monday',
-  'Tuesday',
-  'Wednesday',
-  'Thursday',
-  'Friday',
-  'Saturday',
-];
-
-/** The ISO week number of `iso`: «2026-12-25» → 52. */
-export function isoWeekNumber(iso: string): number {
-  const date = utc(iso);
-  const thursday = new Date(date.getTime() + (3 - ((date.getUTCDay() + 6) % 7)) * 86_400_000);
-  const yearStart = Date.UTC(thursday.getUTCFullYear(), 0, 1);
-  return Math.ceil(((thursday.getTime() - yearStart) / 86_400_000 + 1) / 7);
-}
-
-/**
- * Whose capacity a holiday lowers, as the confirm says it (design V3 HolidayImpactDay):
- * «lowers capacity in W52 for everyone who works Fridays».
- */
-export const holidayImpactText = (iso: string) =>
-  `lowers capacity in W${isoWeekNumber(iso)} for everyone who works ${WEEKDAY_NAMES[utc(iso).getUTCDay()]}s`;
 
 /** «2026-12-25» → «Fri 2026-12-25», as the holiday list shows a date. */
 export const holidayDateText = (iso: string) => `${DAYS[utc(iso).getUTCDay()]} ${iso}`;

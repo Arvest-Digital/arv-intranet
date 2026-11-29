@@ -252,10 +252,12 @@ export function mySchedule(): MyScheduleByPerson {
   };
 }
 
-// ---------- allocation history (T42) ----------
+// ---------- allocation history (T42; schedule-effort-allocations T21) ----------
 
-// History entries for the T42 tests: Atlas CRM for Olena, imported, trimmed when Atlas closed,
-// then changed; and Sofia's leave as a viewer without see-leave-reasons gets it (AC-29).
+// History entries for the history tests: Olena's Atlas CRM work, imported Mon 16 Nov 10:00 for 20 h
+// over 09:00–17:00 (to Wed 18 Nov 14:00), then split, moved by another change, reflowed by an
+// event, trimmed and retitled; and Sofia's leave as a viewer without see-leave-reasons gets it
+// (AC-29).
 
 const HISTORY_OLENA = {
   id: '01933b8e-0000-7000-8000-000000000301',
@@ -273,12 +275,25 @@ const ANDRII = { id: '01933b8e-0000-7000-8000-000000000202', name: 'Andrii Melny
 export const ATLAS_ALLOCATION = '01933b8e-0000-7000-8000-000000000601';
 export const LEAVE_ALLOCATION = '01933b8e-0000-7000-8000-000000000602';
 
-/** `hours` a week before stage 3, as a daily interval from 09:00 over five working days. */
-const week = (startsOn: string, endsOn: string, hours: number) => ({
-  startsOn,
-  endsOn,
-  startsAtMinute: 540,
-  endsAtMinute: 540 + (hours * 60) / 5,
+/** One laid-out work day, as a history segment. */
+const workDay = (date: string, from: number, to: number) => ({
+  startsOn: date,
+  endsOn: date,
+  startsAtMinute: from * H,
+  endsAtMinute: to * H,
+});
+
+/** A work span: start and end as [date, hour], the estimate in hours. */
+const historySpan = (
+  [startDate, startHour]: readonly [string, number],
+  [endDate, endHour]: readonly [string, number],
+  estimateHours: number,
+  title: string | null = 'Discovery',
+) => ({
+  startsAt: { date: startDate, minute: startHour * H },
+  endsAt: { date: endDate, minute: endHour * H },
+  estimateMinutes: estimateHours * H,
+  title,
 });
 
 const away = (startsOn: string, endsOn: string) => ({
@@ -288,47 +303,87 @@ const away = (startsOn: string, endsOn: string) => ({
   endsAtMinute: null,
 });
 
+const whole = [
+  workDay('2026-11-16', 10, 17),
+  workDay('2026-11-17', 9, 17),
+  workDay('2026-11-18', 9, 14),
+];
+const wholeSpan = historySpan(['2026-11-16', 10], ['2026-11-18', 14], 20);
+const firstPart = [workDay('2026-11-16', 10, 17)];
+const firstSpan = historySpan(['2026-11-16', 10], ['2026-11-16', 17], 7);
+const shifted = [workDay('2026-11-17', 10, 17)];
+const shiftedSpan = historySpan(['2026-11-17', 10], ['2026-11-17', 17], 7);
+const reflowed = [workDay('2026-11-18', 10, 17)];
+const reflowedSpan = historySpan(['2026-11-18', 10], ['2026-11-18', 17], 7);
+const trimmed = [workDay('2026-11-18', 10, 14)];
+const trimmedSpan = historySpan(['2026-11-18', 10], ['2026-11-18', 14], 4);
+
+const atlasEntry = (
+  n: number,
+  changeKind: HistoryEntry['changeKind'],
+  by: typeof MARKO,
+  createdAt: string,
+  [before, beforeSpan]: readonly [HistoryEntry['before'], HistoryEntry['beforeSpan']],
+  [after, afterSpan]: readonly [HistoryEntry['after'], HistoryEntry['afterSpan']],
+): HistoryEntry => ({
+  id: `01933b8e-0000-7000-8000-00000000080${n}`,
+  allocationId: ATLAS_ALLOCATION,
+  employee: HISTORY_OLENA,
+  project: ATLAS,
+  away: false,
+  changeKind,
+  effectiveFrom: null,
+  before,
+  after,
+  beforeSpan,
+  afterSpan,
+  changedBy: by,
+  createdAt,
+});
+
 /** Atlas CRM's history, oldest first, as the api sends it. */
 export const atlasHistory: ReadonlyArray<HistoryEntry> = [
-  {
-    id: '01933b8e-0000-7000-8000-000000000801',
-    allocationId: ATLAS_ALLOCATION,
-    employee: HISTORY_OLENA,
-    project: ATLAS,
-    away: false,
-    changeKind: 'imported',
-    effectiveFrom: null,
-    before: null,
-    after: [week('2026-10-01', '2026-12-31', 20)],
-    changedBy: ANDRII,
-    createdAt: '2026-09-28T16:40:00.000Z',
-  },
-  {
-    id: '01933b8e-0000-7000-8000-000000000802',
-    allocationId: ATLAS_ALLOCATION,
-    employee: HISTORY_OLENA,
-    project: ATLAS,
-    away: false,
-    changeKind: 'trimmed',
-    effectiveFrom: '2026-12-01',
-    before: [week('2026-10-01', '2026-12-31', 20)],
-    after: [week('2026-10-01', '2026-11-30', 20)],
-    changedBy: ANDRII,
-    createdAt: '2026-11-02T10:15:00.000Z',
-  },
-  {
-    id: '01933b8e-0000-7000-8000-000000000803',
-    allocationId: ATLAS_ALLOCATION,
-    employee: HISTORY_OLENA,
-    project: ATLAS,
-    away: false,
-    changeKind: 'changed',
-    effectiveFrom: '2026-11-18',
-    before: [week('2026-10-01', '2026-11-30', 20)],
-    after: [week('2026-10-01', '2026-11-17', 20), week('2026-11-18', '2026-11-30', 10)],
-    changedBy: MARKO,
-    createdAt: '2026-11-18T14:32:00.000Z',
-  },
+  atlasEntry(1, 'imported', ANDRII, '2026-09-28T16:40:00.000Z', [null, null], [whole, wholeSpan]),
+  atlasEntry(
+    2,
+    'split',
+    MARKO,
+    '2026-11-02T10:15:00.000Z',
+    [whole, wholeSpan],
+    [firstPart, firstSpan],
+  ),
+  atlasEntry(
+    3,
+    'shifted',
+    MARKO,
+    '2026-11-03T11:00:00.000Z',
+    [firstPart, firstSpan],
+    [shifted, shiftedSpan],
+  ),
+  atlasEntry(
+    4,
+    'reflowed',
+    ANDRII,
+    '2026-11-04T08:30:00.000Z',
+    [shifted, shiftedSpan],
+    [reflowed, reflowedSpan],
+  ),
+  atlasEntry(
+    5,
+    'trimmed',
+    ANDRII,
+    '2026-11-05T09:00:00.000Z',
+    [reflowed, reflowedSpan],
+    [trimmed, trimmedSpan],
+  ),
+  atlasEntry(
+    6,
+    'changed',
+    MARKO,
+    '2026-11-18T14:32:00.000Z',
+    [trimmed, trimmedSpan],
+    [trimmed, { ...trimmedSpan, title: 'Discovery workshop' }],
+  ),
 ];
 
 /** Sofia's sick leave as a viewer without see-leave-reasons gets it: no project (AC-29). */
@@ -343,6 +398,8 @@ export const redactedLeaveHistory: ReadonlyArray<HistoryEntry> = [
     effectiveFrom: null,
     before: null,
     after: [away('2026-11-12', '2026-11-12')],
+    beforeSpan: null,
+    afterSpan: null,
     changedBy: MARKO,
     createdAt: '2026-11-12T08:05:00.000Z',
   },
@@ -356,6 +413,8 @@ export const redactedLeaveHistory: ReadonlyArray<HistoryEntry> = [
     effectiveFrom: '2026-11-13',
     before: [away('2026-11-12', '2026-11-12')],
     after: [away('2026-11-12', '2026-11-13')],
+    beforeSpan: null,
+    afterSpan: null,
     changedBy: MARKO,
     createdAt: '2026-11-13T09:20:00.000Z',
   },

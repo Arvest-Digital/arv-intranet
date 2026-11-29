@@ -1,7 +1,6 @@
 import { CapacityImpact, OrgErrorCodes, TeamMembersDetails } from '@arv/contracts/org';
 import { Option, Schema } from 'effect';
 import type { ApiFailure } from '~/shared/lib/api.server';
-import { overbookedWeekOf } from './employee-record';
 import { HOLIDAY_MESSAGE, type HolidayActionResult, type HolidayField } from './holiday';
 import { TEAM_MESSAGE, type TeamActionResult, type TeamField } from './team';
 
@@ -77,7 +76,7 @@ export function teamFailure(
 }
 
 /**
- * A refused holiday command as the holidays page shows it: the weeks to confirm (AC-19c, AC-27),
+ * A refused holiday command as the holidays page shows it: what would move, to confirm (AC-27, T21),
  * a date already on the list under the date. 401/403 are the route's (AC-28).
  */
 export function holidayFailure(failed: ApiFailure, holidayDate: string): HolidayActionResult {
@@ -100,11 +99,7 @@ export function holidayFailure(failed: ApiFailure, holidayDate: string): Holiday
     case OrgErrorCodes.capacityConfirmationRequired:
       return Option.match(decodeImpact(failed.details), {
         onNone: () => ({ ok: false, kind: 'error', error: failed.message }),
-        onSome: ({ overbookedWeeks }) => ({
-          ok: false,
-          kind: 'confirm',
-          weeks: overbookedWeeks.map(overbookedWeekOf),
-        }),
+        onSome: ({ reflow }) => ({ ok: false, kind: 'confirm', reflow }),
       });
     case OrgErrorCodes.holidayNotFound:
       return { ok: false, kind: 'error', error: HOLIDAY_MESSAGE.gone };

@@ -1,5 +1,5 @@
-import type { EmployeeRecord, Team } from '@arv/contracts/org';
-import { CalendarIcon, CircleAlertIcon, InfoIcon, UserIcon } from 'lucide-react';
+import type { EmployeeRecord, ReflowPreview, Team } from '@arv/contracts/org';
+import { CalendarIcon, CircleAlertIcon, UserIcon } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useFetcher } from 'react-router';
 import { cn } from '~/shared/lib/utils';
@@ -25,21 +25,21 @@ import {
   type Login,
   loginName,
   NONE,
-  type OverbookedWeek,
   parseClock,
   WEEKDAYS,
   WORKING_DAY_STARTS,
   workingDaysText,
   workingHoursText,
 } from '../employee-record';
-import { CapacityImpactTable } from './capacity-impact-table';
+import { ReflowNotice } from './reflow-notice';
 
 /** Monday to Friday: a new record's working days unless changed (AC-06). */
 const DEFAULT_DAYS = [1, 2, 3, 4, 5];
 
 /**
  * «New employee record» (no `record`) or «Edit employee record»: the form, then — when the save
- * would overbook weeks — the list to confirm (AC-19c). Mounted inside the dialog's popup, so a
+ * would move scheduled work — what will move, to confirm (AC-19c; schedule-effort-allocations
+ * D-07, T21). Mounted inside the dialog's popup, so a
  * reopened dialog starts clean.
  */
 export function EmployeeRecordDialog({
@@ -172,8 +172,9 @@ function RecordDialogBody({
         </DialogFooter>
       </fetcher.Form>
       {view === 'confirm' && failure?.kind === 'confirm' ? (
-        <ConfirmOverbooking
-          weeks={failure.weeks}
+        <ConfirmReflow
+          reflow={failure.reflow}
+          trims={endMovedEarlier(record, lastSubmit.current)}
           description={impactDescription(record, submittedHours)}
           submitting={submitting}
           onBack={() => setView('form')}
@@ -443,7 +444,7 @@ function WorkingDayStartField({
     <Field
       label="Working day starts"
       error={error}
-      hint={moved ? 'Allocations are not moved.' : undefined}
+      hint={moved ? 'Work from today on moves to the new hours.' : undefined}
     >
       {(props) => (
         <Select
@@ -563,15 +564,28 @@ function CapacityPreview({
   );
 }
 
-/** «These days and weeks would become overbooked or worse»: nothing is saved until the user confirms (AC-19c; schedule-daily-view AC-07). */
-function ConfirmOverbooking({
-  weeks,
+/**
+ * Whether the save sets an employment end or brings it forward: then work after it is trimmed at
+ * that date (schedule-effort-allocations D-17).
+ */
+function endMovedEarlier(record: EmployeeRecord | undefined, form: FormData | null): boolean {
+  const end = String(form?.get('employmentEnd') ?? '').trim();
+  if (end === '' || end === NONE) return false;
+  const was = record?.employmentEnd ?? null;
+  return was === null || end < was;
+}
+
+/** «Saving moves scheduled work»: nothing is saved until the user confirms (AC-19c, T21). */
+function ConfirmReflow({
+  reflow,
+  trims,
   description,
   submitting,
   onBack,
   onConfirm,
 }: {
-  weeks: ReadonlyArray<OverbookedWeek>;
+  reflow: ReflowPreview;
+  trims: boolean;
   description?: string;
   submitting: boolean;
   onBack: () => void;
@@ -580,22 +594,16 @@ function ConfirmOverbooking({
   return (
     <div className="flex flex-col gap-4">
       <DialogHeader>
-        <DialogTitle>These days and weeks would become overbooked or worse</DialogTitle>
+        <DialogTitle>Saving moves scheduled work</DialogTitle>
         {description ? <DialogDescription>{description}</DialogDescription> : null}
       </DialogHeader>
-      <div className="overflow-hidden rounded-lg border border-border">
-        <CapacityImpactTable weeks={weeks} />
-      </div>
-      <Alert role="note" className="bg-muted">
-        <InfoIcon aria-hidden="true" />
-        <p>Allocations are not changed.</p>
-      </Alert>
+      <ReflowNotice reflow={reflow} from="from today on" trims={trims} />
       <DialogFooter>
         <Button variant="outline" onClick={onBack}>
           Back
         </Button>
         <Button onClick={onConfirm} disabled={submitting}>
-          {submitting ? 'Saving…' : 'Save anyway'}
+          {submitting ? 'Saving…' : 'Save and move'}
         </Button>
       </DialogFooter>
     </div>

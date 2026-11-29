@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { EmployeeRecord } from './employee-records';
-import { EmployeeRef, IsoDate } from './values';
+import { EmployeeRef } from './values';
 
 /** Every `org.*` error code the contract advertises (OpenAPI `ApiError.code`). */
 export const OrgErrorCode = Schema.Literal(
@@ -63,54 +63,6 @@ export const EmployeeRecordConflictDetails = Schema.Struct({ current: EmployeeRe
 export type EmployeeRecordConflictDetails = typeof EmployeeRecordConflictDetails.Type;
 export type EmployeeRecordConflictDetailsEncoded = typeof EmployeeRecordConflictDetails.Encoded;
 
-const NonNegativeMinutes = Schema.Number.pipe(Schema.nonNegative());
-
-/** OpenAPI `DayLossReason`: why a day stops being worked — a new public holiday or a weekday dropped. */
-export const DayLossReason = Schema.Literal('public_holiday', 'not_a_working_day');
-export type DayLossReason = typeof DayLossReason.Type;
-
-/** OpenAPI `ResourceWeekDayOver`: an overbooked day of a `ResourceWeekOver` after the change. */
-export const ResourceWeekDayOver = Schema.Struct({
-  date: IsoDate,
-  capacityMinutes: NonNegativeMinutes,
-  allocatedMinutes: NonNegativeMinutes,
-  overMinutes: NonNegativeMinutes,
-});
-export type ResourceWeekDayOver = typeof ResourceWeekDayOver.Type;
-
-/**
- * OpenAPI `ResourceWeekDayLost`: a booked day of a `ResourceWeekOver` the change takes out of the
- * working week, with what was booked on it (design V3 «Fri 27 Nov — no longer a working day, 8h
- * booked»).
- */
-export const ResourceWeekDayLost = Schema.Struct({
-  date: IsoDate,
-  reason: DayLossReason,
-  bookedMinutes: NonNegativeMinutes,
-});
-export type ResourceWeekDayLost = typeof ResourceWeekDayLost.Type;
-
-/**
- * OpenAPI `ResourceWeekOver`: a resource's week after the change — how many minutes it would be
- * over (0 when only its days are) and the days that would become overbooked (schedule-daily-view
- * AC-07). The figures behind them — allocated and capacity minutes, each overbooked day's figures
- * and the booked days it stops working (design V3) — come only to a caller who may see employment
- * ends (`org:manage-employee-records`): a lower capacity would reveal one (QG-2). They are all
- * present or all absent.
- */
-export const ResourceWeekOver = Schema.Struct({
-  employee: EmployeeRef,
-  /** Monday of the ISO week. */
-  weekStart: IsoDate,
-  allocatedMinutes: Schema.optional(NonNegativeMinutes),
-  capacityMinutes: Schema.optional(NonNegativeMinutes),
-  overMinutes: NonNegativeMinutes,
-  overbookedDays: Schema.Array(IsoDate),
-  daysOver: Schema.optional(Schema.Array(ResourceWeekDayOver)),
-  daysLost: Schema.optional(Schema.Array(ResourceWeekDayLost)),
-});
-export type ResourceWeekOver = typeof ResourceWeekOver.Type;
-
 /**
  * What a holiday or terms change would move (schedule-effort-allocations D-07, T09): «N
  * allocations of M people will move». Counts only, so nothing reveals an employment end (QG-2).
@@ -123,12 +75,11 @@ export type ReflowPreview = typeof ReflowPreview.Type;
 
 /**
  * `details` of `org.capacity_confirmation_required` (OpenAPI `CapacityImpact`; AC-19c, AC-27).
- * Since schedule-effort-allocations T09 the api sends `reflow` with `overbookedWeeks` empty: the
- * overbooking warning is gone (D-16), the dialogs show what will move instead (T21).
+ * Since schedule-effort-allocations the overbooking warning is gone (D-16): the holiday and
+ * employee-record dialogs show what the change would move instead (T09, T21).
  */
 export const CapacityImpact = Schema.Struct({
-  overbookedWeeks: Schema.Array(ResourceWeekOver),
-  reflow: Schema.optional(ReflowPreview),
+  reflow: ReflowPreview,
 });
 export type CapacityImpact = typeof CapacityImpact.Type;
 

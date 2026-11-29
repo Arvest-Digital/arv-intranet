@@ -103,25 +103,8 @@ const errorExamples = {
     error: {
       _tag: 'ConfirmationRequired',
       code: 'org.capacity_confirmation_required',
-      message: '1 resource-week would become overbooked',
-      details: {
-        overbookedWeeks: [
-          {
-            employee: {
-              id: '01933b8e-0000-7000-8000-000000000301',
-              fullName: 'Test User 1',
-              team: null,
-            },
-            weekStart: '2026-11-09',
-            allocatedMinutes: 2400,
-            capacityMinutes: 1920,
-            overMinutes: 480,
-            overbookedDays: [],
-            daysOver: [],
-            daysLost: [],
-          },
-        ],
-      },
+      message: '5 allocations of 2 people will move',
+      details: { reflow: { allocations: 5, people: 2 } },
     },
   },
 };
@@ -164,90 +147,11 @@ describe('employee-record contract examples', () => {
   });
 });
 
-describe('what a holiday or terms change moves (schedule-effort-allocations T09)', () => {
-  it('decodes the reflow counts beside an empty week list, and still the weeks alone', () => {
-    const reflow = { allocations: 5, people: 2 };
-    expect(decodes(CapacityImpact, { overbookedWeeks: [], reflow })).toBe(true);
-    expect(decodes(CapacityImpact, { overbookedWeeks: [] })).toBe(true);
-    expect(
-      decodes(CapacityImpact, { overbookedWeeks: [], reflow: { allocations: 0, people: 0 } }),
-    ).toBe(false);
-  });
-});
-
-describe('capacity impact per day (schedule-daily-view AC-07)', () => {
-  const employee = {
-    id: '01933b8e-0000-7000-8000-000000000301',
-    fullName: 'Test User 1',
-    team: null,
-  };
-
-  const dayOnly = {
-    employee,
-    weekStart: '2026-12-07',
-    allocatedMinutes: 1920,
-    capacityMinutes: 1920,
-    overMinutes: 0,
-    overbookedDays: ['2026-12-08'],
-    daysOver: [
-      { date: '2026-12-08', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 },
-    ],
-    daysLost: [{ date: '2026-12-11', reason: 'not_a_working_day', bookedMinutes: 480 }],
-  };
-  const byTotal = {
-    employee,
-    weekStart: '2026-12-14',
-    allocatedMinutes: 2400,
-    capacityMinutes: 1920,
-    overMinutes: 480,
-    overbookedDays: [],
-    daysOver: [],
-    daysLost: [],
-  };
-
-  it('decodes a week over by one day only and one over by its total (T34)', () => {
-    expect(decodes(CapacityImpact, { overbookedWeeks: [dayOnly, byTotal] })).toBe(true);
-  });
-
-  it('needs the overbooked days now that the web reads them (T34)', () => {
-    const { overbookedDays: _days, ...withoutDays } = byTotal;
-    expect(decodes(CapacityImpact, { overbookedWeeks: [withoutDays] })).toBe(false);
-  });
-
-  it('decodes a week without its figures, as the holiday confirm sends one to a caller who may not see employment ends (QG-2)', () => {
-    const {
-      allocatedMinutes: _allocated,
-      capacityMinutes: _capacity,
-      daysOver: _daysOver,
-      daysLost: _daysLost,
-      ...bare
-    } = dayOnly;
-    expect(decodes(CapacityImpact, { overbookedWeeks: [bare] })).toBe(true);
-    // Still the over-hours and the days, as before T34.
-    const { overMinutes: _over, ...withoutOver } = bare;
-    expect(decodes(CapacityImpact, { overbookedWeeks: [withoutOver] })).toBe(false);
-    // Absent, never null.
-    expect(decodes(CapacityImpact, { overbookedWeeks: [{ ...bare, capacityMinutes: null }] })).toBe(
-      false,
-    );
-  });
-
-  it('a lost day names why it stops being worked: a public holiday or a dropped weekday', () => {
-    const lost = dayOnly.daysLost[0];
-    const withReason = (reason: unknown) =>
-      decodes(CapacityImpact, {
-        overbookedWeeks: [{ ...dayOnly, daysLost: [{ ...lost, reason }] }],
-      });
-    expect(withReason('public_holiday')).toBe(true);
-    expect(withReason('not_a_working_day')).toBe(true);
-    expect(withReason('holiday')).toBe(false);
-    expect(withReason(null)).toBe(false);
-  });
-
-  it('refuses a malformed overbooked day', () => {
-    expect(
-      decodes(CapacityImpact, { overbookedWeeks: [{ ...dayOnly, overbookedDays: ['Monday'] }] }),
-    ).toBe(false);
+describe('what a holiday or terms change moves (schedule-effort-allocations T09, T21)', () => {
+  it('decodes the reflow counts, and needs them now the overbooked weeks are gone', () => {
+    expect(decodes(CapacityImpact, { reflow: { allocations: 5, people: 2 } })).toBe(true);
+    expect(decodes(CapacityImpact, {})).toBe(false);
+    expect(decodes(CapacityImpact, { reflow: { allocations: 0, people: 0 } })).toBe(false);
   });
 });
 

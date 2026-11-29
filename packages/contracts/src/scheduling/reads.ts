@@ -186,35 +186,6 @@ export const ChangeKind = Schema.Literal(
 export type ChangeKind = typeof ChangeKind.Type;
 
 /**
- * OpenAPI `AllocationHistoryEntry` (AC-16). From schedule-effort-allocations on, a work
- * allocation's `before` / `after` are its laid-out days, one segment per day.
- */
-export const AllocationHistoryEntry = Schema.Struct({
-  id: Schema.UUID,
-  allocationId: Schema.UUID,
-  employee: EmployeeRef,
-  project: Schema.NullOr(ProjectRef),
-  away: Schema.Boolean,
-  changeKind: ChangeKind,
-  effectiveFrom: Schema.NullOr(IsoDate),
-  before: Schema.NullOr(Schema.Array(AllocationSegment)),
-  after: Schema.NullOr(Schema.Array(AllocationSegment)),
-  changedBy: UserRef,
-  createdAt: Schema.Date,
-});
-export type AllocationHistoryEntry = typeof AllocationHistoryEntry.Type;
-
-/** `listAllocationHistory` 200: a cursor page, oldest first. */
-export const AllocationHistoryPage = Schema.Struct({
-  items: Schema.Array(AllocationHistoryEntry),
-  hasNext: Schema.Boolean,
-  hasPrev: Schema.Boolean,
-  nextCursor: Schema.NullOr(Schema.UUID),
-});
-export type AllocationHistoryPage = typeof AllocationHistoryPage.Type;
-export type AllocationHistoryPageEncoded = typeof AllocationHistoryPage.Encoded;
-
-/**
  * OpenAPI `DayCell`: one resource-day (schedule-daily-view S1). `capacityMinutes` is null for an
  * incomplete record and 0 on a weekend, public holiday or non-working day. `away` (a leave day) and
  * `overbooked` can hold together. `timeOverlap`: the day has a time overlap between two non-leave
@@ -426,6 +397,52 @@ export const AllocationSpan = Schema.Struct({
   endsAt: AllocationInstant,
 });
 export type AllocationSpan = typeof AllocationSpan.Type;
+
+/**
+ * OpenAPI `HistorySpan` (T21, AC-16): a work allocation as a history entry shows it — start,
+ * computed end, estimate and title. Past an employment end the viewer may not see, the end and the
+ * estimate stop at it (like `AllocationBar`).
+ */
+export const HistorySpan = Schema.Struct({
+  startsAt: AllocationInstant,
+  endsAt: AllocationInstant,
+  estimateMinutes: Minutes,
+  title: Schema.NullOr(AllocationTitle),
+});
+export type HistorySpan = typeof HistorySpan.Type;
+
+/**
+ * OpenAPI `AllocationHistoryEntry` (AC-16). From schedule-effort-allocations on, a work
+ * allocation's `before` / `after` are its laid-out days, one segment per day.
+ */
+export const AllocationHistoryEntry = Schema.Struct({
+  id: Schema.UUID,
+  allocationId: Schema.UUID,
+  employee: EmployeeRef,
+  project: Schema.NullOr(ProjectRef),
+  away: Schema.Boolean,
+  changeKind: ChangeKind,
+  effectiveFrom: Schema.NullOr(IsoDate),
+  before: Schema.NullOr(Schema.Array(AllocationSegment)),
+  after: Schema.NullOr(Schema.Array(AllocationSegment)),
+  /** The work allocation before the change (T21); null for leave, `created` and `imported`. */
+  beforeSpan: Schema.NullOr(HistorySpan),
+  /** The work allocation after the change (T21); null for leave and `removed`. */
+  afterSpan: Schema.NullOr(HistorySpan),
+  changedBy: UserRef,
+  createdAt: Schema.Date,
+});
+export type AllocationHistoryEntry = typeof AllocationHistoryEntry.Type;
+
+/** `listAllocationHistory` 200: a cursor page, oldest first. */
+export const AllocationHistoryPage = Schema.Struct({
+  items: Schema.Array(AllocationHistoryEntry),
+  hasNext: Schema.Boolean,
+  hasPrev: Schema.Boolean,
+  nextCursor: Schema.NullOr(Schema.UUID),
+});
+export type AllocationHistoryPage = typeof AllocationHistoryPage.Type;
+export type AllocationHistoryPageEncoded = typeof AllocationHistoryPage.Encoded;
 
 /**
  * OpenAPI `LayoutPiece` (ADR-0001, D-02, D-03): one day of an allocation's stored layout, the

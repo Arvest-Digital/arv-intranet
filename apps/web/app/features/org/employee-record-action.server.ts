@@ -11,7 +11,6 @@ import {
   type EmployeeRecordActionResult,
   type FieldErrors,
   NONE,
-  overbookedWeekOf,
   parseClock,
   type RecordField,
   RULE_MESSAGE,
@@ -119,7 +118,7 @@ function validationFailure(details: unknown, message: string): EmployeeRecordAct
 
 /**
  * An api refusal as the record dialog shows it: rule errors under their fields (AC-20), the
- * record a login already belongs to (AC-19b), the weeks to confirm (AC-19c), or the values someone
+ * record a login already belongs to (AC-19b), what would move, to confirm (AC-19c, T21), or the values someone
  * else saved meanwhile. 401/403 are the route's to turn into the refusal screens.
  */
 export function recordFailure(failed: ApiFailure): EmployeeRecordActionResult {
@@ -153,11 +152,7 @@ export function recordFailure(failed: ApiFailure): EmployeeRecordActionResult {
     case OrgErrorCodes.capacityConfirmationRequired:
       return Option.match(decodeImpact(failed.details), {
         onNone: () => ({ ok: false, kind: 'error', error: failed.message }),
-        onSome: ({ overbookedWeeks }) => ({
-          ok: false,
-          kind: 'confirm',
-          weeks: overbookedWeeks.map(overbookedWeekOf),
-        }),
+        onSome: ({ reflow }) => ({ ok: false, kind: 'confirm', reflow }),
       });
     case OrgErrorCodes.versionConflict:
       return Option.match(decodeConflict(failed.details), {

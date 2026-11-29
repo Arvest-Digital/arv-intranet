@@ -5,7 +5,7 @@ import { Effect, Equal } from 'effect';
 import { type AllocationId, type IsoDate, Segment } from '../domain/allocation';
 import type { AllocationTerms, ChangeKind } from '../domain/effort-allocation';
 import { employmentEndView, ProjectLabel, projectLabel } from '../domain/visibility';
-import { monthsBefore } from './board';
+import { type Instant, monthsBefore } from './board';
 import { type PageRequest, pageInOrder } from './page';
 import { AllocationHistoryRepository, type StoredTermsHistoryEntry } from './ports';
 import { requireBoardViewer, withOwnEmployee } from './viewer';
@@ -34,11 +34,45 @@ export interface AllocationHistoryItem {
   readonly before: ReadonlyArray<Segment> | null;
   /** The same after the change; `null` for `removed`. */
   readonly after: ReadonlyArray<Segment> | null;
+  /** A work allocation's start, end, estimate and title before the change (T21); `null` for leave. */
+  readonly beforeSpan: HistorySpan | null;
+  /** The same after the change; `null` for leave and `removed`. */
+  readonly afterSpan: HistorySpan | null;
   /** Who made the change: for a trim the user who closed the project, for an import the importer. */
   readonly changedBy: UserId;
   /** When the change was made. */
   readonly changedAt: Date;
 }
+
+/** A work allocation as a history entry shows it: start, computed end, estimate, title (T21, AC-16). */
+export interface HistorySpan {
+  readonly startsAt: Instant;
+  readonly endsAt: Instant;
+  readonly estimateMinutes: number;
+  readonly title: string | null;
+}
+
+/**
+ * Work terms as a span the viewer may see: past a hidden employment end the end and the estimate
+ * stop at it, as on the board (AC-22); nothing when the allocation starts after it. Leave has none.
+ */
+const spanOf = (terms: AllocationTerms | null, until: IsoDate | null): HistorySpan | null => {
+  if (terms === null || terms.kind !== 'work') return null;
+  if (until !== null && terms.startsOn > until) return null;
+  const pieces = until === null ? terms.pieces : terms.pieces.filter((p) => p.date <= until);
+  const startsAt = { date: terms.startsOn, minute: terms.startsAtMinute };
+  const last = pieces.at(-1);
+  const laidOut = pieces.reduce((sum, p) => sum + p.endsAtMinute - p.startsAtMinute, 0);
+  return {
+    startsAt,
+    endsAt: last === undefined ? startsAt : { date: last.date, minute: last.endsAtMinute },
+    estimateMinutes:
+      pieces.length < terms.pieces.length
+        ? Math.min(terms.estimateMinutes, laidOut)
+        : terms.estimateMinutes,
+    title: terms.title,
+  };
+};
 
 /** Terms as the history contract's segments: one per laid-out work day, or the leave's days. */
 const segmentsOf = (terms: AllocationTerms | null): ReadonlyArray<Segment> | null =>
@@ -150,6 +184,8 @@ export const getAllocationHistory = (allocationId: AllocationId) =>
           effectiveFrom: null,
           before,
           after,
+          beforeSpan: spanOf(entry.before, until),
+          afterSpan: spanOf(entry.after, until),
           changedBy: stored.changedBy,
           changedAt: stored.createdAt,
         },

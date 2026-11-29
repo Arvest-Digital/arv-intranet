@@ -229,7 +229,7 @@ describe('employee-record errors', () => {
         _tag: 'ConfirmationRequired',
         code: 'org.capacity_confirmation_required',
         message: '5 allocations of 2 people will move',
-        details: { overbookedWeeks: [], reflow: { allocations: 5, people: 2 } },
+        details: { reflow: { allocations: 5, people: 2 } },
       },
     });
   });
