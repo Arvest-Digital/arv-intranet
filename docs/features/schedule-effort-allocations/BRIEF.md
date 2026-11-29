@@ -2,7 +2,7 @@
 status: Draft
 owner: "dmitro.b"
 reviewers: ["Tech Lead"]
-updated_at: "2026-11-28"
+updated_at: "2026-11-29"
 feature_size: "L"
 ticket: "Review of resource-scheduling + schedule-daily-view (2026-11-28)"
 ---
@@ -105,3 +105,6 @@ Short form. Detailed Given/When/Then goes into each task's tests.
 | schedule-daily-view | AC-06, AC-08, AC-15, AC-25 confirmations for work | Superseded by D-16 |
 | schedule-daily-view | AC-13, AC-14, AC-19 (move by working days, started allocations frozen, stretch keeps the interval) | Superseded by D-09, D-13, D-14 |
 | schedule-daily-view | Non-goal "reassignment by drag" | Unchanged (D-12) |
+| resource-scheduling | AC-07, AC-08, AC-09 (hours per week over a date range); AC-10 (overbooking confirmation on save) | Superseded by D-01, D-02, D-04, D-16 (pointer added by T23) |
+| resource-scheduling | AC-19c, AC-21, AC-21b (overbooking list on terms or holiday changes; allocations kept past the employment end); AC-13, AC-15, AC-27, AC-30, AC-31 in part | Superseded by D-07, D-08, D-11, D-16, D-17, AC-22 (pointers added by T23) |
+| schedule-daily-view | AC-09, AC-20 (select days → dates; keyboard by days); AC-07, AC-10, AC-16, AC-22 in part | Superseded by D-01, D-07, D-09, D-11, D-13, D-14, D-16, D-17 (pointers added by T23) |
