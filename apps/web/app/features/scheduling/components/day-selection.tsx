@@ -33,7 +33,7 @@ const subscribePhone = (onChange: () => void) => {
 };
 
 /** Below the `sm` breakpoint the board's day view is view only. Never a phone on the server. */
-function useIsPhone() {
+export function useIsPhone() {
   return useSyncExternalStore(
     subscribePhone,
     () => typeof matchMedia === 'function' && matchMedia(PHONE).matches,

@@ -1,4 +1,4 @@
-import { CircleAlertIcon, InfoIcon, PlaneIcon } from 'lucide-react';
+import { CircleAlertIcon, PlaneIcon } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { useFetcher } from 'react-router';
 import { Alert } from '~/shared/ui/alert';
@@ -28,9 +28,6 @@ import {
   dateErrors,
   type FieldErrors,
   firstName,
-  type OnLeave,
-  type OverDay,
-  type OverWeek,
   prefilledDates,
 } from '../allocation';
 import { addDays, dayMonth, type FilterOption, isIsoDate } from '../board';
@@ -44,7 +41,6 @@ import {
   type Resource,
 } from './allocation-dialog';
 import { Avatar } from './board-grid';
-import { AvailabilityChart, OverbookedDaysTable, OverbookedWeeksTable } from './overbooking-tables';
 
 /**
  * «Book leave» is open, for this person when one is chosen already; a day-view selection also
@@ -151,8 +147,7 @@ function LeaveBody({
       onDone(
         `${leaveName} booked for ${person?.fullName ?? 'the person'}: ${rangeText(values.startsOn, values.endsOn)}.`,
       );
-    } else
-      setView(result.kind === 'confirm' || result.kind === 'confirm-past' ? 'confirm' : 'form');
+    } else setView(result.kind === 'confirm-past' ? 'confirm' : 'form');
   }, [result]);
 
   const send = (confirm: boolean) =>
@@ -190,23 +185,6 @@ function LeaveBody({
         personName={person?.fullName ?? ''}
         affected={failure.affected}
         confirmLabel="Book leave"
-        submitting={submitting}
-        onBack={() => setView('form')}
-        onConfirm={() => send(true)}
-      />
-    );
-  }
-
-  if (view === 'confirm' && failure?.kind === 'confirm') {
-    return (
-      <LeaveConflictView
-        personName={person?.fullName ?? ''}
-        leaveName={leaveName}
-        startsOn={values.startsOn}
-        endsOn={values.endsOn}
-        days={failure.days}
-        weeks={failure.weeks}
-        onLeave={failure.onLeave}
         submitting={submitting}
         onBack={() => setView('form')}
         onConfirm={() => send(true)}
@@ -429,98 +407,6 @@ function LeaveDays({ startsOn, endsOn }: { startsOn: string; endsOn: string }) {
           Public holidays and days off in the working pattern are skipped too.
         </li>
       </ul>
-    </div>
-  );
-}
-
-/**
- * AC-15: the leave days carry work. Names each work allocation and its days, and the days and weeks
- * it makes overbooked or worse (schedule-daily-view AC-06) — a week within its capacity names its
- * overbooked days, never «+0h»; booked only once confirmed.
- */
-function LeaveConflictView({
-  personName,
-  leaveName,
-  startsOn,
-  endsOn,
-  days: overDays,
-  weeks,
-  onLeave,
-  submitting,
-  onBack,
-  onConfirm,
-}: {
-  personName: string;
-  leaveName: string;
-  startsOn: string;
-  endsOn: string;
-  days: ReadonlyArray<OverDay>;
-  weeks: ReadonlyArray<OverWeek>;
-  onLeave: ReadonlyArray<OnLeave>;
-  submitting: boolean;
-  onBack: () => void;
-  onConfirm: () => void;
-}) {
-  const first = firstName(personName);
-  const title =
-    onLeave.length > 0
-      ? `${first} has work planned on the leave days`
-      : `${first} will be overbooked`;
-  const descId = useId();
-  const days = leaveDays(startsOn, endsOn);
-  return (
-    <div
-      role="alertdialog"
-      aria-label={title}
-      aria-describedby={descId}
-      className="flex flex-col gap-4"
-    >
-      <DialogHeader>
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription id={descId}>
-          {leaveName} · {dayName(startsOn)} – {dayName(endsOn)} {endsOn.slice(0, 4)}
-          {days
-            ? ` · ${days.weekdays.length} ${days.weekdays.length === 1 ? 'weekday' : 'weekdays'}`
-            : ''}
-        </DialogDescription>
-      </DialogHeader>
-      {onLeave.length > 0 ? (
-        <div className="flex flex-col gap-2">
-          <span className="font-medium">Work on leave days</span>
-          <ul
-            aria-label="Work on leave days"
-            className="divide-y divide-border rounded-md border border-border"
-          >
-            {onLeave.map((item) => (
-              <li
-                key={item.projectId}
-                className="flex flex-wrap items-center gap-2 px-3 py-2 text-[13px] leading-5"
-              >
-                <ProjectSwatch projectId={item.projectId} />
-                <span className="min-w-0">
-                  <span className="font-medium">{item.projectName}</span> —{' '}
-                  <span className="num">{item.days.map(dayName).join(', ')}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      <AvailabilityChart personName={personName} weeks={weeks} />
-      <OverbookedDaysTable days={overDays} />
-      <OverbookedWeeksTable weeks={weeks} />
-      <Alert role="note" className="bg-muted/50">
-        <InfoIcon aria-hidden="true" />
-        <p>Shorten or move these allocations, or confirm to book anyway.</p>
-      </Alert>
-      <DialogFooter>
-        <Button variant="outline" onClick={onBack}>
-          Back
-        </Button>
-        <Button onClick={onConfirm} disabled={submitting}>
-          {submitting ? 'Booking…' : 'Book anyway'}
-        </Button>
-      </DialogFooter>
     </div>
   );
 }

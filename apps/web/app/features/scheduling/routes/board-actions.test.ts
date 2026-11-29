@@ -102,31 +102,6 @@ const cobaltShiftedValues = {
   touchesPast: false,
 };
 
-const overbooking = () =>
-  apiError(
-    'ConfirmationRequired',
-    'scheduling.overbooking_confirmation_required',
-    'The resource will be overbooked on 1 day and in 1 week',
-    409,
-    {
-      overbookedDays: [
-        { date: '2026-11-25', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 },
-      ],
-      overbookedWeeks: [
-        {
-          weekStart: '2026-11-23',
-          capacityMinutes: 1920,
-          allocatedMinutes: 2400,
-          overMinutes: 480,
-          overbookedDays: ['2026-11-25'],
-          existingMinutes: 1440,
-          changeMinutes: 960,
-        },
-      ],
-      workOnLeaveDays: [],
-    },
-  );
-
 describe('allocation action: create', () => {
   it('sends the start, the estimate in minutes and the title, and answers the end and what moved (AC-01, AC-16)', async () => {
     const api = fakeApi(() =>
@@ -420,39 +395,6 @@ describe('allocation action: leave (AC-15)', () => {
     });
   });
 
-  it('answers the work on the leave days to confirm, then resends with confirm', async () => {
-    const api = fakeApi(() =>
-      apiError(
-        'ConfirmationRequired',
-        'scheduling.overbooking_confirmation_required',
-        '1 work allocation falls on the leave days',
-        409,
-        {
-          overbookedDays: [],
-          overbookedWeeks: [],
-          workOnLeaveDays: [
-            { allocationId: ALLOCATION, project: ATLAS, days: ['2026-11-30', '2026-12-01'] },
-          ],
-        },
-      ),
-    );
-    const result = await submit(api, leave);
-    expect(status(result)).toBe(409);
-    expect(body(result)).toEqual({
-      ok: false,
-      kind: 'confirm',
-      days: [],
-      weeks: [],
-      onLeave: [
-        { projectId: ATLAS.id, projectName: ATLAS.name, days: ['2026-11-30', '2026-12-01'] },
-      ],
-      overlaps: [],
-    });
-    // Work flows around leave now (D-11): the resend carries no confirmation.
-    await submit(api, { ...leave, confirm: 'true' });
-    expect(await api.requests[1]!.json()).not.toHaveProperty('confirm');
-  });
-
   it('lists what a leave booking before today moves, then resends it with confirmPast (ADR-0003 «Drop»)', async () => {
     let calls = 0;
     const api = fakeApi(() => {
@@ -514,23 +456,40 @@ describe('allocation action: leave (AC-15)', () => {
   });
 });
 
-// schedule-daily-view T31: the gesture island's table read and its drop (critical flow 3, flow 9).
+// schedule-effort-allocations T15: the gesture layer's table read and its drop (ADR-0003).
 
-/** The api's table (schedule-effort-allocations T10): `week` scale, one working day per step. */
+/** The api's table (schedule-effort-allocations T10): `day` scale, one working hour per step. */
 const table = (extra: Record<string, unknown> = {}) => ({
   allocationId: ALLOCATION,
   version: 3,
   kind: 'move',
-  scale: 'week',
+  scale: 'day',
   from: '2026-11-30',
   to: '2026-12-13',
   positions: [
     {
       steps: 1,
-      startsAt: { date: '2026-12-01', minute: 540 },
-      endsAt: { date: '2026-12-03', minute: 780 },
+      startsAt: { date: '2026-11-30', minute: 600 },
+      endsAt: { date: '2026-12-03', minute: 840 },
       estimateMinutes: 1200,
-      shifted: [],
+      shifted: [
+        {
+          allocationId: '01933b8e-0000-7000-8000-000000000702',
+          kind: 'shifted',
+          project: COBALT,
+          title: null,
+          before: {
+            startsAt: { date: '2026-12-03', minute: 780 },
+            endsAt: { date: '2026-12-04', minute: 780 },
+          },
+          after: {
+            startsAt: { date: '2026-12-03', minute: 840 },
+            endsAt: { date: '2026-12-04', minute: 840 },
+          },
+          touchesPast: false,
+          overflow: { pastEmploymentEnd: false, pastProjectClose: false },
+        },
+      ],
       touchesPast: false,
       overflow: { pastEmploymentEnd: false, pastProjectClose: false },
       refusal: null,
@@ -538,26 +497,6 @@ const table = (extra: Record<string, unknown> = {}) => ({
   ],
   ...extra,
 });
-
-/** What the island still reads until T15: the stage 2 shape the gateway adapts the table to. */
-const stage2Table = {
-  allocationId: ALLOCATION,
-  version: 3,
-  kind: 'move',
-  from: '2026-11-30',
-  to: '2026-12-13',
-  positions: [
-    {
-      steps: 1,
-      startsOn: '2026-12-01',
-      endsOn: '2026-12-03',
-      weeks: [],
-      minutesPerWeek: [],
-      impact: { overbookedDays: [], overbookedWeeks: [], workOnLeaveDays: [], timeOverlaps: [] },
-      refusal: null,
-    },
-  ],
-};
 
 const readTable = (api: ReturnType<typeof fakeApi>, query: string) =>
   loader(
@@ -567,26 +506,26 @@ const readTable = (api: ReturnType<typeof fakeApi>, query: string) =>
     }),
   ) as Promise<Response>;
 
-describe('gesture outcome table (ADR-0004)', () => {
-  const query = `gesture=move&allocationId=${ALLOCATION}&from=2026-11-30&weeks=2`;
+describe('gesture outcome table (ADR-0003)', () => {
+  const query = `gesture=move&scale=day&allocationId=${ALLOCATION}&from=2026-11-30&weeks=2`;
 
-  it('asks the api once for the kind, the week scale and the day window, and answers the table as JSON', async () => {
+  it('asks the api once for the kind, the view’s scale and window, and answers the table with its ripple as JSON', async () => {
     const api = fakeApi(() => json(table()));
     const res = await readTable(api, query);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, table: stage2Table });
+    expect(await res.json()).toEqual({ ok: true, table: table() });
     expect(api.requests).toHaveLength(1);
     const url = new URL(api.requests[0]!.url);
     expect(url.pathname).toBe(`/scheduling/allocations/${ALLOCATION}/gesture-outcomes`);
     expect(Object.fromEntries(url.searchParams)).toEqual({
       kind: 'move',
-      scale: 'week',
+      scale: 'day',
       from: '2026-11-30',
       weeks: '2',
     });
   });
 
-  it('says the permission is missing when the role lost it (AC-18)', async () => {
+  it('says the permission is missing when the role lost it', async () => {
     const api = fakeApi(() =>
       apiError('Forbidden', 'platform.forbidden', 'Missing permission', 403),
     );
@@ -595,10 +534,16 @@ describe('gesture outcome table (ADR-0004)', () => {
     expect(await res.json()).toEqual({ ok: false, text: ALLOCATION_MESSAGE.forbidden });
   });
 
-  it('refuses a malformed query without calling the api', async () => {
+  it('refuses a malformed query, an old kind or a missing scale without calling the api', async () => {
     const api = fakeApi(() => json(table()));
-    const res = await readTable(api, `gesture=resize&allocationId=${ALLOCATION}`);
-    expect(res.status).toBe(400);
+    for (const bad of [
+      `gesture=resize&scale=day&allocationId=${ALLOCATION}&from=2026-11-30&weeks=2`,
+      `gesture=end-edge&scale=day&allocationId=${ALLOCATION}&from=2026-11-30&weeks=2`,
+      `gesture=move&allocationId=${ALLOCATION}&from=2026-11-30&weeks=2`,
+      `gesture=move&scale=hour&allocationId=${ALLOCATION}&from=2026-11-30&weeks=2`,
+    ]) {
+      expect((await readTable(api, bad)).status).toBe(400);
+    }
     expect(api.requests).toHaveLength(0);
   });
 
@@ -608,7 +553,7 @@ describe('gesture outcome table (ADR-0004)', () => {
   });
 });
 
-describe('allocation action: gesture drop (AC-13–AC-19)', () => {
+describe('allocation action: gesture drop (AC-09, AC-10, AC-06, AC-17)', () => {
   const drop = {
     intent: 'gesture',
     kind: 'move',
@@ -616,10 +561,10 @@ describe('allocation action: gesture drop (AC-13–AC-19)', () => {
     version: '3',
     projectName: ATLAS.name,
     startsOn: '2026-12-02',
-    endsOn: '2026-12-04',
+    startsAtMinute: '600',
   };
 
-  it('saves a move as a new start with the table’s version, keeping the estimate', async () => {
+  it('saves a move as a new start and time with the version the bar showed, keeping the estimate (AC-09, AC-17)', async () => {
     const api = fakeApi(() => json(saved(allocationBody({ version: 4 }))));
     expect(await submit(api, drop)).toEqual({
       ok: true,
@@ -629,24 +574,35 @@ describe('allocation action: gesture drop (AC-13–AC-19)', () => {
     const sent = api.requests[0]!;
     expect(sent.method).toBe('PATCH');
     expect(new URL(sent.url).pathname).toBe(`/scheduling/allocations/${ALLOCATION}`);
-    expect(await sent.json()).toEqual({ version: 3, startsOn: '2026-12-02' });
+    expect(await sent.json()).toEqual({ version: 3, startsOn: '2026-12-02', startsAtMinute: 600 });
   });
 
-  it('sends only the end for an end edge, which the api refuses for work until T10 / T15', async () => {
+  it('saves a right-edge drag as the new estimate, keeping the start (AC-10, D-14)', async () => {
     const api = fakeApi(() => json(saved(allocationBody({ version: 4 }))));
-    await submit(api, { ...drop, kind: 'end-edge' });
-    expect(await api.requests[0]!.json()).toEqual({ version: 3, endsOn: '2026-12-04' });
+    await submit(api, {
+      intent: 'gesture',
+      kind: 'end',
+      allocationId: ALLOCATION,
+      version: '3',
+      estimateMinutes: '1440',
+    });
+    expect(await api.requests[0]!.json()).toEqual({ version: 3, estimateMinutes: 1440 });
   });
 
-  it('resends with confirm after the warning (AC-15)', async () => {
-    const api = fakeApi(() => overbooking());
-    const first = body(await submit(api, drop)) as { kind: string };
-    expect(first.kind).toBe('confirm');
-    await submit(api, { ...drop, confirm: 'true' });
-    expect(await api.requests[1]!.json()).toMatchObject({ version: 3, confirmPast: true });
+  it('saves a leave drag as whole days: both for a move, the last for an end (D-11)', async () => {
+    const api = fakeApi(() => json(saved(allocationBody({ version: 4 }))));
+    const leave = { intent: 'gesture', allocationId: ALLOCATION, version: '3', leave: 'true' };
+    await submit(api, { ...leave, kind: 'move', startsOn: '2026-12-02', endsOn: '2026-12-04' });
+    await submit(api, { ...leave, kind: 'end', endsOn: '2026-12-07' });
+    expect(await api.requests[0]!.json()).toEqual({
+      version: 3,
+      startsOn: '2026-12-02',
+      endsOn: '2026-12-04',
+    });
+    expect(await api.requests[1]!.json()).toEqual({ version: 3, endsOn: '2026-12-07' });
   });
 
-  it('answers a past drop as the island’s confirm until it lists what moves (T15)', async () => {
+  it('lists what a past drop moves, then resends it with confirmPast (AC-06), leave too', async () => {
     const api = fakeApi(() =>
       apiError(
         'ConfirmationRequired',
@@ -658,17 +614,24 @@ describe('allocation action: gesture drop (AC-13–AC-19)', () => {
     );
     const result = await submit(api, drop);
     expect(status(result)).toBe(409);
-    expect(body(result)).toEqual({
-      ok: false,
-      kind: 'confirm',
-      days: [],
-      weeks: [],
-      onLeave: [],
-      overlaps: [],
-    });
+    expect(body(result)).toMatchObject({ ok: false, kind: 'confirm-past' });
+    expect((body(result) as { affected: unknown[] }).affected).toHaveLength(1);
+    await submit(api, { ...drop, confirm: 'true' });
+    expect(await api.requests[1]!.json()).toMatchObject({ version: 3, confirmPast: true });
+    const leave = body(
+      await submit(api, {
+        intent: 'gesture',
+        kind: 'end',
+        allocationId: ALLOCATION,
+        version: '3',
+        leave: 'true',
+        endsOn: '2026-11-20',
+      }),
+    );
+    expect(leave).toMatchObject({ ok: false, kind: 'confirm-past' });
   });
 
-  it('answers the server’s refusals as the dialog gets them (AC-16, AC-18)', async () => {
+  it('answers the server’s refusals as the dialog gets them', async () => {
     const closed = fakeApi(() =>
       apiError('Conflict', 'scheduling.project_closed', 'Project closed', 409),
     );
@@ -687,12 +650,18 @@ describe('allocation action: gesture drop (AC-13–AC-19)', () => {
     });
   });
 
-  it('checks the kind and dates before calling the api', async () => {
+  it('checks the kind, the start, the estimate and the dates before calling the api', async () => {
     const api = fakeApi(() => json(saved()));
-    const result = body(await submit(api, { ...drop, kind: 'resize', endsOn: 'soon' })) as {
-      kind: string;
-    };
-    expect(result.kind).toBe('invalid');
+    const bad = [
+      { ...drop, kind: 'end-edge' },
+      { ...drop, startsOn: 'soon' },
+      { ...drop, startsAtMinute: '1440' },
+      { ...drop, kind: 'end', estimateMinutes: '0' },
+      { ...drop, leave: 'true', endsOn: 'soon' },
+    ];
+    for (const fields of bad) {
+      expect((body(await submit(api, fields)) as { kind: string }).kind).toBe('invalid');
+    }
     expect(api.requests).toHaveLength(0);
   });
 });

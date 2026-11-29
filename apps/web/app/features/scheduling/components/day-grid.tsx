@@ -1,6 +1,6 @@
 import type { DayViewRow } from '@arv/contracts/scheduling';
 import { ClockIcon, PlaneIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
@@ -20,6 +20,7 @@ import {
   weekdayIndex,
   weekMark,
 } from '../day-view';
+import { dayColumnsScale } from '../gesture';
 import { Swatch } from './board-by-project';
 import { cellTone, OverCount, TypeChip } from './board-cell';
 import {
@@ -66,8 +67,27 @@ export function DayTable({
   dayHref?: (date: string) => string;
   children: React.ReactNode;
 }) {
+  const table = useRef<HTMLTableElement>(null);
+  // The gesture layer's time scale (schedule-effort-allocations ADR-0003): one column per day,
+  // stepping one working day until the week view moves to its hour step (T17). The day headers
+  // measure the columns at the moment of each pointer move, so scrolling is followed.
+  const scale = useMemo(
+    () =>
+      dayColumnsScale({
+        scale: 'week',
+        days: data.days,
+        weeks: Math.max(1, Math.ceil(data.days.length / 7)),
+        columns: () => {
+          const first = table.current?.querySelector('thead th[scope="col"]');
+          const rect = first?.getBoundingClientRect();
+          return rect ? { left: rect.left, width: rect.width } : null;
+        },
+      }),
+    [data.days],
+  );
   return (
     <table
+      ref={table}
       aria-label={label}
       className="w-full table-fixed border-separate border-spacing-0 text-sm"
       style={{
@@ -133,7 +153,7 @@ export function DayTable({
         </TableRow>
       </TableHeader>
       <DaySelectionScope>
-        <GestureScope>{children}</GestureScope>
+        <GestureScope scale={scale}>{children}</GestureScope>
       </DaySelectionScope>
     </table>
   );
@@ -215,7 +235,7 @@ export function DayPersonRows({
                 colSpan={piece.bar.span}
                 className={cn(weekCellClass, 'h-8 border-b-border/40 px-0.5 py-1')}
               >
-                <DayBar bar={piece.bar} row={row} days={data.days} />
+                <DayBar bar={piece.bar} row={row} gestures />
               </TableCell>
             ),
           )}

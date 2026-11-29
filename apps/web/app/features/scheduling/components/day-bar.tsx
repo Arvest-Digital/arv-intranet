@@ -1,11 +1,11 @@
 import type { BoardCell, DayViewRow } from '@arv/contracts/scheduling';
 import { PlaneIcon } from 'lucide-react';
-import { allocationTerms } from '../allocation';
+import { allocationTerms, effortOf } from '../allocation';
 import { mondayOf, TYPE_LABEL } from '../board';
 import { type DayBarModel, dayRangeName } from '../day-view';
 import { AllocationPopover, useAllocationEditing } from './allocation-popover';
 import { AllocationBlock, TypeChip } from './board-cell';
-import { GestureBar, type GestureKeyProps } from './gesture-island';
+import { GestureBar, type GestureKeyProps, type GestureTarget } from './gesture-island';
 
 /**
  * An allocation as one bar across the days it covers (AC-01): the project block (or the dashed
@@ -18,12 +18,12 @@ import { GestureBar, type GestureKeyProps } from './gesture-island';
 export function DayBar({
   bar,
   row,
-  days,
+  gestures = false,
 }: {
   bar: DayBarModel;
   row: Pick<DayViewRow, 'employee' | 'employmentEnd' | 'weeks'>;
-  /** The window's days, for the gesture island; without them the bar is not draggable. */
-  days?: ReadonlyArray<string>;
+  /** Offer the gesture layer's drag (schedule-effort-allocations T15); off where the grid has none. */
+  gestures?: boolean;
 }) {
   const range = dayRangeName(bar.from, bar.to);
   const tail = `${bar.hoursPerDay ? `, ${bar.hoursPerDay}` : ''}, ${range}`;
@@ -36,16 +36,15 @@ export function DayBar({
   const week = mondayOf(bar.from);
   const cell: BoardCell | undefined = row.weeks.find((w) => w.weekStart === week);
   const editing = useAllocationEditing();
-  // Stage 2: an editor drags a bar that has not ended — work or leave — to move or stretch it
-  // (schedule-daily-view AC-13, AC-19); the island is absent without it (viewers, phones).
+  // An editor drags a bar that has not ended — work or leave — to move its start or change its
+  // end (schedule-effort-allocations AC-09, AC-10); the layer is absent without it (viewers,
+  // phones). Every bar joins the layer, so a neighbour a step shifts is drawn where it would go.
   const draggable =
-    days !== undefined &&
-    editing?.canEdit === true &&
-    !allocationTerms(bar.allocation, editing.today).ended;
-  // The island hands the focusable control its keyboard description (AC-20).
+    editing?.canEdit === true && !allocationTerms(bar.allocation, editing.today).ended;
+  // The layer hands the focusable control its keyboard description (AC-19).
   const withGestures = (control: (keys: GestureKeyProps) => React.ReactNode) =>
-    draggable ? (
-      <GestureBar bar={bar} days={days} personName={row.employee.fullName}>
+    gestures ? (
+      <GestureBar target={gestureTarget(bar, row.employee.fullName, draggable)}>
         {control}
       </GestureBar>
     ) : (
@@ -100,4 +99,38 @@ export function DayBar({
       {block}
     </AllocationPopover>
   ));
+}
+
+/** A day-view bar as the gesture layer sees it: work by start + estimate, leave by whole days. */
+function gestureTarget(bar: DayBarModel, personName: string, draggable: boolean): GestureTarget {
+  const { allocation } = bar;
+  const base = {
+    allocationId: allocation.id,
+    version: allocation.version,
+    projectName: bar.name,
+    personName,
+    draggable,
+  };
+  if (bar.leave) {
+    const startsOn = allocation.segments[0]?.startsOn ?? bar.from;
+    const endsOn = allocation.segments[allocation.segments.length - 1]?.endsOn ?? bar.to;
+    return {
+      ...base,
+      leave: true,
+      origin: { startsAt: { date: startsOn, minute: 0 }, endsAt: { date: endsOn, minute: 1440 } },
+      estimateMinutes: null,
+      endInWindow: bar.to === endsOn,
+    };
+  }
+  const effort = effortOf(allocation);
+  return {
+    ...base,
+    leave: false,
+    origin: {
+      startsAt: { date: effort.startsOn, minute: effort.startsAtMinute },
+      endsAt: { date: effort.endsOn, minute: effort.endsAtMinute },
+    },
+    estimateMinutes: effort.estimateMinutes,
+    endInWindow: bar.to === effort.endsOn,
+  };
 }

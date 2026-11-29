@@ -1,3 +1,4 @@
+import type { AllocationMove } from '@arv/contracts/scheduling';
 import {
   createContext,
   useCallback,
@@ -11,44 +12,49 @@ import {
 import { useFetcher, useRevalidator } from 'react-router';
 import { cn } from '~/shared/lib/utils';
 import { Dialog, DialogContent } from '~/shared/ui/dialog';
-import { type AllocationActionResult, allocationTerms, timeText } from '../allocation';
-import type { DayBarModel } from '../day-view';
-import { dayRangeName } from '../day-view';
+import type { AllocationActionResult } from '../allocation';
 import {
   type Aim,
+  dropFields,
   failureText,
   GESTURE_KEYS,
   type Gesture,
   type GestureEvent,
+  type GestureKind,
   type GestureState,
   type GestureTableResult,
   gestureOf,
   gestureReducer,
   gestureTableHref,
   IDLE,
+  type Instant,
+  outcomeOf,
   type Span,
+  savedText,
+  type TimeScale,
 } from '../gesture';
-import { ALLOCATION_ACTION } from './allocation-dialog';
+import { ALLOCATION_ACTION, PastChangeView } from './allocation-dialog';
 import { useAllocationEditing } from './allocation-popover';
+import { useIsPhone } from './day-selection';
 import { GestureAnnouncer, GesturePreview, useHydrated } from './gesture-preview';
-import { OverbookingView } from './overbooking-tables';
 
-// The gesture island over the day grid (schedule-daily-view stage 2, critical flow 3, flow 9;
-// ADR-0001, ADR-0004, ADR-0006): an editor above the phone breakpoint drags a bar to move it, or
-// its start or end edge to stretch or shorten it, by whole working days. Native Pointer Events, no
-// drag-and-drop package (ADR-0006).
+// The shared gesture layer (schedule-effort-allocations ADR-0003; D-12–D-14, D-16; AC-06, AC-09–
+// AC-11, AC-17, AC-19): one implementation for every view. An editor above the phone breakpoint
+// drags a bar to move its start, or its right edge to change its estimate, by the view's step.
+// Native Pointer Events, no drag-and-drop package.
 //
-// - `GestureScope` (one per grid) holds the one gesture's state machine (`../gesture.ts`) in a
-//   small store, reads the outcome table once at gesture start, sends the drop through the board's
-//   allocation action and shows the preview and the confirm. Only the dragged bar subscribes to
-//   the state, so a step re-renders one bar and the preview, never the board's rows (PRD §6).
-// - `GestureBar` wraps one bar: pointer input in, an aim (the day under the pointer) out.
+// - `GestureScope` (one per grid) takes the grid's `TimeScale`, holds the one gesture's state
+//   machine (`../gesture.ts`) in a small store, reads the outcome table once at gesture start,
+//   sends the drop through the board's allocation action, and shows the preview and the past-change
+//   confirmation. Bars subscribe to their own slice of the state, so a step re-renders the dragged
+//   bar, the neighbours it shifts and the preview, never the grid's rows (300 ms per step).
+// - `GestureBar` wraps one bar: pointer and key input in, an aim out; while a step shifts it, it
+//   is drawn at its new span.
 //
-// Keyboard input (T32, AC-20) drives the same machine from the focused bar: M, S or E chooses
-// move, change start or change end (Enter and Space on an idle bar keep opening its form, ADR-0006),
-// ← → aim by `{ by: 'steps' }`, Enter drops, Escape or moving the focus away cancels. So keys get
-// the same preview, rules and warnings; `GestureAnnouncer` reads the mode and each step, and the
-// focus stays on (or comes back to) the bar after a save or a revert.
+// Drop reliability (T13, ADR-0003 «Drop reliability»): the pointer is captured on the bar's root,
+// which the layer owns and never re-renders away, not on the pressed element. A short press is
+// handled on `pointerup` and activates the bar's own control. A capture lost mid-drag drops at the
+// last aim — never a silent cancel; only `pointercancel` puts the bar back without a word.
 
 type Store = {
   readonly get: () => GestureState;
@@ -76,6 +82,7 @@ function createStore(): Store {
 
 /** What a bar uses to run a gesture, by pointer or keys. */
 export type GestureControls = {
+  readonly scale: TimeScale;
   readonly start: (gesture: Gesture, aim: Aim) => void;
   readonly aim: (aim: Aim) => void;
   readonly drop: () => void;
@@ -89,12 +96,12 @@ export type GestureControls = {
 
 const GestureContext = createContext<GestureControls | null>(null);
 
-/** The grid's gesture controls; null without the island (viewers, phones, the own schedule). */
+/** The grid's gesture controls; null without the layer (viewers, phones, the own schedule). */
 export const useGestureControls = () => useContext(GestureContext);
 
 /**
  * The gesture state when it belongs to `allocationId`, else null: other bars keep the same
- * snapshot, so a step re-renders only the dragged bar (PRD §6: 300 ms per step).
+ * snapshot, so a step re-renders only the dragged bar.
  */
 export function useGestureStateOf(
   controls: GestureControls,
@@ -112,18 +119,46 @@ export function useGestureStateOf(
 }
 
 /**
- * Wraps a day grid's rows. Renders the island only for edit-allocations holders on a board that
- * offers gestures and above the phone breakpoint (the day selection scope already turns editing
- * off on phones); otherwise it passes the rows through untouched.
+ * Where the current step moves `allocationId` when it is a neighbour of the dragged one (D-05,
+ * D-06), else null. The table's own objects are returned, so a bar the step does not move keeps
+ * its snapshot and does not re-render.
  */
-export function GestureScope({ children }: { children: React.ReactNode }) {
-  const editing = useAllocationEditing();
-  const settings = editing?.canEdit ? editing.gestures : undefined;
-  if (!settings) return <>{children}</>;
-  return <GestureIsland>{children}</GestureIsland>;
+export function useShiftOf(controls: GestureControls, allocationId: string): AllocationMove | null {
+  const { store } = controls;
+  return useSyncExternalStore(
+    store.subscribe,
+    () => {
+      const current = store.get();
+      if (gestureOf(current)?.allocationId === allocationId) return null;
+      return outcomeOf(current)?.shifted.find((m) => m.allocationId === allocationId) ?? null;
+    },
+    () => null,
+  );
 }
 
-function GestureIsland({ children }: { children: React.ReactNode }) {
+/**
+ * Wraps a grid's rows with the layer, driven by the grid's time scale. Renders it only for
+ * edit-allocations holders on a board that offers gestures and above the phone breakpoint;
+ * otherwise it passes the rows through untouched.
+ */
+export function GestureScope({
+  scale,
+  children,
+}: {
+  /** The grid's time scale; null leaves the grid without gestures. */
+  scale: TimeScale | null;
+  children: React.ReactNode;
+}) {
+  const editing = useAllocationEditing();
+  const phone = useIsPhone();
+  const settings = editing?.canEdit ? editing.gestures : undefined;
+  if (!settings || !scale || phone) return <>{children}</>;
+  return <GestureIsland scale={scale}>{children}</GestureIsland>;
+}
+
+const TABLE_FAILED = 'Could not work out where the allocation can go. Nothing was changed.';
+
+function GestureIsland({ scale, children }: { scale: TimeScale; children: React.ReactNode }) {
   const editing = useAllocationEditing();
   const settings = editing?.gestures;
   const [store] = useState(createStore);
@@ -134,22 +169,26 @@ function GestureIsland({ children }: { children: React.ReactNode }) {
   const [message, setMessage] = useState<string | null>(null);
   const describedById = useId();
 
-  const [controls] = useState<GestureControls>(() => ({
-    start: (gesture, aim) => {
+  const [base] = useState(() => ({
+    start: (gesture: Gesture, aim: Aim) => {
       setMessage(null);
       store.dispatch({ type: 'start', gesture, aim });
     },
-    aim: (aim) => store.dispatch({ type: 'aim', aim }),
+    aim: (aim: Aim) => store.dispatch({ type: 'aim', aim }),
     drop: () => store.dispatch({ type: 'drop' }),
     cancel: () => store.dispatch({ type: 'cancel' }),
     announce: setMessage,
     describedById,
     store,
   }));
+  // The scale follows the grid's window; the controls change only with it.
+  const controlsRef = useRef<GestureControls | null>(null);
+  if (controlsRef.current?.scale !== scale) controlsRef.current = { ...base, scale };
+  const controls = controlsRef.current;
 
-  // Focus after a keyboard gesture ends (AC-20, QS-7): the reload after a save or a refusal can
-  // render the bar anew (another lane, another cell), which drops the focus to the page. Until the
-  // user focuses something else, a lost focus goes back to that allocation's bar.
+  // Focus after a keyboard gesture ends (AC-19): the reload after a save or a refusal can render
+  // the bar anew, which drops the focus to the page. Until the user focuses something else, a lost
+  // focus goes back to that allocation's bar.
   const ran = useRef<Gesture | null>(null);
   const refocus = useRef<string | null>(null);
   if (state.phase !== 'idle') {
@@ -167,7 +206,7 @@ function GestureIsland({ children }: { children: React.ReactNode }) {
     const bar = [...document.querySelectorAll<HTMLElement>('[data-gesture-bar]')].find(
       (el) => el.dataset.allocationId === id,
     );
-    bar?.querySelector<HTMLElement>('button')?.focus();
+    controlOf(bar)?.focus();
   });
   useEffect(() => {
     const onFocusIn = (event: FocusEvent) => {
@@ -189,16 +228,16 @@ function GestureIsland({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // The one table read per gesture, fired at gesture start (ADR-0004).
+  // The one table read per gesture, fired at gesture start (ADR-0003).
   const loading = state.phase === 'loading' ? state.gesture : null;
-  const from = settings?.from ?? '';
-  const weeks = settings?.weeks ?? 0;
+  const { from, weeks } = scale;
   useEffect(() => {
     if (!loading) return;
     const abort = new AbortController();
     const href = gestureTableHref(ALLOCATION_ACTION, {
       allocationId: loading.allocationId,
       kind: loading.kind,
+      scale: loading.scale,
       from,
       weeks,
     });
@@ -213,15 +252,13 @@ function GestureIsland({ children }: { children: React.ReactNode }) {
       })
       .catch(() => {
         if (abort.signal.aborted) return;
-        store.dispatch({
-          type: 'failed',
-          text: 'Could not work out where the allocation can go. Nothing was changed.',
-        });
+        store.dispatch({ type: 'failed', text: TABLE_FAILED });
       });
     return () => abort.abort();
   }, [loading, from, weeks, store]);
 
-  // The drop: the ordinary change with the version the bar showed (AC-17), then with `confirm` (AC-15).
+  // The drop: the ordinary change with the version the bar showed (AC-17), then with `confirm`
+  // once a past change is confirmed (AC-06).
   const saving = state.phase === 'saving' ? state : null;
   // biome-ignore lint/correctness/useExhaustiveDependencies: one send per saving state
   useEffect(() => {
@@ -229,16 +266,7 @@ function GestureIsland({ children }: { children: React.ReactNode }) {
     const { gesture, outcome, confirm } = saving;
     sent.current = { data: fetcher.data };
     fetcher.submit(
-      {
-        intent: 'gesture',
-        kind: gesture.kind,
-        allocationId: gesture.allocationId,
-        version: String(gesture.version),
-        ...(gesture.kind === 'end-edge' ? {} : { startsOn: outcome.startsOn }),
-        endsOn: outcome.endsOn,
-        projectName: gesture.projectName,
-        ...(confirm ? { confirm: 'true' } : {}),
-      },
+      { ...dropFields(gesture, outcome), ...(confirm ? { confirm: 'true' } : {}) },
       { method: 'post', action: ALLOCATION_ACTION },
     );
   }, [saving]);
@@ -252,16 +280,12 @@ function GestureIsland({ children }: { children: React.ReactNode }) {
     const current = store.get();
     if (current.phase !== 'saving') return;
     if (result.ok) {
-      const { gesture, outcome } = current;
       store.dispatch({
         type: 'settled',
-        notice: {
-          tone: 'done',
-          text: `${gesture.projectName} for ${gesture.personName} now runs ${dayRangeName(outcome.startsOn, outcome.endsOn)}.`,
-        },
+        notice: { tone: 'done', text: savedText(current.gesture, current.outcome) },
       });
-    } else if (result.kind === 'confirm') {
-      store.dispatch({ type: 'confirm-required', impact: result });
+    } else if (result.kind === 'confirm-past' && !current.confirm) {
+      store.dispatch({ type: 'confirm-past', affected: result.affected });
     } else {
       // A refusal is answered with 4xx, which does not reload the board: reload it so it shows
       // the allocation where it is now — where another user left it (AC-17).
@@ -275,41 +299,38 @@ function GestureIsland({ children }: { children: React.ReactNode }) {
     if (state.phase === 'idle' && state.notice) report?.(state.notice);
   }, [state, report]);
 
+  // The past-change confirmation stays open while the confirmed drop is sent.
   const confirming =
-    state.phase === 'confirming' || (state.phase === 'saving' && state.confirm) ? state : null;
-  const impact =
     state.phase === 'confirming'
-      ? state.impact
-      : fetcher.data && !fetcher.data.ok && fetcher.data.kind === 'confirm'
-        ? fetcher.data
+      ? { gesture: state.gesture, affected: state.affected }
+      : state.phase === 'saving' && state.affected
+        ? { gesture: state.gesture, affected: state.affected }
         : null;
 
   return (
     <GestureContext.Provider value={controls}>
       {children}
       <GesturePreview state={state} />
-      <GestureAnnouncer state={state} message={message} describedById={describedById} />
+      <GestureAnnouncer
+        state={state}
+        message={message}
+        describedById={describedById}
+        scale={scale.scale}
+      />
       <Dialog
-        open={confirming !== null && impact !== null}
+        open={confirming !== null}
         onOpenChange={(open) => {
           if (!open) controls.cancel();
         }}
       >
         <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-[560px]">
-          {confirming && impact ? (
-            <OverbookingView
+          {confirming ? (
+            <PastChangeView
               personName={confirming.gesture.personName}
-              projectId={confirming.gesture.projectId ?? undefined}
-              projectName={confirming.gesture.projectName}
-              time={confirming.gesture.time}
-              startsOn={confirming.outcome.startsOn}
-              endsOn={confirming.outcome.endsOn}
-              days={impact.days}
-              weeks={impact.weeks}
-              onLeave={impact.onLeave}
-              overlaps={impact.overlaps}
-              submitting={state.phase === 'saving'}
+              affected={confirming.affected}
+              confirmLabel="Save change"
               backLabel="Put back"
+              submitting={state.phase === 'saving'}
               onBack={controls.cancel}
               onConfirm={() => store.dispatch({ type: 'confirm' })}
             />
@@ -320,21 +341,26 @@ function GestureIsland({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Pointer travel before a press becomes a drag: a shorter press stays a click (AC-10). */
+/** The bar's own focusable control: what a short press and the refocus reach. */
+const controlOf = (root: Element | null | undefined) =>
+  root?.querySelector<HTMLElement>('[data-gesture-control]') ??
+  root?.querySelector<HTMLElement>('button, [role="button"], a[href]') ??
+  null;
+
+/** Pointer travel before a press becomes a drag: a shorter press stays a click. */
 const DRAG_THRESHOLD = 4;
-const DAY = 86_400_000;
-const dayDiff = (a: string, b: string) =>
-  Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / DAY);
 
 type Press = {
   readonly pointerId: number;
   readonly x: number;
-  readonly kind: Gesture['kind'];
+  readonly kind: GestureKind;
   /** Past the threshold: the gesture runs. */
   started: boolean;
+  /** The last instant the pointer aimed at, for a drop after a lost capture. */
+  last: Instant | null;
 };
 
-/** What the bar's focusable control carries for keyboard gestures (AC-20). */
+/** What the bar's focusable control carries for keyboard gestures (AC-19). */
 export type GestureKeyProps = {
   readonly 'aria-describedby'?: string;
   readonly 'aria-keyshortcuts'?: string;
@@ -342,31 +368,44 @@ export type GestureKeyProps = {
   readonly onBlur?: (event: React.FocusEvent<HTMLElement>) => void;
 };
 
+/** One bar as the layer sees it, whatever the view: the allocation, where it lies, who it is for. */
+export type GestureTarget = {
+  readonly allocationId: string;
+  /** The version the bar shows; the drop sends it (AC-17). */
+  readonly version: number;
+  readonly leave: boolean;
+  /** The whole allocation, not clipped to the window. */
+  readonly origin: Span;
+  /** Work's estimate; null for leave. */
+  readonly estimateMinutes: number | null;
+  /** The project or leave type as the bar names it. */
+  readonly projectName: string;
+  readonly personName: string;
+  /** The right edge lies inside the window: it has a handle and E works (the table covers the window). */
+  readonly endInWindow: boolean;
+  /** False: the bar shows where a neighbour's step moves it, but cannot be dragged itself. */
+  readonly draggable?: boolean;
+};
+
 /**
- * One bar with the island: drag the bar to move it, or an edge handle to change its start or end
- * (AC-13, AC-19); or, with the bar focused, M, S or E and the arrow keys (AC-20). The bar keeps
- * its own click and Enter (the edit form or the details); a press that travels becomes a drag, and
- * the click after it is swallowed. While a gesture runs the bar shows where it would land, the
- * dashed outline where it was. Pointer cancel, a second pointer, a lost capture, the window or the
- * bar losing focus and Escape put it back without sending anything (ADR-0006). `children` renders
- * the bar's focusable control with the keyboard description it gets.
+ * One bar with the layer: drag the bar to move its start, or its right edge to change its end
+ * (the estimate; AC-09, AC-10); or, with the bar focused, M or E and the arrow keys (AC-19). There
+ * is no left-edge handle (D-14). A press that travels becomes a drag; a short press activates the
+ * bar's own control (the edit form or the details). While a gesture runs the bar shows where it
+ * would land and the dashed outline where it was; a neighbour the step shifts is drawn at its new
+ * span. `children` renders the bar's focusable control with the keyboard description it gets.
  */
 export function GestureBar({
-  bar,
-  days,
-  personName,
+  target,
   children,
 }: {
-  bar: DayBarModel;
-  /** The window's days, one column each. */
-  days: ReadonlyArray<string>;
-  personName: string;
+  target: GestureTarget;
   children: (keys: GestureKeyProps) => React.ReactNode;
 }) {
   const controls = useGestureControls();
   if (!controls) return <>{children({})}</>;
   return (
-    <GestureBarIsland controls={controls} bar={bar} days={days} personName={personName}>
+    <GestureBarIsland controls={controls} target={target}>
       {children}
     </GestureBarIsland>
   );
@@ -374,62 +413,36 @@ export function GestureBar({
 
 function GestureBarIsland({
   controls,
-  bar,
-  days,
-  personName,
+  target,
   children,
 }: {
   controls: GestureControls;
-  bar: DayBarModel;
-  days: ReadonlyArray<string>;
-  personName: string;
+  target: GestureTarget;
   children: (keys: GestureKeyProps) => React.ReactNode;
 }) {
-  const editing = useAllocationEditing();
   const hydrated = useHydrated();
-  const { allocation } = bar;
-  const state = useGestureStateOf(controls, allocation.id);
+  const { scale } = controls;
+  const draggable = target.draggable !== false;
+  const state = useGestureStateOf(controls, target.allocationId);
+  const shift = useShiftOf(controls, target.allocationId);
   const root = useRef<HTMLDivElement>(null);
   const press = useRef<Press | null>(null);
   const swallowClick = useRef(false);
-  const [colWidth, setColWidth] = useState(0);
-  const terms = allocationTerms(allocation, editing?.today ?? '');
-  const origin: Span = { startsOn: terms.startsOn, endsOn: terms.endsOn };
-  // Only an edge inside the window can be dragged or keyed: the outcome table covers the window.
-  const startEdge = bar.from === terms.startsOn;
-  const endEdge = bar.to === terms.endsOn;
   const active = state !== null && state.phase !== 'idle';
 
-  /** The bar's cell: not moved by the preview, so it measures the columns (and follows scroll). */
-  const geometry = useCallback(() => {
-    const cell = root.current?.closest('td') ?? root.current;
-    const rect = cell?.getBoundingClientRect();
-    if (!rect || bar.span === 0) return null;
-    return { left: rect.left, width: rect.width / bar.span };
-  }, [bar.span]);
-
-  /** The day column under `clientX`, kept inside the window (no auto-scroll, ADR-0006). */
-  const dateAt = useCallback(
-    (clientX: number) => {
-      const g = geometry();
-      if (!g || g.width <= 0) return days[bar.start] ?? null;
-      const index = bar.start + Math.floor((clientX - g.left) / g.width);
-      return days[Math.min(days.length - 1, Math.max(0, index))] ?? null;
-    },
-    [geometry, days, bar.start],
-  );
-
   const cancel = useCallback(() => {
-    if (press.current?.started) swallowClick.current = true;
     press.current = null;
     controls.cancel();
   }, [controls]);
 
-  // While a gesture of this bar runs: Escape and a lost window focus put it back.
+  // While a gesture of this bar runs: Escape and a lost window focus put it back. Escape in the
+  // confirmation is the dialog's own.
   useEffect(() => {
     if (!active) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || state?.phase === 'confirming') return;
+      if (event.key !== 'Escape' || state?.phase === 'confirming' || state?.phase === 'saving') {
+        return;
+      }
       event.preventDefault();
       cancel();
     };
@@ -444,78 +457,105 @@ function GestureBarIsland({
     };
   }, [active, state?.phase, cancel]);
 
-  const begin = (event: React.PointerEvent<HTMLElement>, kind: Gesture['kind']) => {
+  const gestureOfKind = (kind: GestureKind, grab: Instant | null, keyboard: boolean): Gesture => ({
+    allocationId: target.allocationId,
+    version: target.version,
+    kind,
+    leave: target.leave,
+    origin: target.origin,
+    estimateMinutes: target.estimateMinutes,
+    grab,
+    scale: scale.scale,
+    projectName: target.projectName,
+    personName: target.personName,
+    ...(keyboard ? { keyboard } : {}),
+  });
+
+  /** A trusted click right after a press of ours is the browser's own: the press handled it. */
+  const swallowNextClick = () => {
+    swallowClick.current = true;
+    setTimeout(() => {
+      swallowClick.current = false;
+    }, 0);
+  };
+
+  const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (press.current) {
-      // A second pointer while one drags: put it back (ADR-0006).
+      // A second pointer while one drags: put it back.
       if (event.pointerId !== press.current.pointerId) cancel();
       return;
     }
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
       return;
     }
-    if (active) return;
-    press.current = { pointerId: event.pointerId, x: event.clientX, kind, started: false };
-    swallowClick.current = false;
-    // Capture from the press on, so a drag that leaves the bar (an edge pulled outward) still
-    // reaches it. The pressed element itself captures: up lands on it too, so a short press stays
-    // the bar's own click.
+    if (active || controls.store.get().phase !== 'idle') return;
+    const onEnd =
+      event.target instanceof Element && event.target.closest('[data-gesture-handle="end"]');
+    press.current = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      kind: onEnd ? 'end' : 'move',
+      started: false,
+      last: null,
+    };
+    // Capture on the bar's root (T13): it is never replaced while the gesture runs, so the capture
+    // holds; up, moves outside the bar and a release beyond the window all reach it.
     try {
-      if (event.target instanceof Element) event.target.setPointerCapture?.(event.pointerId);
+      event.currentTarget.setPointerCapture?.(event.pointerId);
     } catch {
       // The pointer may already be gone: the press then ends without a gesture.
     }
   };
 
-  const gestureOfKind = (
-    kind: Gesture['kind'],
-    grab: string | null,
-    keyboard: boolean,
-  ): Gesture => ({
-    allocationId: allocation.id,
-    version: allocation.version,
-    kind,
-    origin,
-    grab,
-    projectName: bar.name,
-    projectId: allocation.project?.id ?? null,
-    personName,
-    time: timeText(terms.startsAtMinute, terms.endsAtMinute),
-    ...(keyboard ? { keyboard } : {}),
-  });
-
-  const onPointerMove = (event: React.PointerEvent<HTMLElement>) => {
+  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     const p = press.current;
     if (!p || event.pointerId !== p.pointerId) return;
-    const date = dateAt(event.clientX);
-    if (!date) return;
+    const at = scale.at(event.clientX);
+    if (!at) return;
     if (!p.started) {
+      // Only the horizontal travel counts: a gesture changes time only (D-12).
       if (Math.abs(event.clientX - p.x) < DRAG_THRESHOLD) return;
       p.started = true;
-      setColWidth(geometry()?.width ?? 0);
-      controls.start(gestureOfKind(p.kind, p.kind === 'move' ? dateAt(p.x) : null, false), {
-        by: 'date',
-        date,
+      controls.start(gestureOfKind(p.kind, p.kind === 'move' ? scale.at(p.x) : null, false), {
+        by: 'point',
+        at,
       });
     }
-    controls.aim({ by: 'date', date });
+    p.last = at;
+    controls.aim({ by: 'point', at });
   };
 
-  const onPointerUp = (event: React.PointerEvent<HTMLElement>) => {
+  const onPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
     const p = press.current;
     if (!p || event.pointerId !== p.pointerId) return;
     press.current = null;
-    if (!p.started) return;
-    swallowClick.current = true;
-    const date = dateAt(event.clientX);
-    if (date) controls.aim({ by: 'date', date });
+    swallowNextClick();
+    if (!p.started) {
+      // A short press: the bar's own control, as its click would (T13: not the native click,
+      // which the capture retargets to the root).
+      controlOf(root.current)?.click();
+      return;
+    }
+    const at = scale.at(event.clientX) ?? p.last;
+    if (at) controls.aim({ by: 'point', at });
     controls.drop();
   };
 
-  const onPointerCancel = (event: React.PointerEvent<HTMLElement>) => {
+  // A capture lost mid-drag drops where the pointer last aimed (ADR-0003 «Drop reliability»):
+  // never a silent cancel. After `pointerup` the press is already gone, so this does nothing.
+  const onLostPointerCapture = (event: React.PointerEvent<HTMLDivElement>) => {
+    const p = press.current;
+    if (!p || event.pointerId !== p.pointerId || !p.started) return;
+    press.current = null;
+    if (p.last) controls.aim({ by: 'point', at: p.last });
+    controls.drop();
+  };
+
+  const onPointerCancel = (event: React.PointerEvent<HTMLDivElement>) => {
     if (press.current && event.pointerId === press.current.pointerId) cancel();
   };
 
-  // The keys (AC-20). Escape is the window listener above, shared with the pointer.
+  // The keys (AC-19). Escape is the window listener above, shared with the pointer.
   const onKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey || press.current) return;
     const current = controls.store.get();
@@ -523,17 +563,16 @@ function GestureBarIsland({
       const kind = event.shiftKey ? undefined : GESTURE_KEYS[event.key.toLowerCase()];
       if (!kind) return;
       event.preventDefault();
-      if ((kind === 'start-edge' && !startEdge) || (kind === 'end-edge' && !endEdge)) {
+      if (kind === 'end' && !target.endInWindow) {
         controls.announce(
-          `The ${kind === 'start-edge' ? 'start' : 'end'} of ${bar.name} is outside the days shown. Show those days to change it.`,
+          `The end of ${target.projectName} is outside the days shown. Show those days to change it.`,
         );
         return;
       }
-      setColWidth(geometry()?.width ?? 0);
       controls.start(gestureOfKind(kind, null, true), { by: 'steps', steps: 0 });
       return;
     }
-    if (current.gesture.allocationId !== allocation.id || !current.gesture.keyboard) return;
+    if (current.gesture.allocationId !== target.allocationId || !current.gesture.keyboard) return;
     const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
     if (step === 0 && event.key !== 'Enter' && event.key !== ' ') return;
     // While a keyboard gesture runs, Enter and Space never reach the bar's own form.
@@ -560,64 +599,77 @@ function GestureBarIsland({
     if (
       (current.phase === 'loading' || current.phase === 'stepping') &&
       current.gesture.keyboard &&
-      current.gesture.allocationId === allocation.id
+      current.gesture.allocationId === target.allocationId
     ) {
       controls.cancel();
     }
   };
 
-  // Where the bar shows: the aimed position while a gesture of it runs, clipped to the window.
+  // Where the bar shows: the aimed position while a gesture of it runs, the shifted span while a
+  // neighbour's step moves it.
   const shown: Span | null =
     state && state.phase !== 'idle'
       ? state.phase === 'loading'
-        ? origin
-        : (state.outcome ?? origin)
-      : null;
-  const index = (date: string) =>
-    Math.min(days.length - 1, Math.max(0, dayDiff(date, days[0] ?? date)));
-  const left = shown ? index(shown.startsOn) : bar.start;
-  const right = shown ? index(shown.endsOn) : bar.start + bar.span - 1;
-  const moved = shown !== null && colWidth > 0;
-  const style: React.CSSProperties | undefined = moved
-    ? {
-        transform: `translateX(${(left - bar.start) * colWidth}px)`,
-        width: `${(right - left + 1) * colWidth}px`,
-      }
-    : undefined;
+        ? target.origin
+        : (state.outcome ?? target.origin)
+      : (shift?.after ?? null);
+  const removed = shift !== null && shift.after === null;
+  let style: React.CSSProperties | undefined;
+  if (shown) {
+    const was = scale.extent(target.origin);
+    const now = scale.extent(shown);
+    const width = root.current?.offsetWidth ?? 0;
+    if (was && now && width > 0) {
+      style = {
+        transform: `translateX(${now.left - was.left}px)`,
+        width: `${Math.max(8, width + (now.right - now.left) - (was.right - was.left))}px`,
+      };
+    }
+  }
+  const dragged = state !== null && state.phase !== 'idle';
   const refused = state?.phase === 'stepping' && state.outcome?.refusal != null;
-  // The description lives in a client-only portal: referenced only once it exists.
-  const keys: GestureKeyProps = {
-    ...(hydrated
-      ? {
-          'aria-describedby': controls.describedById,
-          'aria-keyshortcuts': ['M', startEdge ? 'S' : null, endEdge ? 'E' : null]
-            .filter(Boolean)
-            .join(' '),
-        }
-      : {}),
-    onKeyDown,
-    onBlur,
-  };
+  const keys: GestureKeyProps = draggable
+    ? {
+        // The description lives in a client-only portal: referenced only once it exists.
+        ...(hydrated
+          ? {
+              'aria-describedby': controls.describedById,
+              'aria-keyshortcuts': target.endInWindow ? 'M E' : 'M',
+            }
+          : {}),
+        onKeyDown,
+        onBlur,
+      }
+    : {};
 
   return (
     <div
       ref={root}
       data-gesture-bar=""
-      data-allocation-id={allocation.id}
-      data-shown-from={shown?.startsOn}
-      data-shown-to={shown?.endsOn}
-      onPointerDown={(event) => begin(event, 'move')}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerCancel}
-      onLostPointerCapture={onPointerCancel}
-      onClickCapture={(event) => {
-        if (!swallowClick.current) return;
-        swallowClick.current = false;
-        event.preventDefault();
-        event.stopPropagation();
-      }}
-      className={cn('relative touch-none select-none', active ? 'cursor-grabbing' : 'cursor-grab')}
+      data-allocation-id={target.allocationId}
+      data-shown-from={shown?.startsAt.date}
+      data-shown-to={shown?.endsAt.date}
+      data-shifted={shift ? '' : undefined}
+      {...(draggable
+        ? {
+            onPointerDown,
+            onPointerMove,
+            onPointerUp,
+            onPointerCancel,
+            onLostPointerCapture,
+            onClickCapture: (event: React.MouseEvent) => {
+              if (!swallowClick.current || !event.nativeEvent.isTrusted) return;
+              swallowClick.current = false;
+              event.preventDefault();
+              event.stopPropagation();
+            },
+          }
+        : {})}
+      className={cn(
+        'relative',
+        draggable && 'touch-none select-none',
+        draggable && (active ? 'cursor-grabbing' : 'cursor-grab'),
+      )}
     >
       {shown ? (
         <span
@@ -629,33 +681,18 @@ function GestureBarIsland({
         style={style}
         className={cn(
           'relative',
-          shown && 'z-[2] rounded-sm shadow-md',
-          refused && 'opacity-60',
-          'transition-transform duration-100 ease-out motion-reduce:transition-none',
+          dragged && 'z-[2] rounded-sm shadow-md',
+          shift && 'z-[1] rounded-sm',
+          (refused || removed) && 'opacity-60',
+          'transition-[transform,width] duration-100 ease-out motion-reduce:transition-none',
         )}
       >
         {children(keys)}
-        {startEdge ? (
-          <span
-            aria-hidden="true"
-            data-gesture-handle="start"
-            title="Drag to change the start"
-            onPointerDown={(event) => {
-              event.stopPropagation();
-              begin(event, 'start-edge');
-            }}
-            className="absolute inset-y-0 left-0 z-[1] w-1.5 cursor-ew-resize touch-none rounded-l-sm hover:bg-ring/40"
-          />
-        ) : null}
-        {endEdge ? (
+        {draggable && target.endInWindow ? (
           <span
             aria-hidden="true"
             data-gesture-handle="end"
             title="Drag to change the end"
-            onPointerDown={(event) => {
-              event.stopPropagation();
-              begin(event, 'end-edge');
-            }}
             className="absolute inset-y-0 right-0 z-[1] w-1.5 cursor-ew-resize touch-none rounded-r-sm hover:bg-ring/40"
           />
         ) : null}
