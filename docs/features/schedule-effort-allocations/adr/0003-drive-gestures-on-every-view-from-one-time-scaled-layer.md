@@ -127,7 +127,7 @@ T13 could not reproduce R-6 with real pointer moves in Chromium, Firefox or WebK
 
 So the shared layer must:
 1. **Capture on one stable element owned by the layer** (the bar root or the grid), never on `event.target`. A short press (under the drag threshold) is handled on `pointerup` and opens the edit form directly, instead of relying on the native `click` reaching the inner control.
-2. **Never cancel silently on `lostpointercapture` once a drag has started.** It either drops at the last aimed position or cancels with a visible «put back» notice. Only `pointercancel` may cancel without a notice.
+2. **Never cancel silently on `lostpointercapture` once a drag has started.** It either drops at the last aimed position or cancels with a visible «put back» notice. Only `pointercancel` may cancel without a notice. Owner ruling (2026-11-29): it drops at the last aimed position, as T15 built it.
 3. **Cover AC-11 on every view**: the T13 e2e («a plain horizontal drag, let go without waiting for the preview, saves where the pointer is») runs on weeks, week, day and projects (T22), and a unit test dispatches `lostpointercapture` mid-drag and expects a visible outcome (T15).
 4. **Ask the reporters for their device**: browser, OS and input device (trackpad or mouse, and any «drag lock» setting). This is a follow-up outside the code.
 

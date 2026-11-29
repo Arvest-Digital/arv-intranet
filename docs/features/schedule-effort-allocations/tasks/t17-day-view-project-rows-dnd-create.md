@@ -33,3 +33,6 @@ Files: `apps/web/app/features/scheduling/components/day-grid.tsx`, `apps/web/app
 ## Notes
 
 lanesOf and its tests are deleted.
+
+- Owner ruling 2026-11-29: ended bars become draggable when this view plugs into the shared layer (T15 still disables them). A drop that touches the past goes through the past-change confirmation like any other step.
+- Owner ruling 2026-11-29: switch the day view from the working-day step (`week` scale, kept by T15) to the hour step (`day` scale) here, and keep the 300 ms preview perf test green.

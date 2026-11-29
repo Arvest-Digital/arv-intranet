@@ -33,3 +33,5 @@ Files: `apps/web/app/features/scheduling/components/timeline-grid.tsx`, `apps/we
 ## Notes
 
 The selection must not conflict with a drag started on a block: a press on a block is a gesture, on empty space a selection.
+
+- Owner ruling 2026-11-29: ended bars become draggable when this view plugs into the shared layer (T15 still disables them). A drop that touches the past goes through the past-change confirmation like any other step.

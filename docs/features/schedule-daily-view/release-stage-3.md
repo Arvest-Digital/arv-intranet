@@ -171,8 +171,8 @@ From here until step 3 finishes, the running api still reads the dropped rate co
 ## Step 3 — Deploy api, then web
 
 ```sh
-pnpm --filter @arv/api deploy
-pnpm --filter @arv/web deploy
+pnpm --filter @arv/api run deploy
+pnpm --filter @arv/web run deploy
 ```
 
 `pnpm deploy` does both in this order. The api goes first because the web calls its new shapes.

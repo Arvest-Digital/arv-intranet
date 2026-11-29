@@ -33,3 +33,5 @@ Files: `apps/web/app/features/scheduling/components/board-grid.tsx`, `apps/web/a
 ## Notes
 
 Keep the summary row's existing a11y states (text + icon, not colour only).
+
+- Owner ruling 2026-11-29: ended bars become draggable when this view plugs into the shared layer (T15 still disables them). A drop that touches the past goes through the past-change confirmation like any other step.

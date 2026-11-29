@@ -38,3 +38,10 @@
 **Changes outside the tasks:**
 - 2026-11-29 — Owner rulings: the T10 step rules are accepted into ADR-0003 (`09cba74`), and leave changes that touch days before today are confirmed like work (`80e7abc`: api for leave book/change/remove, leave dialog). Leave drags still show the legacy empty confirm until T15 (see T15 Notes).
 - 2026-11-29 — T15, T21 and T23 merged. The base openapi now matches T21: `CapacityImpact` carries only `reflow` (`ResourceWeekOver` and its day shapes removed), and the history entry has `beforeSpan` / `afterSpan`. The 8 e2e failures in `day-view`, `board` and `timeline` specs (old date-range seeds, overbooking/overlap confirms) predate these merges and fail the same way on `f47b72e`. They are left for T22.
+- 2026-11-29 — Owner rulings on the T15/T21/T23 follow-ups:
+  - A lost pointer capture drops at the last aimed position (ADR-0003).
+  - The day view switches to the hour step in T17. Ended bars become draggable in T16–T18 (see their Notes).
+  - The legacy overbooking and past-freeze contracts (`AllocationImpact`, `WeekOver`, `overbooking_confirmation_required`, `past_not_rewritable`) are removed now.
+  - `splitOf` is exposed in history so a split part reads «Split off from …».
+  - The extra superseded-AC pointers from T23 are accepted.
+  - Backlog, after release: a cause column on history (migration), so the moved, reflowed and trimmed sentences can name the allocation or the event that caused them.
