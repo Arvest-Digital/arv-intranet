@@ -163,6 +163,14 @@ const history = async (s: Setup, id: string) => {
   }));
 };
 
+const spans = async (s: Setup, id: string) => {
+  const res = await send('GET', `/scheduling/allocations/${id}/history`, s.tokens.planner);
+  return Schema.decodeUnknownSync(AllocationHistoryPage)(await res.json()).items.map((item) => ({
+    before: item.beforeSpan,
+    after: item.afterSpan,
+  }));
+};
+
 /**
  * Ann: A from last Monday 09:00 for 13 days of 8 h (to next Wednesday), B right behind it next
  * Thursday. Pat: P next Wednesday (a Tuesday holiday takes nothing from her).
@@ -207,7 +215,7 @@ describe('public holiday (AC-07)', () => {
     expect(await errorOf(warned)).toMatchObject({
       code: 'org.capacity_confirmation_required',
       message: '2 allocations of 1 person will move',
-      details: { overbookedWeeks: [], reflow: { allocations: 2, people: 1 } },
+      details: { reflow: { allocations: 2, people: 1 } },
     });
     expect((await read(s, a)).version).toBe(before.version);
 
@@ -224,6 +232,21 @@ describe('public holiday (AC-07)', () => {
     expect((await read(s, p)).version).toBe(1);
     expect((await history(s, a)).at(-1)).toEqual({ kind: 'reflowed', by: s.ids.keeper });
     expect((await history(s, b)).at(-1)).toEqual({ kind: 'reflowed', by: s.ids.keeper });
+    // The entry shows the span before and after (T21): same start and estimate, a day later end.
+    expect((await spans(s, a)).at(-1)).toEqual({
+      before: {
+        startsAt: { date: PAST_MON, minute: 540 },
+        endsAt: { date: NEXT_WED, minute: 1020 },
+        estimateMinutes: 13 * 8 * H,
+        title: null,
+      },
+      after: {
+        startsAt: { date: PAST_MON, minute: 540 },
+        endsAt: { date: NEXT_THU, minute: 1020 },
+        estimateMinutes: 13 * 8 * H,
+        title: null,
+      },
+    });
 
     // Removing it pulls the work back.
     const listed = await send(
@@ -316,7 +339,6 @@ describe('employee terms (AC-07, D-17)', () => {
     });
     expect(warned.status).toBe(409);
     expect((await errorOf(warned)).details).toEqual({
-      overbookedWeeks: [],
       reflow: { allocations: 2, people: 1 },
     });
 

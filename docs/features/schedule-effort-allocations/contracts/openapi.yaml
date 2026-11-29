@@ -254,6 +254,28 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /scheduling/allocations/{allocationId}/history:
+    parameters:
+      - $ref: "#/components/parameters/AllocationId"
+    get:
+      tags: [scheduling]
+      summary: An allocation's change history (last 12 months)
+      description: |
+        CHANGED (T21, AC-07, AC-08, AC-16). Request, permissions and errors are those of the
+        resource-scheduling contract; only the entry changes: the new change kinds and, for a work
+        allocation, its start, end, estimate and title before and after (`beforeSpan`,
+        `afterSpan`). Past an employment end the viewer may not see, spans stop at that end like
+        `before` / `after`.
+      operationId: listAllocationHistory
+      responses:
+        "200":
+          description: A page of history entries, oldest first
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AllocationHistoryPage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   # Reads (T12): requests, parameters, permissions and errors are those of the schedule-daily-view
   # contract; only the 200 body changes. Each person row carries its summary, then one row per
   # project with work in the window, then the leave row (D-15, AC-14, AC-15).
@@ -475,6 +497,79 @@ components:
       properties:
         startsAt: { $ref: "#/components/schemas/AllocationInstant" }
         endsAt: { $ref: "#/components/schemas/AllocationInstant" }
+    ChangeKind:
+      description: |
+        CHANGED (BRIEF §3 «History», ADR-0001). `split` — cut by another allocation's start (D-06);
+        `shifted` — moved by someone else's save (D-04, D-05); `reflowed` — moved by a holiday,
+        leave or working-time change (D-07); `trimmed` — estimate cut at a project close or
+        employment end (D-17).
+      type: string
+      enum: [created, imported, changed, split, shifted, reflowed, trimmed, removed]
+    HistorySpan:
+      description: |
+        NEW (T21, AC-16). A work allocation as a history entry shows it: start, computed end,
+        estimate and title. Cut at an employment end the viewer may not see (end and estimate stop
+        there, like `AllocationBar`).
+      type: object
+      required: [startsAt, endsAt, estimateMinutes, title]
+      additionalProperties: false
+      properties:
+        startsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        endsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        estimateMinutes: { type: number, minimum: 0 }
+        title:
+          oneOf:
+            - $ref: "#/components/schemas/AllocationTitle"
+            - type: "null"
+    AllocationHistoryEntry:
+      description: |
+        CHANGED (T21). The resource-scheduling entry plus `beforeSpan` / `afterSpan`. `before` /
+        `after` stay: a work allocation's laid-out days (one segment per day), leave's whole days.
+        `effectiveFrom` is always null from this feature on.
+      type: object
+      required: [id, allocationId, employee, project, away, changeKind, effectiveFrom, before, after, beforeSpan, afterSpan, changedBy, createdAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        allocationId: { type: string, format: uuid }
+        employee: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/EmployeeRef" }
+        project:
+          description: null when the leave type is redacted to «away» (AC-29)
+          oneOf:
+            - $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/ProjectRef"
+            - type: "null"
+        away: { type: boolean }
+        changeKind: { $ref: "#/components/schemas/ChangeKind" }
+        effectiveFrom: { type: "null" }
+        before:
+          type: [array, "null"]
+          items: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/AllocationSegment" }
+        after:
+          type: [array, "null"]
+          items: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/AllocationSegment" }
+        beforeSpan:
+          description: The work allocation before the change; null for leave, `created`, `imported`
+          oneOf:
+            - $ref: "#/components/schemas/HistorySpan"
+            - type: "null"
+        afterSpan:
+          description: The work allocation after the change; null for leave and `removed`
+          oneOf:
+            - $ref: "#/components/schemas/HistorySpan"
+            - type: "null"
+        changedBy: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/UserRef" }
+        createdAt: { type: string, format: date-time }
+    AllocationHistoryPage:
+      type: object
+      required: [items, hasNext, hasPrev, nextCursor]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AllocationHistoryEntry" }
+        hasNext: { type: boolean }
+        hasPrev: { type: boolean }
+        nextCursor: { type: [string, "null"], format: uuid }
     LayoutPiece:
       description: One day of the stored layout (D-03), the working time taken that day.
       type: object
@@ -867,18 +962,16 @@ components:
         people: { type: integer, minimum: 1 }
     CapacityImpact:
       description: |
-        CHANGED (T09). `details` of `org.capacity_confirmation_required` on `createPublicHoliday` and
-        `updateEmployeeRecord`. The api now sends `reflow` with `overbookedWeeks` empty (the
-        overbooking warning is gone, D-16); the org dialogs read `reflow` from T21. Saved on
-        re-send with `confirm: true`; the save then reflows the affected work (`reflowed`) and a new
-        employment end trims it (`trimmed`). Deleting a holiday asks nothing and reflows too.
+        CHANGED (T09, T21). `details` of `org.capacity_confirmation_required` on
+        `createPublicHoliday` and `updateEmployeeRecord`: what the change would move. The
+        overbooking warning is gone (D-16): `overbookedWeeks` (and `ResourceWeekOver`) are removed
+        and the org dialogs show «N allocations of M people will move» (T21). Saved on re-send with
+        `confirm: true`; the save then reflows the affected work (`reflowed`) and a new employment
+        end trims it (`trimmed`). Deleting a holiday asks nothing and reflows too.
       type: object
-      required: [overbookedWeeks]
+      required: [reflow]
       additionalProperties: false
       properties:
-        overbookedWeeks:
-          type: array
-          items: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/ResourceWeekOver" }
         reflow: { $ref: "#/components/schemas/ReflowPreview" }
 
     # The one-time import (T11, AC-22): replaces resource-scheduling `ImportPreview` (details of

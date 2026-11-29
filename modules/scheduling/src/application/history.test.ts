@@ -19,7 +19,8 @@ import { getAllocationHistory } from './history';
 import { makeSchedulingFakes, type SchedulingFakes } from './testing';
 
 // Today (fakes) is Wednesday 28 October 2026: history reaches back to 28 October 2025.
-const piece = (date: string, endsAtMinute = 1020): LayoutPiece => ({
+const PIECE_END = 1020;
+const piece = (date: string, endsAtMinute = PIECE_END): LayoutPiece => ({
   date,
   startsAtMinute: 540,
   endsAtMinute,
@@ -154,6 +155,18 @@ describe('getAllocationHistory — order and attribution (AC-16; schedule-effort
       effectiveFrom: null,
       before: [segment(piece('2026-11-02')), segment(piece('2026-11-03'))],
       after: [segment(piece('2026-11-03')), segment(piece('2026-11-04'))],
+    });
+    // Start, end, estimate and title before and after (T21, AC-16); none before a creation.
+    expect(items[0]?.beforeSpan).toBeNull();
+    expect(items[1]?.beforeSpan).toEqual({
+      startsAt: { date: '2026-11-02', minute: 540 },
+      endsAt: { date: '2026-11-03', minute: PIECE_END },
+      estimateMinutes: created.kind === 'work' ? created.estimateMinutes : 0,
+      title: null,
+    });
+    expect(items[1]?.afterSpan).toMatchObject({
+      startsAt: { date: '2026-11-03', minute: 540 },
+      endsAt: { date: '2026-11-04', minute: PIECE_END },
     });
   });
 
@@ -348,6 +361,14 @@ describe('getAllocationHistory — employment end (AC-22)', () => {
     // The growth only touched days after the end: left out. The new title keeps the layout: shown.
     expect(hidden.map((i) => i.changeKind)).toEqual(['created', 'changed']);
     expect(hidden[0]?.after).toEqual([segment(piece('2026-11-02')), segment(piece('2026-11-03'))]);
+    // The span stops at the end too: its end and estimate, not the hidden third day.
+    expect(hidden[0]?.afterSpan).toEqual({
+      startsAt: { date: '2026-11-02', minute: 540 },
+      endsAt: { date: '2026-11-03', minute: PIECE_END },
+      estimateMinutes: 2 * (PIECE_END - 540),
+      title: null,
+    });
+    expect(hidden[1]?.afterSpan?.title).toBe('Spec');
 
     const planner = right(
       await run(getAllocationHistory(allocationId), fakes.user([EDIT_ALLOCATIONS])),
