@@ -1547,11 +1547,8 @@ components:
         code:
           description: |
             Machine-readable reason, `module.error_name`. `scheduling.past_change_needs_confirmation`
-            came with schedule-effort-allocations (details `PastChangeNeedsConfirmation`).
-            `scheduling.past_not_rewritable` and `scheduling.overbooking_confirmation_required` are
-            no longer sent since schedule-effort-allocations (the past is confirmed, not refused,
-            D-09; no overbooking confirmation, D-16); they stay listed because @arv/contracts still
-            registers them.
+            came with schedule-effort-allocations (details `PastChangeNeedsConfirmation`): the past is
+            confirmed, not refused (D-09), and saves never ask to confirm overbooking (D-16).
           type: string
           pattern: "^[a-z_]+\\.[a-z_]+$"
           enum:
@@ -1581,12 +1578,10 @@ components:
             - scheduling.missing_permission
             - scheduling.invalid_allocation
             - scheduling.outside_employment_period
-            - scheduling.past_not_rewritable
             - scheduling.past_project_close_date
             - scheduling.not_a_leave_project
             - scheduling.window_out_of_range
             - scheduling.project_closed
-            - scheduling.overbooking_confirmation_required
             - scheduling.past_change_needs_confirmation
             - scheduling.version_conflict
             - scheduling.allocation_not_found
