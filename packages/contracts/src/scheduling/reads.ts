@@ -72,9 +72,9 @@ export const CellState = Schema.Literal(
 export type CellState = typeof CellState.Type;
 
 /**
- * OpenAPI `DayOver`: an overbooked day in exact minutes — one a save would overbook
- * (schedule-daily-view AC-06), or one of a week cell for «Wed +8h» (AC-07, design V3), computed
- * from the same redacted day figures as the cell (QG-2).
+ * OpenAPI `DayOver`: an overbooked day of a week cell in exact minutes, for «Wed +8h»
+ * (schedule-daily-view AC-06, AC-07, design V3), computed from the same redacted day figures as
+ * the cell (QG-2).
  */
 export const DayOver = Schema.Struct({
   date: IsoDate,

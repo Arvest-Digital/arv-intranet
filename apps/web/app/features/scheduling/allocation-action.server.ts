@@ -97,7 +97,6 @@ export function allocationFailure(
         },
       });
     case SchedulingErrorCodes.invalidAllocation:
-    case SchedulingErrorCodes.pastNotRewritable:
     case SchedulingErrorCodes.outsideEmploymentPeriod:
     case SchedulingErrorCodes.pastProjectCloseDate:
     case SchedulingErrorCodes.notALeaveProject:

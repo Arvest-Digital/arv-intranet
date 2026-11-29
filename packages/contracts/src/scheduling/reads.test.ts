@@ -25,9 +25,9 @@ import {
   Timeline,
   TimelineQuery,
   TimelineRow,
+  TimeOverlap,
   TimeSpan,
 } from './reads';
-import { AllocationImpact, WeekOver } from './writes';
 
 // Examples from docs/features/resource-scheduling/contracts/openapi.yaml (components.examples).
 const changer = { id: '01933b8e-0000-7000-8000-000000000102', name: 'Test User 2' };
@@ -430,41 +430,12 @@ const overbookedWeekCell = {
   overbookedDays: ['2026-12-02'],
   daysOver: [{ date: '2026-12-02', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 }],
 };
-// DayOverbookingConfirmationRequired, LeaveConfirmationRequired and OverlapConfirmationRequired details.
-const dayImpact = {
-  overbookedDays: [
-    { date: '2026-12-02', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 },
-  ],
-  overbookedWeeks: [
-    {
-      weekStart: '2026-11-30',
-      capacityMinutes: 2400,
-      allocatedMinutes: 2400,
-      overMinutes: 0,
-      overbookedDays: ['2026-12-02'],
-      existingMinutes: 1440,
-      changeMinutes: 960,
-    },
-  ],
-  workOnLeaveDays: [],
-  timeOverlaps: [],
-};
-const leaveImpact = {
-  overbookedDays: [
-    { date: '2026-12-03', capacityMinutes: 480, allocatedMinutes: 720, overMinutes: 240 },
-  ],
-  overbookedWeeks: [
-    {
-      weekStart: '2026-11-30',
-      capacityMinutes: 2400,
-      allocatedMinutes: 2640,
-      overMinutes: 240,
-      overbookedDays: ['2026-12-03'],
-      existingMinutes: 2400,
-      changeMinutes: 240,
-    },
-  ],
-  workOnLeaveDays: [
+// A time overlap as the timeline and the day view name it (AC-25).
+const timeOverlap = {
+  date: '2026-12-01',
+  startMinute: 660,
+  endMinute: 720,
+  allocations: [
     {
       allocationId: '01933b8e-0000-7000-8000-000000000601',
       project: {
@@ -472,38 +443,14 @@ const leaveImpact = {
         name: 'Test Project 1',
         type: 'client',
       },
-      days: ['2026-12-03'],
     },
-  ],
-  timeOverlaps: [],
-};
-const overlapImpact = {
-  overbookedDays: [],
-  overbookedWeeks: [],
-  workOnLeaveDays: [],
-  timeOverlaps: [
     {
-      date: '2026-12-01',
-      startMinute: 660,
-      endMinute: 720,
-      allocations: [
-        {
-          allocationId: '01933b8e-0000-7000-8000-000000000601',
-          project: {
-            id: '01933b8e-0000-7000-8000-000000000501',
-            name: 'Test Project 1',
-            type: 'client',
-          },
-        },
-        {
-          allocationId: null,
-          project: {
-            id: '01933b8e-0000-7000-8000-000000000503',
-            name: 'Test Project 2',
-            type: 'internal',
-          },
-        },
-      ],
+      allocationId: null,
+      project: {
+        id: '01933b8e-0000-7000-8000-000000000503',
+        name: 'Test Project 2',
+        type: 'internal',
+      },
     },
   ],
 };
@@ -517,10 +464,6 @@ describe('schedule-daily-view stage 1 contracts round-trip the OpenAPI examples'
     ['MyDayView', MyDayView, myDayView],
     ['DayCell (away and booked)', DayCell, dayView.rows[0]?.days[3]],
     ['BoardCell.overbookedDays', BoardCell, overbookedWeekCell],
-    ['AllocationImpact.overbookedDays', AllocationImpact, dayImpact],
-    ['AllocationImpact on leave days', AllocationImpact, leaveImpact],
-    ['AllocationImpact.timeOverlaps (AC-25)', AllocationImpact, overlapImpact],
-    ['WeekOver.overbookedDays', WeekOver, dayImpact.overbookedWeeks[0]],
   ] as const)('%s', (_, schema, example) => {
     expect(roundTrips(schema as Schema.Schema<unknown, unknown>, example)).toEqual(example);
   });
@@ -543,27 +486,10 @@ describe('schedule-daily-view stage 1 shapes are additive', () => {
     expect(roundTrips(BoardCell, weekCell)).toEqual(weekCell);
   });
 
-  it('the impact of every save names its overbooked days (T04)', () => {
-    const { overbookedDays: _impactDays, ...weekImpact } = dayImpact;
-    expect(decodes(AllocationImpact, { ...weekImpact, overbookedWeeks: [] })).toBe(false);
-  });
-
-  it('an impact from before stage 3 reads as no time overlaps (T19)', () => {
-    const { timeOverlaps: _overlaps, ...beforeS3 } = dayImpact;
-    expect(Schema.decodeUnknownSync(AllocationImpact)(beforeS3).timeOverlaps).toEqual([]);
-  });
-
   it('a time overlap names exactly two sides (AC-25)', () => {
-    const [overlap] = overlapImpact.timeOverlaps;
-    const oneSide = { ...overlap, allocations: overlap?.allocations.slice(0, 1) };
-    expect(decodes(AllocationImpact, { ...overlapImpact, timeOverlaps: [oneSide] })).toBe(false);
-  });
-
-  it('a week of the impact splits its hours into existing and this change (T34)', () => {
-    const week = dayImpact.overbookedWeeks[0];
-    expect(week && week.existingMinutes + week.changeMinutes).toBe(week?.allocatedMinutes);
-    const { changeMinutes: _change, ...withoutSplit } = week ?? {};
-    expect(decodes(WeekOver, withoutSplit)).toBe(false);
+    expect(decodes(TimeOverlap, timeOverlap)).toBe(true);
+    const oneSide = { ...timeOverlap, allocations: timeOverlap.allocations.slice(0, 1) };
+    expect(decodes(TimeOverlap, oneSide)).toBe(false);
   });
 
   it('a cell names the hours over of each overbooked day (T34)', () => {

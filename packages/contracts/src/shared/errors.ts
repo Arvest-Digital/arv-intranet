@@ -35,9 +35,10 @@ export class Conflict extends Schema.TaggedError<Conflict>()('Conflict', {
 
 /**
  * 409: the save has consequences the user must confirm first (ADR-0010); nothing was saved.
- * `details` is the impact list (e.g. overbooked weeks). The client re-sends the same request with
- * `confirm: true` and the server recomputes the impact on fresh data. Like `Conflict`, the presenter
- * always names the code (e.g. `scheduling.overbooking_confirmation_required`).
+ * `details` lists what the user confirms (e.g. the allocations a past change moves). The client
+ * re-sends the same request with the confirmation flag (e.g. `confirmPast: true`) and the server
+ * recomputes on fresh data. Like `Conflict`, the presenter always names the code (e.g.
+ * `scheduling.past_change_needs_confirmation`).
  */
 export class ConfirmationRequired extends Schema.TaggedError<ConfirmationRequired>()(
   'ConfirmationRequired',

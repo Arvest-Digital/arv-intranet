@@ -105,31 +105,29 @@ describe('toHttpError', () => {
 });
 
 describe('toHttpError for warn-then-confirm and concurrent edits (ADR-0010)', () => {
-  it('maps ConfirmationRequired to 409 with its code and impact details', () => {
-    const impact = {
-      overbookedWeeks: [
+  it('maps ConfirmationRequired to 409 with its code and details', () => {
+    const details = {
+      affected: [
         {
-          weekStart: '2026-11-09',
-          capacityMinutes: 1920,
-          allocatedMinutes: 2400,
-          overMinutes: 480,
+          allocationId: '01933b8e-0000-7000-8000-000000000603',
+          kind: 'changed',
+          touchesPast: true,
         },
       ],
-      workOnLeaveDays: [],
     };
     const { status, body } = toHttpError(
       new ConfirmationRequired({
-        message: 'The resource will be overbooked in 1 week',
-        code: 'scheduling.overbooking_confirmation_required',
-        details: impact,
+        message: 'This change touches days before today; confirm what moves',
+        code: 'scheduling.past_change_needs_confirmation',
+        details,
       }),
     );
     expect(status).toBe(409);
     expect(decoded(body)).toEqual({
       _tag: 'ConfirmationRequired',
-      code: 'scheduling.overbooking_confirmation_required',
-      message: 'The resource will be overbooked in 1 week',
-      details: impact,
+      code: 'scheduling.past_change_needs_confirmation',
+      message: 'This change touches days before today; confirm what moves',
+      details,
     });
   });
 

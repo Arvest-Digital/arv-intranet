@@ -491,11 +491,6 @@ const RULE_CODES = [
             : 'Leave takes no time of day; book it as leave',
   },
   {
-    code: SchedulingErrorCodes.pastNotRewritable,
-    rules: ['starts_before_today', 'ends_before_today'],
-    message: () => 'Past plans are not rewritten; only today onwards can change',
-  },
-  {
     code: SchedulingErrorCodes.outsideEmploymentPeriod,
     rules: ['outside_employment_period'],
     message: (_: ReadonlyArray<AllocationRule>, last: string | null) =>
