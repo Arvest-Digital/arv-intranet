@@ -6,6 +6,7 @@ import {
   ATLAS,
   allocation,
   atlasHistory,
+  atlasRestHistory,
   LEAVE_ALLOCATION,
   redactedLeaveHistory,
   W47,
@@ -139,6 +140,25 @@ describe('HistoryPanel', () => {
     expect(spanRows(trimmed!).slice(1, 3)).toEqual([
       ['End', 'Was Wed 18 Nov, 17:00', 'Wed 18 Nov, 14:00'],
       ['Estimate', 'Was 7h', '4h'],
+    ]);
+  });
+
+  it('reads a split part’s creation as «Split off from …», naming where it came from (D-06)', async () => {
+    renderPanel(atlas(), { kind: 'list', entries: atlasRestHistory });
+    const [created] = await entries(await screen.findByRole('dialog', { name: 'History' }));
+
+    expect(created!.querySelector('[data-slot="badge"]')?.textContent).toBe('Split off');
+    expect(
+      within(created!).getByText(
+        'Split off from Atlas CRM · Discovery by an allocation Marko placed inside it',
+      ),
+    ).toBeTruthy();
+    expect(within(created!).queryByText('Created')).toBeNull();
+    expect(spanRows(created!)).toEqual([
+      ['Start', '—', 'Tue 17 Nov, 09:00'],
+      ['End', '—', 'Wed 18 Nov, 14:00'],
+      ['Estimate', '—', '13h'],
+      ['Title', '—', 'Discovery'],
     ]);
   });
 

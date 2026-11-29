@@ -337,6 +337,7 @@ const atlasEntry = (
   after,
   beforeSpan,
   afterSpan,
+  splitOf: null,
   changedBy: by,
   createdAt,
 });
@@ -386,6 +387,25 @@ export const atlasHistory: ReadonlyArray<HistoryEntry> = [
   ),
 ];
 
+/** The rest of Atlas CRM that Marko's split made: its creation names where it came from (D-06). */
+export const atlasRestHistory: ReadonlyArray<HistoryEntry> = [
+  {
+    ...atlasEntry(
+      7,
+      'created',
+      MARKO,
+      '2026-11-02T10:15:00.000Z',
+      [null, null],
+      [
+        [workDay('2026-11-17', 9, 17), workDay('2026-11-18', 9, 14)],
+        historySpan(['2026-11-17', 9], ['2026-11-18', 14], 13),
+      ],
+    ),
+    allocationId: '01933b8e-0000-7000-8000-000000000611',
+    splitOf: ATLAS_ALLOCATION,
+  },
+];
+
 /** Sofia's sick leave as a viewer without see-leave-reasons gets it: no project (AC-29). */
 export const redactedLeaveHistory: ReadonlyArray<HistoryEntry> = [
   {
@@ -400,6 +420,7 @@ export const redactedLeaveHistory: ReadonlyArray<HistoryEntry> = [
     after: [away('2026-11-12', '2026-11-12')],
     beforeSpan: null,
     afterSpan: null,
+    splitOf: null,
     changedBy: MARKO,
     createdAt: '2026-11-12T08:05:00.000Z',
   },
@@ -415,6 +436,7 @@ export const redactedLeaveHistory: ReadonlyArray<HistoryEntry> = [
     after: [away('2026-11-12', '2026-11-13')],
     beforeSpan: null,
     afterSpan: null,
+    splitOf: null,
     changedBy: MARKO,
     createdAt: '2026-11-13T09:20:00.000Z',
   },
