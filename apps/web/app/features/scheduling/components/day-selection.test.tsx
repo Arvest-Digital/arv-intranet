@@ -315,8 +315,8 @@ describe('a viewer without edit-allocations (AC-11)', () => {
     const details = await screen.findByRole('dialog', { name: 'Atlas CRM' });
     expect(within(details).queryByRole('button', { name: 'Edit' })).toBeNull();
     expect(within(details).queryByRole('button', { name: 'Remove' })).toBeNull();
-    expect(within(details).getByText('Dates')).toBeTruthy();
-    expect(within(details).getByText('Time')).toBeTruthy();
+    expect(within(details).getByText('Start')).toBeTruthy();
+    expect(within(details).getByText('Estimate')).toBeTruthy();
     await user.keyboard('{Escape}');
 
     const away = screen.getAllByRole('button', { name: /^Away.*Open details$/ })[0];

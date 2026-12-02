@@ -1,30 +1,43 @@
-import type { Board, BoardAllocation, BoardRow } from '@arv/contracts/scheduling';
-import { ChevronDownIcon, ClockIcon, LockIcon } from 'lucide-react';
-import { useState } from 'react';
+import type {
+  AllocationBar,
+  Board,
+  BoardByPerson,
+  BoardPersonRow,
+  BoardRow,
+  LeaveBar,
+  ProjectRef,
+} from '@arv/contracts/scheduling';
+import { CalendarXIcon, ChevronDownIcon, ClockIcon, LockIcon, PlaneIcon } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import {
-  allocationName,
   cellView,
+  type DayPlace,
+  dayLanes,
   dayMonth,
   endsWithin,
   groupByTeam,
   hours,
   isoWeek,
-  minutesIn,
-  TYPE_LABEL,
+  lastWorkDay,
+  leavePlace,
+  mondayOf,
+  overflowShare,
+  type TeamGroup,
   weekName,
   weekRange,
+  windowDays,
+  workPlace,
 } from '../board';
+import { dayName, dayRangeName } from '../day-view';
+import { dayColumnsScale } from '../gesture';
+import { barAllocation, flatAllocations, leaveAllocation } from '../person-rows';
+import { clockOf } from '../timeline';
 import { AllocationPopover, NewAllocationCellButton } from './allocation-popover';
-import {
-  AllocationBlock,
-  cellTone,
-  OverCount,
-  TypeChip,
-  WeekCell,
-  WeekDetailCell,
-} from './board-cell';
+import { cellTone, OverCount, TypeChip, WeekCell, WeekDetailCell } from './board-cell';
+import { GestureBar, GestureScope, type GestureTarget } from './gesture-island';
 
 /** Where a week sits relative to today, for its tint and «view only» (AC-01). */
 export const weekWhen = (week: string, currentMonday: string) =>
@@ -136,7 +149,9 @@ export function PersonName({
 
 /**
  * The board's table: a sticky name column and sticky week header (both inside the board's scroll
- * box), one column per week — one wide one at the 1-week zoom.
+ * box), one column per week — one wide one at the 1-week zoom. With `gestures` the rows sit in the
+ * shared gesture layer (schedule-effort-allocations ADR-0003) on a working-day step: each week
+ * column holds seven days, measured from the first week header at each pointer move.
  */
 export function BoardTable({
   board,
@@ -144,18 +159,39 @@ export function BoardTable({
   label,
   title,
   count,
+  gestures = false,
   children,
 }: {
-  board: Board;
+  board: Pick<Board, 'weeks'>;
   currentMonday: string;
   label: string;
   title: string;
   count: number;
+  /** Offer dragging bars (the by-people grid; the by-project grid joins in T19). */
+  gestures?: boolean;
   children: React.ReactNode;
 }) {
   const one = board.weeks.length === 1;
+  const table = useRef<HTMLTableElement>(null);
+  const scale = useMemo(
+    () =>
+      gestures
+        ? dayColumnsScale({
+            scale: 'week',
+            days: windowDays(board.weeks),
+            weeks: board.weeks.length,
+            columns: () => {
+              const first = table.current?.querySelector('thead th[scope="col"]');
+              const rect = first?.getBoundingClientRect();
+              return rect ? { left: rect.left, width: rect.width / 7 } : null;
+            },
+          })
+        : null,
+    [gestures, board.weeks],
+  );
   return (
     <table
+      ref={table}
       aria-label={label}
       className="w-full table-fixed border-separate border-spacing-0 text-sm"
       style={{
@@ -216,111 +252,300 @@ export function BoardTable({
           })}
         </TableRow>
       </TableHeader>
-      {children}
+      {scale ? <GestureScope scale={scale}>{children}</GestureScope> : children}
     </table>
   );
 }
 
-/** The span of an allocation's segments in the window: «2 Nov – 31 Dec». */
-const spanOf = (allocation: BoardAllocation) => {
-  const first = allocation.segments[0];
-  const last = allocation.segments[allocation.segments.length - 1];
-  return first && last ? `${dayMonth(first.startsOn)} – ${dayMonth(last.endsOn)}` : '';
-};
+// ---------- bars across weeks (schedule-effort-allocations D-15, AC-08, AC-14, AC-16) ----------
 
-/** One allocation of an expanded person row: its hours per week as project blocks. */
-function AllocationRow({
-  allocation,
+/** What a work bar is called: its title (AC-16), or its project when it has none. */
+const barName = (bar: Pick<AllocationBar, 'title' | 'project'>) => bar.title ?? bar.project.name;
+
+/** «Wed 18 Nov 09:00 – Tue 24 Nov 17:00»: the whole span, start to computed end. */
+const barSpanText = (bar: Pick<AllocationBar, 'startsAt' | 'endsAt'>) =>
+  `${dayName(bar.startsAt.date)} ${clockOf(bar.startsAt.minute)} – ${dayName(bar.endsAt.date)} ${clockOf(bar.endsAt.minute)}`;
+
+/**
+ * Everything a work bar says, for its tooltip and accessible name. It starts with the words the bar
+ * shows, in their order — its name and estimate (WCAG 2.5.3) — then the project when the bar is
+ * titled, the span and the needs-attention mark: «CRM discovery 40h estimate, Atlas CRM, Wed 18 Nov
+ * 09:00 – Tue 24 Nov 17:00».
+ */
+const barDescription = (bar: AllocationBar) =>
+  [
+    `${barName(bar)} ${hours(bar.estimateMinutes)}h estimate`,
+    bar.title === null ? null : bar.project.name,
+    barSpanText(bar),
+    bar.needsAttention === true ? 'needs attention' : null,
+  ]
+    .filter((part): part is string => part !== null)
+    .join(', ');
+
+/** Leave by its type, or «Away» when the viewer may not see it (AC-21, AC-29). */
+const leaveName = (leave: Pick<LeaveBar, 'project'>) => leave.project?.name ?? 'Away';
+
+/** The person's row as the bars need it. */
+type BarsRow = Pick<BoardPersonRow, 'employee' | 'employmentEnd' | 'cells'>;
+
+/** A work bar as the gesture layer sees it: start + estimate (D-01), its end the layout's. */
+const workTarget = (bar: AllocationBar, row: BarsRow, to: string): GestureTarget => ({
+  allocationId: bar.id,
+  version: bar.version,
+  leave: false,
+  origin: { startsAt: bar.startsAt, endsAt: bar.endsAt },
+  estimateMinutes: bar.estimateMinutes,
+  projectName: bar.project.name,
+  personName: row.employee.fullName,
+  endInWindow: lastWorkDay(bar) <= to,
+});
+
+/** A leave bar as the gesture layer sees it: whole days (D-11). */
+const leaveTarget = (leave: LeaveBar, row: BarsRow, to: string): GestureTarget => ({
+  allocationId: leave.id,
+  version: leave.version,
+  leave: true,
+  origin: {
+    startsAt: { date: leave.startsOn, minute: 0 },
+    endsAt: { date: leave.endsOn, minute: 1440 },
+  },
+  estimateMinutes: null,
+  projectName: leaveName(leave),
+  personName: row.employee.fullName,
+  endInWindow: leave.endsOn <= to,
+});
+
+/**
+ * A work bar across the days it runs (D-15): the project block with its title (AC-16) and estimate.
+ * The part past the employment end or the project close date is hatched and the bar carries the
+ * needs-attention icon (D-17, AC-08), in words too in its name. Pressing it opens the details
+ * (title, start, end, estimate); for editors the shared layer drags it (move) or its right edge
+ * (estimate) by working days (AC-09, AC-10), ended bars too (owner ruling 2026-11-29).
+ */
+function WorkBar({
+  bar,
   row,
-  board,
-  currentMonday,
+  days,
+  place,
+  to,
 }: {
-  allocation: BoardAllocation;
-  row: BoardRow;
-  board: Board;
-  currentMonday: string;
+  bar: AllocationBar;
+  row: BarsRow;
+  days: ReadonlyArray<string>;
+  place: DayPlace;
+  to: string;
 }) {
-  const name = allocationName(allocation);
+  const description = barDescription(bar);
+  const overflow = overflowShare(days, bar);
+  const week = mondayOf(days[place.start] ?? bar.startsAt.date);
   return (
-    <TableRow className={cn(rowClass, 'group')}>
-      <TableHead scope="row" className={cn(nameCellClass, 'h-9 font-normal')}>
-        <div className="min-w-0 py-1 pr-3 pl-16">
-          <div className="flex min-w-0 items-center gap-1.5">
-            {allocation.project ? (
-              <TypeChip leave={allocation.away}>{TYPE_LABEL[allocation.project.type]}</TypeChip>
-            ) : null}
-            <span className="truncate font-medium">{name}</span>
-          </div>
-          <div className="num truncate text-xs text-muted-foreground opacity-0 transition-opacity duration-150 ease-out group-focus-within:opacity-100 group-hover:opacity-100">
-            {spanOf(allocation)}
-          </div>
-        </div>
-      </TableHead>
-      {board.weeks.map((week) => {
-        const minutes = minutesIn(allocation, week);
-        const when = weekWhen(week, currentMonday);
-        return (
-          <TableCell
-            key={week}
-            className={cn(weekCellClass, 'p-1', when === 'current' && currentTint)}
+    <GestureBar target={workTarget(bar, row, to)}>
+      {(keys) => (
+        <AllocationPopover
+          allocation={barAllocation(bar)}
+          employeeName={row.employee.fullName}
+          employmentEnd={row.employmentEnd}
+          week={week}
+          cell={row.cells.find((c) => c.weekStart === week)}
+          label={`${description}. Open details`}
+          triggerClassName="block w-full"
+          triggerProps={keys}
+        >
+          <span
+            data-bar="work"
+            title={description}
+            className="project-block relative flex h-6 w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm px-1.5 text-xs font-medium"
+            style={projectColorStyle(bar.project.id)}
           >
-            {minutes > 0 ? (
-              <AllocationPopover
-                allocation={allocation}
-                employeeName={row.employee.fullName}
-                employmentEnd={row.employmentEnd}
-                week={week}
-                cell={row.cells.find((c) => c.weekStart === week)}
-                label={`${name}, ${hours(minutes)}h in ${weekName(week)}. Open details`}
-                triggerClassName="block w-full"
-              >
-                <AllocationBlock
-                  allocation={allocation}
-                  className="h-7 w-full px-2 text-xs font-medium"
-                >
-                  <span className="num" title={`${name}, ${weekName(week)}: ${hours(minutes)}h`}>
-                    {hours(minutes)}h
-                  </span>
-                </AllocationBlock>
-              </AllocationPopover>
+            {overflow ? (
+              <span
+                aria-hidden="true"
+                data-overflow=""
+                className="absolute inset-y-0 right-0 rounded-r-sm border border-l-2 border-dashed border-foreground bg-background/50"
+                style={{ left: `${overflow.left * 100}%` }}
+              />
             ) : null}
-          </TableCell>
-        );
-      })}
-    </TableRow>
+            {bar.needsAttention === true ? (
+              <CalendarXIcon aria-hidden="true" className="relative size-3 shrink-0" />
+            ) : null}
+            {/* Spaces keep the words apart in the text (WCAG 2.5.3); a flex row hides them. */}
+            <span className="relative truncate">{barName(bar)}</span>{' '}
+            <span className="num relative ml-auto shrink-0">{hours(bar.estimateMinutes)}h</span>
+          </span>
+        </AllocationPopover>
+      )}
+    </GestureBar>
   );
 }
 
-function PersonRow({
+/** A leave bar: the dashed block with its type, «Away» when redacted (AC-21, AC-29). */
+function LeaveBlock({
+  leave,
+  row,
+  days,
+  place,
+  to,
+}: {
+  leave: LeaveBar;
+  row: BarsRow;
+  days: ReadonlyArray<string>;
+  place: DayPlace;
+  to: string;
+}) {
+  const name = leaveName(leave);
+  const description = `${name}, ${dayRangeName(leave.startsOn, leave.endsOn)}`;
+  const week = mondayOf(days[place.start] ?? leave.startsOn);
+  return (
+    <GestureBar target={leaveTarget(leave, row, to)}>
+      {(keys) => (
+        <AllocationPopover
+          allocation={leaveAllocation(leave)}
+          employeeName={row.employee.fullName}
+          employmentEnd={row.employmentEnd}
+          week={week}
+          cell={row.cells.find((c) => c.weekStart === week)}
+          label={`${description}. Open details`}
+          triggerClassName="block w-full"
+          triggerProps={keys}
+        >
+          <span
+            data-bar="leave"
+            title={description}
+            className="flex h-6 w-full min-w-0 items-center gap-1.5 rounded-sm border border-l-3 border-dashed border-ring bg-muted/50 px-1.5 text-xs font-medium text-foreground"
+          >
+            <PlaneIcon aria-hidden="true" className="size-3 shrink-0" />
+            <span className="truncate">{name}</span>
+          </span>
+        </AllocationPopover>
+      )}
+    </GestureBar>
+  );
+}
+
+/** A project's colour square. */
+function ProjectSwatch({ project }: { project: ProjectRef }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="project-block size-3 shrink-0 rounded-[2px]"
+      style={projectColorStyle(project.id)}
+    />
+  );
+}
+
+type Placed<T> = { readonly item: T; readonly place: DayPlace };
+
+const isPlaced = <T,>(p: { readonly item: T; readonly place: DayPlace | null }): p is Placed<T> =>
+  p.place !== null;
+
+/**
+ * One row under a person (D-15): its header, then one cell across every week with the bars placed
+ * by day — a week column holds seven days, so a bar from Wednesday to the next Tuesday covers the
+ * last five days of one week and the first two of the next. Bars that share a day (old date-range
+ * rows) stack in lanes under the one header; a row with no bar still shows (the leave row).
+ */
+function BarRows<T>({
+  label,
+  header,
+  placed,
+  weeks,
+  days,
+  currentMonday,
+  itemKey,
+  renderBar,
+}: {
+  /** The row's name, «Olena Kovalenko · Atlas CRM». */
+  label: string;
+  header: React.ReactNode;
+  placed: ReadonlyArray<Placed<T>>;
+  weeks: ReadonlyArray<string>;
+  days: ReadonlyArray<string>;
+  currentMonday: string;
+  itemKey: (item: T) => string;
+  renderBar: (item: T, place: DayPlace) => React.ReactNode;
+}) {
+  const lanes = dayLanes(placed);
+  const rows = lanes.length > 0 ? lanes : [[]];
+  return (
+    <>
+      {rows.map((lane, l) => (
+        <TableRow
+          // A lane has no identity beyond its place under the row header.
+          // biome-ignore lint/suspicious/noArrayIndexKey: a lane is its position
+          key={l}
+          data-row={label}
+          className={rowClass}
+        >
+          {l === 0 ? (
+            <TableHead
+              scope="row"
+              rowSpan={rows.length}
+              aria-label={label}
+              className={cn(nameCellClass, 'align-top font-normal')}
+            >
+              {header}
+            </TableHead>
+          ) : null}
+          <TableCell
+            colSpan={weeks.length}
+            className="relative h-8 border-b border-b-border/40 p-0 whitespace-normal"
+          >
+            <span aria-hidden="true" className="pointer-events-none absolute inset-0 flex">
+              {weeks.map((week) => (
+                <span
+                  key={week}
+                  className={cn(
+                    'h-full flex-1 border-l border-l-border/60',
+                    weekWhen(week, currentMonday) === 'current' && currentTint,
+                  )}
+                />
+              ))}
+            </span>
+            <div className="relative h-8">
+              {lane.map(({ item, place }) => (
+                <div
+                  key={itemKey(item)}
+                  data-place={`${place.start}+${place.span}`}
+                  className="absolute inset-y-1 px-0.5"
+                  style={{
+                    left: `${(place.start / days.length) * 100}%`,
+                    width: `${(place.span / days.length) * 100}%`,
+                  }}
+                >
+                  {renderBar(item, place)}
+                </div>
+              ))}
+            </div>
+          </TableCell>
+        </TableRow>
+      ))}
+    </>
+  );
+}
+
+/**
+ * One resource on the weeks board (D-15, AC-14): the summary row (each week's allocated/capacity
+ * with its state in text and icon, QS-7), then one row per project with allocations in the window
+ * and its bars across the weeks, then the leave row. Always expanded.
+ */
+function PersonRows({
   row,
   board,
   currentMonday,
 }: {
-  row: BoardRow;
-  board: Board;
+  row: BoardPersonRow;
+  board: BoardByPerson;
   currentMonday: string;
 }) {
-  const [open, setOpen] = useState(false);
   const one = board.weeks.length === 1;
   const name = row.employee.fullName;
-  const inWindow = row.allocations.filter((a) => board.weeks.some((w) => minutesIn(a, w) > 0));
+  const days = windowDays(board.weeks);
+  const leave = row.leave.map((l) => ({ item: l, place: leavePlace(days, l) })).filter(isPlaced);
   return (
     <>
       <TableRow className={rowClass}>
         <TableHead scope="row" className={cn(nameCellClass, 'font-normal')}>
-          <PersonName
-            row={row}
-            board={board}
-            lead={
-              !one && inWindow.length > 0 ? (
-                <ExpandToggle
-                  open={open}
-                  label={`allocations for ${name}`}
-                  onToggle={() => setOpen(!open)}
-                />
-              ) : undefined
-            }
-          />
+          <PersonName row={row} board={board} />
         </TableHead>
         {board.weeks.map((week, i) => {
           const cell = row.cells[i];
@@ -343,7 +568,7 @@ function PersonRow({
                 <WeekDetailCell
                   view={view}
                   week={week}
-                  allocations={row.allocations}
+                  allocations={flatAllocations(row)}
                   personName={name}
                   cell={cell}
                   employmentEnd={row.employmentEnd}
@@ -364,17 +589,45 @@ function PersonRow({
           );
         })}
       </TableRow>
-      {open && !one
-        ? inWindow.map((allocation) => (
-            <AllocationRow
-              key={allocation.id}
-              allocation={allocation}
-              row={row}
-              board={board}
-              currentMonday={currentMonday}
-            />
-          ))
-        : null}
+      {row.projects.map((projectRow) => (
+        <BarRows
+          key={projectRow.project.id}
+          label={`${name} · ${projectRow.project.name}`}
+          header={
+            <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-10">
+              <ProjectSwatch project={projectRow.project} />
+              <span className="truncate">{projectRow.project.name}</span>
+            </div>
+          }
+          placed={projectRow.allocations
+            .map((bar) => ({ item: bar, place: workPlace(days, bar) }))
+            .filter(isPlaced)}
+          weeks={board.weeks}
+          days={days}
+          currentMonday={currentMonday}
+          itemKey={(bar) => bar.id}
+          renderBar={(bar, place) => (
+            <WorkBar bar={bar} row={row} days={days} place={place} to={board.to} />
+          )}
+        />
+      ))}
+      <BarRows
+        label={`${name} · Leave`}
+        header={
+          <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-10 text-muted-foreground">
+            <PlaneIcon aria-hidden="true" className="size-3.5 shrink-0" />
+            <span>Leave</span>
+          </div>
+        }
+        placed={leave}
+        weeks={board.weeks}
+        days={days}
+        currentMonday={currentMonday}
+        itemKey={(l) => l.id}
+        renderBar={(l, place) => (
+          <LeaveBlock leave={l} row={row} days={days} place={place} to={board.to} />
+        )}
+      />
     </>
   );
 }
@@ -384,8 +637,8 @@ function TeamRows({
   board,
   currentMonday,
 }: {
-  group: ReturnType<typeof groupByTeam>[number];
-  board: Board;
+  group: TeamGroup<BoardPersonRow>;
+  board: BoardByPerson;
   currentMonday: string;
 }) {
   const [open, setOpen] = useState(true);
@@ -416,7 +669,7 @@ function TeamRows({
       </TableRow>
       {open
         ? group.rows.map((row) => (
-            <PersonRow
+            <PersonRows
               key={row.employee.id}
               row={row}
               board={board}
@@ -429,10 +682,18 @@ function TeamRows({
 }
 
 /**
- * The board by people (AC-01): resources grouped by team with each team's weekly total, one cell
- * per week. A person row expands into their allocations as project blocks.
+ * The board by people (AC-01; schedule-effort-allocations D-15, AC-14): resources grouped by team
+ * with each team's weekly total; per resource the summary row, one row per project with its bars
+ * across the weeks, and the leave row. Editors drag a bar to move its start, or its right edge to
+ * change its estimate, by one working day (ADR-0003, D-13).
  */
-export function PeopleGrid({ board, currentMonday }: { board: Board; currentMonday: string }) {
+export function PeopleGrid({
+  board,
+  currentMonday,
+}: {
+  board: BoardByPerson;
+  currentMonday: string;
+}) {
   return (
     <BoardTable
       board={board}
@@ -440,6 +701,7 @@ export function PeopleGrid({ board, currentMonday }: { board: Board; currentMond
       label="Team schedule, one column per week"
       title="People"
       count={board.rows.length}
+      gestures
     >
       {groupByTeam(board).map((group) => (
         <TeamRows key={group.name} group={group} board={board} currentMonday={currentMonday} />

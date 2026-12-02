@@ -18,7 +18,16 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '~/shared/ui/popover';
-import { allocationTerms, changedAtText, firstName, timeText } from '../allocation';
+import {
+  allocationTerms,
+  changedAtText,
+  clockText,
+  effortOf,
+  estimateText,
+  firstName,
+  timeText,
+  weekdayDate,
+} from '../allocation';
 import { allocationName, hours, mondayOf, TYPE_LABEL, weekName } from '../board';
 import type { Notice } from '../gesture';
 import type { AllocationDialogState } from './allocation-dialog';
@@ -97,8 +106,13 @@ export function NewAllocationCellButton({
   );
 }
 
+/** «Mon 16 Nov, 10:00». */
+const instantLine = (date: string, minute: number) =>
+  `${weekdayDate(date)}, ${clockText(Math.round(minute))}`;
+
 /**
- * An allocation's block as a button that opens its details (US-03): dates, time, last changed by
+ * An allocation's block as a button that opens its details (US-03): work by its title, start,
+ * computed end and estimate (schedule-effort-allocations D-01, AC-16), leave by its days; last changed by
  * (AC-07), the week's overbooking, «History» for everyone (US-05) and — for editors — «Edit» and
  * «Remove». Leave is changed with «Book leave», so a leave allocation offers no «Edit».
  */
@@ -139,6 +153,8 @@ export function AllocationPopover({
   const pastWeek = week < mondayOf(editing.today);
   const mayEdit = editing.canEdit && !terms.ended;
   const target = { allocation, employeeName, employmentEnd };
+  // Work is a start plus an estimate laid out to a computed end (D-01); leave stays whole days.
+  const effort = allocation.away ? null : effortOf(allocation);
   const over =
     cell?.state === 'overbooked' && cell.capacityMinutes !== null
       ? `${firstName(employeeName)} is ${hours(cell.allocatedMinutes - cell.capacityMinutes)}h over capacity in ${weekName(week)} (${hours(cell.allocatedMinutes)}/${hours(cell.capacityMinutes)}).`
@@ -185,14 +201,39 @@ export function AllocationPopover({
           {employeeName} · {weekName(week)}
         </p>
         <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-          <dt className="text-xs leading-5 text-muted-foreground">Dates</dt>
-          <dd className="num text-right text-[13px] leading-5">
-            {terms.startsOn} – {terms.endsOn}
-          </dd>
-          <dt className="text-xs leading-5 text-muted-foreground">Time</dt>
-          <dd className="num text-right text-[13px] leading-5">
-            {timeText(terms.startsAtMinute, terms.endsAtMinute)}
-          </dd>
+          {effort ? (
+            <>
+              {effort.title ? (
+                <>
+                  <dt className="text-xs leading-5 text-muted-foreground">Title</dt>
+                  <dd className="text-right text-[13px] leading-5 break-words">{effort.title}</dd>
+                </>
+              ) : null}
+              <dt className="text-xs leading-5 text-muted-foreground">Start</dt>
+              <dd className="num text-right text-[13px] leading-5">
+                {instantLine(effort.startsOn, effort.startsAtMinute)}
+              </dd>
+              <dt className="text-xs leading-5 text-muted-foreground">End</dt>
+              <dd className="num text-right text-[13px] leading-5">
+                {instantLine(effort.endsOn, effort.endsAtMinute)}
+              </dd>
+              <dt className="text-xs leading-5 text-muted-foreground">Estimate</dt>
+              <dd className="num text-right text-[13px] leading-5">
+                {estimateText(effort.estimateMinutes)}
+              </dd>
+            </>
+          ) : (
+            <>
+              <dt className="text-xs leading-5 text-muted-foreground">Dates</dt>
+              <dd className="num text-right text-[13px] leading-5">
+                {terms.startsOn} – {terms.endsOn}
+              </dd>
+              <dt className="text-xs leading-5 text-muted-foreground">Time</dt>
+              <dd className="num text-right text-[13px] leading-5">
+                {timeText(terms.startsAtMinute, terms.endsAtMinute)}
+              </dd>
+            </>
+          )}
           <dt className="text-xs leading-5 text-muted-foreground">This week</dt>
           <dd className="num text-right text-[13px] leading-5">
             {hours(allocation.minutesPerWeek.find((w) => w.weekStart === week)?.minutes ?? 0)}h

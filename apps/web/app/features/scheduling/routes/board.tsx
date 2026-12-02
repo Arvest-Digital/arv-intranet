@@ -1,5 +1,5 @@
 import {
-  type BoardRow,
+  type BoardPersonRow,
   type DayViewRow,
   type FreeList,
   SchedulingErrorCodes,
@@ -59,6 +59,7 @@ import { LeaveDialog, type LeaveDialogState } from '../components/leave-dialog';
 import { dayName } from '../day-view';
 import type { FreeListResult } from '../free-list';
 import type { Notice } from '../gesture';
+import { boardFromPersonRows } from '../person-rows';
 import { schedulingGateway } from '../scheduling.server';
 import { timelineHref } from '../timeline';
 import type { Route } from './+types/board';
@@ -270,7 +271,15 @@ function BoardScreen({
   const [refused, setRefused] = useState<string | null>(null);
   const { params, today, teams, projects, free } = loaderData;
   const shown = loaderData.kind === 'day' ? loaderData.view : loaderData.board;
-  const rows: ReadonlyArray<BoardRow | DayViewRow> = shown.rows;
+  const rows: ReadonlyArray<BoardPersonRow | DayViewRow> = shown.rows;
+  // The by-project grouping still regroups the flat allocation list until T19.
+  const byProject = useMemo(
+    () =>
+      loaderData.kind === 'board' && params.view === 'project'
+        ? boardFromPersonRows(loaderData.board)
+        : null,
+    [loaderData, params.view],
+  );
   const permissions = me?.permissions ?? [];
   const canEdit = permissions.includes(EDIT_ALLOCATIONS);
   const canSeeLeaveReasons = permissions.includes(SEE_LEAVE_REASONS);
@@ -291,7 +300,6 @@ function BoardScreen({
     setDialog(null);
     if (fromUrl) navigate(boardHref(params), { replace: true, preventScrollReset: true });
   };
-  const dayView = loaderData.kind === 'day';
   const editing = useMemo<AllocationEditing>(
     () => ({
       canEdit,
@@ -301,18 +309,14 @@ function BoardScreen({
         setRefused(null);
         setDialog(state);
       },
-      // Dragging bars (schedule-effort-allocations ADR-0003) on the day view until the weeks board
-      // joins (T16); how a gesture ended shows above the grid.
-      ...(dayView
-        ? {
-            gestures: {
-              report: (notice: Notice) => {
-                setDone(notice.tone === 'done' ? notice.text : null);
-                setRefused(notice.tone === 'refused' ? notice.text : null);
-              },
-            },
-          }
-        : {}),
+      // Dragging bars (schedule-effort-allocations ADR-0003) on the day view and the weeks board by
+      // people (T16); how a gesture ended shows above the grid.
+      gestures: {
+        report: (notice: Notice) => {
+          setDone(notice.tone === 'done' ? notice.text : null);
+          setRefused(notice.tone === 'refused' ? notice.text : null);
+        },
+      },
       openHistory: setHistory,
       // Days selected on the day view (schedule-daily-view AC-09): the row's project is kept when
       // the form offers it — an open work project for an allocation, an open leave type for leave.
@@ -340,7 +344,7 @@ function BoardScreen({
         }
       },
     }),
-    [canEdit, today, projects, dayView],
+    [canEdit, today, projects],
   );
   const resources = useMemo<ReadonlyArray<Resource>>(
     () =>
@@ -456,12 +460,17 @@ function BoardScreen({
               ) : (
                 <PeopleDayGrid data={loaderData.view} today={today} dayHref={timelineOf} />
               )
-            ) : params.view === 'project' ? (
-              <ProjectGrid board={loaderData.board} currentMonday={currentMonday} />
+            ) : byProject ? (
+              <ProjectGrid board={byProject} currentMonday={currentMonday} />
             ) : (
               <PeopleGrid board={loaderData.board} currentMonday={currentMonday} />
             )}
-            {!filtered && rows.every((r) => r.allocations.length === 0) ? (
+            {!filtered &&
+            rows.every((r) =>
+              'allocations' in r
+                ? r.allocations.length === 0
+                : r.projects.length === 0 && r.leave.length === 0,
+            ) ? (
               <EmptyWindow weeks={shown.weeks.length} />
             ) : null}
           </div>
