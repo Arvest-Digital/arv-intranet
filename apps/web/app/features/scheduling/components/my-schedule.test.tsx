@@ -326,7 +326,8 @@ describe('my schedule page, own timeline (AC-30)', () => {
     timeline();
     const desktop = screen.getByRole('table', { name: 'My timeline for Tue 24 Nov 2026' });
     expect(desktop.closest('.max-sm\\:hidden')).not.toBeNull();
-    const row = within(desktop).getByRole('rowheader', { name: /^Iryna Bondar/ });
+    // The summary row; the project and leave rows follow it (schedule-effort-allocations D-15).
+    const row = within(desktop).getByRole('rowheader', { name: /^Iryna Bondar(?! ·)/ });
     expect(row.textContent).toContain('09:00–17:00');
     expect(
       within(desktop).getByRole('button', { name: /^Atlas CRM, 4h, 09:00–13:00, booked twice/ }),

@@ -1,15 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { ATLAS, TEAM_DELIVERY, timelineBlock, timelineFixture } from './test-data';
 import {
+  ATLAS,
+  COBALT,
+  DAY_ATLAS,
+  DAY_COBALT,
+  effortTimeline,
+  TEAM_DELIVERY,
+  TIMELINE_DAY,
+  timelineBlock,
+  timelineByPerson,
+  timelineFixture,
+} from './test-data';
+import {
+  blockHours,
   blockLanes,
   dayNav,
+  daySpans,
   myTimelineHref,
   myTimelineItems,
   outsideParts,
   parseTimelineParams,
+  selectionRange,
   timelineAxis,
+  timelineDay,
   timelineDayName,
   timelineHref,
+  timelineScale,
   timeSpanText,
 } from './timeline';
 
@@ -108,17 +124,120 @@ describe('timelineAxis (api-sync notes: a rendering rule)', () => {
   });
 
   it('widens to the whole hours around the earliest start and latest end shown', () => {
-    const rows = timelineFixture().rows;
-    const axis = timelineAxis(rows);
+    const { date, rows } = timelineByPerson(timelineFixture());
+    const axis = timelineAxis(rows.flatMap((row) => daySpans(row, timelineDay(row, date))));
     expect(axis).toMatchObject({ startMinute: 480, endMinute: 1140 });
     expect(axis.hours).toEqual([480, 540, 600, 660, 720, 780, 840, 900, 960, 1020, 1080]);
+    expect(
+      timelineAxis([
+        { startMinute: 405, endMinute: 885 },
+        { startMinute: 420, endMinute: 480 },
+      ]),
+    ).toMatchObject({ startMinute: 360, endMinute: 1080 });
+  });
+});
 
-    const early = {
-      ...(rows[0] as (typeof rows)[number]),
-      workingHours: { startMinute: 405, endMinute: 885 },
-      blocks: [timelineBlock(ATLAS, [7, 8])],
-    };
-    expect(timelineAxis([early])).toMatchObject({ startMinute: 360, endMinute: 1080 });
+describe('timelineDay (schedule-effort-allocations D-15, AC-14)', () => {
+  it('draws each bar’s part on the day in its project’s row, marking what runs on other days', () => {
+    const { date, rows } = effortTimeline();
+    const [row] = rows;
+    if (!row) throw new Error('fixture');
+    const day = timelineDay(row, date);
+    expect(
+      day.projects.map((r) => ({
+        project: r.project.name,
+        blocks: r.blocks.map((b) => ({
+          id: b.allocationId,
+          span: b.span,
+          minutes: b.minutes,
+          before: b.continuesBefore,
+          after: b.continuesAfter,
+        })),
+      })),
+    ).toEqual([
+      {
+        project: ATLAS.name,
+        blocks: [
+          {
+            id: DAY_ATLAS,
+            span: { startMinute: 540, endMinute: 720 },
+            minutes: 180,
+            before: true,
+            after: false,
+          },
+        ],
+      },
+      {
+        project: COBALT.name,
+        blocks: [
+          {
+            id: DAY_COBALT,
+            span: { startMinute: 780, endMinute: 1020 },
+            minutes: 240,
+            before: false,
+            after: true,
+          },
+        ],
+      },
+    ]);
+    expect(day.leave).toEqual([]);
+    expect(day.overlaps).toEqual([]);
+  });
+
+  it('fills the working hours with leave, and lists work booked twice across project rows', () => {
+    const { date, rows } = timelineByPerson(timelineFixture());
+    const [, taras, iryna] = rows;
+    if (!taras || !iryna) throw new Error('fixture');
+    expect(timelineDay(taras, date).leave.map((b) => [b.span, b.away])).toEqual([
+      [{ startMinute: 540, endMinute: 1020 }, true],
+    ]);
+    expect(
+      timelineDay(iryna, date).overlaps.map((o) => [o.startMinute, o.endMinute, o.date]),
+    ).toEqual([[660, 720, TIMELINE_DAY]]);
+  });
+});
+
+describe('timelineScale (ADR-0003: 15 minutes over the one day)', () => {
+  const axis = { startMinute: 480, endMinute: 1080 };
+  const scale = timelineScale({
+    date: TIMELINE_DAY,
+    axis,
+    track: () => ({ left: 100, width: 1000 }),
+  });
+
+  it('asks for the quarter table of the day and maps the pointer to the instant under it', () => {
+    expect(scale).toMatchObject({ scale: 'quarter', from: TIMELINE_DAY, weeks: 1 });
+    expect(scale.at(100 + 500)).toEqual({ date: TIMELINE_DAY, minute: 780 });
+    // Kept inside the day: no auto-scroll.
+    expect(scale.at(0)).toEqual({ date: TIMELINE_DAY, minute: 480 });
+    expect(scale.at(5000)).toEqual({ date: TIMELINE_DAY, minute: 1080 });
+  });
+
+  it('draws a span at its times, a part on another day to the axis edge', () => {
+    const on = (date: string, minute: number) => ({ date, minute });
+    expect(
+      scale.extent({ startsAt: on(TIMELINE_DAY, 540), endsAt: on(TIMELINE_DAY, 720) }),
+    ).toEqual({ left: 200, right: 500 });
+    expect(
+      scale.extent({ startsAt: on('2026-11-23', 540), endsAt: on('2026-11-25', 600) }),
+    ).toEqual({ left: 100, right: 1100 });
+    expect(timelineScale({ date: TIMELINE_DAY, axis, track: () => null }).at(300)).toBeNull();
+  });
+});
+
+describe('selectionRange (AC-12)', () => {
+  const axis = { startMinute: 480, endMinute: 1080 };
+  it('snaps both ends to the nearest quarter, either way round, inside the axis', () => {
+    expect(selectionRange(axis, 781, 988)).toEqual({ startMinute: 780, endMinute: 990 });
+    expect(selectionRange(axis, 990, 780)).toEqual({ startMinute: 780, endMinute: 990 });
+    expect(selectionRange(axis, 300, 2000)).toEqual({ startMinute: 480, endMinute: 1080 });
+    expect(selectionRange(axis, 781, 785)).toEqual({ startMinute: 780, endMinute: 780 });
+  });
+
+  it('gives the block hours exactly', () => {
+    expect(blockHours(210)).toBe('3.5');
+    expect(blockHours(135)).toBe('2.25');
+    expect(blockHours(240)).toBe('4');
   });
 });
 
