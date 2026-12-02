@@ -20,7 +20,7 @@
 | [T13](./t13-investigate-drop-bug.md) | Reproduce and root-cause the «drag up to make the drop apply» bug on the current gesture island; add a failing e2e | S2 | ui | TBD lead | S | — | done |
 | [T14](./t14-allocation-dialog-estimates.md) | Rework the allocation dialog: start date + time, estimate in hours, optional title, computed end, past-change confirmation listing what moves | S2 | ui | TBD lead | M | T07, T08 | done |
 | [T15](./t15-shared-gesture-layer.md) | Build the shared gesture layer: time scale per view, move and right-edge resize, live ripple preview from the outcome table, drop, past confirm, keyboard | S2 | ui | TBD lead | L | T10, T13, T02 | done |
-| [T16](./t16-weeks-board-project-rows-and-dnd.md) | Rebuild the weeks board as person summary + project rows + leave row with bars across weeks, and wire drag/resize at a working-day step | S2 | ui | TBD lead | L | T12, T15 | todo |
+| [T16](./t16-weeks-board-project-rows-and-dnd.md) | Rebuild the weeks board as person summary + project rows + leave row with bars across weeks, and wire drag/resize at a working-day step | S2 | ui | TBD lead | L | T12, T15 | done |
 | [T17](./t17-day-view-project-rows-dnd-create.md) | Day view (week): replace lane packing with project rows, drag/resize at an hour step, select days to create with start + estimate | S2 | ui | TBD lead | M | T12, T15 | todo |
 | [T18](./t18-timeline-project-rows-dnd-create.md) | Timeline (day): project rows, drag/resize at 15 minutes, and select a time range to create an allocation | S2 | ui | TBD lead | M | T12, T15, T14 | todo |
 | [T19](./t19-projects-view-dnd.md) | Projects view: same bars and gestures on the board grouped by project (weeks and week zoom) | S2 | ui | TBD lead | M | T16, T17 | todo |
