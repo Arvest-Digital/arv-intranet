@@ -9,7 +9,6 @@ import {
   type AllocationTerms,
   type AllocationTermsChange,
   BoardByPerson,
-  type DayView,
   DayViewByPerson,
   FreeList,
   type GestureScale,
@@ -29,16 +28,15 @@ import { Schema } from 'effect';
 import { hc } from 'hono/client';
 import { API_BASE_URL, type ApiResult, bindingFetch, failure } from '../../shared/lib/api.server';
 import type { BoardParams, FilterOption, FreeParams } from './board';
-import { dayViewFromPersonRows, timelineFromPersonRows } from './person-rows';
+import { timelineFromPersonRows } from './person-rows';
 import type { TimelineParams } from './timeline';
 
-// The schedule reads answer person rows (schedule-effort-allocations T12); the day view and
-// timeline still draw the flat allocation list until T17–T18, so `person-rows.ts` bridges the two.
-// The weeks board (T16) and the own schedule (T20) read the person rows as they come; the board's
-// by-project grouping bridges them in the view until T19.
+// The schedule reads answer person rows (schedule-effort-allocations T12); the timeline still draws
+// the flat allocation list until T18, so `person-rows.ts` bridges the two. The weeks board (T16),
+// the day view (T17) and the own schedule (T20) read the person rows as they come; the board's and
+// the day view's by-project groupings bridge them in the view until T19.
 const decodeBoard = Schema.decodeUnknownSync(BoardByPerson);
-const decodeDayView = (json: unknown): DayView =>
-  dayViewFromPersonRows(Schema.decodeUnknownSync(DayViewByPerson)(json));
+const decodeDayView = Schema.decodeUnknownSync(DayViewByPerson);
 const decodeTimeline = (json: unknown): Timeline =>
   timelineFromPersonRows(Schema.decodeUnknownSync(TimelineByPerson)(json));
 const decodeFreeList = Schema.decodeUnknownSync(FreeList);
@@ -115,7 +113,7 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
      * `scheduling.window_out_of_range` (AC-03); without view-whole-board or edit-allocations 403
      * (AC-04).
      */
-    async getDayView(params: BoardParams): Promise<ApiResult<DayView>> {
+    async getDayView(params: BoardParams): Promise<ApiResult<DayViewByPerson>> {
       const res = await scheduling.scheduling['day-view'].$get({
         query: {
           ...(params.from ? { from: params.from } : {}),

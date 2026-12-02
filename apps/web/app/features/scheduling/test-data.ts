@@ -985,3 +985,74 @@ export const myTimelineByPerson = (
   who: 'iryna' | 'taras' | 'sofia' = 'iryna',
 ): MyTimelineByPerson =>
   Schema.decodeUnknownSync(MyTimelineByPerson)(myTimelineAnswer(myTimelineFixture(who)));
+
+/** A day-view fixture as the api's person rows, decoded, as the week view draws it (T17). */
+export const dayViewByPerson = (view: DayView): DayViewByPerson =>
+  Schema.decodeUnknownSync(DayViewByPerson)(dayViewAnswer(view));
+
+export const WEEK_ATLAS = '01933b8e-0000-7000-8000-000000001701';
+export const WEEK_COBALT = '01933b8e-0000-7000-8000-000000001702';
+export const WEEK_LEAVE = '01933b8e-0000-7000-8000-000000001703';
+
+/**
+ * Olena on the week view, W47 (schedule-effort-allocations T17): 8 h days from 09:00, Mon–Fri. An
+ * Atlas CRM row with «CRM discovery» Mon 16 09:00 – Tue 17 14:00 (13 h), a Cobalt billing row with
+ * a bar on Thu 19 09:00–17:00 (8 h), and annual leave on Fri 20.
+ */
+export function weekDayView(): DayViewByPerson {
+  const days = DAYS.slice(0, 7);
+  return {
+    from: W47,
+    to: '2026-11-22',
+    days,
+    weeks: [W47],
+    rows: [
+      {
+        employee: {
+          id: '01933b8e-0000-7000-8000-000000000301',
+          fullName: 'Olena Kovalenko',
+          team: TEAM_DELIVERY,
+        },
+        employmentEnd: null,
+        incomplete: false,
+        workingDayStartMinute: 540,
+        days: days.map((date, i) => {
+          if (i >= 5) return dayCell(date, 'non-working', 0, 0);
+          if (i === 4) return dayCell(date, 'partly-booked', 8, 8, true);
+          const booked = [8, 5, 0, 8][i] ?? 0;
+          return dayCell(date, booked === 0 ? 'free' : 'partly-booked', booked, 8);
+        }),
+        weeks: [cell(W47, 'partly-booked', 21, 40, 1)],
+        projects: [
+          {
+            project: ATLAS,
+            allocations: [
+              {
+                ...ownBar(1, ATLAS, 'CRM discovery', ['2026-11-16', '2026-11-17'], 840),
+                id: WEEK_ATLAS,
+                version: 3,
+              },
+            ],
+          },
+          {
+            project: COBALT,
+            allocations: [{ ...ownBar(2, COBALT, null, ['2026-11-19']), id: WEEK_COBALT }],
+          },
+        ],
+        leave: [
+          {
+            id: WEEK_LEAVE,
+            project: ANNUAL,
+            startsOn: '2026-11-20',
+            endsOn: '2026-11-20',
+            minutesPerWeek: [{ weekStart: W47, minutes: 480 }],
+            needsAttention: false,
+            version: 1,
+            lastChangedBy: MARKO_REF,
+            lastChangedAt: new Date('2026-11-10T09:00:00Z'),
+          },
+        ],
+      },
+    ],
+  };
+}

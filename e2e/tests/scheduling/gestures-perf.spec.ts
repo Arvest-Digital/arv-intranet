@@ -21,8 +21,9 @@ import {
 } from './support';
 
 // The gesture preview budget at target scale (schedule-daily-view QG-3, PRD §6): on a seeded
-// 100-resource × 4-week day view, the preview shows the new dates within 300 ms of each one-day
-// arrow-key step.
+// 100-resource × 4-week day view, the preview shows the new dates within 300 ms of each arrow-key
+// step — one working hour since the day view moved to the hour step (schedule-effort-allocations
+// T17), so the table holds about 160 positions.
 //
 // Method. The outcome table is read once, when the mode key is pressed (ADR-0004); the timer only
 // runs after it has loaded («Calculating where it can go…» gone), so each step is the local lookup
@@ -43,6 +44,23 @@ const BUDGET_MS = 300;
 const TARGET_PROJECT = 'Test Project Target';
 /** Monday to Wednesday of the second week on the target project (24 h), for «Test Resource 000». */
 const ORIGIN = { startsOn: addDays(nextMonday, 7), endsOn: addDays(nextMonday, 9) };
+
+/** «Mon 14 Dec 10:00»: a date and a minute as the hour-step preview names them. */
+const at = (date: string, minute: number) =>
+  `${dayName(date)} ${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+
+/**
+ * The 24 h allocation's span after `steps` working hours (09:00–17:00, Monday to Friday): it starts
+ * `steps` working hours after Monday 09:00 and ends 24 working hours later — at 17:00 two working
+ * days on when it starts at 09:00, else at the same time three working days on.
+ */
+function spanAfter(steps: number) {
+  const startsOn = addWorkingDays(ORIGIN.startsOn, Math.floor(steps / 8));
+  const minute = 540 + (steps % 8) * 60;
+  return minute === 540
+    ? `${at(startsOn, 540)} – ${at(addWorkingDays(startsOn, 2), 1020)}`
+    : `${at(startsOn, minute)} – ${at(addWorkingDays(startsOn, 3), minute)}`;
+}
 
 /** `date` plus `n` working days (Monday to Friday; no holidays are seeded). */
 function addWorkingDays(date: string, n: number) {
@@ -123,12 +141,13 @@ test('the preview updates within 300 ms of each arrow-key step on a 100 × 4-wee
   await open(page, `/schedule?zoom=day&from=${nextMonday}&weeks=${WEEKS}`);
   const days = page.getByRole('table', { name: DAY_TABLE });
   await expect(days.getByRole('columnheader')).toHaveCount(1 + WEEKS * 7);
-  await expect(days.getByRole('rowheader', { name: /^Test Resource \d{3}/ })).toHaveCount(
+  // The person rows only, not their project and leave rows («Test Resource 000 · …», T17).
+  await expect(days.getByRole('rowheader', { name: /^Test Resource \d{3}(?! · )/ })).toHaveCount(
     RESOURCES,
   );
 
   const bar = days.getByRole('button', {
-    name: new RegExp(`^${TARGET_PROJECT}, .*\\. Edit allocation$`),
+    name: new RegExp(`^${TARGET_PROJECT} .*\\. Edit allocation$`),
   });
   await bar.focus();
   await page.keyboard.press('m');
@@ -136,7 +155,7 @@ test('the preview updates within 300 ms of each arrow-key step on a 100 × 4-wee
   const preview = page.getByRole('region', { name: 'Change preview' });
   await expect(preview).toContainText(`Moving ${TARGET_PROJECT}`);
   await expect(preview).not.toContainText('Calculating');
-  await expect(preview).toContainText(`${dayName(ORIGIN.startsOn)} – ${dayName(ORIGIN.endsOn)}`);
+  await expect(preview).toContainText(spanAfter(0));
 
   await page.evaluate(() => {
     const datesLine = () =>
@@ -182,9 +201,8 @@ test('the preview updates within 300 ms of each arrow-key step on a 100 × 4-wee
     );
     if (!step) throw new Error(`no timing for step ${i}`);
     steps.push(step);
-    // The right answer: the allocation `i` working days later.
-    const startsOn = addWorkingDays(ORIGIN.startsOn, i);
-    expect(step.text).toBe(`${dayName(startsOn)} – ${dayName(addWorkingDays(startsOn, 2))}`);
+    // The right answer: the allocation `i` working hours later.
+    expect(step.text).toBe(spanAfter(i));
   }
   await page.keyboard.press('Escape');
   await expect(preview).toHaveCount(0);

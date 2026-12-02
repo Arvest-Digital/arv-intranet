@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { createRoutesStub } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ATLAS, dayViewFixture } from '../test-data';
+import { ATLAS, dayViewByPerson, dayViewFixture } from '../test-data';
 import { type AllocationEditing, AllocationEditingContext } from './allocation-popover';
 import { PeopleDayGrid, ProjectDayGrid } from './day-grid';
 
@@ -37,7 +37,9 @@ function renderGrid(value: AllocationEditing, grid: React.ReactNode) {
   return userEvent.setup();
 }
 
-const people = (today = TODAY) => <PeopleDayGrid data={dayViewFixture()} today={today} />;
+const people = (today = TODAY) => (
+  <PeopleDayGrid data={dayViewByPerson(dayViewFixture())} today={today} />
+);
 const dayButton = (day: string, name = 'Olena Kovalenko') =>
   screen.getByRole('button', { name: `Select ${day} for ${name}` });
 
@@ -61,11 +63,15 @@ describe('selecting days (AC-09)', () => {
     expect(dayButton('Mon 16 Nov').getAttribute('aria-pressed')).toBe('false');
 
     await user.click(within(menu).getByRole('button', { name: 'New allocation' }));
+    // schedule-effort-allocations AC-13: the start at Tuesday's working-day start, the estimate the
+    // three 8 h days' working hours.
     expect(value.startFromDays).toHaveBeenCalledWith('allocation', {
       employeeId: OLENA,
       projectId: null,
       from: '2026-11-17',
       to: '2026-11-19',
+      startsAtMinute: 540,
+      estimateMinutes: 24 * 60,
     });
     // The selection is gone once the form opens.
     expect(screen.queryByRole('dialog', { name: 'Selected days' })).toBeNull();
@@ -133,7 +139,7 @@ describe('selecting days (AC-09)', () => {
     };
     const user = renderGrid(
       editing(),
-      <PeopleDayGrid data={{ ...data, rows: [ended, ...rest] }} today={TODAY} />,
+      <PeopleDayGrid data={dayViewByPerson({ ...data, rows: [ended, ...rest] })} today={TODAY} />,
     );
     await user.click(dayButton('Tue 24 Nov'));
     await user.keyboard('{Shift>}');
@@ -194,6 +200,8 @@ describe('selecting days (AC-09)', () => {
       projectId: null,
       from: '2026-11-19',
       to: '2026-11-19',
+      startsAtMinute: 540,
+      estimateMinutes: 480,
     });
   });
 
@@ -274,7 +282,7 @@ describe('clicking a bar (AC-10)', () => {
     const user = renderGrid(value, people());
     await user.click(
       screen.getByRole('button', {
-        name: 'Atlas CRM, Client, 4h/day, Mon 16 Nov – Wed 25 Nov. Edit allocation',
+        name: 'Atlas CRM 28h estimate, Mon 16 Nov 09:00 – Wed 25 Nov 13:00. Edit allocation',
       }),
     );
     expect(value.open).toHaveBeenCalledWith({
@@ -299,7 +307,10 @@ describe('a viewer without edit-allocations (AC-11)', () => {
     const value = editing({ canEdit: false });
     const user = renderGrid(
       value,
-      <PeopleDayGrid data={dayViewFixture({ leaveReasons: false })} today={TODAY} />,
+      <PeopleDayGrid
+        data={dayViewByPerson(dayViewFixture({ leaveReasons: false }))}
+        today={TODAY}
+      />,
     );
     expect(screen.queryByRole('button', { name: /^Select / })).toBeNull();
     expect(screen.queryByRole('button', { name: /Edit allocation$/ })).toBeNull();
@@ -309,7 +320,7 @@ describe('a viewer without edit-allocations (AC-11)', () => {
 
     await user.click(
       screen.getByRole('button', {
-        name: 'Atlas CRM, Client, 4h/day, Mon 16 Nov – Wed 25 Nov. Open details',
+        name: 'Atlas CRM 28h estimate, Mon 16 Nov 09:00 – Wed 25 Nov 13:00. Open details',
       }),
     );
     const details = await screen.findByRole('dialog', { name: 'Atlas CRM' });

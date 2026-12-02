@@ -33,8 +33,8 @@ import {
 // moving an allocation by dragging it (AC-09), a plain horizontal drag (AC-11), a short press still
 // opening the form, the queue's ripple shown while dragging and saved at the drop (D-04, D-16), two
 // planners dropping the same allocation (AC-17), and a keyboard-only run with the accessibility
-// audit (AC-19, sad §10 QS-7). The day view steps one working day until T17 moves it to hours;
-// T22 runs these on every view. The 300 ms preview budget (QG-3) is `gestures-perf.spec.ts`.
+// audit (AC-19, sad §10 QS-7). The day view steps one working hour (T17), its day cells each the
+// person's working hours; T22 runs these on every view. The 300 ms preview budget (QG-3) is `gestures-perf.spec.ts`.
 // Dates follow today (UTC, as the web counts them); every allocation starts next week, so none has
 // started. Work is start + estimate laid out 09:00–17:00 (`effortSeed`): Alpha's 16 h from next
 // Monday run Monday and Tuesday.
@@ -49,18 +49,22 @@ const BETA = 'Test Project Beta';
 /** The day view of next week and the week after, where every gesture here runs. */
 const DAY_VIEW = `/schedule?zoom=day&from=${nextMonday}`;
 
-/** «Mon 7 Dec – Wed 9 Dec», as the bar, the preview and the result name a span. */
-const range = (from: string, to: string) => `${dayName(from)} – ${dayName(to)}`;
+/**
+ * «Mon 7 Dec 09:00 – Wed 9 Dec 17:00», as the bar, the preview and the result name a span at the
+ * hour step (T17); work days run 09:00–17:00.
+ */
+const range = (from: string, to: string, startsAt = '09:00', endsAt = '17:00') =>
+  `${dayName(from)} ${startsAt} – ${dayName(to)} ${endsAt}`;
 const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const MON_TUE = range(nextMonday, nextTuesday);
 const TUE_WED = range(nextTuesday, nextWednesday);
 const WED_THU = range(nextWednesday, nextThursday);
 
-/** A planner's work bar on the day view, by its accessible name «Project, …, dates. Edit allocation». */
+/** A planner's work bar on the day view, by its accessible name «Project 16h estimate, span. Edit allocation». */
 const workBar = (page: Page, project: string, span?: string) =>
   page.getByRole('table', { name: DAY_TABLE }).getByRole('button', {
-    name: new RegExp(`^${escapeRe(project)}, .*${span ? escapeRe(span) : ''}\\. Edit allocation$`),
+    name: new RegExp(`^${escapeRe(project)} .*${span ? escapeRe(span) : ''}\\. Edit allocation$`),
   });
 
 const preview = (page: Page) => page.getByRole('region', { name: 'Change preview' });
@@ -266,7 +270,7 @@ test('dragging shows the allocation the queue pushes, and the drop saves it ther
   // and pushes Beta to Thursday.
   await signIn(page, baseURL, await seedPlanner({ beta: true }));
   await open(page, DAY_VIEW);
-  await expect(workBar(page, BETA, dayName(nextWednesday))).toBeVisible();
+  await expect(workBar(page, BETA, range(nextWednesday, nextWednesday))).toBeVisible();
 
   await dragBar(page, workBar(page, ALPHA, MON_TUE), {
     grab: nextMonday,
@@ -274,7 +278,9 @@ test('dragging shows the allocation the queue pushes, and the drop saves it ther
     expected: TUE_WED,
   });
   const moves = preview(page).getByRole('list', { name: 'Allocations that move' });
-  await expect(moves.getByRole('listitem')).toHaveText([`${BETA}${dayName(nextThursday)}`]);
+  await expect(moves.getByRole('listitem')).toHaveText([
+    `${BETA}${range(nextThursday, nextThursday)}`,
+  ]);
   // Beta's bar is drawn where it would go.
   await expect(page.locator('[data-gesture-bar][data-shifted]')).toHaveAttribute(
     'data-shown-from',
@@ -283,10 +289,10 @@ test('dragging shows the allocation the queue pushes, and the drop saves it ther
   await page.mouse.up();
 
   await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${TUE_WED}.`);
-  await expect(workBar(page, BETA, dayName(nextThursday))).toBeVisible();
+  await expect(workBar(page, BETA, range(nextThursday, nextThursday))).toBeVisible();
   await open(page, DAY_VIEW);
   await expect(workBar(page, ALPHA, TUE_WED)).toBeVisible();
-  await expect(workBar(page, BETA, dayName(nextThursday))).toBeVisible();
+  await expect(workBar(page, BETA, range(nextThursday, nextThursday))).toBeVisible();
 });
 
 test('two planners drop the same allocation: the first is kept, the second is refused and shown the first one’s change (AC-17)', async ({
@@ -402,7 +408,8 @@ test('a planner moves an allocation and changes its estimate with the keyboard o
   await expect(bar).toBeFocused();
   await expect(bar).toHaveAttribute('aria-keyshortcuts', 'M E');
 
-  // M: the mode is announced, the preview steps one working day per arrow key.
+  // M: the mode is announced, the preview steps one working hour per arrow key (T17): 16 h from
+  // Monday 10:00 run to Wednesday 10:00.
   await page.keyboard.press('m');
   await expect(announcement(page)).toHaveText(
     new RegExp(`^Moving ${ALPHA}, ${escapeRe(MON_TUE)}\\.`),
@@ -410,10 +417,11 @@ test('a planner moves an allocation and changes its estimate with the keyboard o
   await expect(preview(page)).toContainText(`Moving ${ALPHA} · ${A}`);
   await expect(preview(page)).not.toContainText('Calculating');
   await page.keyboard.press('ArrowRight');
-  await expect(preview(page)).toContainText(TUE_WED);
+  await expect(preview(page)).toContainText(range(nextMonday, nextWednesday, '10:00', '10:00'));
   await page.keyboard.press('ArrowRight');
-  await expect(preview(page)).toContainText(WED_THU);
-  await expect(announcement(page)).toContainText(WED_THU);
+  const twoHours = range(nextMonday, nextWednesday, '11:00', '11:00');
+  await expect(preview(page)).toContainText(twoHours);
+  await expect(announcement(page)).toContainText(twoHours);
   await expectNoAxeViolations(page);
 
   // Escape: nothing changes, the focus stays on the bar.
@@ -423,7 +431,7 @@ test('a planner moves an allocation and changes its estimate with the keyboard o
   await expect(bar).toBeFocused();
   await expect(savedNotice(page)).toHaveCount(0);
 
-  // E: the end one working day later changes the estimate; back and forth, then Enter saves.
+  // E: the end one working hour later changes the estimate; back and forth, then Enter saves.
   await page.keyboard.press('e');
   await expect(announcement(page)).toHaveText(
     new RegExp(`^Changing the end of ${ALPHA}, ${escapeRe(MON_TUE)}\\.`),
@@ -431,12 +439,12 @@ test('a planner moves an allocation and changes its estimate with the keyboard o
   await expect(preview(page)).not.toContainText('Calculating');
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowRight');
-  await expect(preview(page)).toContainText(range(nextMonday, nextThursday));
-  await expect(preview(page)).toContainText('Estimate 16h → 32h');
+  await expect(preview(page)).toContainText(range(nextMonday, nextWednesday, '09:00', '11:00'));
+  await expect(preview(page)).toContainText('Estimate 16h → 18h');
   await page.keyboard.press('ArrowLeft');
-  const stretched = range(nextMonday, nextWednesday);
+  const stretched = range(nextMonday, nextWednesday, '09:00', '10:00');
   await expect(preview(page)).toContainText(stretched);
-  await expect(preview(page)).toContainText('Estimate 16h → 24h');
+  await expect(preview(page)).toContainText('Estimate 16h → 17h');
   await expect(preview(page)).toContainText(`Changing the end of ${ALPHA} · ${A}`);
   await page.keyboard.press('Enter');
   await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${stretched}.`);

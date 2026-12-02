@@ -1,6 +1,6 @@
 import {
   type BoardPersonRow,
-  type DayViewRow,
+  type DayViewPersonRow,
   type FreeList,
   SchedulingErrorCodes,
 } from '@arv/contracts/scheduling';
@@ -59,7 +59,7 @@ import { LeaveDialog, type LeaveDialogState } from '../components/leave-dialog';
 import { dayName } from '../day-view';
 import type { FreeListResult } from '../free-list';
 import type { Notice } from '../gesture';
-import { boardFromPersonRows } from '../person-rows';
+import { boardFromPersonRows, dayViewFromPersonRows } from '../person-rows';
 import { schedulingGateway } from '../scheduling.server';
 import { timelineHref } from '../timeline';
 import type { Route } from './+types/board';
@@ -271,12 +271,20 @@ function BoardScreen({
   const [refused, setRefused] = useState<string | null>(null);
   const { params, today, teams, projects, free } = loaderData;
   const shown = loaderData.kind === 'day' ? loaderData.view : loaderData.board;
-  const rows: ReadonlyArray<BoardPersonRow | DayViewRow> = shown.rows;
+  const rows: ReadonlyArray<BoardPersonRow | DayViewPersonRow> = shown.rows;
   // The by-project grouping still regroups the flat allocation list until T19.
   const byProject = useMemo(
     () =>
       loaderData.kind === 'board' && params.view === 'project'
         ? boardFromPersonRows(loaderData.board)
+        : null,
+    [loaderData, params.view],
+  );
+  // The day view's by-project grouping too (the people grid reads the person rows, T17).
+  const dayByProject = useMemo(
+    () =>
+      loaderData.kind === 'day' && params.view === 'project'
+        ? dayViewFromPersonRows(loaderData.view)
         : null,
     [loaderData, params.view],
   );
@@ -320,7 +328,7 @@ function BoardScreen({
       openHistory: setHistory,
       // Days selected on the day view (schedule-daily-view AC-09): the row's project is kept when
       // the form offers it — an open work project for an allocation, an open leave type for leave.
-      startFromDays: (kind, { employeeId, projectId, from, to }) => {
+      startFromDays: (kind, { employeeId, projectId, from, to, ...terms }) => {
         setDone(null);
         const project = projects.find((p) => p.id === projectId && p.status !== 'closed');
         const leaveType = project?.type === 'leave';
@@ -338,6 +346,9 @@ function BoardScreen({
             employeeId,
             startsOn: from,
             endsOn: to,
+            // The first day's working-day start and the days' working hours (T17, AC-13).
+            startsAtMinute: terms.startsAtMinute ?? null,
+            estimateMinutes: terms.estimateMinutes ?? null,
             projectId: project && !leaveType ? project.id : null,
             fromSelection: true,
           });
@@ -456,7 +467,11 @@ function BoardScreen({
               />
             ) : loaderData.kind === 'day' ? (
               params.view === 'project' ? (
-                <ProjectDayGrid data={loaderData.view} today={today} dayHref={timelineOf} />
+                <ProjectDayGrid
+                  data={dayByProject ?? dayViewFromPersonRows(loaderData.view)}
+                  today={today}
+                  dayHref={timelineOf}
+                />
               ) : (
                 <PeopleDayGrid data={loaderData.view} today={today} dayHref={timelineOf} />
               )
@@ -465,12 +480,7 @@ function BoardScreen({
             ) : (
               <PeopleGrid board={loaderData.board} currentMonday={currentMonday} />
             )}
-            {!filtered &&
-            rows.every((r) =>
-              'allocations' in r
-                ? r.allocations.length === 0
-                : r.projects.length === 0 && r.leave.length === 0,
-            ) ? (
+            {!filtered && rows.every((r) => r.projects.length === 0 && r.leave.length === 0) ? (
               <EmptyWindow weeks={shown.weeks.length} />
             ) : null}
           </div>

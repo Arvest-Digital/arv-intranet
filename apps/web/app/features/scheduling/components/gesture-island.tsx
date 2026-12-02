@@ -397,15 +397,21 @@ export type GestureTarget = {
  */
 export function GestureBar({
   target,
+  scale,
   children,
 }: {
   target: GestureTarget;
+  /**
+   * The bar's own geometry, where it differs per row (the week view's cells are each person's
+   * working hours, T17); its step and window must be the grid's. Defaults to the grid's scale.
+   */
+  scale?: TimeScale;
   children: (keys: GestureKeyProps) => React.ReactNode;
 }) {
   const controls = useGestureControls();
   if (!controls) return <>{children({})}</>;
   return (
-    <GestureBarIsland controls={controls} target={target}>
+    <GestureBarIsland controls={controls} target={target} rowScale={scale}>
       {children}
     </GestureBarIsland>
   );
@@ -414,14 +420,16 @@ export function GestureBar({
 function GestureBarIsland({
   controls,
   target,
+  rowScale,
   children,
 }: {
   controls: GestureControls;
   target: GestureTarget;
+  rowScale?: TimeScale | undefined;
   children: (keys: GestureKeyProps) => React.ReactNode;
 }) {
   const hydrated = useHydrated();
-  const { scale } = controls;
+  const scale = rowScale ?? controls.scale;
   const draggable = target.draggable !== false;
   const state = useGestureStateOf(controls, target.allocationId);
   const shift = useShiftOf(controls, target.allocationId);

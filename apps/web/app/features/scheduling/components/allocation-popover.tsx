@@ -69,6 +69,12 @@ export type DayRange = {
   readonly projectId: string | null;
   readonly from: string;
   readonly to: string;
+  /**
+   * The first day's working-day start and the selection's working hours, for «New allocation»
+   * (schedule-effort-allocations AC-13); absent or null where the row cannot tell.
+   */
+  readonly startsAtMinute?: number | null;
+  readonly estimateMinutes?: number | null;
 };
 
 export const AllocationEditingContext = createContext<AllocationEditing | null>(null);
