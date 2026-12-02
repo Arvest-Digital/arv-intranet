@@ -1,7 +1,7 @@
 import type { Timeline } from '@arv/contracts/scheduling';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createElement } from 'react';
-import { createRoutesStub } from 'react-router';
+import { createRoutesStub, Outlet } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PATHS } from '~/shared/paths';
 import { fakeApi, json } from '../../../test/fake-api';
@@ -252,5 +252,88 @@ describe('timeline route (AC-21)', () => {
       });
     await renderRoute(api(free), `?date=${TIMELINE_DAY}`);
     expect(await screen.findByText('No allocations on this day.')).toBeTruthy();
+  });
+});
+
+// ---------- creating from the timeline (schedule-effort-allocations T18, AC-12) ----------
+
+const EDITOR = ['scheduling:view-whole-board', 'scheduling:edit-allocations'];
+const VIEWER = ['scheduling:view-whole-board'];
+
+/** The route under a root that answers `me` with `permissions`, as the app's root loader does. */
+async function renderAs(permissions: string[], query: string) {
+  const loaded = body(await load(api(), query));
+  const me = {
+    id: '6f1c1f0e-4d6a-4b8e-9b3a-2f0a3c5d7e91',
+    email: 'a@b.c',
+    name: 'Ann',
+    permissions,
+  };
+  const Stub = createRoutesStub([
+    {
+      id: 'root',
+      path: '/',
+      Component: Outlet,
+      loader: () => ({ me }),
+      children: [
+        { path: PATHS.timeline.slice(1), Component: TimelineRoute as never, loader: () => loaded },
+      ],
+    },
+  ]);
+  render(createElement(Stub, { initialEntries: [`${PATHS.timeline}${query}`] }));
+  await screen.findByRole('table');
+}
+
+/** jsdom has no layout: every track spans the 08:00–19:00 axis at 100 px an hour from x = 0. */
+function stubTracks() {
+  const real = Element.prototype.getBoundingClientRect;
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this.matches('[data-track], th[data-axis]')) {
+      return { left: 0, right: 1100, width: 1100, top: 0, bottom: 28, height: 28 } as DOMRect;
+    }
+    return real.call(this);
+  });
+  Element.prototype.setPointerCapture = vi.fn();
+}
+const xAt = (hour: number, minute = 0) => ((hour - 8) * 60 + minute) * (100 / 60);
+
+/** The track of a person's summary row. */
+const summaryTrack = (name: string) =>
+  screen
+    .getByRole('rowheader', { name: new RegExp(`^${name}(?! ·)`) })
+    .closest('tr')
+    ?.querySelector('[data-track]') as HTMLElement;
+
+function selectOn(track: HTMLElement, from: number, to: number) {
+  fireEvent.pointerDown(track, { clientX: from, pointerId: 1, button: 0 });
+  fireEvent.pointerMove(track, { clientX: to, pointerId: 1 });
+  fireEvent.pointerUp(track, { clientX: to, pointerId: 1 });
+}
+
+describe('creating an allocation from a selected time range (AC-12)', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('opens «New allocation» with the person, the day, start 13:00 and estimate 3.5 h', async () => {
+    setToday('2026-11-18');
+    stubTracks();
+    await renderAs(EDITOR, `?date=${TIMELINE_DAY}`);
+    selectOn(summaryTrack('Sofia Lys'), xAt(13), xAt(16, 30));
+    const form = await screen.findByRole('dialog', { name: 'New allocation' });
+    expect(within(form).getByText('Filled from your selection')).toBeTruthy();
+    expect(within(form).getByLabelText('Resource').textContent).toContain('Sofia Lys');
+    const value = (label: string) => (within(form).getByLabelText(label) as HTMLInputElement).value;
+    expect(value('Start date')).toBe(TIMELINE_DAY);
+    expect(value('Start time')).toBe('13:00');
+    expect(value('Estimate (hours)')).toBe('3.5');
+  });
+
+  it('gives a viewer no selection and no «New allocation»', async () => {
+    setToday('2026-11-18');
+    stubTracks();
+    await renderAs(VIEWER, `?date=${TIMELINE_DAY}`);
+    expect(screen.queryByRole('button', { name: 'New allocation' })).toBeNull();
+    selectOn(summaryTrack('Sofia Lys'), xAt(13), xAt(16, 30));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.querySelector('[data-selection]')).toBeNull();
   });
 });

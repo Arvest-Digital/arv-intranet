@@ -763,6 +763,95 @@ export function myTimelineFixture(who: 'iryna' | 'taras' | 'sofia' = 'iryna'): M
   return { date: timeline.date, row };
 }
 
+/** A timeline fixture as the api's person rows, decoded, as the timeline draws it (T18). */
+export const timelineByPerson = (timeline: Timeline): TimelineByPerson =>
+  Schema.decodeUnknownSync(TimelineByPerson)(timelineAnswer(timeline));
+
+export const DAY_ATLAS = '01933b8e-0000-7000-8000-000000001301';
+export const DAY_COBALT = '01933b8e-0000-7000-8000-000000001302';
+
+/**
+ * Olena on the timeline next Tuesday with start + estimate bars (schedule-effort-allocations T18):
+ * an Atlas CRM row with «CRM discovery» Mon 23 09:00 – Tue 24 12:00 (11h, continuing from Monday,
+ * ending this day), a Cobalt billing row with a bar Tue 24 13:00 – Wed 25 11:00 (6h, continuing
+ * to Wednesday), working hours 09:00–17:00, free 12:00–13:00, no leave.
+ */
+export function effortTimeline(): TimelineByPerson {
+  const date = TIMELINE_DAY;
+  const bar = (
+    id: string,
+    project: AllocationBar['project'],
+    title: string | null,
+    pieces: ReadonlyArray<readonly [string, number, number]>,
+    version: number,
+  ): AllocationBar => {
+    const first = pieces[0];
+    const last = pieces[pieces.length - 1];
+    if (!first || !last) throw new Error('a bar needs a piece');
+    return {
+      id,
+      project,
+      title,
+      startsAt: { date: first[0], minute: first[1] },
+      endsAt: { date: last[0], minute: last[2] },
+      estimateMinutes: pieces.reduce((sum, [, start, end]) => sum + end - start, 0),
+      pieces: pieces.map(([d, startMinute, endMinute]) => ({
+        date: d,
+        startMinute,
+        endMinute,
+        needsAttention: false,
+      })),
+      minutesPerWeek: [],
+      needsAttention: false,
+      version,
+      lastChangedBy: MARKO_REF,
+      lastChangedAt: new Date('2026-11-10T09:00:00Z'),
+    };
+  };
+  const atlas = bar(
+    DAY_ATLAS,
+    ATLAS,
+    'CRM discovery',
+    [
+      ['2026-11-23', 540, 1020],
+      [date, 540, 720],
+    ],
+    3,
+  );
+  const cobalt = bar(
+    DAY_COBALT,
+    COBALT,
+    null,
+    [
+      [date, 780, 1020],
+      ['2026-11-25', 540, 660],
+    ],
+    2,
+  );
+  return {
+    date,
+    rows: [
+      {
+        employee: {
+          id: '01933b8e-0000-7000-8000-000000000301',
+          fullName: 'Olena Kovalenko',
+          team: TEAM_DELIVERY,
+        },
+        employmentEnd: null,
+        incomplete: false,
+        day: dayCell(date, 'partly-booked', 7, 8),
+        workingHours: span(9, 17),
+        freeTime: [span(12, 13)],
+        projects: [
+          { project: ATLAS, allocations: [atlas] },
+          { project: COBALT, allocations: [cobalt] },
+        ],
+        leave: [],
+      },
+    ],
+  };
+}
+
 // ---------- the api's person rows (schedule-effort-allocations T12) ----------
 
 // The api answers every schedule read with person rows (`projects[]` + `leave[]`). These turn the

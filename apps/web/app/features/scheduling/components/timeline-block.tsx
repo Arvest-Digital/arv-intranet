@@ -1,5 +1,13 @@
-import type { TimelineBlock, TimelineRow } from '@arv/contracts/scheduling';
-import { ClockFadingIcon, Layers2Icon, PlaneIcon, TriangleAlertIcon, XIcon } from 'lucide-react';
+import type { TimelinePersonRow, TimeOverlap } from '@arv/contracts/scheduling';
+import {
+  ChevronsLeftIcon,
+  ChevronsRightIcon,
+  ClockFadingIcon,
+  Layers2Icon,
+  PlaneIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from 'lucide-react';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
 import { Button } from '~/shared/ui/button';
@@ -11,32 +19,72 @@ import {
   PopoverTrigger,
 } from '~/shared/ui/popover';
 import { firstName } from '../allocation';
-import { TYPE_LABEL } from '../board';
-import { halfHours } from '../day-view';
+import { lastWorkDay, mondayOf, TYPE_LABEL } from '../board';
+import { dayName } from '../day-view';
+import { barAllocation, leaveAllocation } from '../person-rows';
 import {
+  blockHours,
+  type DayBlock,
   outsideParts,
   placeIn,
   type TimelineAxis,
   timelineDayName,
   timeSpanText,
 } from '../timeline';
+import { AllocationPopover, useAllocationEditing } from './allocation-popover';
 import { TypeChip } from './board-cell';
+import { GestureBar, type GestureKeyProps, type GestureTarget } from './gesture-island';
 
-/** A block's lane height and the gap above it, in px: lanes stack work on leave and overlaps. */
+/** A block's lane height and the gap above it, in px: lanes stack bars that share time. */
 export const LANE = 28;
 export const LANE_GAP = 4;
 
-/** «Atlas CRM», the leave type, or «Away» when the viewer may not see it (AC-29). */
-export const blockName = (block: TimelineBlock) => block.project?.name ?? 'Away';
+/** «CRM discovery» (its title, AC-16), the project, the leave type, or «Away» when redacted (AC-29). */
+export const blockName = (block: DayBlock) =>
+  block.source.kind === 'work'
+    ? (block.source.bar.title ?? block.source.bar.project.name)
+    : (block.project?.name ?? 'Away');
+
+/** The person's row as a block needs it. */
+type BlockRow = Pick<TimelinePersonRow, 'employee' | 'employmentEnd' | 'day' | 'workingHours'>;
 
 /**
- * One allocation on the timeline at its time (AC-21): the project block labelled with the project
- * and its hours, or the dashed leave block filling the working hours, «Away» or its type (AC-22,
- * AC-29). Work on a leave day carries the overbooked mark (AC-22); the part outside the working
- * hours is dotted and marked, with no warning (AC-26). Opens its details read only: the timeline
- * is view-only (the board's popover needs the allocation's segments and versions, which the
- * timeline read does not carry). Narrow blocks drop their hours, then truncate the name; the full
- * text is in the accessible name.
+ * A work bar's part on the day as the gesture layer sees it (ADR-0003): the whole allocation, start
+ * + estimate (D-01). Its right edge has a handle only when it ends this day: the outcome table of the
+ * one-day window lists ends inside the day only. Ended bars drag too (owner ruling 2026-11-29).
+ */
+const workTarget = (block: DayBlock, row: BlockRow, date: string): GestureTarget | null => {
+  if (block.source.kind !== 'work') return null;
+  const { bar } = block.source;
+  return {
+    allocationId: bar.id,
+    version: bar.version,
+    leave: false,
+    origin: { startsAt: bar.startsAt, endsAt: bar.endsAt },
+    estimateMinutes: bar.estimateMinutes,
+    projectName: bar.project.name,
+    personName: row.employee.fullName,
+    endInWindow: lastWorkDay(bar) <= date,
+  };
+};
+
+/** A span kept on the axis. */
+const clip = (span: DayBlock['span'], axis: TimelineAxis) => ({
+  startMinute: Math.max(axis.startMinute, span.startMinute),
+  endMinute: Math.min(axis.endMinute, span.endMinute),
+});
+
+/**
+ * One allocation's part on the timeline at its time (AC-21; schedule-effort-allocations D-15): a
+ * work bar in its project's row, labelled with its title or project and its hours that day, or the
+ * dashed leave block filling the working hours, «Away» or its type (AC-22, AC-29). The part of an
+ * allocation that runs on other days carries the «continues» mark on that side. Work on a leave
+ * day carries the overbooked mark (AC-22); the part outside the working hours is dotted and marked,
+ * with no warning (AC-26). With the board's editing context (editors on the team timeline) it opens
+ * the allocation's details with «Edit», «Remove» and «History», and a work bar plugs into the
+ * shared gesture layer at 15 minutes (AC-09, AC-10); otherwise it opens its details read only.
+ * Leave stays put: it drags by whole days, and the timeline shows one. Narrow blocks drop their
+ * hours, then truncate the name; the full text is in the accessible name.
  */
 export function TimelineBlockView({
   block,
@@ -44,157 +92,270 @@ export function TimelineBlockView({
   date,
   axis,
   lane,
+  overlaps,
 }: {
-  block: TimelineBlock;
-  row: Pick<TimelineRow, 'employee' | 'day' | 'workingHours' | 'overlaps'>;
+  block: DayBlock;
+  row: BlockRow;
   date: string;
   axis: TimelineAxis;
   lane: number;
+  /** The person's overlaps that day, for the «booked twice» mark. */
+  overlaps: ReadonlyArray<TimeOverlap>;
 }) {
+  const editing = useAllocationEditing();
   const name = blockName(block);
   const time = timeSpanText(block.span);
-  const hours = `${halfHours(block.minutes)}h`;
+  const hours = `${blockHours(block.minutes)}h`;
   const overbooked = row.day.away && !block.away;
   const outside = outsideParts(block, row.workingHours);
-  const overlaps = block.away
+  const mine = block.away
     ? []
-    : row.overlaps.filter((o) => o.allocations.some((a) => a.allocationId === block.allocationId));
+    : overlaps.filter((o) => o.allocations.some((a) => a.allocationId === block.allocationId));
+  const { source } = block;
+  const firstDay = source.kind === 'work' ? source.bar.startsAt.date : source.leave.startsOn;
+  const lastDay = source.kind === 'work' ? lastWorkDay(source.bar) : source.leave.endsOn;
   const label = [
     name,
     hours,
     time,
+    block.continuesBefore ? `continues from ${dayName(firstDay)}` : null,
+    block.continuesAfter ? `continues to ${dayName(lastDay)}` : null,
     overbooked ? 'overbooked' : null,
     outside.length > 0 ? 'outside working hours' : null,
-    overlaps.length > 0 ? 'booked twice' : null,
+    mine.length > 0 ? 'booked twice' : null,
   ]
     .filter(Boolean)
     .join(', ');
-  const person = firstName(row.employee.fullName);
+
+  const face = (
+    <span
+      className={cn(
+        'relative flex h-7 w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm px-1.5 text-xs font-medium',
+        block.away || !block.project
+          ? 'border border-l-3 border-dashed border-ring bg-muted text-foreground'
+          : 'project-block',
+      )}
+      style={block.away || !block.project ? undefined : projectColorStyle(block.project.id)}
+    >
+      {outside.map((part) => (
+        <span
+          key={part.startMinute}
+          data-outside
+          aria-hidden="true"
+          className="absolute inset-y-0 border-x border-dotted border-current bg-[repeating-linear-gradient(90deg,currentColor_0_1px,transparent_1px_4px)] opacity-25"
+          style={placeIn(part, block.span)}
+        />
+      ))}
+      {block.continuesBefore ? (
+        <span data-mark="continues" className="relative inline-flex shrink-0">
+          <ChevronsLeftIcon aria-hidden="true" className="size-3.5" />
+          <span className="sr-only">Continues</span>
+        </span>
+      ) : null}
+      {overbooked ? (
+        <span data-mark="overbooked" className="relative inline-flex shrink-0">
+          <TriangleAlertIcon aria-hidden="true" className="size-3.5 text-overload" />
+          <span className="sr-only">Overbooked</span>
+        </span>
+      ) : null}
+      {block.away ? (
+        <span data-mark="away" className="relative inline-flex min-w-0 items-center gap-1">
+          <PlaneIcon aria-hidden="true" className="size-3 shrink-0" />
+          {block.project ? <span className="sr-only">Away</span> : null}
+          <span className="truncate">{name}</span>
+        </span>
+      ) : (
+        <span className="relative truncate">{name}</span>
+      )}{' '}
+      <span data-block-hours className="num relative shrink-0 @max-[5rem]:hidden">
+        {hours}
+      </span>
+      {outside.length > 0 ? (
+        <span data-mark="outside-working-hours" className="relative inline-flex shrink-0">
+          <ClockFadingIcon aria-hidden="true" className="size-3.5" />
+          <span className="sr-only">Outside working hours</span>
+        </span>
+      ) : null}
+      {block.continuesAfter ? (
+        <span data-mark="continues" className="relative ml-auto inline-flex shrink-0">
+          <ChevronsRightIcon aria-hidden="true" className="size-3.5" />
+          <span className="sr-only">Continues</span>
+        </span>
+      ) : null}
+    </span>
+  );
 
   return (
     <div
       data-block={block.away ? 'away' : 'work'}
       className="absolute"
       style={{
-        ...placeIn(block.span, axis),
+        ...placeIn(clip(block.span, axis), axis),
         top: LANE_GAP + lane * (LANE + LANE_GAP),
         height: LANE,
         zIndex: 2 + lane,
       }}
     >
-      <Popover>
-        <PopoverTrigger
-          aria-label={`${label}. Open details`}
-          title={label}
-          // A size container: a short block drops its hours before it cuts the name short.
-          className="@container block size-full min-w-0 cursor-pointer rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
-        >
-          <span
-            className={cn(
-              'relative flex size-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm px-1.5 text-xs font-medium',
-              block.away || !block.project
-                ? 'border border-l-3 border-dashed border-ring bg-muted text-foreground'
-                : 'project-block',
-            )}
-            style={block.away || !block.project ? undefined : projectColorStyle(block.project.id)}
+      {editing ? (
+        <EditableBlock
+          block={block}
+          row={row}
+          date={date}
+          label={label}
+          target={editing.canEdit ? workTarget(block, row, date) : null}
+          face={face}
+        />
+      ) : (
+        <Popover>
+          <PopoverTrigger
+            aria-label={`${label}. Open details`}
+            title={label}
+            // A size container: a short block drops its hours before it cuts the name short.
+            className="@container block size-full min-w-0 cursor-pointer rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
           >
-            {outside.map((part) => (
-              <span
-                key={part.startMinute}
-                data-outside
-                aria-hidden="true"
-                className="absolute inset-y-0 border-x border-dotted border-current bg-[repeating-linear-gradient(90deg,currentColor_0_1px,transparent_1px_4px)] opacity-25"
-                style={placeIn(part, block.span)}
-              />
-            ))}
-            {overbooked ? (
-              <span data-mark="overbooked" className="relative inline-flex shrink-0">
-                <TriangleAlertIcon aria-hidden="true" className="size-3.5 text-overload" />
-                <span className="sr-only">Overbooked</span>
-              </span>
-            ) : null}
-            {block.away ? (
-              <span data-mark="away" className="relative inline-flex min-w-0 items-center gap-1">
-                <PlaneIcon aria-hidden="true" className="size-3 shrink-0" />
-                {block.project ? <span className="sr-only">Away</span> : null}
-                <span className="truncate">{name}</span>
-              </span>
-            ) : (
-              <span className="relative truncate">{name}</span>
-            )}{' '}
-            <span data-block-hours className="num relative shrink-0 @max-[5rem]:hidden">
-              {hours}
-            </span>
-            {outside.length > 0 ? (
-              <span data-mark="outside-working-hours" className="relative inline-flex shrink-0">
-                <ClockFadingIcon aria-hidden="true" className="size-3.5" />
-                <span className="sr-only">Outside working hours</span>
-              </span>
-            ) : null}
-          </span>
-        </PopoverTrigger>
-        <PopoverContent align="start" className="w-[300px] gap-0 rounded-lg p-3">
-          <div className="flex items-center gap-2">
-            <span
-              aria-hidden="true"
-              className={cn(
-                'size-3 shrink-0 rounded-[2px]',
-                block.project && !block.away
-                  ? 'project-block'
-                  : 'border border-dashed border-ring bg-muted/50',
-              )}
-              style={block.project && !block.away ? projectColorStyle(block.project.id) : undefined}
-            />
-            <PopoverTitle className="min-w-0 flex-1 truncate text-sm font-semibold">
-              {name}
-            </PopoverTitle>
-            {block.project ? (
-              <TypeChip leave={block.away}>{TYPE_LABEL[block.project.type]}</TypeChip>
-            ) : null}
-            <PopoverClose render={<Button variant="ghost" size="icon-sm" aria-label="Close" />}>
-              <XIcon aria-hidden="true" />
-            </PopoverClose>
-          </div>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {row.employee.fullName} · {timelineDayName(date)}
-          </p>
-          <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-            <dt className="text-xs leading-5 text-muted-foreground">Time</dt>
-            <dd className="num text-right text-[13px] leading-5">{time}</dd>
-            <dt className="text-xs leading-5 text-muted-foreground">Hours</dt>
-            <dd className="num text-right text-[13px] leading-5">{hours}</dd>
-          </dl>
-          {overbooked ? (
-            <Note icon={<TriangleAlertIcon className="text-overload" />}>
-              {person} is away this day: this work overbooks it.
-            </Note>
-          ) : null}
-          {overlaps.map((overlap) => {
-            const other = overlap.allocations.find((a) => a.allocationId !== block.allocationId);
-            return (
-              <Note key={`${overlap.startMinute}-${other?.allocationId}`} icon={<Layers2Icon />}>
-                Booked twice{' '}
-                {timeSpanText({
-                  startMinute: overlap.startMinute,
-                  endMinute: overlap.endMinute,
-                })}
-                , with {other?.project.name}.
-              </Note>
-            );
-          })}
-          {outside.length > 0 ? (
-            <Note icon={<ClockFadingIcon />}>
-              {row.workingHours
-                ? `Partly or wholly outside ${person}’s working hours ${timeSpanText(row.workingHours)}.`
-                : `Outside working hours: ${person} has none this day.`}
-            </Note>
-          ) : null}
-          <p className="mt-3 border-t border-border pt-3 text-xs text-muted-foreground">
-            The timeline is view only.
-          </p>
-        </PopoverContent>
-      </Popover>
+            {face}
+          </PopoverTrigger>
+          <ReadOnlyDetails
+            block={block}
+            row={row}
+            date={date}
+            name={name}
+            time={time}
+            hours={hours}
+            overbooked={overbooked}
+            outside={outside.length > 0}
+            overlaps={mine}
+          />
+        </Popover>
+      )}
     </div>
+  );
+}
+
+/**
+ * On the team timeline (the board's editing context): the allocation's details as the board shows
+ * them (title, start, end, estimate); for editors a work bar drags by 15 minutes through the
+ * shared layer, a short press opening the details.
+ */
+function EditableBlock({
+  block,
+  row,
+  date,
+  label,
+  target,
+  face,
+}: {
+  block: DayBlock;
+  row: BlockRow;
+  date: string;
+  label: string;
+  target: GestureTarget | null;
+  face: React.ReactNode;
+}) {
+  const allocation =
+    block.source.kind === 'work'
+      ? barAllocation(block.source.bar)
+      : leaveAllocation(block.source.leave);
+  const popover = (keys: GestureKeyProps) => (
+    <AllocationPopover
+      allocation={allocation}
+      employeeName={row.employee.fullName}
+      employmentEnd={row.employmentEnd}
+      week={mondayOf(date)}
+      cell={undefined}
+      label={`${label}. Open details`}
+      triggerClassName="@container block w-full"
+      triggerProps={keys}
+    >
+      <span title={label} className="block w-full">
+        {face}
+      </span>
+    </AllocationPopover>
+  );
+  return target ? <GestureBar target={target}>{popover}</GestureBar> : popover({});
+}
+
+/** The read-only details: the own timeline and tests that render the grid alone. */
+function ReadOnlyDetails({
+  block,
+  row,
+  date,
+  name,
+  time,
+  hours,
+  overbooked,
+  outside,
+  overlaps,
+}: {
+  block: DayBlock;
+  row: BlockRow;
+  date: string;
+  name: string;
+  time: string;
+  hours: string;
+  overbooked: boolean;
+  outside: boolean;
+  overlaps: ReadonlyArray<TimeOverlap>;
+}) {
+  const person = firstName(row.employee.fullName);
+  return (
+    <PopoverContent align="start" className="w-[300px] gap-0 rounded-lg p-3">
+      <div className="flex items-center gap-2">
+        <span
+          aria-hidden="true"
+          className={cn(
+            'size-3 shrink-0 rounded-[2px]',
+            block.project && !block.away
+              ? 'project-block'
+              : 'border border-dashed border-ring bg-muted/50',
+          )}
+          style={block.project && !block.away ? projectColorStyle(block.project.id) : undefined}
+        />
+        <PopoverTitle className="min-w-0 flex-1 truncate text-sm font-semibold">
+          {name}
+        </PopoverTitle>
+        {block.project ? (
+          <TypeChip leave={block.away}>{TYPE_LABEL[block.project.type]}</TypeChip>
+        ) : null}
+        <PopoverClose render={<Button variant="ghost" size="icon-sm" aria-label="Close" />}>
+          <XIcon aria-hidden="true" />
+        </PopoverClose>
+      </div>
+      <p className="mt-0.5 text-xs text-muted-foreground">
+        {row.employee.fullName} · {timelineDayName(date)}
+      </p>
+      <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+        <dt className="text-xs leading-5 text-muted-foreground">Time</dt>
+        <dd className="num text-right text-[13px] leading-5">{time}</dd>
+        <dt className="text-xs leading-5 text-muted-foreground">Hours</dt>
+        <dd className="num text-right text-[13px] leading-5">{hours}</dd>
+      </dl>
+      {overbooked ? (
+        <Note icon={<TriangleAlertIcon className="text-overload" />}>
+          {person} is away this day: this work overbooks it.
+        </Note>
+      ) : null}
+      {overlaps.map((overlap) => {
+        const other = overlap.allocations.find((a) => a.allocationId !== block.allocationId);
+        return (
+          <Note key={`${overlap.startMinute}-${other?.allocationId}`} icon={<Layers2Icon />}>
+            Booked twice{' '}
+            {timeSpanText({ startMinute: overlap.startMinute, endMinute: overlap.endMinute })}, with{' '}
+            {other?.project.name}.
+          </Note>
+        );
+      })}
+      {outside ? (
+        <Note icon={<ClockFadingIcon />}>
+          {row.workingHours
+            ? `Partly or wholly outside ${person}’s working hours ${timeSpanText(row.workingHours)}.`
+            : `Outside working hours: ${person} has none this day.`}
+        </Note>
+      ) : null}
+      <p className="mt-3 border-t border-border pt-3 text-xs text-muted-foreground">
+        The timeline is view only.
+      </p>
+    </PopoverContent>
   );
 }
 

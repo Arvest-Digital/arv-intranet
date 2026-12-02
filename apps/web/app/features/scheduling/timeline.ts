@@ -1,7 +1,17 @@
-import type { TimelineBlock, TimelineRow, TimeOverlap, TimeSpan } from '@arv/contracts/scheduling';
+import type {
+  AllocationBar,
+  LeaveBar,
+  ProjectRef,
+  TimelineBlock,
+  TimelinePersonRow,
+  TimelineRow,
+  TimeOverlap,
+  TimeSpan,
+} from '@arv/contracts/scheduling';
 import { PATHS } from '~/shared/paths';
-import { addDays, isIsoDate, windowLimits } from './board';
+import { addDays, isIsoDate, lastWorkDay, windowLimits } from './board';
 import { dayName } from './day-view';
+import type { TimeScale } from './gesture';
 
 // The one-day timeline (schedule-daily-view AC-21, ADR-0001): its own route with `date=` and the
 // board's team and project filters, always grouped by resource. The server sends the blocks,
@@ -100,18 +110,12 @@ export type TimelineAxis = {
  * At least 08:00–18:00, widened to the whole hours around the earliest start and latest end shown:
  * every block and every working-hours band (AC-21).
  */
-export function timelineAxis(rows: ReadonlyArray<TimelineRow>): TimelineAxis {
+export function timelineAxis(spans: Iterable<TimeSpan>): TimelineAxis {
   let start = AXIS_START;
   let end = AXIS_END;
-  for (const row of rows) {
-    const spans = [
-      ...row.blocks.map((b) => b.span),
-      ...(row.workingHours ? [row.workingHours] : []),
-    ];
-    for (const span of spans) {
-      start = Math.min(start, Math.floor(span.startMinute / 60) * 60);
-      end = Math.max(end, Math.ceil(span.endMinute / 60) * 60);
-    }
+  for (const span of spans) {
+    start = Math.min(start, Math.floor(span.startMinute / 60) * 60);
+    end = Math.max(end, Math.ceil(span.endMinute / 60) * 60);
   }
   const hours: number[] = [];
   for (let m = start; m < end; m += 60) hours.push(m);
@@ -163,6 +167,198 @@ export function blockLanes(blocks: ReadonlyArray<TimelineBlock>): ReadonlyArray<
     ends[lane] = block.span.endMinute;
     return lane;
   });
+}
+
+// ---------- project rows on the day (schedule-effort-allocations D-15, AC-14, T18) ----------
+
+/**
+ * One allocation's part on the day: its time that day as a timeline block, the bar or leave it
+ * comes from, and whether it runs on other days too (its part here carries a «continues» mark).
+ */
+export type DayBlock = TimelineBlock & {
+  readonly source:
+    | { readonly kind: 'work'; readonly bar: AllocationBar }
+    | { readonly kind: 'leave'; readonly leave: LeaveBar };
+  readonly continuesBefore: boolean;
+  readonly continuesAfter: boolean;
+};
+
+/** One project row of a person on the day: its bars' parts that day. */
+export type DayProjectRow = {
+  readonly project: ProjectRef;
+  readonly blocks: ReadonlyArray<DayBlock>;
+};
+
+/** A person's day under their summary: one row per project, the leave row, and any overlaps. */
+export type TimelineDay = {
+  readonly projects: ReadonlyArray<DayProjectRow>;
+  readonly leave: ReadonlyArray<DayBlock>;
+  /** Work booked twice (old date-range rows; the queue never overlaps work, D-04). */
+  readonly overlaps: ReadonlyArray<TimeOverlap>;
+};
+
+/**
+ * A person row of the timeline read as the day draws it: each work bar's pieces on `date` as one
+ * block from its first piece's start to its last piece's end; leave covering the day filling the
+ * working hours (none on a day without them); the overlaps between work blocks.
+ */
+export function timelineDay(row: TimelinePersonRow, date: string): TimelineDay {
+  const hours = row.workingHours;
+  const outside = (span: TimeSpan) =>
+    hours === null
+      ? !row.incomplete
+      : span.startMinute < hours.startMinute || span.endMinute > hours.endMinute;
+  const workBlock = (bar: AllocationBar): DayBlock | null => {
+    const pieces = bar.pieces.filter((p) => p.date === date);
+    const first = pieces[0];
+    if (first === undefined) return null;
+    const span = {
+      startMinute: Math.min(...pieces.map((p) => p.startMinute)),
+      endMinute: Math.max(...pieces.map((p) => p.endMinute)),
+    };
+    return {
+      allocationId: bar.id,
+      project: bar.project,
+      away: false,
+      span,
+      minutes: pieces.reduce((sum, p) => sum + p.endMinute - p.startMinute, 0),
+      outsideWorkingHours: outside(span),
+      source: { kind: 'work', bar },
+      continuesBefore: bar.startsAt.date < date,
+      continuesAfter: lastWorkDay(bar) > date,
+    };
+  };
+  const projects = row.projects.map((r) => ({
+    project: r.project,
+    blocks: r.allocations
+      .map(workBlock)
+      .filter((b): b is DayBlock => b !== null)
+      .sort((a, b) => a.span.startMinute - b.span.startMinute),
+  }));
+  const leave =
+    hours === null
+      ? []
+      : row.leave
+          .filter((l) => l.startsOn <= date && l.endsOn >= date)
+          .map(
+            (l): DayBlock => ({
+              allocationId: l.id,
+              project: l.project,
+              away: true,
+              span: hours,
+              minutes: hours.endMinute - hours.startMinute,
+              outsideWorkingHours: false,
+              source: { kind: 'leave', leave: l },
+              continuesBefore: l.startsOn < date,
+              continuesAfter: l.endsOn > date,
+            }),
+          );
+  const work = projects
+    .flatMap((r) => r.blocks)
+    .sort((a, b) => a.span.startMinute - b.span.startMinute);
+  const overlaps = work.flatMap((first, i) =>
+    work.slice(i + 1).flatMap((second): TimeOverlap[] => {
+      const startMinute = Math.max(first.span.startMinute, second.span.startMinute);
+      const endMinute = Math.min(first.span.endMinute, second.span.endMinute);
+      if (startMinute >= endMinute || first.project === null || second.project === null) return [];
+      return [
+        {
+          date,
+          startMinute,
+          endMinute,
+          allocations: [
+            { allocationId: first.allocationId, project: first.project },
+            { allocationId: second.allocationId, project: second.project },
+          ],
+        },
+      ];
+    }),
+  );
+  return { projects, leave, overlaps };
+}
+
+/** Every span a day draws, to fit the axis to: the working hours and each block. */
+export const daySpans = (row: Pick<TimelinePersonRow, 'workingHours'>, day: TimelineDay) => [
+  ...(row.workingHours ? [row.workingHours] : []),
+  ...day.projects.flatMap((r) => r.blocks.map((b) => b.span)),
+  ...day.leave.map((b) => b.span),
+];
+
+/** Exact hours of a block: 135 → «2.25», 240 → «4». */
+export const blockHours = (minutes: number) => String(Number((minutes / 60).toFixed(2)));
+
+/**
+ * The timeline's time scale for the shared gesture layer (ADR-0003 «Steps per view»): 15 working
+ * minutes (`quarter`) over the one day shown. `track` measures the axis column at call time (it
+ * follows scroll); null before layout. A span reaching into another day is drawn to the axis edge.
+ */
+export function timelineScale({
+  date,
+  axis,
+  track,
+}: {
+  readonly date: string;
+  readonly axis: Pick<TimelineAxis, 'startMinute' | 'endMinute'>;
+  readonly track: () => { readonly left: number; readonly width: number } | null;
+}): TimeScale {
+  const length = axis.endMinute - axis.startMinute;
+  const clamp = (minute: number) => Math.min(axis.endMinute, Math.max(axis.startMinute, minute));
+  return {
+    scale: 'quarter',
+    from: date,
+    weeks: 1,
+    at: (clientX) => {
+      const t = track();
+      if (!t || t.width <= 0) return null;
+      const share = Math.min(1, Math.max(0, (clientX - t.left) / t.width));
+      return { date, minute: axis.startMinute + share * length };
+    },
+    extent: (span) => {
+      const t = track();
+      if (!t || t.width <= 0) return null;
+      const x = (minute: number) => t.left + ((minute - axis.startMinute) / length) * t.width;
+      const start =
+        span.startsAt.date < date
+          ? axis.startMinute
+          : span.startsAt.date > date
+            ? axis.endMinute
+            : clamp(span.startsAt.minute);
+      const end =
+        span.endsAt.date > date
+          ? axis.endMinute
+          : span.endsAt.date < date
+            ? axis.startMinute
+            : clamp(span.endsAt.minute);
+      return { left: x(start), right: x(end) };
+    },
+  };
+}
+
+/** A time range selected on empty space in a person's row (AC-12): what «New allocation» opens with. */
+export type TimeSelection = {
+  readonly employeeId: string;
+  /** The project of the row it was selected in; null on the person's summary row. */
+  readonly projectId: string | null;
+  readonly date: string;
+  readonly startMinute: number;
+  readonly endMinute: number;
+};
+
+const QUARTER = 15;
+
+/**
+ * The range between the press and the pointer, on the 15-minute grid and inside the axis: both ends
+ * round to the nearest quarter, either way round. Empty (start = end) when it spans no quarter.
+ */
+export function selectionRange(
+  axis: Pick<TimelineAxis, 'startMinute' | 'endMinute'>,
+  from: number,
+  to: number,
+): TimeSpan {
+  const snap = (minute: number) =>
+    Math.min(axis.endMinute, Math.max(axis.startMinute, Math.round(minute / QUARTER) * QUARTER));
+  const [a, b] = [snap(from), snap(to)].sort((x, y) => x - y) as [number, number];
+  return { startMinute: a, endMinute: b };
 }
 
 // ---------- the own day as a list (AC-30, phones) ----------

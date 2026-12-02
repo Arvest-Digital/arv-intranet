@@ -21,7 +21,6 @@ import {
   MyDayViewByPerson,
   MyScheduleByPerson,
   MyTimelineByPerson,
-  type Timeline,
   TimelineByPerson,
 } from '@arv/contracts/scheduling';
 import { PAGE_LIMIT_MAX } from '@arv/contracts/shared';
@@ -29,7 +28,7 @@ import { Schema } from 'effect';
 import { hc } from 'hono/client';
 import { API_BASE_URL, type ApiResult, bindingFetch, failure } from '../../shared/lib/api.server';
 import type { BoardParams, FilterOption, FreeParams } from './board';
-import { dayViewFromPersonRows, timelineFromPersonRows } from './person-rows';
+import { dayViewFromPersonRows } from './person-rows';
 import type { TimelineParams } from './timeline';
 
 // The schedule reads answer person rows (schedule-effort-allocations T12); the day view and
@@ -39,8 +38,7 @@ import type { TimelineParams } from './timeline';
 const decodeBoard = Schema.decodeUnknownSync(BoardByPerson);
 const decodeDayView = (json: unknown): DayView =>
   dayViewFromPersonRows(Schema.decodeUnknownSync(DayViewByPerson)(json));
-const decodeTimeline = (json: unknown): Timeline =>
-  timelineFromPersonRows(Schema.decodeUnknownSync(TimelineByPerson)(json));
+const decodeTimeline = Schema.decodeUnknownSync(TimelineByPerson);
 const decodeFreeList = Schema.decodeUnknownSync(FreeList);
 const decodeMySchedule = Schema.decodeUnknownSync(MyScheduleByPerson);
 const decodeSaveResult = Schema.decodeUnknownSync(AllocationSaveResult);
@@ -136,7 +134,7 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
      */
     async getTimeline(
       params: TimelineParams & { readonly date: string },
-    ): Promise<ApiResult<Timeline>> {
+    ): Promise<ApiResult<TimelineByPerson>> {
       const res = await scheduling.scheduling.timeline.$get({
         query: {
           date: params.date,
