@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
+import { groupByProject } from './board';
 import {
   dayCellView,
   dayPosition,
   halfHours,
   hourOverflowShare,
   hourPlace,
-  minutesPerDay,
+  projectDayTotals,
   selectionTerms,
   workingHoursScale,
 } from './day-view';
-import { DAYS, dayCell, dayViewFixture } from './test-data';
+import { DAYS, dayCell, weekDayView } from './test-data';
 
 describe('halfHours', () => {
   it('rounds to the nearest half hour (AC-01)', () => {
@@ -46,14 +47,18 @@ describe('dayCellView', () => {
   });
 });
 
-describe('minutesPerDay', () => {
-  it('spreads an interval over the working days it covers, skipping the holiday', () => {
-    const olena = dayViewFixture().rows[0];
-    const atlas = olena?.allocations[0];
-    if (!olena || !atlas) throw new Error('fixture');
-    expect(minutesPerDay(atlas, olena, DAYS).map((m) => m / 60)).toEqual([
-      4, 4, 4, 4, 4, 0, 0, 0, 4, 4, 0, 0, 0, 0,
-    ]);
+describe('projectDayTotals (AC-01b; schedule-effort-allocations T19)', () => {
+  it('totals the hours laid out on each project per day, and counts the people away under leave', () => {
+    const view = weekDayView();
+    const totals = Object.fromEntries(
+      groupByProject(view.rows).map((g) => [g.name, projectDayTotals(g, view.days)]),
+    );
+    // CRM discovery: Mon 09:00–17:00, Tue 09:00–14:00; Cobalt Thu; annual leave Fri.
+    expect(totals).toEqual({
+      'Atlas CRM': ['8', '5', '', '', '', '', ''],
+      'Cobalt billing': ['', '', '', '8', '', '', ''],
+      'Annual leave': ['', '', '', '', '1 away', '', ''],
+    });
   });
 });
 

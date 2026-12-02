@@ -23,7 +23,7 @@
 | [T16](./t16-weeks-board-project-rows-and-dnd.md) | Rebuild the weeks board as person summary + project rows + leave row with bars across weeks, and wire drag/resize at a working-day step | S2 | ui | TBD lead | L | T12, T15 | done |
 | [T17](./t17-day-view-project-rows-dnd-create.md) | Day view (week): replace lane packing with project rows, drag/resize at an hour step, select days to create with start + estimate | S2 | ui | TBD lead | M | T12, T15 | done |
 | [T18](./t18-timeline-project-rows-dnd-create.md) | Timeline (day): project rows, drag/resize at 15 minutes, and select a time range to create an allocation | S2 | ui | TBD lead | M | T12, T15, T14 | done |
-| [T19](./t19-projects-view-dnd.md) | Projects view: same bars and gestures on the board grouped by project (weeks and week zoom) | S2 | ui | TBD lead | M | T16, T17 | todo |
+| [T19](./t19-projects-view-dnd.md) | Projects view: same bars and gestures on the board grouped by project (weeks and week zoom) | S2 | ui | TBD lead | M | T16, T17 | done |
 | [T20](./t20-own-schedule-project-rows.md) | Own schedule (week and day): project rows and titles, read-only | S2 | ui | TBD lead | S | T12 | done |
 | [T21](./t21-history-and-reflow-notices.md) | Show the new history kinds and estimates, and replace overbooking warnings in employee-record and holiday dialogs with «what will move» | S2 | ui | TBD lead | M | T09, T12 | done |
 | [T22](./t22-e2e-effort-allocations.md) | E2E for the new model on every view, keyboard and axe; retire the obsolete overbooking/overlap specs; keep the 300 ms preview perf test | S3 | tests | TBD lead | L | T14, T16, T17, T18, T19, T20, T21 | todo |

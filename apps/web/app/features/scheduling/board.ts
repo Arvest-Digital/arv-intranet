@@ -4,8 +4,10 @@ import type {
   Board,
   BoardAllocation,
   BoardCell,
+  BoardPersonRow,
   BoardRow,
   LeaveBar,
+  ProjectRef,
 } from '@arv/contracts/scheduling';
 
 /** Sees every resource's schedule (AC-01). */
@@ -463,131 +465,112 @@ export const TYPE_LABEL: Record<ProjectType, string> = {
   leave: 'Leave',
 };
 
-/** One resource's week in a project group: hours on the project beside the whole-week state. */
-export type ProjectCell = {
-  /** Hours on this project, or null when none this week. */
-  readonly hours: string | null;
-  /** For leave groups: «Away · 2d» (or hours when the days can't be told apart). */
-  readonly away: string | null;
-  readonly week: CellView;
+/** What grouping by project reads of a person row, on any zoom: the person and their rows (D-15). */
+export type ProjectsRow = Pick<BoardPersonRow, 'employee' | 'projects' | 'leave'>;
+
+/** A person under a project: their bars on it share one row (T19). */
+export type ProjectGroupRow<R extends ProjectsRow> = {
+  readonly row: R;
+  /** Work bars on this project (none in a leave group). */
+  readonly bars: ReadonlyArray<AllocationBar>;
+  /** Leave bars of this type, or all leave the viewer may not name (none in a work group). */
+  readonly leave: ReadonlyArray<LeaveBar>;
 };
 
-export type ProjectGroupRow = {
-  readonly row: BoardRow;
-  readonly cells: ReadonlyArray<ProjectCell>;
-};
-
-export type ProjectGroup = {
+export type ProjectGroup<R extends ProjectsRow = BoardPersonRow> = {
   /** A project id, or «away» for the one group of leave the viewer may not name. */
   readonly key: string;
   readonly name: string;
   readonly type: ProjectType | null;
   readonly leave: boolean;
-  readonly rows: ReadonlyArray<ProjectGroupRow>;
-  /** Hours per week (leave excluded: leave groups show days away instead). */
-  readonly totals: ReadonlyArray<string>;
+  readonly rows: ReadonlyArray<ProjectGroupRow<R>>;
 };
 
 const AWAY_KEY = 'away';
 
 /**
- * The same board response regrouped by project (AC-02b): work projects by type then name, leave
- * after them; leave the viewer may not name (`project: null`) all goes into one «Away» group
- * (AC-29). Grouping is a view of the board's data, not another query.
+ * The person rows regrouped by project (AC-02b; schedule-effort-allocations D-12, T19): work
+ * projects by type then name, leave after them, each with one row per person holding their bars on
+ * it. Leave the viewer may not name (`project: null`) all goes into one «Away» group with no type
+ * (AC-21, AC-29). A view of the read's data, not another query; the same on weeks and week zoom.
  */
-export function groupByProject(board: Board): ReadonlyArray<ProjectGroup> {
+export function groupByProject<R extends ProjectsRow>(
+  rows: ReadonlyArray<R>,
+): ReadonlyArray<ProjectGroup<R>> {
   type Acc = {
     key: string;
     name: string;
     type: ProjectType | null;
     leave: boolean;
-    byRow: Map<BoardRow, BoardAllocation[]>;
+    byRow: Map<R, { bars: AllocationBar[]; leave: LeaveBar[] }>;
   };
   const groups = new Map<string, Acc>();
-  for (const row of board.rows) {
-    for (const allocation of row.allocations) {
-      const key = allocation.project?.id ?? AWAY_KEY;
-      let group = groups.get(key);
-      if (!group) {
-        group = {
-          key,
-          name: allocationName(allocation),
-          type: allocation.project?.type ?? null,
-          leave: allocation.away,
-          byRow: new Map(),
-        };
-        groups.set(key, group);
-      }
-      group.byRow.set(row, [...(group.byRow.get(row) ?? []), allocation]);
+  const entry = (row: R, project: ProjectRef | null, leave: boolean) => {
+    const key = project?.id ?? AWAY_KEY;
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        key,
+        name: project?.name ?? 'Away',
+        type: project?.type ?? null,
+        leave,
+        byRow: new Map(),
+      };
+      groups.set(key, group);
     }
+    let bars = group.byRow.get(row);
+    if (!bars) {
+      bars = { bars: [], leave: [] };
+      group.byRow.set(row, bars);
+    }
+    return bars;
+  };
+  for (const row of rows) {
+    for (const projectRow of row.projects) {
+      entry(row, projectRow.project, false).bars.push(...projectRow.allocations);
+    }
+    for (const l of row.leave) entry(row, l.project, true).leave.push(l);
   }
-
-  // Leave groups a resource has in each week: when more than one, days can't be split by type.
-  const leaveGroupsIn = (row: BoardRow, week: string) =>
-    [...groups.values()].filter(
-      (g) => g.leave && (g.byRow.get(row) ?? []).some((a) => minutesIn(a, week) > 0),
-    ).length;
-
   const rank = (g: Acc) => (g.type === null ? TYPE_ORDER.length : TYPE_ORDER.indexOf(g.type));
   return [...groups.values()]
     .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, 'en'))
-    .map((group) => {
-      const rows = [...group.byRow.entries()]
+    .map(({ byRow, ...group }) => ({
+      ...group,
+      rows: [...byRow.entries()]
         .sort(([a], [b]) => a.employee.fullName.localeCompare(b.employee.fullName, 'en'))
-        .map(([row, allocations]) => ({
-          row,
-          cells: board.weeks.map((week, i): ProjectCell => {
-            const cell = row.cells[i];
-            const minutes = allocations.reduce((sum, a) => sum + minutesIn(a, week), 0);
-            const weekView = cell ? cellView(cell) : cellView(emptyCell(week));
-            if (!group.leave) {
-              return {
-                hours: minutes > 0 ? `${hours(minutes)}h` : null,
-                away: null,
-                week: weekView,
-              };
-            }
-            const days = cell?.leaveDays ?? 0;
-            const away =
-              minutes <= 0 && days === 0
-                ? null
-                : days > 0 && leaveGroupsIn(row, week) <= 1
-                  ? `Away · ${days}d`
-                  : `Away · ${hours(minutes)}h`;
-            return { hours: null, away, week: weekView };
-          }),
-        }));
-      const totals = board.weeks.map((week, i) => {
-        if (group.leave) {
-          const days = rows.reduce(
-            (sum, r) => sum + (r.cells[i]?.away ? (r.row.cells[i]?.leaveDays ?? 0) : 0),
-            0,
-          );
-          return days > 0 ? `${days}d away` : '';
-        }
-        const minutes = [...group.byRow.values()]
-          .flat()
-          .reduce((sum, a) => sum + minutesIn(a, week), 0);
-        return minutes > 0 ? `${hours(minutes)}h` : '';
-      });
-      return {
-        key: group.key,
-        name: group.name,
-        type: group.type,
-        leave: group.leave,
-        rows,
-        totals,
-      };
-    });
+        .map(([row, { bars, leave }]) => ({ row, bars, leave })),
+    }));
 }
 
-const emptyCell = (weekStart: string): BoardCell => ({
-  weekStart,
-  state: 'non-working',
-  allocatedMinutes: 0,
-  capacityMinutes: 0,
-  leaveDays: 0,
-});
+/** Minutes of a bar in one week. */
+const weekMinutes = (bar: Pick<AllocationBar, 'minutesPerWeek'>, weekStart: string) =>
+  bar.minutesPerWeek.find((w) => w.weekStart === weekStart)?.minutes ?? 0;
+
+/**
+ * A project group's figure per week on the weeks board: the hours booked on it, or for leave the
+ * days away (leave is not work hours); empty when none.
+ */
+export function projectWeekTotals(
+  group: ProjectGroup<BoardPersonRow>,
+  weeks: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  return weeks.map((week, i) => {
+    if (group.leave) {
+      const days = group.rows.reduce(
+        (sum, r) =>
+          sum +
+          (r.leave.some((l) => weekMinutes(l, week) > 0) ? (r.row.cells[i]?.leaveDays ?? 0) : 0),
+        0,
+      );
+      return days > 0 ? `${days}d away` : '';
+    }
+    const minutes = group.rows.reduce(
+      (sum, r) => sum + r.bars.reduce((s, bar) => s + weekMinutes(bar, week), 0),
+      0,
+    );
+    return minutes > 0 ? `${hours(minutes)}h` : '';
+  });
+}
 
 // ---------- project rows on the weeks board (schedule-effort-allocations D-15, AC-14) ----------
 

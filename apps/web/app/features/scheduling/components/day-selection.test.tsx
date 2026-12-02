@@ -245,9 +245,12 @@ describe('selecting days (AC-09)', () => {
     expect(describedBy && document.getElementById(describedBy)?.textContent).toBe(state);
   });
 
-  it('prefills the project of a by-project row', async () => {
+  it('prefills the project of a by-project row, with the start and estimate of the selection (T19, AC-13)', async () => {
     const value = editing();
-    const user = renderGrid(value, <ProjectDayGrid data={dayViewFixture()} today={TODAY} />);
+    const user = renderGrid(
+      value,
+      <ProjectDayGrid data={dayViewByPerson(dayViewFixture())} today={TODAY} />,
+    );
     // Olena sits under Atlas CRM and under Annual leave: her Atlas row comes first.
     const [atlasRow] = screen.getAllByRole('button', {
       name: 'Select Tue 17 Nov for Olena Kovalenko',
@@ -264,6 +267,9 @@ describe('selecting days (AC-09)', () => {
       projectId: ATLAS.id,
       from: '2026-11-17',
       to: '2026-11-17',
+      // Tuesday's working-day start and its 8 working hours, as on the person's own row.
+      startsAtMinute: 540,
+      estimateMinutes: 480,
     });
   });
 

@@ -1,35 +1,15 @@
 import type {
   AllocationBar,
-  Board,
   BoardAllocation,
-  BoardByPerson,
   BoardPersonRow,
-  BoardRow,
-  DayView,
-  DayViewByPerson,
-  DayViewPersonRow,
-  DayViewRow,
   LeaveBar,
-  MyTimeline,
-  MyTimelineByPerson,
-  Timeline,
-  TimelineBlock,
-  TimelineByPerson,
-  TimelinePersonRow,
-  TimelineRow,
-  TimeOverlap,
 } from '@arv/contracts/scheduling';
 import { withEffort } from './allocation';
 
-// Bridge, until the views move to project rows (schedule-effort-allocations T16–T20): the api now
-// answers every schedule read with person rows (projects[] + leave[], T12); the components still
-// draw the flat allocation list of schedule-daily-view. These map the new answers onto the old
-// shapes, one segment per laid-out day for work and the whole-day range for leave. Delete this file
-// once the last view reads `projects` / `leave` itself. The own schedule's week and day zooms read
-// them (T20); its desktop timeline still draws the shared timeline grid through
-// `myTimelineFromPersonRows` until T18 moves that grid. The weeks board by people reads them
-// (T16); its by-project grouping still regroups `boardFromPersonRows` until T19, and its bars open
-// the details and the edit form with `barAllocation` / `leaveAllocation`.
+// Every view reads the api's person rows (projects[] + leave[], schedule-effort-allocations T12)
+// as they come (T16–T20). What is left here maps a bar onto the allocation shape that the details
+// popover, the allocation form and the 1-week detail cell still take: one segment per run of
+// laid-out days for work, the whole-day range for leave.
 
 type PersonRows = Pick<BoardPersonRow, 'projects' | 'leave'>;
 
@@ -107,104 +87,3 @@ export const flatAllocations = (rows: PersonRows): ReadonlyArray<BoardAllocation
   ...rows.projects.flatMap((row) => row.allocations.map(barAllocation)),
   ...rows.leave.map(leaveAllocation),
 ];
-
-const boardRow = ({ projects, leave, ...row }: BoardPersonRow): BoardRow => ({
-  ...row,
-  allocations: flatAllocations({ projects, leave }),
-});
-
-const dayViewRow = ({ projects, leave, ...row }: DayViewPersonRow): DayViewRow => ({
-  ...row,
-  allocations: flatAllocations({ projects, leave }),
-});
-
-/**
- * One day of a person as timeline blocks: each work piece on `date` at its time, leave on a leave
- * day filling the working hours.
- */
-const timelineRow = (date: string, row: TimelinePersonRow): TimelineRow => {
-  const hours = row.workingHours;
-  const outside = (start: number, end: number) =>
-    hours === null ? !row.incomplete : start < hours.startMinute || end > hours.endMinute;
-  const pieces = row.projects.flatMap((r) =>
-    r.allocations.flatMap((bar) =>
-      bar.pieces
-        .filter((p) => p.date === date)
-        .map((p) => ({
-          allocationId: bar.id,
-          project: bar.project,
-          span: { startMinute: p.startMinute, endMinute: p.endMinute },
-        })),
-    ),
-  );
-  const work = pieces.map(
-    ({ allocationId, project, span }): TimelineBlock => ({
-      allocationId,
-      project,
-      away: false,
-      span,
-      minutes: span.endMinute - span.startMinute,
-      outsideWorkingHours: outside(span.startMinute, span.endMinute),
-    }),
-  );
-  const leave =
-    hours === null || !row.day.away
-      ? []
-      : row.leave
-          .filter((bar) => bar.startsOn <= date && bar.endsOn >= date)
-          .map(
-            (bar): TimelineBlock => ({
-              allocationId: bar.id,
-              project: bar.project,
-              away: true,
-              span: hours,
-              minutes: hours.endMinute - hours.startMinute,
-              outsideWorkingHours: false,
-            }),
-          );
-  // Work never overlaps under the queue (D-04); rows of the date range model still can.
-  const byStart = [...pieces].sort((a, b) => a.span.startMinute - b.span.startMinute);
-  const overlaps = byStart.flatMap((first, i) =>
-    byStart.slice(i + 1).flatMap((second): TimeOverlap[] => {
-      const startMinute = Math.max(first.span.startMinute, second.span.startMinute);
-      const endMinute = Math.min(first.span.endMinute, second.span.endMinute);
-      if (startMinute >= endMinute) return [];
-      const side = ({ allocationId, project }: (typeof pieces)[number]) => ({
-        allocationId,
-        project,
-      });
-      return [{ date, startMinute, endMinute, allocations: [side(first), side(second)] }];
-    }),
-  );
-  const { projects: _projects, leave: _leave, ...summary } = row;
-  return {
-    ...summary,
-    blocks: [...leave, ...work].sort(
-      (a, b) =>
-        a.span.startMinute - b.span.startMinute ||
-        Number(b.away) - Number(a.away) ||
-        a.span.endMinute - b.span.endMinute,
-    ),
-    overlaps,
-  };
-};
-
-export const boardFromPersonRows = ({ rows, ...board }: BoardByPerson): Board => ({
-  ...board,
-  rows: rows.map(boardRow),
-});
-
-export const dayViewFromPersonRows = ({ rows, ...view }: DayViewByPerson): DayView => ({
-  ...view,
-  rows: rows.map(dayViewRow),
-});
-
-export const timelineFromPersonRows = ({ date, rows }: TimelineByPerson): Timeline => ({
-  date,
-  rows: rows.map((row) => timelineRow(date, row)),
-});
-
-export const myTimelineFromPersonRows = ({ date, row }: MyTimelineByPerson): MyTimeline => ({
-  date,
-  row: timelineRow(date, row),
-});

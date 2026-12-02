@@ -138,7 +138,25 @@ describe('board by people', () => {
   });
 });
 
-describe('board by project (AC-02b)', () => {
+describe('board by project (AC-02b; schedule-effort-allocations T19)', () => {
+  const asViewer = (grid: React.ReactNode) => (
+    <AllocationEditingContext.Provider
+      value={{ canEdit: false, today: '2026-11-18', open: vi.fn(), openHistory: vi.fn() }}
+    >
+      {grid}
+    </AllocationEditingContext.Provider>
+  );
+  const groupHeaders = () =>
+    screen
+      .getAllByRole('rowheader')
+      .filter((h) => h.getAttribute('scope') === 'rowgroup')
+      .map((h) => h.textContent);
+  const rowHeaders = () =>
+    screen
+      .getAllByRole('rowheader')
+      .filter((h) => h.getAttribute('scope') === 'row')
+      .map((h) => h.getAttribute('aria-label'));
+
   it('totals projects per week and puts redacted leave in one «Away» group', () => {
     const b = board([
       row(
@@ -154,21 +172,55 @@ describe('board by project (AC-02b)', () => {
         [allocation(COBALT, [[W47, 16]]), allocation(null, [[W47, 24]], true)],
       ),
     ]);
-    renderAt(<ProjectGrid board={b} currentMonday={W47} />);
-    const groupHeaders = screen
-      .getAllByRole('rowheader')
-      .filter((h) => h.getAttribute('scope') === 'rowgroup');
-    expect(groupHeaders.map((h) => h.textContent)).toEqual([
-      'Cobalt billingClient1 person',
-      'Away2 people',
-    ]);
+    renderAt(asViewer(<ProjectGrid board={boardByPerson(b)} currentMonday={W47} />));
+    expect(groupHeaders()).toEqual(['Cobalt billingClient1 person', 'Away2 people']);
     expect(screen.getByTitle('Cobalt billing, W47 2026: 16h booked')).toBeTruthy();
     expect(screen.getByText('4d away')).toBeTruthy();
-    expect(screen.getByText('Away · 3d')).toBeTruthy();
-    // Hours on the project beside the whole-week state.
-    const cobalt = screen.getByRole('cell', { name: /Taras Melnyk, W47 2026: Cobalt billing 16h/ });
-    expect(cobalt.textContent).toContain('Fully booked');
-    expect(cobalt.textContent).toContain('40/40');
+  });
+
+  it('draws project → person rows with each person’s bars on that project, placed by day as on the board by people', () => {
+    renderAt(asViewer(<ProjectGrid board={weeksBoard()} currentMonday={W47} />));
+    screen.getByRole('table', { name: 'Schedule by project, one column per week' });
+    expect(groupHeaders()).toEqual([
+      'Atlas CRMClient1 person',
+      'Cobalt billingClient1 person',
+      'Sick leaveLeave1 person',
+    ]);
+    expect(rowHeaders()).toEqual([
+      'Atlas CRM · Olena Kovalenko',
+      'Cobalt billing · Olena Kovalenko',
+      'Sick leave · Olena Kovalenko',
+    ]);
+    const atlasRow = document.querySelector('[data-row="Atlas CRM · Olena Kovalenko"]');
+    expect(atlasRow?.querySelectorAll('[data-bar]')).toHaveLength(1);
+    const bar = screen.getByRole('button', {
+      name: 'CRM discovery 40h estimate, Atlas CRM, Wed 18 Nov 09:00 – Tue 24 Nov 17:00. Open details',
+    });
+    expect(bar.closest<HTMLElement>('[data-place]')?.dataset.place).toBe('2+7');
+    // The overflow mark carries over (AC-08).
+    expect(
+      screen.getByRole('button', {
+        name: 'Cobalt billing 16h estimate, Wed 25 Nov 09:00 – Thu 26 Nov 17:00, needs attention. Open details',
+      }),
+    ).toBeTruthy();
+    const leave = screen.getByRole('button', { name: 'Sick leave, Fri 27 Nov. Open details' });
+    expect(leave.closest('[data-row]')?.getAttribute('data-row')).toBe(
+      'Sick leave · Olena Kovalenko',
+    );
+  });
+
+  it('puts leave under the redacted «Away» group for a viewer who may not see its type (AC-21)', () => {
+    renderAt(
+      asViewer(<ProjectGrid board={weeksBoard({ leaveReasons: false })} currentMonday={W47} />),
+    );
+    expect(groupHeaders()).toEqual([
+      'Atlas CRMClient1 person',
+      'Cobalt billingClient1 person',
+      'Away1 person',
+    ]);
+    const leave = screen.getByRole('button', { name: 'Away, Fri 27 Nov. Open details' });
+    expect(leave.closest('[data-row]')?.getAttribute('data-row')).toBe('Away · Olena Kovalenko');
+    expect(screen.queryByText(/Sick leave/)).toBeNull();
   });
 });
 
@@ -413,7 +465,11 @@ describe('weeks board project rows (D-15, AC-14, AC-08, AC-21)', () => {
   });
 });
 
-describe('weeks board gestures (AC-09, AC-10; ADR-0003)', () => {
+// The same bars and gestures on both groupings: by people (T16) and by project (T19, D-12).
+describe.each([
+  ['by people', PeopleGrid],
+  ['by project', ProjectGrid],
+] as const)('weeks board gestures %s (AC-09, AC-10; ADR-0003)', (_grouping, Grid) => {
   // jsdom has no layout: the first week header is 700 px wide from x = 0, so a day is 100 px and
   // the gesture kit's `x(day)` counts days from Mon 16 Nov; bar roots are 100 px wide.
   const realRect = HTMLElement.prototype.getBoundingClientRect;
@@ -503,7 +559,7 @@ describe('weeks board gestures (AC-09, AC-10; ADR-0003)', () => {
         path: '/schedule',
         Component: () => (
           <AllocationEditingContext.Provider value={value}>
-            <PeopleGrid board={weeksBoard()} currentMonday={W47} />
+            <Grid board={weeksBoard()} currentMonday={W47} />
           </AllocationEditingContext.Provider>
         ),
       },

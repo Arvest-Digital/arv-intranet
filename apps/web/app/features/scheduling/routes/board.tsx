@@ -59,7 +59,6 @@ import { LeaveDialog, type LeaveDialogState } from '../components/leave-dialog';
 import { dayName } from '../day-view';
 import type { FreeListResult } from '../free-list';
 import type { Notice } from '../gesture';
-import { boardFromPersonRows, dayViewFromPersonRows } from '../person-rows';
 import { schedulingGateway } from '../scheduling.server';
 import { timelineHref } from '../timeline';
 import type { Route } from './+types/board';
@@ -272,22 +271,6 @@ function BoardScreen({
   const { params, today, teams, projects, free } = loaderData;
   const shown = loaderData.kind === 'day' ? loaderData.view : loaderData.board;
   const rows: ReadonlyArray<BoardPersonRow | DayViewPersonRow> = shown.rows;
-  // The by-project grouping still regroups the flat allocation list until T19.
-  const byProject = useMemo(
-    () =>
-      loaderData.kind === 'board' && params.view === 'project'
-        ? boardFromPersonRows(loaderData.board)
-        : null,
-    [loaderData, params.view],
-  );
-  // The day view's by-project grouping too (the people grid reads the person rows, T17).
-  const dayByProject = useMemo(
-    () =>
-      loaderData.kind === 'day' && params.view === 'project'
-        ? dayViewFromPersonRows(loaderData.view)
-        : null,
-    [loaderData, params.view],
-  );
   const permissions = me?.permissions ?? [];
   const canEdit = permissions.includes(EDIT_ALLOCATIONS);
   const canSeeLeaveReasons = permissions.includes(SEE_LEAVE_REASONS);
@@ -317,8 +300,8 @@ function BoardScreen({
         setRefused(null);
         setDialog(state);
       },
-      // Dragging bars (schedule-effort-allocations ADR-0003) on the day view and the weeks board by
-      // people (T16); how a gesture ended shows above the grid.
+      // Dragging bars (schedule-effort-allocations ADR-0003) on the weeks board and the day view, by
+      // people (T16, T17) or by project (T19); how a gesture ended shows above the grid.
       gestures: {
         report: (notice: Notice) => {
           setDone(notice.tone === 'done' ? notice.text : null);
@@ -467,16 +450,12 @@ function BoardScreen({
               />
             ) : loaderData.kind === 'day' ? (
               params.view === 'project' ? (
-                <ProjectDayGrid
-                  data={dayByProject ?? dayViewFromPersonRows(loaderData.view)}
-                  today={today}
-                  dayHref={timelineOf}
-                />
+                <ProjectDayGrid data={loaderData.view} today={today} dayHref={timelineOf} />
               ) : (
                 <PeopleDayGrid data={loaderData.view} today={today} dayHref={timelineOf} />
               )
-            ) : byProject ? (
-              <ProjectGrid board={byProject} currentMonday={currentMonday} />
+            ) : params.view === 'project' ? (
+              <ProjectGrid board={loaderData.board} currentMonday={currentMonday} />
             ) : (
               <PeopleGrid board={loaderData.board} currentMonday={currentMonday} />
             )}

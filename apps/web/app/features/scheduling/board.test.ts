@@ -12,6 +12,7 @@ import {
   overflowShare,
   parseBoardParams,
   placeDays,
+  projectWeekTotals,
   windowDays,
   windowLabel,
   windowNav,
@@ -21,6 +22,7 @@ import {
   ATLAS,
   allocation,
   board,
+  boardByPerson,
   COBALT,
   cell,
   everyStateBoard,
@@ -266,57 +268,66 @@ describe('group by team', () => {
   });
 });
 
-describe('group by project (AC-02b)', () => {
-  it('totals each project per week and puts each resource beside their whole-week state', () => {
-    const groups = groupByProject(everyStateBoard());
+describe('group by project (AC-02b; schedule-effort-allocations T19)', () => {
+  it('groups the person rows by project with each person’s bars on it, and totals each week', () => {
+    const b = boardByPerson(everyStateBoard());
+    const groups = groupByProject(b.rows);
     const atlas = groups.find((g) => g.key === ATLAS.id);
-    expect(atlas?.totals).toEqual(['40h', '48h']);
-    expect(atlas?.rows.map((r) => r.row.employee.fullName)).toEqual([
+    if (!atlas) throw new Error('no Atlas group');
+    expect(projectWeekTotals(atlas, b.weeks)).toEqual(['40h', '48h']);
+    expect(atlas.rows.map((r) => r.row.employee.fullName)).toEqual([
       'Andrii Shevchenko',
       'Olena Kovalenko',
       'Taras Melnyk',
     ]);
-    const taras = atlas?.rows.find((r) => r.row.employee.fullName === 'Taras Melnyk');
-    expect(taras?.cells.map((c) => [c.hours, c.week.label, c.week.figure])).toEqual([
-      ['24h', 'Overbooked', '48/40'],
-      ['24h', 'Fully booked', '40/40'],
-    ]);
+    const taras = atlas.rows.find((r) => r.row.employee.fullName === 'Taras Melnyk');
+    expect(taras?.bars.map((bar) => bar.project.id)).toEqual([ATLAS.id]);
+    expect(taras?.leave).toEqual([]);
   });
 
-  it('puts all leave the viewer may not name into one «Away» group, after the projects (AC-29)', () => {
-    const b = board([
-      row(
-        1,
-        'Olena Kovalenko',
-        [cell(W47, 'partly-booked', 8, 40, 1), cell(W48, 'free', 0, 40)],
-        [allocation(null, [[W47, 8]], true)],
-      ),
-      row(
-        2,
-        'Taras Melnyk',
-        [cell(W47, 'partly-booked', 40, 40, 3), cell(W48, 'free', 0, 40)],
-        [allocation(COBALT, [[W47, 16]]), allocation(null, [[W47, 24]], true)],
-      ),
-    ]);
-    const groups = groupByProject(b);
+  it('puts all leave the viewer may not name into one «Away» group, after the projects (AC-21, AC-29)', () => {
+    const b = boardByPerson(
+      board([
+        row(
+          1,
+          'Olena Kovalenko',
+          [cell(W47, 'partly-booked', 8, 40, 1), cell(W48, 'free', 0, 40)],
+          [allocation(null, [[W47, 8]], true)],
+        ),
+        row(
+          2,
+          'Taras Melnyk',
+          [cell(W47, 'partly-booked', 40, 40, 3), cell(W48, 'free', 0, 40)],
+          [allocation(COBALT, [[W47, 16]]), allocation(null, [[W47, 24]], true)],
+        ),
+      ]),
+    );
+    const groups = groupByProject(b.rows);
     expect(groups.map((g) => g.name)).toEqual(['Cobalt billing', 'Away']);
     const away = groups[1];
-    expect(away?.type).toBeNull();
-    expect(away?.rows.map((r) => r.cells[0]?.away)).toEqual(['Away · 1d', 'Away · 3d']);
+    if (!away) throw new Error('no Away group');
+    expect(away.type).toBeNull();
+    expect(away.leave).toBe(true);
+    expect(away.rows.map((r) => [r.bars.length, r.leave.length])).toEqual([
+      [0, 1],
+      [0, 1],
+    ]);
     // Leave is not work: the group shows days away, not hours.
-    expect(away?.totals).toEqual(['4d away', '']);
+    expect(projectWeekTotals(away, b.weeks)).toEqual(['4d away', '']);
   });
 
   it('names leave projects for viewers who may see the leave type', () => {
-    const b = board([
-      row(
-        1,
-        'Olena Kovalenko',
-        [cell(W47, 'partly-booked', 8, 40, 1), cell(W48, 'free', 0, 40)],
-        [allocation(SICK, [[W47, 8]], true), allocation(ATLAS, [[W48, 8]])],
-      ),
-    ]);
-    expect(groupByProject(b).map((g) => [g.name, g.leave])).toEqual([
+    const b = boardByPerson(
+      board([
+        row(
+          1,
+          'Olena Kovalenko',
+          [cell(W47, 'partly-booked', 8, 40, 1), cell(W48, 'free', 0, 40)],
+          [allocation(SICK, [[W47, 8]], true), allocation(ATLAS, [[W48, 8]])],
+        ),
+      ]),
+    );
+    expect(groupByProject(b.rows).map((g) => [g.name, g.leave])).toEqual([
       ['Atlas CRM', false],
       ['Sick leave', true],
     ]);
