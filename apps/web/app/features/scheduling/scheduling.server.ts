@@ -31,7 +31,7 @@ import type { TimelineParams } from './timeline';
 
 // The schedule reads answer person rows (schedule-effort-allocations T12). The weeks board (T16),
 // the day view (T17), the timeline (T18) and the own schedule (T20) read them as they come; the
-// board's and the day view's by-project groupings bridge them in the view until T19.
+// by-project groupings of the board and the day view regroup the same rows (T19).
 const decodeBoard = Schema.decodeUnknownSync(BoardByPerson);
 const decodeDayView = Schema.decodeUnknownSync(DayViewByPerson);
 const decodeTimeline = Schema.decodeUnknownSync(TimelineByPerson);

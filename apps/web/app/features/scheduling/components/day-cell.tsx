@@ -68,29 +68,6 @@ export function DayCellContent({ view }: { view: DayCellView }) {
 }
 
 /**
- * The whole-day figure beside a resource's hours on a project (AC-01b): quieter, the icon and
- * figure only, its label for screen readers.
- */
-export function DayFigure({ view }: { view: DayCellView }) {
-  return (
-    <span
-      title={view.description}
-      className={cn(
-        'flex min-w-0 items-center gap-1 text-xs whitespace-nowrap',
-        view.kind === 'overbooked' || view.kind === 'needs-attention'
-          ? 'font-medium'
-          : 'text-muted-foreground',
-      )}
-    >
-      <StateIcon kind={view.kind} className="size-3" />
-      <span className="sr-only">{view.label}</span>
-      <span className="num truncate">{view.figure}</span>
-      <BookedTwice view={view} />
-    </span>
-  );
-}
-
-/**
  * The time-overlap mark on a day (schedule-daily-view AC-25): the icon, its label for screen
  * readers and in the cell's tooltip (the day columns are too narrow for the words).
  */

@@ -1,34 +1,29 @@
-import type { ProjectType } from '@arv/contracts/projects';
 import type {
   AllocationBar,
-  AllocationSegment,
-  BoardAllocation,
   DayCell,
-  DayView,
+  DayViewByPerson,
   DayViewPersonRow,
-  DayViewRow,
 } from '@arv/contracts/scheduling';
-import { intervalMinutes } from './allocation';
 import {
-  allocationName,
   type CellKind,
   dayMonth,
   isoWeek,
   NO_TEAM,
+  type ProjectGroup,
   STATE_LABEL,
   type StateKind,
-  TYPE_ORDER,
   weekdayIndex,
   weekdayShort,
 } from './board';
 import type { Instant, Span, TimeScale } from './gesture';
 
 // The day view (schedule-daily-view AC-01, AC-01b, AC-05): the server sends one cell per
-// resource-day, the same week figures as the board and the allocations; this module only shapes
-// them for display. Figures are exact minutes and are rounded here, to the half hour.
+// resource-day, the same week figures as the board and the person rows (projects and leave); this
+// module only shapes them for display. Figures are exact minutes and are rounded here, to the half
+// hour.
 
-/** The rows and days a day grid draws: a `DayView`, or the own `MyDayView` with its one row. */
-export type DayGridData = Pick<DayView, 'from' | 'to' | 'days' | 'rows'>;
+/** The window a day grid draws: a day view's answer, or the own schedule's days. */
+export type DayGridData = Pick<DayViewByPerson, 'from' | 'to' | 'days'>;
 
 // ---------- dates ----------
 
@@ -134,36 +129,6 @@ export function dayCellView(cell: DayCell): DayCellView {
     timeOverlap: cell.timeOverlap,
     description: parts.filter(Boolean).join(' · '),
   };
-}
-
-/** A working day for an allocation's hours: capacity above zero (unknown: Monday to Friday). */
-const isWorkingDay = (cell: DayCell | undefined, date: string) =>
-  cell
-    ? cell.capacityMinutes === null
-      ? weekdayIndex(date) < 5
-      : cell.capacityMinutes > 0
-    : false;
-
-const covers = (segment: AllocationSegment, date: string) =>
-  segment.startsOn <= date && date <= segment.endsOn;
-
-/**
- * One work allocation's minutes on each day of the window (AC-01b): its daily interval's length on
- * every working day a segment covers (schedule-daily-view ADR-0002). Leave has none.
- */
-export function minutesPerDay(
-  allocation: BoardAllocation,
-  row: Pick<DayViewRow, 'days'>,
-  days: ReadonlyArray<string>,
-): ReadonlyArray<number> {
-  if (allocation.away) return days.map(() => 0);
-  const cellOf = new Map(row.days.map((c) => [c.date, c]));
-  const working = (date: string) => isWorkingDay(cellOf.get(date), date);
-  return days.map((date) => {
-    if (!working(date)) return 0;
-    const segment = allocation.segments.find((s) => covers(s, date));
-    return segment ? (intervalMinutes(segment) ?? 0) : 0;
-  });
 }
 
 // ---------- hours in day cells (schedule-effort-allocations T17; D-13, AC-09, AC-10, AC-13) ----------
@@ -313,9 +278,9 @@ export type DayGroupTotal = {
 };
 
 /** What grouping by team reads of a day-view row: the person and their days. */
-type DayTeamRow = Pick<DayViewRow, 'employee' | 'days'>;
+type DayTeamRow = Pick<DayViewPersonRow, 'employee' | 'days'>;
 
-export type DayTeamGroup<R extends DayTeamRow = DayViewRow> = {
+export type DayTeamGroup<R extends DayTeamRow = DayViewPersonRow> = {
   readonly name: string;
   readonly rows: ReadonlyArray<R>;
   readonly totals: ReadonlyArray<DayGroupTotal>;
@@ -362,122 +327,38 @@ export function groupDaysByTeam<R extends DayTeamRow>(data: {
     }));
 }
 
-// ---------- by project (AC-01b) ----------
-
-/** One resource-day in a project group: hours on the project beside the whole-day figure. */
-export type DayProjectCell = {
-  /** Hours on this project («4»), or null when none that day. */
-  readonly hours: string | null;
-  /** For leave groups: the resource is away that day under this group. */
-  readonly away: boolean;
-  readonly day: DayCellView;
-};
-
-export type DayProjectRow = {
-  readonly row: DayViewRow;
-  readonly cells: ReadonlyArray<DayProjectCell>;
-};
-
-export type DayProjectGroup = {
-  /** A project id, or «away» for the one group of leave the viewer may not name (AC-05). */
-  readonly key: string;
-  readonly name: string;
-  readonly type: ProjectType | null;
-  readonly leave: boolean;
-  readonly rows: ReadonlyArray<DayProjectRow>;
-  /** Hours per day (leave excluded: leave groups count the people away). */
-  readonly totals: ReadonlyArray<string>;
-};
-
-const AWAY_KEY = 'away';
-
-const isLeaveDay = (allocation: BoardAllocation, date: string) =>
-  allocation.segments.some((s) => s.startsAtMinute === null && covers(s, date));
+// ---------- by project (AC-01b; schedule-effort-allocations T19) ----------
 
 /**
- * The same day-view response regrouped by project (AC-01b): work projects by type then name, leave
- * after them. Rows arrive redacted, so leave the viewer may not name (`project: null`) all falls
- * into one «Away» group with no leave type (AC-05). A view of the data, not another query.
+ * A project group's figure per day on the week view (AC-01b): the hours laid out on it that day
+ * (its bars' pieces), or for leave how many people are away under it; empty when none.
  */
-export function groupDaysByProject(data: DayGridData): ReadonlyArray<DayProjectGroup> {
-  type Acc = {
-    key: string;
-    name: string;
-    type: ProjectType | null;
-    leave: boolean;
-    byRow: Map<DayViewRow, BoardAllocation[]>;
-  };
-  const groups = new Map<string, Acc>();
-  for (const row of data.rows) {
-    for (const allocation of row.allocations) {
-      const key = allocation.project?.id ?? AWAY_KEY;
-      let group = groups.get(key);
-      if (!group) {
-        group = {
-          key,
-          name: allocationName(allocation),
-          type: allocation.project?.type ?? null,
-          leave: allocation.away,
-          byRow: new Map(),
-        };
-        groups.set(key, group);
-      }
-      group.byRow.set(row, [...(group.byRow.get(row) ?? []), allocation]);
+export function projectDayTotals(
+  group: ProjectGroup<DayViewPersonRow>,
+  days: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  return days.map((date, i) => {
+    if (group.leave) {
+      const away = group.rows.filter(
+        (r) =>
+          (r.row.days[i]?.away ?? false) &&
+          r.leave.some((l) => l.startsOn <= date && date <= l.endsOn),
+      ).length;
+      return away > 0 ? `${away} away` : '';
     }
-  }
-
-  const rank = (g: Acc) => (g.type === null ? TYPE_ORDER.length : TYPE_ORDER.indexOf(g.type));
-  return [...groups.values()]
-    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, 'en'))
-    .map((group) => {
-      const perRow = [...group.byRow.entries()]
-        .sort(([a], [b]) => a.employee.fullName.localeCompare(b.employee.fullName, 'en'))
-        .map(([row, allocations]) => {
-          const minutes = data.days.map(() => 0);
-          for (const allocation of allocations) {
-            minutesPerDay(allocation, row, data.days).forEach((m, i) => {
-              minutes[i] = (minutes[i] ?? 0) + m;
-            });
-          }
-          const cells = data.days.map((date, i): DayProjectCell => {
-            const cell = row.days[i];
-            const day = dayCellView(cell ?? emptyDay(date));
-            const m = minutes[i] ?? 0;
-            return {
-              hours: !group.leave && m > 0 ? halfHours(m) : null,
-              away:
-                group.leave &&
-                (cell?.away ?? false) &&
-                allocations.some((a) => isLeaveDay(a, date)),
-              day,
-            };
-          });
-          return { row, cells, minutes };
-        });
-      const totals = data.days.map((_, i) => {
-        if (group.leave) {
-          const away = perRow.filter((r) => r.cells[i]?.away).length;
-          return away > 0 ? `${away} away` : '';
-        }
-        const sum = perRow.reduce((s, r) => s + (r.minutes[i] ?? 0), 0);
-        return sum > 0 ? halfHours(sum) : '';
-      });
-      return {
-        key: group.key,
-        name: group.name,
-        type: group.type,
-        leave: group.leave,
-        rows: perRow.map(({ row, cells }) => ({ row, cells })),
-        totals,
-      };
-    });
+    const minutes = group.rows.reduce(
+      (sum, r) =>
+        sum +
+        r.bars.reduce(
+          (s, bar) =>
+            s +
+            bar.pieces
+              .filter((p) => p.date === date)
+              .reduce((m, p) => m + p.endMinute - p.startMinute, 0),
+          0,
+        ),
+      0,
+    );
+    return minutes > 0 ? halfHours(minutes) : '';
+  });
 }
-
-const emptyDay = (date: string): DayCell => ({
-  date,
-  state: 'non-working',
-  allocatedMinutes: 0,
-  capacityMinutes: 0,
-  away: false,
-  timeOverlap: false,
-});

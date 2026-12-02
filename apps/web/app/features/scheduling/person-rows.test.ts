@@ -1,8 +1,8 @@
-import type { AllocationBar, TimelineByPerson } from '@arv/contracts/scheduling';
+import type { AllocationBar } from '@arv/contracts/scheduling';
 import { describe, expect, it } from 'vitest';
-import { flatAllocations, timelineFromPersonRows } from './person-rows';
+import { flatAllocations } from './person-rows';
 
-// The bridge from the api's person rows (T12) to the flat lists the views still draw (T16–T20).
+// A bar as the allocation shape the details, the form and the 1-week detail cell take (T12).
 
 const ATLAS = {
   id: '01933b8e-0000-7000-8000-000000000501',
@@ -38,7 +38,7 @@ const bar: AllocationBar = {
   ...changed,
 };
 
-describe('person rows bridge', () => {
+describe('person rows as allocations', () => {
   it('turns pieces into segments, joining back-to-back days at the same time', () => {
     const twoDays = {
       ...bar,
@@ -60,50 +60,5 @@ describe('person rows bridge', () => {
       ['2026-11-20', '2026-11-20'],
       ['2026-11-23', '2026-11-23'],
     ]);
-  });
-
-  it('draws the day of a timeline row as blocks: the piece at its time, leave filling the hours', () => {
-    const timeline: TimelineByPerson = {
-      date: '2026-11-20',
-      rows: [
-        {
-          employee: {
-            id: '01933b8e-0000-7000-8000-000000000301',
-            fullName: 'Test User',
-            team: null,
-          },
-          employmentEnd: null,
-          incomplete: false,
-          day: {
-            date: '2026-11-20',
-            state: 'overbooked',
-            allocatedMinutes: 960,
-            capacityMinutes: 480,
-            away: true,
-            timeOverlap: false,
-          },
-          workingHours: { startMinute: 540, endMinute: 1020 },
-          freeTime: [],
-          projects: [{ project: ATLAS, allocations: [bar] }],
-          leave: [
-            {
-              id: '01933b8e-0000-7000-8000-000000000605',
-              project: null,
-              startsOn: '2026-11-20',
-              endsOn: '2026-11-20',
-              minutesPerWeek: [],
-              needsAttention: null,
-              ...changed,
-            },
-          ],
-        },
-      ],
-    };
-    const [row] = timelineFromPersonRows(timeline).rows;
-    expect(row?.blocks.map((b) => [b.away, b.span, b.minutes])).toEqual([
-      [true, { startMinute: 540, endMinute: 1020 }, 480],
-      [false, { startMinute: 540, endMinute: 1020 }, 480],
-    ]);
-    expect(row?.overlaps).toEqual([]);
   });
 });

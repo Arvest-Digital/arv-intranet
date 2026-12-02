@@ -149,9 +149,10 @@ export function PersonName({
 
 /**
  * The board's table: a sticky name column and sticky week header (both inside the board's scroll
- * box), one column per week — one wide one at the 1-week zoom. With `gestures` the rows sit in the
- * shared gesture layer (schedule-effort-allocations ADR-0003) on a working-day step: each week
- * column holds seven days, measured from the first week header at each pointer move.
+ * box), one column per week — one wide one at the 1-week zoom. The rows sit in the shared gesture
+ * layer (schedule-effort-allocations ADR-0003) on a working-day step, grouped by people or by
+ * project (T19): each week column holds seven days, measured from the first week header at each
+ * pointer move.
  */
 export function BoardTable({
   board,
@@ -159,7 +160,6 @@ export function BoardTable({
   label,
   title,
   count,
-  gestures = false,
   children,
 }: {
   board: Pick<Board, 'weeks'>;
@@ -167,27 +167,23 @@ export function BoardTable({
   label: string;
   title: string;
   count: number;
-  /** Offer dragging bars (the by-people grid; the by-project grid joins in T19). */
-  gestures?: boolean;
   children: React.ReactNode;
 }) {
   const one = board.weeks.length === 1;
   const table = useRef<HTMLTableElement>(null);
   const scale = useMemo(
     () =>
-      gestures
-        ? dayColumnsScale({
-            scale: 'week',
-            days: windowDays(board.weeks),
-            weeks: board.weeks.length,
-            columns: () => {
-              const first = table.current?.querySelector('thead th[scope="col"]');
-              const rect = first?.getBoundingClientRect();
-              return rect ? { left: rect.left, width: rect.width / 7 } : null;
-            },
-          })
-        : null,
-    [gestures, board.weeks],
+      dayColumnsScale({
+        scale: 'week',
+        days: windowDays(board.weeks),
+        weeks: board.weeks.length,
+        columns: () => {
+          const first = table.current?.querySelector('thead th[scope="col"]');
+          const rect = first?.getBoundingClientRect();
+          return rect ? { left: rect.left, width: rect.width / 7 } : null;
+        },
+      }),
+    [board.weeks],
   );
   return (
     <table
@@ -252,7 +248,7 @@ export function BoardTable({
           })}
         </TableRow>
       </TableHeader>
-      {scale ? <GestureScope scale={scale}>{children}</GestureScope> : children}
+      <GestureScope scale={scale}>{children}</GestureScope>
     </table>
   );
 }
@@ -287,7 +283,7 @@ export const barDescription = (bar: AllocationBar) =>
 export const leaveName = (leave: Pick<LeaveBar, 'project'>) => leave.project?.name ?? 'Away';
 
 /** The person's row as the bars need it. */
-type BarsRow = Pick<BoardPersonRow, 'employee' | 'employmentEnd' | 'cells'>;
+export type BarsRow = Pick<BoardPersonRow, 'employee' | 'employmentEnd' | 'cells'>;
 
 /** A work bar as the gesture layer sees it: start + estimate (D-01), its end the layout's. */
 const workTarget = (bar: AllocationBar, row: BarsRow, to: string): GestureTarget => ({
@@ -323,7 +319,7 @@ const leaveTarget = (leave: LeaveBar, row: BarsRow, to: string): GestureTarget =
  * (title, start, end, estimate); for editors the shared layer drags it (move) or its right edge
  * (estimate) by working days (AC-09, AC-10), ended bars too (owner ruling 2026-11-29).
  */
-function WorkBar({
+export function WorkBar({
   bar,
   row,
   days,
@@ -380,7 +376,7 @@ function WorkBar({
 }
 
 /** A leave bar: the dashed block with its type, «Away» when redacted (AC-21, AC-29). */
-function LeaveBlock({
+export function LeaveBlock({
   leave,
   row,
   days,
@@ -434,10 +430,12 @@ function ProjectSwatch({ project }: { project: ProjectRef }) {
   );
 }
 
-type Placed<T> = { readonly item: T; readonly place: DayPlace };
+export type Placed<T> = { readonly item: T; readonly place: DayPlace };
 
-const isPlaced = <T,>(p: { readonly item: T; readonly place: DayPlace | null }): p is Placed<T> =>
-  p.place !== null;
+export const isPlaced = <T,>(p: {
+  readonly item: T;
+  readonly place: DayPlace | null;
+}): p is Placed<T> => p.place !== null;
 
 /**
  * One row under a person (D-15): its header, then one cell across every week with the bars placed
@@ -445,7 +443,7 @@ const isPlaced = <T,>(p: { readonly item: T; readonly place: DayPlace | null }):
  * last five days of one week and the first two of the next. Bars that share a day (old date-range
  * rows) stack in lanes under the one header; a row with no bar still shows (the leave row).
  */
-function BarRows<T>({
+export function BarRows<T>({
   label,
   header,
   placed,
@@ -702,7 +700,6 @@ export function PeopleGrid({
       label="Team schedule, one column per week"
       title="People"
       count={board.rows.length}
-      gestures
     >
       {groupByTeam(board).map((group) => (
         <TeamRows key={group.name} group={group} board={board} currentMonday={currentMonday} />
