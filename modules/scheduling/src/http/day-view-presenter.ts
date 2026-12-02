@@ -33,6 +33,7 @@ const dayViewRowDto = (refs: Refs) => (row: DayViewRow) => ({
   employee: employeeOfRow(refs, row),
   employmentEnd: row.employmentEnd,
   incomplete: row.incomplete,
+  workingDayStartMinute: row.workingDayStartMinute,
   days: row.days.map(dayCellDto),
   weeks: row.weeks.map(cellDto),
   ...personRowsDto(refs, row),

@@ -948,13 +948,19 @@ export function weeksBoard({
 export const myScheduleAnswer = (mine: MyScheduleByPerson) =>
   Schema.encodeSync(MyScheduleByPerson)(mine);
 
+/** A day-view row as the api's person row: its working day starts at 09:00 unless incomplete (T17). */
+const dayPersonRow = (r: DayView['rows'][number]) => ({
+  ...withPersonRows(r),
+  workingDayStartMinute: r.incomplete ? null : 540,
+});
+
 /** `getDayView`'s answer for a day-view fixture. */
 export const dayViewAnswer = (view: DayView) =>
-  Schema.encodeSync(DayViewByPerson)({ ...view, rows: view.rows.map(withPersonRows) });
+  Schema.encodeSync(DayViewByPerson)({ ...view, rows: view.rows.map(dayPersonRow) });
 
 /** `getMyDayView`'s answer for an own day-view fixture. */
 export const myDayViewAnswer = (view: MyDayView) =>
-  Schema.encodeSync(MyDayViewByPerson)({ ...view, row: withPersonRows(view.row) });
+  Schema.encodeSync(MyDayViewByPerson)({ ...view, row: dayPersonRow(view.row) });
 
 /** `getTimeline`'s answer for a timeline fixture. */
 export const timelineAnswer = (timeline: Timeline) =>

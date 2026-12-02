@@ -803,12 +803,23 @@ components:
           items: { $ref: "#/components/schemas/LeaveBar" }
     DayViewPersonRow:
       type: object
-      required: [employee, employmentEnd, incomplete, days, weeks, projects, leave]
+      required: [employee, employmentEnd, incomplete, workingDayStartMinute, days, weeks, projects, leave]
       additionalProperties: false
       properties:
         employee: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/EmployeeRef" }
         employmentEnd: { type: [string, "null"], format: date }
         incomplete: { type: boolean }
+        workingDayStartMinute:
+          description: |
+            ADDED (T17, AC-13). When the person's working day starts, minutes from midnight; with a
+            day's `capacityMinutes` it gives that day's working hours (start to start + capacity),
+            as the timeline's `workingHours`. The day view draws a day cell as those hours and opens
+            a selection at the first day's start. Null when no day of the window has working hours
+            the viewer may see: an incomplete record, or every day non-working or after an
+            employment end hidden from the viewer (the days the timeline sends `workingHours: null`).
+          oneOf:
+            - $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/MinuteOfDay"
+            - type: "null"
         days:
           type: array
           items: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/DayCell" }

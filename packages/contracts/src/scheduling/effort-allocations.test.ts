@@ -442,6 +442,7 @@ describe('schedule-effort-allocations reads', () => {
       employee,
       employmentEnd: null,
       incomplete: false,
+      workingDayStartMinute: 540,
       days: [dayCell],
       weeks: [weekCell],
       projects,
@@ -457,6 +458,23 @@ describe('schedule-effort-allocations reads', () => {
       projects,
       leave: [],
     });
+  });
+
+  it('requires the working-day start on a day-view row, null or a minute of the day (T17)', () => {
+    const dayRow = {
+      employee,
+      employmentEnd: null,
+      incomplete: false,
+      workingDayStartMinute: 480,
+      days: [dayCell],
+      weeks: [weekCell],
+      projects,
+      leave: [leaveBar],
+    };
+    roundTrips(DayViewPersonRow, dayRow);
+    const { workingDayStartMinute: _start, ...without } = dayRow;
+    expect(fails(DayViewPersonRow, without)).toBe(true);
+    expect(fails(DayViewPersonRow, { ...dayRow, workingDayStartMinute: 1441 })).toBe(true);
   });
 
   it('refuses an empty project row and the old flat allocations list', () => {
@@ -502,6 +520,7 @@ describe('schedule-effort-allocations reads', () => {
       employee,
       employmentEnd: null,
       incomplete: false,
+      workingDayStartMinute: null,
       days: [dayCell],
       weeks: [weekCell],
       projects,

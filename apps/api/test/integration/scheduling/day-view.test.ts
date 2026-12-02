@@ -194,6 +194,7 @@ describe('GET /scheduling/day-view (AC-01, AC-03, AC-04)', () => {
     expect(row).toBeDefined();
     expect(row!.employmentEnd).toBeNull();
     expect(row!.incomplete).toBe(false);
+    expect(row!.workingDayStartMinute).toBe(540);
     expect(
       row!.days.map((d) => [
         d.date,
@@ -254,6 +255,32 @@ describe('GET /scheduling/day-view (AC-01, AC-03, AC-04)', () => {
     ]);
     const leave = row!.leave.find((a) => a.id === s.leave.id);
     expect(leave).toMatchObject({ project: null });
+  });
+
+  it('sends each row its working-day start, null for an incomplete record (T17)', async () => {
+    const s = await setup();
+    await withDb((db) =>
+      seedEmployeeRecords(db, [
+        makeEmployeeRecord({
+          fullName: 'Early Resource',
+          employmentStart: day(-400),
+          workingDayStartMinute: 480,
+          lastChangedBy: s.ann.id,
+        }),
+        makeEmployeeRecord({
+          fullName: 'Incomplete Resource',
+          employmentStart: null,
+          lastChangedBy: s.ann.id,
+        }),
+      ]),
+    );
+    const view = await body(DayView, await call('/scheduling/day-view', s.token));
+    const startOf = (name: string) =>
+      view.rows.find((r) => r.employee.fullName === name)?.workingDayStartMinute;
+    expect(startOf('Ann Resource')).toBe(540);
+    expect(startOf('Early Resource')).toBe(480);
+    // An incomplete record has no working hours, as on the timeline.
+    expect(startOf('Incomplete Resource')).toBeNull();
   });
 
   it('shows the leave type to a holder of see-leave-reasons (AC-01)', async () => {
