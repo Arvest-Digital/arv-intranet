@@ -1,0 +1,721 @@
+import {
+  makeAllocation,
+  makeEmployeeRecord,
+  makeProject,
+  seedAllocations,
+  seedEmployeeRecords,
+  seedProjects,
+} from '@arv/db/testing';
+import { expect, type Locator, type Page, test } from '@playwright/test';
+import { withDb } from '../../db';
+import { clickToOpen, open } from '../identity/session';
+import {
+  addDays,
+  dayName,
+  daySpanName,
+  effortSeed,
+  escapeRe,
+  expectNoAxeViolations,
+  gestureAnnouncement,
+  gesturePreview,
+  lastMonday,
+  nextMonday,
+  PLANNER_PERMISSIONS,
+  resetWithSignedInUser,
+  savedNotice,
+  signIn,
+  spanName,
+} from './support';
+
+// schedule-effort-allocations end to end (T22): an allocation is a start plus an estimate laid out
+// over the person's working hours in a queue that ripples (ADR-0001), and every view drags it
+// through one gesture layer (ADR-0003). Covered here: booking by estimate (AC-01, AC-16, AC-18),
+// a split (AC-03), the ripple both ways (AC-04, AC-05), a change before today (AC-06), a holiday
+// moving the work (AC-07), drag and right-edge resize with a plain horizontal drop on weeks, week,
+// day and both project zooms (AC-09–AC-11), project rows (AC-14), the keyboard path (AC-19), and
+// the accessibility audit on each view (sad §10 QS-7). Dates follow today (UTC, as the web counts
+// them); seeded work is laid out 09:00–17:00, Monday to Friday (`effortSeed`).
+
+const A = 'Test Resource A';
+const ALPHA = 'Test Project Alpha';
+const BETA = 'Test Project Beta';
+const GAMMA = 'Test Project Gamma';
+
+const nextTuesday = addDays(nextMonday, 1);
+const nextWednesday = addDays(nextMonday, 2);
+const nextThursday = addDays(nextMonday, 3);
+const nextFriday = addDays(nextMonday, 4);
+
+const H = 60;
+const DAY = 86_400_000;
+const dayNumber = (date: string) => Math.round(Date.parse(`${date}T00:00:00Z`) / DAY);
+
+type Plan = ReturnType<typeof effortSeed>;
+type Projects = { alpha: string; beta: string; gamma: string; leave: string };
+
+/**
+ * A planner (plus `extra` permissions), «Test Resource A» (40 h, Monday to Friday, 09:00–17:00),
+ * the projects Alpha, Beta, Gamma and «Annual leave», and A's work from `plan` (start + estimate,
+ * in order); returns the allocation ids in that order.
+ */
+function seedPlan(
+  plan: (p: Projects) => ReadonlyArray<[string, Plan]>,
+  extra: ReadonlyArray<string> = [],
+) {
+  return withDb(async (db) => {
+    const { userId: by, token } = await resetWithSignedInUser(db, 'Test Planner', [
+      ...PLANNER_PERMISSIONS,
+      ...extra,
+    ]);
+    const [a] = await seedEmployeeRecords(db, [
+      makeEmployeeRecord({ fullName: A, lastChangedBy: by }),
+    ]);
+    const [alpha, beta, gamma, leave] = await seedProjects(db, [
+      makeProject({ name: ALPHA }),
+      makeProject({ name: BETA }),
+      makeProject({ name: GAMMA }),
+      makeProject({ name: 'Annual leave', type: 'leave' }),
+    ]);
+    if (!a || !alpha || !beta || !gamma || !leave) throw new Error('seedPlan: no seed');
+    const rows = plan({ alpha: alpha.id, beta: beta.id, gamma: gamma.id, leave: leave.id });
+    const seeded = await seedAllocations(
+      db,
+      rows.map(([projectId, terms]) =>
+        makeAllocation({ employeeId: a.id, projectId, ...terms, lastChangedBy: by }),
+      ),
+    );
+    return { token, ids: seeded.map((s) => s.id) };
+  });
+}
+
+type Ids = { alpha: string; beta: string; gamma: string };
+
+/**
+ * A's queue: on the day step and hour step Alpha 16 h from next Monday (Mon–Tue), Beta 8 h right
+ * behind it (Wed), and Gamma 8 h on Friday after a free Thursday; on the 15-minute step
+ * (`timeline`) the same shape inside next Tuesday: Alpha 09:00–13:00, Beta 13:00–15:00, a free
+ * hour, Gamma 16:00–17:00.
+ */
+async function seedQueue({
+  timeline = false,
+  extra = [],
+}: {
+  timeline?: boolean;
+  extra?: ReadonlyArray<string>;
+} = {}) {
+  const { token, ids } = await seedPlan(
+    (p) =>
+      timeline
+        ? [
+            [p.alpha, effortSeed(nextTuesday, 4)],
+            [p.beta, effortSeed(nextTuesday, 2, 13 * H)],
+            [p.gamma, effortSeed(nextTuesday, 1, 16 * H)],
+          ]
+        : [
+            [p.alpha, effortSeed(nextMonday, 16)],
+            [p.beta, effortSeed(nextWednesday, 8)],
+            [p.gamma, effortSeed(nextFriday, 8)],
+          ],
+    extra,
+  );
+  const [alpha, beta, gamma] = ids;
+  if (!alpha || !beta || !gamma) throw new Error('seedQueue: no allocations');
+  return { token, ids: { alpha, beta, gamma } as Ids };
+}
+
+/** A bar of the gesture layer, by its allocation id (the same on every view). */
+const gestureBar = (page: Page, id: string) =>
+  page.locator(`[data-gesture-bar][data-allocation-id="${id}"]`);
+
+/** The control a bar's keys act on: its details or edit button. */
+const barControl = (page: Page, id: string) => gestureBar(page, id).getByRole('button').first();
+
+async function boxOf(locator: Locator) {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error('not visible');
+  return box;
+}
+
+/** «Time of day 08:00–18:00» → the axis in minutes. */
+async function timelineAxis(page: Page) {
+  const header = page.locator('thead th[data-axis]');
+  const text = (await header.textContent()) ?? '';
+  const match = /(\d{2}):(\d{2})–(\d{2}):(\d{2})/.exec(text);
+  if (!match) throw new Error(`no axis in «${text}»`);
+  const [h1 = 0, m1 = 0, h2 = 0, m2 = 0] = match.slice(1).map(Number);
+  return { box: await boxOf(header), start: h1 * H + m1, end: h2 * H + m2 };
+}
+
+type Instant = { date: string; minute: number };
+
+/**
+ * One view a planner drags on, with its step (ADR-0003 «Steps per view») and how it names a work
+ * bar's span after a step (`step`). `x` is where the pointer aims at an instant.
+ */
+type View = {
+  readonly name: string;
+  readonly url: string;
+  readonly timeline: boolean;
+  /** The preview and the saved notice name a span on this view's step. */
+  readonly span: (from: Instant, to: Instant) => string;
+  readonly x: (page: Page, barId: string, at: Instant) => Promise<number>;
+  /** Where to press on Alpha to move it, and where to aim it one move later. */
+  readonly move: { grab: Instant; aim: Instant; to: [Instant, Instant]; beta: [Instant, Instant] };
+  /** Where Alpha's right edge goes, and what follows from it. */
+  readonly resize: {
+    aim: Instant;
+    to: [Instant, Instant];
+    estimate: string;
+    beta: [Instant, Instant];
+  };
+  /** One arrow-key step of M from where Alpha was. */
+  readonly keyStep: [Instant, Instant];
+};
+
+const at = (date: string, minute: number): Instant => ({ date, minute });
+
+/** On the weeks board (four weeks from next Monday) a bar's cell spans the window's days. */
+async function weeksX(page: Page, barId: string, { date }: Instant) {
+  const track = await boxOf(gestureBar(page, barId).locator('xpath=ancestor::td[1]'));
+  const days = 4 * 7;
+  return track.x + ((dayNumber(date) - dayNumber(nextMonday) + 0.5) / days) * track.width;
+}
+
+/** On the week zoom a day's column is that day's working hours, 09:00–17:00. */
+async function weekX(page: Page, _barId: string, { date, minute }: Instant) {
+  const header = page.locator(`thead th[title^="${dayName(date)} ${date.slice(0, 4)}"]`);
+  const box = await boxOf(header);
+  return box.x + ((minute - 9 * H) / (8 * H)) * box.width;
+}
+
+async function timelineX(page: Page, _barId: string, { minute }: Instant) {
+  const axis = await timelineAxis(page);
+  return axis.box.x + ((minute - axis.start) / (axis.end - axis.start)) * axis.box.width;
+}
+
+const daySpan = (from: Instant, to: Instant) => daySpanName(from.date, to.date);
+const timeSpan = (from: Instant, to: Instant) =>
+  spanName(from.date, from.minute, to.date, to.minute);
+
+const DAY_STEP = {
+  timeline: false,
+  span: daySpan,
+  x: weeksX,
+  move: {
+    grab: at(nextMonday, 12 * H),
+    aim: at(nextTuesday, 12 * H),
+    to: [at(nextTuesday, 9 * H), at(nextWednesday, 17 * H)],
+    beta: [at(nextThursday, 9 * H), at(nextThursday, 17 * H)],
+  },
+  resize: {
+    aim: at(nextMonday, 12 * H),
+    to: [at(nextMonday, 9 * H), at(nextMonday, 17 * H)],
+    estimate: 'Estimate 16h → 8h',
+    beta: [at(nextTuesday, 9 * H), at(nextTuesday, 17 * H)],
+  },
+  keyStep: [at(nextTuesday, 9 * H), at(nextWednesday, 17 * H)],
+} satisfies Omit<View, 'name' | 'url'>;
+
+const HOUR_STEP = {
+  timeline: false,
+  span: timeSpan,
+  x: weekX,
+  move: {
+    grab: at(nextMonday, 12 * H),
+    aim: at(nextTuesday, 12 * H),
+    to: [at(nextTuesday, 9 * H), at(nextWednesday, 17 * H)],
+    beta: [at(nextThursday, 9 * H), at(nextThursday, 17 * H)],
+  },
+  resize: {
+    aim: at(nextTuesday, 13 * H),
+    to: [at(nextMonday, 9 * H), at(nextTuesday, 13 * H)],
+    estimate: 'Estimate 16h → 12h',
+    beta: [at(nextTuesday, 13 * H), at(nextWednesday, 13 * H)],
+  },
+  keyStep: [at(nextMonday, 10 * H), at(nextWednesday, 10 * H)],
+} satisfies Omit<View, 'name' | 'url'>;
+
+const VIEWS: ReadonlyArray<View> = [
+  { name: 'weeks', url: `/schedule?from=${nextMonday}&weeks=4`, ...DAY_STEP },
+  { name: 'week', url: `/schedule?zoom=day&from=${nextMonday}`, ...HOUR_STEP },
+  {
+    name: 'day',
+    url: `/schedule/timeline?date=${nextTuesday}`,
+    timeline: true,
+    span: timeSpan,
+    x: timelineX,
+    move: {
+      grab: at(nextTuesday, 10 * H),
+      aim: at(nextTuesday, 11 * H),
+      to: [at(nextTuesday, 10 * H), at(nextTuesday, 14 * H)],
+      beta: [at(nextTuesday, 14 * H), at(nextTuesday, 16 * H)],
+    },
+    resize: {
+      aim: at(nextTuesday, 12 * H),
+      to: [at(nextTuesday, 9 * H), at(nextTuesday, 12 * H)],
+      estimate: 'Estimate 4h → 3h',
+      beta: [at(nextTuesday, 12 * H), at(nextTuesday, 14 * H)],
+    },
+    keyStep: [at(nextTuesday, 9 * H + 15), at(nextTuesday, 13 * H + 15)],
+  },
+  {
+    name: 'projects on weeks',
+    url: `/schedule?from=${nextMonday}&weeks=4&view=project`,
+    ...DAY_STEP,
+  },
+  {
+    name: 'projects on the week zoom',
+    url: `/schedule?zoom=day&from=${nextMonday}&view=project`,
+    ...HOUR_STEP,
+  },
+];
+
+/** Gamma, after the free gap, is where it was on every view (AC-04, AC-05). */
+const gammaSpan = (view: View) =>
+  view.timeline
+    ? view.span(at(nextTuesday, 16 * H), at(nextTuesday, 17 * H))
+    : view.span(at(nextFriday, 9 * H), at(nextFriday, 17 * H));
+
+/** What a bar's accessible name says about its span, for the bar itself. */
+function barNamed(page: Page, view: View, project: string, [from, to]: [Instant, Instant]) {
+  const hhmm = (m: number) =>
+    `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  const name = view.timeline
+    ? // The timeline names a block by its project, its hours that day and its time.
+      new RegExp(`^${escapeRe(project)}, [\\d.]+h, ${hhmm(from.minute)}–${hhmm(to.minute)}\\.`)
+    : new RegExp(
+        `^${escapeRe(project)} [\\d.]+h estimate, ${escapeRe(timeSpan(from, to))}\\. (Open details|Edit allocation)$`,
+      );
+  return page.getByRole('button', { name });
+}
+
+for (const view of VIEWS) {
+  test.describe(`gestures on ${view.name}`, () => {
+    test(`a plain horizontal drag moves the start, shows what the queue pushes and saves at the pointer (AC-04, AC-09, AC-11)`, async ({
+      page,
+      baseURL,
+    }) => {
+      const { token, ids } = await seedQueue({ timeline: view.timeline });
+      await signIn(page, baseURL, token);
+      await open(page, view.url);
+      const bar = gestureBar(page, ids.alpha);
+      await expect(bar).toBeVisible();
+
+      // Press, travel at one constant height, and wait for the preview before letting go.
+      const { y, height } = await boxOf(bar);
+      const row = y + height / 2;
+      const fromX = await view.x(page, ids.alpha, view.move.grab);
+      const toX = await view.x(page, ids.alpha, view.move.aim);
+      await page.mouse.move(fromX, row);
+      await page.mouse.down();
+      await page.mouse.move(fromX + 8, row, { steps: 2 });
+      await page.mouse.move(toX, row, { steps: 8 });
+      const preview = gesturePreview(page);
+      await expect(preview).toContainText(view.span(...view.move.to));
+      await expect(preview).toContainText(`Moving ${ALPHA} · ${A}`);
+      // The estimate is kept; Beta right behind is pushed, Gamma after the gap is not (AC-04).
+      await expect(preview).toContainText(view.timeline ? 'Estimate 4h' : 'Estimate 16h');
+      await expect(
+        preview.getByRole('list', { name: 'Allocations that move' }).getByRole('listitem'),
+      ).toHaveText([`${BETA}${view.span(...view.move.beta)}`]);
+      await page.mouse.up();
+
+      // Saved with no dialog, at the pointer.
+      await expect(savedNotice(page)).toHaveText(
+        `${ALPHA} for ${A} now runs ${view.span(...view.move.to)}.`,
+      );
+      await expect(page.getByRole('alertdialog')).toHaveCount(0);
+      await open(page, view.url);
+      await expect(barNamed(page, view, ALPHA, view.move.to)).toBeVisible();
+      await expect(barNamed(page, view, BETA, view.move.beta)).toBeVisible();
+      await expect(gestureBar(page, ids.gamma).getByRole('button').first()).toHaveAccessibleName(
+        new RegExp(escapeRe(view.timeline ? '16:00–17:00' : gammaSpan(view))),
+      );
+    });
+
+    test(`the right edge changes the estimate, pulls the chain behind it, and ignores vertical travel (AC-05, AC-09, AC-10)`, async ({
+      page,
+      baseURL,
+    }) => {
+      const { token, ids } = await seedQueue({ timeline: view.timeline });
+      await signIn(page, baseURL, token);
+      await open(page, view.url);
+      const handle = gestureBar(page, ids.alpha).locator('[data-gesture-handle="end"]');
+      await expect(handle).toHaveCount(1);
+      const box = await boxOf(handle);
+      const y = box.y + box.height / 2;
+      const fromX = box.x + box.width / 2;
+      const toX = await view.x(page, ids.alpha, view.resize.aim);
+      await page.mouse.move(fromX, y);
+      await page.mouse.down();
+      await page.mouse.move(fromX - 8, y, { steps: 2 });
+      // Off the row, down and across: only the horizontal position counts (AC-09).
+      await page.mouse.move(toX, y + 40, { steps: 8 });
+      const preview = gesturePreview(page);
+      await expect(preview).toContainText(view.span(...view.resize.to));
+      await expect(preview).toContainText(view.resize.estimate);
+      await expect(preview).toContainText(`Changing the end of ${ALPHA} · ${A}`);
+      await expect(
+        preview.getByRole('list', { name: 'Allocations that move' }).getByRole('listitem'),
+      ).toHaveText([`${BETA}${view.span(...view.resize.beta)}`]);
+      await page.mouse.up();
+
+      await expect(savedNotice(page)).toHaveText(
+        `${ALPHA} for ${A} now runs ${view.span(...view.resize.to)}.`,
+      );
+      await open(page, view.url);
+      await expect(barNamed(page, view, ALPHA, view.resize.to)).toBeVisible();
+      await expect(barNamed(page, view, BETA, view.resize.beta)).toBeVisible();
+      await expect(gestureBar(page, ids.gamma).getByRole('button').first()).toHaveAccessibleName(
+        new RegExp(escapeRe(view.timeline ? '16:00–17:00' : gammaSpan(view))),
+      );
+    });
+
+    test(`the keyboard moves and resizes at the view's step, with no accessibility violations (AC-19, QS-7)`, async ({
+      page,
+      baseURL,
+    }) => {
+      const { token, ids } = await seedQueue({ timeline: view.timeline });
+      await signIn(page, baseURL, token);
+      await open(page, view.url);
+      await expectNoAxeViolations(page);
+      const control = barControl(page, ids.alpha);
+      await control.focus();
+      await expect(control).toHaveAttribute('aria-keyshortcuts', 'M E');
+
+      // E: one step of the end, then Escape: nothing changes.
+      await page.keyboard.press('e');
+      const preview = gesturePreview(page);
+      await expect(preview).toContainText(`Changing the end of ${ALPHA} · ${A}`);
+      await expect(preview).not.toContainText('Calculating');
+      await page.keyboard.press('ArrowRight');
+      await expect(preview).toContainText(
+        view.timeline ? 'Estimate 4h → 4.25h' : 'Estimate 16h → ',
+      );
+      await page.keyboard.press('Escape');
+      await expect(preview).toHaveCount(0);
+      await expect(gestureAnnouncement(page)).toHaveText(/^Cancelled\. /);
+      await expect(control).toBeFocused();
+
+      // M: one arrow-key step, audited with the preview open, then Enter saves.
+      await page.keyboard.press('m');
+      await expect(preview).toContainText(`Moving ${ALPHA} · ${A}`);
+      await expect(preview).not.toContainText('Calculating');
+      await page.keyboard.press('ArrowRight');
+      await expect(preview).toContainText(view.span(...view.keyStep));
+      await expect(gestureAnnouncement(page)).toContainText(view.span(...view.keyStep));
+      await expectNoAxeViolations(page);
+      await page.keyboard.press('Enter');
+      await expect(savedNotice(page)).toHaveText(
+        `${ALPHA} for ${A} now runs ${view.span(...view.keyStep)}.`,
+      );
+      await expect(barControl(page, ids.alpha)).toBeFocused();
+      await expectNoAxeViolations(page);
+    });
+  });
+}
+
+// ---------- the model, through the form and the org dialogs ----------
+
+const WEEKS = `/schedule?from=${nextMonday}&weeks=4`;
+const WEEK = `/schedule?zoom=day&from=${nextMonday}`;
+
+/** Fills the allocation form's start, estimate and (optional) title. */
+async function fillTerms(
+  dialog: Locator,
+  {
+    startsOn,
+    time,
+    estimate,
+    title,
+  }: { startsOn: string; time: string; estimate: string; title?: string },
+) {
+  await dialog.getByLabel('Start date', { exact: true }).fill(startsOn);
+  await dialog.getByLabel('Start time', { exact: true }).fill(time);
+  await dialog.getByLabel('Estimate (hours)', { exact: true }).fill(estimate);
+  if (title) await dialog.getByLabel('Title (optional)', { exact: true }).fill(title);
+}
+
+/** Opens the toolbar's «New allocation» form and picks A and `project`. */
+async function newAllocation(page: Page, project: string) {
+  const dialog = page.getByRole('dialog', { name: 'New allocation' });
+  await clickToOpen(page.getByRole('button', { name: 'New allocation', exact: true }), dialog);
+  await dialog.getByLabel('Resource').click();
+  await page.getByRole('option', { name: new RegExp(A) }).click();
+  await dialog.getByLabel('Project').click();
+  await page.getByRole('option', { name: project }).click();
+  return dialog;
+}
+
+/** The history entries (newest first) of the allocation whose edit form `trigger` opens. */
+async function historyFrom(page: Page, trigger: Locator) {
+  const form = page.getByRole('dialog', { name: 'Edit allocation' });
+  await clickToOpen(trigger, form);
+  await form.getByRole('button', { name: 'History' }).click();
+  return page.getByRole('list', { name: 'Changes, newest first' }).getByRole('listitem');
+}
+
+/** A work bar on the week zoom (editors), by its project, estimate and span. */
+const weekBar = (page: Page, project: string, estimate: number, span: string) =>
+  page.getByRole('button', {
+    name: `${project} ${estimate}h estimate, ${span}. Edit allocation`,
+  });
+
+/** A person's row by its header, «Test Resource A · Test Project Alpha». */
+const rowOf = (page: Page, name: string) =>
+  page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: `${A} · ${name}` }) });
+
+test('a planner books Monday 10:00 + 20 h and sees it end Wednesday 14:00, with its title, and no overbooking prompt (AC-01, AC-16, AC-18)', async ({
+  page,
+  baseURL,
+}) => {
+  const { token } = await seedPlan(() => []);
+  await signIn(page, baseURL, token);
+  await open(page, WEEKS);
+
+  const dialog = await newAllocation(page, BETA);
+  // Start + estimate + title only: no end date, no daily interval (D-01).
+  await expect(dialog.getByLabel('End', { exact: true })).toHaveCount(0);
+  await expect(dialog.getByLabel('End time', { exact: true })).toHaveCount(0);
+  await fillTerms(dialog, {
+    startsOn: nextMonday,
+    time: '10:00',
+    estimate: '20',
+    title: 'Discovery workshop',
+  });
+  await dialog.getByRole('button', { name: 'Create allocation' }).click();
+
+  // The computed end over 09:00–17:00: Mon 10–17, Tue 09–17, Wed 09–14 (AC-01). No confirmation.
+  const saved = page.getByRole('dialog', { name: 'Allocation created' });
+  await expect(saved).toBeVisible();
+  await expect(saved).toContainText('Mon 10:00');
+  await expect(saved).toContainText('Wed 14:00');
+  await expect(saved).toContainText('20h');
+  await expect(saved).toContainText('Discovery workshop');
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByRole('status').filter({ hasText: `Allocated ${A}` })).toHaveText(
+    `Allocated ${A} to ${BETA}.`,
+  );
+
+  // The bar on A's Beta row carries the title (AC-16) and the span; its details say the same.
+  const span = spanName(nextMonday, 10 * H, nextWednesday, 14 * H);
+  const bar = page.getByRole('button', {
+    name: `Discovery workshop 20h estimate, ${BETA}, ${span}. Open details`,
+  });
+  await expect(bar).toBeVisible();
+  await expect(
+    rowOf(page, BETA).getByRole('button', { name: /^Discovery workshop/ }),
+  ).toBeVisible();
+  // The details are headed by the project; the title is a field.
+  const details = page.getByRole('dialog', { name: BETA });
+  await clickToOpen(bar, details);
+  await expect(details).toContainText('TitleDiscovery workshop');
+  await expect(details).toContainText(`${dayName(nextMonday)}, 10:00`);
+  await expect(details).toContainText(`${dayName(nextWednesday)}, 14:00`);
+  await expect(details).toContainText('Estimate20h');
+});
+
+test('booking inside an allocation splits it around the new one, with no overbooking prompt, and history says so (AC-03, AC-18)', async ({
+  page,
+  baseURL,
+}) => {
+  // Alpha's 24 h run Monday to Wednesday; Beta's 8 h placed on Tuesday 09:00 cut it in two.
+  const { token } = await seedPlan((p) => [[p.alpha, effortSeed(nextMonday, 24)]]);
+  await signIn(page, baseURL, token);
+  await open(page, WEEK);
+  await expect(
+    weekBar(page, ALPHA, 24, spanName(nextMonday, 9 * H, nextWednesday, 17 * H)),
+  ).toBeVisible();
+
+  const dialog = await newAllocation(page, BETA);
+  await fillTerms(dialog, { startsOn: nextTuesday, time: '09:00', estimate: '8' });
+  await dialog.getByRole('button', { name: 'Create allocation' }).click();
+  const saved = page.getByRole('dialog', { name: 'Allocation created' });
+  await expect(saved).toBeVisible();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  // What moved to make room: Alpha's rest, after Beta.
+  await expect(saved.getByRole('table', { name: 'Moved allocations' })).toContainText(ALPHA);
+  await page.getByRole('button', { name: 'Done' }).click();
+
+  // A1 Monday, Beta Tuesday, A2 Wednesday–Thursday: A1 + A2 = 24 h, on Alpha's one row.
+  const first = weekBar(page, ALPHA, 8, spanName(nextMonday, 9 * H, nextMonday, 17 * H));
+  const rest = weekBar(page, ALPHA, 16, spanName(nextWednesday, 9 * H, nextThursday, 17 * H));
+  await expect(first).toBeVisible();
+  await expect(rest).toBeVisible();
+  await expect(
+    weekBar(page, BETA, 8, spanName(nextTuesday, 9 * H, nextTuesday, 17 * H)),
+  ).toBeVisible();
+  await expect(rowOf(page, ALPHA).getByRole('button', { name: /estimate/ })).toHaveCount(2);
+
+  // History: the first part was split, the second split off from it.
+  const firstHistory = await historyFrom(page, first);
+  await expect(firstHistory.first()).toContainText('Split');
+  await expect(firstHistory.first()).toContainText('Split by an allocation Test placed inside it');
+  await page.getByRole('button', { name: 'Close history' }).click();
+  await page.keyboard.press('Escape');
+  const restHistory = await historyFrom(page, rest);
+  await expect(restHistory.first()).toContainText('Split off from');
+});
+
+test('a change touching days before today lists every allocation that moves; cancel keeps everything, confirm saves (AC-06)', async ({
+  page,
+  baseURL,
+}) => {
+  // Gamma ended two weeks ago; Alpha's 120 h started last Monday and run to next Friday; Beta's
+  // 8 h follow on the Monday after.
+  const twoWeeksAgo = addDays(lastMonday, -7);
+  const afterNext = addDays(nextMonday, 7);
+  const { token } = await seedPlan((p) => [
+    [p.gamma, effortSeed(twoWeeksAgo, 8)],
+    [p.alpha, effortSeed(lastMonday, 120)],
+    [p.beta, effortSeed(afterNext, 8)],
+  ]);
+  await signIn(page, baseURL, token);
+  const url = `/schedule?from=${twoWeeksAgo}&weeks=4`;
+  await open(page, url);
+  const alpha = page.getByRole('button', {
+    name: `${ALPHA} 120h estimate, ${spanName(lastMonday, 9 * H, nextFriday, 17 * H)}. Open details`,
+  });
+  const alphaLater = page.getByRole('button', {
+    name: `${ALPHA} 120h estimate, ${spanName(addDays(lastMonday, 1), 9 * H, afterNext, 17 * H)}. Open details`,
+  });
+
+  // An ended allocation offers History but no Edit (open owner question: kept as built).
+  const gammaDetails = page.getByRole('dialog', { name: GAMMA });
+  await clickToOpen(
+    page.getByRole('button', { name: new RegExp(`^${GAMMA} 8h estimate`) }),
+    gammaDetails,
+  );
+  await expect(gammaDetails.getByRole('button', { name: 'History' })).toBeVisible();
+  await expect(gammaDetails.getByRole('button', { name: 'Edit' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // Alpha started last week: its details say past weeks are view only, yet it can be edited
+  // (open owner question on the wording: kept as built).
+  const details = page.getByRole('dialog', { name: ALPHA });
+  await clickToOpen(alpha, details);
+  await expect(details).toContainText('Past weeks are view only.');
+  const form = page.getByRole('dialog', { name: 'Edit allocation' });
+  // A mouse click on the popover's Edit (it did nothing before the T22 fix).
+  await details.getByRole('button', { name: 'Edit' }).click();
+  await expect(form).toBeVisible();
+  await form.getByLabel('Start date', { exact: true }).fill(addDays(lastMonday, 1));
+  await expect(form).toContainText('Before today');
+  await form.getByRole('button', { name: 'Save changes' }).click();
+
+  const confirm = page.getByRole('alertdialog', { name: 'Change time before today?' });
+  await expect(confirm).toBeVisible();
+  const moves = confirm.getByRole('table', { name: 'Allocations that move' });
+  await expect(moves).toContainText(ALPHA);
+  await expect(moves).toContainText(BETA);
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirm).toBeHidden();
+
+  // Nothing changed.
+  await open(page, url);
+  await expect(alpha).toBeVisible();
+
+  // Again, and confirm: Alpha starts a working day later, Beta follows a day later.
+  await clickToOpen(alpha, details);
+  await details.getByRole('button', { name: 'Edit' }).click();
+  await form.getByLabel('Start date', { exact: true }).fill(addDays(lastMonday, 1));
+  await form.getByRole('button', { name: 'Save changes' }).click();
+  await confirm.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByRole('dialog', { name: 'Allocation saved' })).toBeVisible();
+  await page.getByRole('button', { name: 'Done' }).click();
+  await expect(alphaLater).toBeVisible();
+
+  // A drag of a bar that started before today asks the same (D-09), and cancel puts it back.
+  await open(page, url);
+  await alphaLater.focus();
+  await expect(alphaLater).toBeFocused();
+  await page.keyboard.press('m');
+  await expect(gesturePreview(page)).toBeVisible();
+  await expect(gesturePreview(page)).not.toContainText('Calculating');
+  await page.keyboard.press('ArrowRight');
+  await expect(gesturePreview(page)).toContainText('Changes time before today');
+  await page.keyboard.press('Enter');
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirm).toBeHidden();
+  await expect(savedNotice(page)).toHaveCount(0);
+  await open(page, url);
+  await expect(alphaLater).toBeVisible();
+});
+
+test('adding a holiday says what will move, moves the work from that day on, and history says why (AC-07)', async ({
+  page,
+  baseURL,
+}) => {
+  const { token } = await seedQueue({ extra: ['org:manage-holiday-list'] });
+  await signIn(page, baseURL, token);
+
+  await open(page, `/schedule/holidays?year=${nextTuesday.slice(0, 4)}`);
+  const dialog = page.getByRole('dialog', { name: 'Add holiday' });
+  await clickToOpen(page.getByRole('button', { name: 'Add holiday' }), dialog);
+  await dialog.getByLabel('Date').fill(nextTuesday);
+  await dialog.getByLabel('Name').fill('Test Holiday');
+  await dialog.getByRole('button', { name: 'Add holiday' }).click();
+
+  // Alpha (Mon–Tue) and Beta (Wed) move; Gamma, after the free Thursday, does not.
+  const confirm = page.getByRole('alertdialog', { name: 'Confirm the holiday' });
+  await expect(confirm).toBeVisible();
+  await expect(confirm).toContainText('2 allocations of 1 person will move');
+  await expect(confirm).toContainText('Estimates stay the same');
+  await confirm.getByRole('button', { name: 'Add and move' }).click();
+  await expect(confirm).toBeHidden();
+  await expect(
+    page.getByRole('table', { name: `Holidays ${nextTuesday.slice(0, 4)}` }),
+  ).toContainText('Test Holiday');
+
+  await open(page, WEEK);
+  await expect(
+    weekBar(page, ALPHA, 16, spanName(nextMonday, 9 * H, nextWednesday, 17 * H)),
+  ).toBeVisible();
+  const beta = weekBar(page, BETA, 8, spanName(nextThursday, 9 * H, nextThursday, 17 * H));
+  await expect(beta).toBeVisible();
+  await expect(
+    weekBar(page, GAMMA, 8, spanName(nextFriday, 9 * H, nextFriday, 17 * H)),
+  ).toBeVisible();
+  const history = await historyFrom(page, beta);
+  await expect(history.first()).toContainText('Reflowed');
+  await expect(history.first()).toContainText(
+    'Moved by a holiday, leave or working hours change by Test',
+  );
+});
+
+test('each person has one row per project and a leave row on weeks, week and day, and the views pass the audit (AC-14, QS-7)', async ({
+  page,
+  baseURL,
+}) => {
+  // Alpha Tuesday morning, Beta Tuesday afternoon, Alpha again on Thursday.
+  const { token } = await seedPlan((p) => [
+    [p.alpha, effortSeed(nextTuesday, 4)],
+    [p.beta, effortSeed(nextTuesday, 4, 13 * H)],
+    [p.alpha, effortSeed(nextThursday, 8)],
+  ]);
+  await signIn(page, baseURL, token);
+  for (const url of [WEEKS, WEEK, `/schedule/timeline?date=${nextTuesday}`]) {
+    await open(page, url);
+    for (const row of [ALPHA, BETA, 'Leave']) {
+      await expect(page.getByRole('rowheader', { name: `${A} · ${row}` })).toHaveCount(1);
+    }
+    // Two projects never share a row: Alpha's row holds only Alpha's bars, Beta's only Beta's.
+    await expect(
+      rowOf(page, ALPHA).getByRole('button', { name: new RegExp(`^${BETA}`) }),
+    ).toHaveCount(0);
+    await expect(
+      rowOf(page, ALPHA)
+        .getByRole('button', { name: new RegExp(`^${ALPHA}`) })
+        .first(),
+    ).toBeVisible();
+    await expect(
+      rowOf(page, BETA).getByRole('button', { name: new RegExp(`^${ALPHA}`) }),
+    ).toHaveCount(0);
+    await expect(
+      rowOf(page, BETA).getByRole('button', { name: new RegExp(`^${BETA}`) }),
+    ).toHaveCount(1);
+    await expectNoAxeViolations(page);
+  }
+});

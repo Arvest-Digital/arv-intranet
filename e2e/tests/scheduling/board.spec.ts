@@ -12,31 +12,29 @@ import { clickToOpen, open } from '../identity/session';
 import {
   addDays,
   BOARD_TABLE,
+  effortSeed,
   expectNoAxeViolations,
   expectTextStates,
-  hoursPerDay,
   nextMonday,
   PLANNER_PERMISSIONS,
   resetWithSignedInUser,
   signIn,
   thisMonday,
   weekCell,
-  weekdayShort,
-  weekName,
 } from './support';
 
-// Critical flow 1 end to end (AC-01, AC-07, AC-10) and the board's accessibility audit (sad §10
-// QS-7): a planner opens the board, plans an allocation that overbooks a week, confirms it, and
-// the cell says «Overbooked» in words. Overbooking is judged per day and per week
-// (schedule-daily-view AC-06, AC-07): a week within its hours is still overbooked when one of its
-// days is, and names that day. Dates follow today (UTC, as the web counts them).
+// Critical flow 1 end to end (resource-scheduling AC-01, AC-07) and the board's accessibility
+// audit (sad §10 QS-7): a planner opens the board, books work for someone already booked that
+// week, and the cells say the load in words. Since schedule-effort-allocations the save asks no
+// overbooking question (D-16, AC-18): the person's queue makes room instead (D-04, AC-04), so the
+// overbooking confirmation (resource-scheduling AC-10) and the «overbooked on one day» week (two
+// date-range rows sharing a day, schedule-daily-view AC-06/AC-07) are retired here (T22). Dates
+// follow today (UTC, as the web counts them); work is start + estimate (`effortSeed`).
 
 /**
- * A planner (view-whole-board + edit-allocations) signed in, and four resources: one booked
- * 09:00–15:00 (30h a week) on «Test Project Alpha» for four weeks, one with an incomplete record, one free, and
- * one booked 8h a day on Alpha from next Monday to Wednesday and on «Test Project Beta» on
- * Wednesday and Thursday — 40h of 40h next week, but 16h of 8h on Wednesday (saved before the
- * per-day rule, schedule-daily-view AC-07). Beta is open to plan on.
+ * A planner (view-whole-board + edit-allocations) signed in, and three resources: one with 30 h on
+ * «Test Project Alpha» from next Monday 09:00 (Monday to Thursday 15:00), one with an incomplete
+ * record, one free. «Test Project Beta» is open to plan on.
  */
 function seedBoard() {
   return withDb(async (db) => {
@@ -45,7 +43,7 @@ function seedBoard() {
       'Test Planner',
       PLANNER_PERMISSIONS,
     );
-    const [booked, , , perDay] = await seedEmployeeRecords(db, [
+    const [booked] = await seedEmployeeRecords(db, [
       makeEmployeeRecord({ fullName: 'Test Resource A', lastChangedBy: by }),
       makeEmployeeRecord({
         fullName: 'Test Resource B',
@@ -54,38 +52,17 @@ function seedBoard() {
         lastChangedBy: by,
       }),
       makeEmployeeRecord({ fullName: 'Test Resource C', lastChangedBy: by }),
-      makeEmployeeRecord({ fullName: 'Test Resource D', lastChangedBy: by }),
     ]);
-    const [alpha, beta] = await seedProjects(db, [
+    const [alpha] = await seedProjects(db, [
       makeProject({ name: 'Test Project Alpha' }),
       makeProject({ name: 'Test Project Beta' }),
     ]);
-    if (!booked || !perDay || !alpha || !beta) throw new Error('seedBoard: no resource or project');
+    if (!booked || !alpha) throw new Error('seedBoard: no resource or project');
     await seedAllocations(db, [
       makeAllocation({
         employeeId: booked.id,
         projectId: alpha.id,
-        segments: [
-          {
-            startsOn: thisMonday,
-            endsOn: addDays(thisMonday, 27),
-            // 09:00–15:00 every working day: 30 of 40 hours a week (schedule-daily-view ADR-0002).
-            startsAtMinute: 9 * 60,
-            endsAtMinute: 15 * 60,
-          },
-        ],
-        lastChangedBy: by,
-      }),
-      makeAllocation({
-        employeeId: perDay.id,
-        projectId: alpha.id,
-        segments: [hoursPerDay(8, nextMonday, addDays(nextMonday, 2))],
-        lastChangedBy: by,
-      }),
-      makeAllocation({
-        employeeId: perDay.id,
-        projectId: beta.id,
-        segments: [hoursPerDay(8, addDays(nextMonday, 2), addDays(nextMonday, 3))],
+        ...effortSeed(nextMonday, 30),
         lastChangedBy: by,
       }),
     ]);
@@ -93,7 +70,7 @@ function seedBoard() {
   });
 }
 
-test('a planner plans an allocation that overbooks a week and confirms it (AC-01, AC-07, AC-10)', async ({
+test('a planner books 16 h for someone booked 30 h that week: no overbooking question, the queue makes room (AC-01, AC-07; schedule-effort-allocations AC-04, AC-18)', async ({
   page,
   baseURL,
 }) => {
@@ -105,85 +82,48 @@ test('a planner plans an allocation that overbooks a week and confirms it (AC-01
 
   // AC-01: each person's week as allocated/capacity with the state in words.
   const nextWeek = weekCell(board, 'Test Resource A', nextMonday);
+  const weekAfter = weekCell(board, 'Test Resource A', addDays(nextMonday, 7));
   await expect(nextWeek).toContainText('Partly booked');
   await expect(nextWeek).toContainText('30/40');
   await expect(weekCell(board, 'Test Resource B', nextMonday)).toContainText('Incomplete record');
   await expect(weekCell(board, 'Test Resource C', nextMonday)).toContainText('Free');
-  await expectTextStates(page, BOARD_TABLE, 4);
+  await expectTextStates(page, BOARD_TABLE, 3);
 
-  // AC-07: allocate A to Beta, 15:00–19:00 next week — 50h against 40h.
+  // AC-07: 16 h on Beta for A from next Monday 09:00, where Alpha starts.
   const dialog = page.getByRole('dialog', { name: 'New allocation' });
   await clickToOpen(page.getByRole('button', { name: 'New allocation', exact: true }), dialog);
   await dialog.getByLabel('Resource').click();
   await page.getByRole('option', { name: /Test Resource A/ }).click();
   await dialog.getByLabel('Project').click();
   await page.getByRole('option', { name: 'Test Project Beta' }).click();
-  await dialog.getByLabel('Start', { exact: true }).fill(nextMonday);
-  await dialog.getByLabel('End', { exact: true }).fill(addDays(nextMonday, 4));
-  await dialog.getByLabel('Start time', { exact: true }).fill('15:00');
-  await dialog.getByLabel('End time', { exact: true }).fill('19:00');
+  await dialog.getByLabel('Start date', { exact: true }).fill(nextMonday);
+  await dialog.getByLabel('Start time', { exact: true }).fill('09:00');
+  await dialog.getByLabel('Estimate (hours)', { exact: true }).fill('16');
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
 
-  // AC-10: nothing saved until confirmed; the week over is named with its hours. Per day
-  // (schedule-daily-view AC-06) 6h + 4h = 10h against 8h makes every working day worse too.
-  const confirm = page.getByRole('alertdialog', { name: 'Test will be overbooked' });
-  await expect(confirm).toBeVisible();
-  await expect(confirm).toContainText('This change makes 5 days and 1 week worse.');
-  const days = confirm.getByRole('table', { name: 'Overbooked days' });
-  await expect(days.getByRole('row')).toHaveCount(1 + 5);
-  const monday = days.getByRole('row').filter({ hasText: `Mon ${Number(nextMonday.slice(8))} ` });
-  await expect(monday).toContainText('8h');
-  await expect(monday).toContainText('10h');
-  await expect(monday).toContainText('+2h');
-  const overRow = confirm
-    .getByRole('table', { name: 'Weeks' })
-    .getByRole('row')
-    .filter({ hasText: weekName(nextMonday).split(' ')[0] });
-  await expect(overRow).toContainText('50/40');
-  await expect(overRow).toContainText('+10h');
-  await expect(overRow).toContainText('Mon, Tue, Wed, Thu, Fri');
-  await confirm.getByRole('button', { name: 'Save anyway' }).click();
-
+  // Saved straight away: Beta Monday–Tuesday, and Alpha moved behind it to make room.
+  const saved = page.getByRole('dialog', { name: 'Allocation created' });
+  await expect(saved).toBeVisible();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(saved).toContainText('Tue 17:00');
+  await expect(saved).toContainText('1 other allocation moved to make room');
+  await expect(saved.getByRole('table', { name: 'Moved allocations' })).toContainText(
+    'Test Project Alpha',
+  );
+  await page.getByRole('button', { name: 'Done' }).click();
   await expect(
     page.getByRole('status').filter({ hasText: 'Allocated Test Resource A' }),
   ).toHaveText('Allocated Test Resource A to Test Project Beta.');
   await expect(dialog).toBeHidden();
-  await expect(nextWeek).toContainText('Overbooked');
-  await expect(nextWeek).toContainText('50/40');
-  await expect(nextWeek).toContainText('+10h over');
-  // The week after is untouched.
-  await expect(weekCell(board, 'Test Resource A', addDays(nextMonday, 7))).toContainText(
-    'Partly booked',
-  );
-  await expectTextStates(page, BOARD_TABLE, 4);
-});
 
-test('a week within its hours is overbooked on a day over its capacity, and names it (schedule-daily-view AC-06, AC-07)', async ({
-  page,
-  baseURL,
-}) => {
-  await signIn(page, baseURL, await seedBoard());
-
-  await open(page, '/schedule');
-  const board = page.getByRole('table', { name: BOARD_TABLE });
-  await expect(board).toBeVisible();
-
-  // 40h of 40h, yet Wednesday holds 16h of 8h: the week is overbooked and names the day, not
-  // «+0h over».
-  const wednesday = weekdayShort(addDays(nextMonday, 2));
-  const week = weekCell(board, 'Test Resource D', nextMonday);
-  await expect(week).toHaveAttribute(
-    'aria-label',
-    `Test Resource D, ${weekName(nextMonday)}: Overbooked · 40h of 40h · ${wednesday} +8h`,
-  );
-  await expect(week).toContainText('Overbooked');
-  await expect(week).toContainText('40/40');
-  await expect(week).toContainText(`${wednesday} +8h`);
-  await expect(week).not.toContainText('h over');
-  // The weeks around it are free.
-  await expect(weekCell(board, 'Test Resource D', thisMonday)).toContainText('Free');
-  await expect(weekCell(board, 'Test Resource D', addDays(nextMonday, 7))).toContainText('Free');
-  await expectTextStates(page, BOARD_TABLE, 4);
+  // 46 h laid out over working time: next week full, 6 h the week after; never overbooked.
+  await expect(nextWeek).toContainText('Fully booked');
+  await expect(nextWeek).toContainText('40/40');
+  await expect(weekAfter).toContainText('Partly booked');
+  await expect(weekAfter).toContainText('6/40');
+  await expect(board).not.toContainText('Overbooked');
+  await expect(weekCell(board, 'Test Resource A', thisMonday)).toContainText('Free');
+  await expectTextStates(page, BOARD_TABLE, 3);
 });
 
 test('the board passes the accessibility audit in light and dark (QS-7)', async ({

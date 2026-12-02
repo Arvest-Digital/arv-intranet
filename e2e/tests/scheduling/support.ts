@@ -30,6 +30,7 @@ const mondayOf = (date: string) => addDays(date, -weekdayIndex(date));
 const today = iso(Date.now());
 export const thisMonday = mondayOf(today);
 export const nextMonday = addDays(thisMonday, 7);
+export const lastMonday = addDays(thisMonday, -7);
 
 /** «W48 2026», as the board names a week in its cells. */
 export function weekName(monday: string) {
@@ -42,9 +43,6 @@ export function weekName(monday: string) {
 /** «Wed 2 Dec», as the day view names a day (apps/web `dayName`). */
 export const dayName = (date: string) =>
   `${WEEKDAYS[weekdayIndex(date)]} ${Number(date.slice(8, 10))} ${MONTHS[Number(date.slice(5, 7)) - 1]}`;
-
-/** «Wed», as the weekly board and the confirm name an overbooked day. */
-export const weekdayShort = (date: string) => WEEKDAYS[weekdayIndex(date)] ?? '';
 
 /** Each cell state's text label (apps/web `STATE_LABEL`): never colour alone. */
 const STATE_LABEL: Record<string, string> = {
@@ -121,22 +119,6 @@ export async function signIn(page: Page, baseURL: string | undefined, token: str
   await useSession(page.context(), baseURL, token);
 }
 
-/**
- * An allocation segment of `hours` a day, from `startsOn` to `endsOn` inclusive: the daily interval
- * from `startsAt` (minutes from midnight, 09:00 by default) to `hours` later.
- */
-export const hoursPerDay = (
-  hours: number,
-  startsOn: string,
-  endsOn: string,
-  startsAt = 9 * 60,
-): SegmentSeed => ({
-  startsOn,
-  endsOn,
-  startsAtMinute: startsAt,
-  endsAtMinute: startsAt + hours * 60,
-});
-
 /** A full-day leave segment on `date`: leave has no daily interval. */
 export const fullDay = (date: string): SegmentSeed => ({
   startsOn: date,
@@ -148,15 +130,21 @@ export const fullDay = (date: string): SegmentSeed => ({
 /**
  * Start + estimate work (schedule-effort-allocations ADR-0001) as the api stores it: the estimate
  * laid out from `startsOn` at `startsAt` over a 40 h Monday-to-Friday week of 09:00–17:00 (the
- * seeded employee's defaults, no holidays), one segment per working day.
+ * seeded employee's defaults), one segment per working day. `skip` lists days that are not working
+ * time (a seeded holiday or leave day); `title` is the bar's optional title (AC-16).
  */
-export function effortSeed(startsOn: string, estimateHours: number, startsAt = 9 * 60) {
+export function effortSeed(
+  startsOn: string,
+  estimateHours: number,
+  startsAt = 9 * 60,
+  { skip = [], title = null }: { skip?: ReadonlyArray<string>; title?: string | null } = {},
+) {
   const segments: SegmentSeed[] = [];
   let day = startsOn;
   let minute = startsAt;
   let left = estimateHours * 60;
   while (left > 0) {
-    if (weekdayIndex(day) < 5 && minute < 17 * 60) {
+    if (weekdayIndex(day) < 5 && !skip.includes(day) && minute < 17 * 60) {
       const take = Math.min(17 * 60 - minute, left);
       segments.push({
         startsOn: day,
@@ -169,8 +157,36 @@ export function effortSeed(startsOn: string, estimateHours: number, startsAt = 9
     day = addDays(day, 1);
     minute = 9 * 60;
   }
-  return { segments, startsOn, startsAtMinute: startsAt, estimateMinutes: estimateHours * 60 };
+  return {
+    segments,
+    startsOn,
+    startsAtMinute: startsAt,
+    estimateMinutes: estimateHours * 60,
+    title,
+  };
 }
+
+/** «Mon 7 Dec 10:00», as the hour and 15-minute steps name an instant. */
+export const instantName = (date: string, minute: number) =>
+  `${dayName(date)} ${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+
+/** «Mon 7 Dec 09:00 – Tue 8 Dec 17:00»: a work bar's span, as bars and the finer steps name it. */
+export const spanName = (from: string, startsAt: number, to: string, endsAt: number) =>
+  `${instantName(from, startsAt)} – ${instantName(to, endsAt)}`;
+
+/** «Mon 7 Dec – Tue 8 Dec» (or one day): a span on the working-day step (weeks, projects). */
+export const daySpanName = (from: string, to: string) =>
+  from === to ? dayName(from) : `${dayName(from)} – ${dayName(to)}`;
+
+export const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The gesture layer's floating preview (ADR-0003). */
+export const gesturePreview = (page: Page) => page.getByRole('region', { name: 'Change preview' });
+/** The live region that reads each step's result (AC-19). */
+export const gestureAnnouncement = (page: Page) => page.getByTestId('gesture-announcement');
+/** «Alpha for A now runs …»: what a view says after a saved drop. */
+export const savedNotice = (page: Page) =>
+  page.getByRole('status').filter({ hasText: ' now runs ' });
 
 /** Switches the board or the own schedule between «Days» and «Weeks». */
 export const zoomTo = (page: Page, level: 'Days' | 'Weeks') =>
