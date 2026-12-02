@@ -1,5 +1,12 @@
 import type { ProjectStatus, ProjectType } from '@arv/contracts/projects';
-import type { Board, BoardAllocation, BoardCell, BoardRow } from '@arv/contracts/scheduling';
+import type {
+  AllocationBar,
+  Board,
+  BoardAllocation,
+  BoardCell,
+  BoardRow,
+  LeaveBar,
+} from '@arv/contracts/scheduling';
 
 /** Sees every resource's schedule (AC-01). */
 export const VIEW_WHOLE_BOARD = 'scheduling:view-whole-board';
@@ -388,15 +395,21 @@ export const NO_TEAM = 'No team';
 /** A team's total in one week: «120/160», and how many people are overbooked. */
 export type GroupTotal = { readonly figure: string; readonly over: number; readonly title: string };
 
-export type TeamGroup = {
+/** What grouping by team reads of a person row: the person and their week cells. */
+type TeamRow = Pick<BoardRow, 'employee' | 'cells'>;
+
+export type TeamGroup<R extends TeamRow = BoardRow> = {
   readonly name: string;
-  readonly rows: ReadonlyArray<BoardRow>;
+  readonly rows: ReadonlyArray<R>;
   readonly totals: ReadonlyArray<GroupTotal>;
 };
 
 /** Rows by team, teams by name, «No team» last (AC-06: the team is optional). */
-export function groupByTeam(board: Board): ReadonlyArray<TeamGroup> {
-  const byTeam = new Map<string, BoardRow[]>();
+export function groupByTeam<R extends TeamRow>(board: {
+  readonly weeks: ReadonlyArray<string>;
+  readonly rows: ReadonlyArray<R>;
+}): ReadonlyArray<TeamGroup<R>> {
+  const byTeam = new Map<string, R[]>();
   for (const row of board.rows) {
     const name = row.employee.team?.name ?? NO_TEAM;
     byTeam.set(name, [...(byTeam.get(name) ?? []), row]);
@@ -575,6 +588,83 @@ const emptyCell = (weekStart: string): BoardCell => ({
   capacityMinutes: 0,
   leaveDays: 0,
 });
+
+// ---------- project rows on the weeks board (schedule-effort-allocations D-15, AC-14) ----------
+
+/** Every day of the window, the first week's Monday to the last week's Sunday: 7 per week column. */
+export const windowDays = (weeks: ReadonlyArray<string>): ReadonlyArray<string> =>
+  weeks.flatMap((monday) => Array.from({ length: 7 }, (_, i) => addDays(monday, i)));
+
+/** Where a bar lies on the window's days: the first day's index and how many days it covers. */
+export type DayPlace = { readonly start: number; readonly span: number };
+
+/** The last day a span works on: an end at midnight belongs to the day before. */
+export const lastWorkDay = (span: Pick<AllocationBar, 'startsAt' | 'endsAt'>) =>
+  span.endsAt.minute === 0 && span.endsAt.date > span.startsAt.date
+    ? addDays(span.endsAt.date, -1)
+    : span.endsAt.date;
+
+/** Days `first` … `last` clipped to the window; null when none of them is in it. */
+export function placeDays(
+  days: ReadonlyArray<string>,
+  first: string,
+  last: string,
+): DayPlace | null {
+  const from = days[0];
+  const to = days[days.length - 1];
+  if (from === undefined || to === undefined || last < from || first > to) return null;
+  const start = days.indexOf(first < from ? from : first);
+  const end = days.indexOf(last > to ? to : last);
+  return start < 0 || end < start ? null : { start, span: end - start + 1 };
+}
+
+/**
+ * A work bar on the weeks board: from its start's day to its last working day, clipped to the
+ * window. Positions count days, so a bar from Wednesday to the next Tuesday starts 2/7 into its
+ * first week and ends 2/7 into the next; the gesture layer steps it by working days (D-13).
+ */
+export const workPlace = (days: ReadonlyArray<string>, bar: AllocationBar) =>
+  placeDays(days, bar.startsAt.date, lastWorkDay(bar));
+
+/** A leave bar on the weeks board: its whole days, clipped to the window (D-11). */
+export const leavePlace = (days: ReadonlyArray<string>, leave: LeaveBar) =>
+  placeDays(days, leave.startsOn, leave.endsOn);
+
+/**
+ * The part of a work bar past the employment end or the project close date (D-17, AC-08): from its
+ * first marked piece in the window to the bar's end, as a share of the bar (0–1 from its left
+ * edge). Null when no piece in the window is marked, or the viewer may not see the mark (AC-22).
+ */
+export function overflowShare(
+  days: ReadonlyArray<string>,
+  bar: AllocationBar,
+): { readonly left: number } | null {
+  const place = workPlace(days, bar);
+  const first = bar.pieces.find((p) => p.needsAttention === true);
+  if (!place || !first) return null;
+  const index = days.indexOf(first.date);
+  if (index < 0) return null;
+  return { left: Math.min(1, Math.max(0, (index - place.start) / place.span)) };
+}
+
+/** Placed items in lanes: an item takes the first lane free on all its days (old date-range rows can overlap). */
+export function dayLanes<T>(
+  placed: ReadonlyArray<{ readonly item: T; readonly place: DayPlace }>,
+): ReadonlyArray<ReadonlyArray<{ readonly item: T; readonly place: DayPlace }>> {
+  const sorted = [...placed].sort(
+    (a, b) => a.place.start - b.place.start || b.place.span - a.place.span,
+  );
+  const lanes: Array<Array<{ readonly item: T; readonly place: DayPlace }>> = [];
+  for (const p of sorted) {
+    const lane = lanes.find((l) => {
+      const last = l[l.length - 1];
+      return last !== undefined && last.place.start + last.place.span <= p.place.start;
+    });
+    if (lane) lane.push(p);
+    else lanes.push([p]);
+  }
+  return lanes;
+}
 
 /** «16 Nov» chip on a row whose employment ends in or before the window's end (AC-21). */
 export const endsWithin = (row: Pick<BoardRow, 'employmentEnd'>, board: Pick<Board, 'to'>) =>

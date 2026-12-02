@@ -1,17 +1,34 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import type { GestureStepTable } from '@arv/contracts/scheduling';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createRoutesStub } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createRoutesStub, data } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PATHS } from '~/shared/paths';
 import { parseBoardParams } from '../board';
-import { allocation, board, COBALT, cell, everyStateBoard, row, W47, W48 } from '../test-data';
+import {
+  ATLAS,
+  allocation,
+  board,
+  boardByPerson,
+  COBALT,
+  cell,
+  everyStateBoard,
+  row,
+  W47,
+  W48,
+  WEEKS_ATLAS,
+  WEEKS_COBALT,
+  WEEKS_LEAVE,
+  weeksBoard,
+} from '../test-data';
 import type { AllocationDialogState } from './allocation-dialog';
-import { AllocationEditingContext } from './allocation-popover';
+import { type AllocationEditing, AllocationEditingContext } from './allocation-popover';
 import { ProjectGrid } from './board-by-project';
 import { PeopleGrid } from './board-grid';
 import { BoardLegend } from './board-legend';
 import { BoardForbidden } from './board-states';
 import { BoardToolbar } from './board-toolbar';
+import { at, moveTo, press, release, step, stubLayout, TODAY } from './gesture-test-kit';
 
 afterEach(cleanup);
 
@@ -22,7 +39,7 @@ function renderAt(element: React.ReactNode, url = '/schedule') {
 
 describe('board by people', () => {
   it('gives every cell state its text label and figure (AC-01, AC-06, QS-7)', () => {
-    renderAt(<PeopleGrid board={everyStateBoard()} currentMonday={W47} />);
+    renderAt(<PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />);
     const table = screen.getByRole('table', { name: 'Team schedule, one column per week' });
     const cells = [...table.querySelectorAll('[data-state]')];
     // People by name within a team: Andrii, Olena, Taras; then «No team»: Iryna.
@@ -71,7 +88,7 @@ describe('board by people', () => {
       ],
       [W47, W48],
     );
-    renderAt(<PeopleGrid board={b} currentMonday={W47} />);
+    renderAt(<PeopleGrid board={boardByPerson(b)} currentMonday={W47} />);
     const over = screen
       .getByRole('table', { name: 'Team schedule, one column per week' })
       .querySelector('[data-state="overbooked"]');
@@ -82,7 +99,7 @@ describe('board by people', () => {
   });
 
   it('groups by team with weekly totals, «No team» last', () => {
-    renderAt(<PeopleGrid board={everyStateBoard()} currentMonday={W47} />);
+    renderAt(<PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />);
     const groupHeaders = screen
       .getAllByRole('rowheader')
       .filter((h) => h.getAttribute('scope') === 'rowgroup');
@@ -91,13 +108,11 @@ describe('board by people', () => {
     expect(screen.getByText('1 over')).toBeTruthy();
   });
 
-  it('expands a person into their allocations as project blocks', async () => {
-    renderAt(<PeopleGrid board={everyStateBoard()} currentMonday={W47} />);
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Show allocations for Taras Melnyk' }),
-    );
-    expect(screen.getByRole('rowheader', { name: /Cobalt billing/ })).toBeTruthy();
-    expect(screen.getByTitle('Cobalt billing, W48 2026: 16h')).toBeTruthy();
+  it('always shows each person’s project rows and leave row, no expand toggle (D-15)', () => {
+    renderAt(<PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />);
+    expect(screen.queryByRole('button', { name: /^Show allocations for/ })).toBeNull();
+    expect(screen.getByRole('rowheader', { name: 'Taras Melnyk · Cobalt billing' })).toBeTruthy();
+    expect(screen.getByRole('rowheader', { name: 'Taras Melnyk · Leave' })).toBeTruthy();
   });
 
   it('lists the hours per project inside the 1-week cell', () => {
@@ -112,7 +127,7 @@ describe('board by people', () => {
       ],
       [W47],
     );
-    renderAt(<PeopleGrid board={one} currentMonday={W47} />);
+    renderAt(<PeopleGrid board={boardByPerson(one)} currentMonday={W47} />);
     const list = screen.getByRole('list', { name: 'Allocations for Taras Melnyk this week' });
     expect(
       within(list)
@@ -228,13 +243,12 @@ describe('board editing (US-03)', () => {
     const open = vi.fn();
     renderAt(
       <AllocationEditingContext.Provider value={editing(open)}>
-        <PeopleGrid board={everyStateBoard()} currentMonday={W47} />
+        <PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />
       </AllocationEditingContext.Provider>,
     );
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Show allocations for Taras Melnyk' }));
     await user.click(
-      screen.getByRole('button', { name: 'Cobalt billing, 24h in W47 2026. Open details' }),
+      screen.getByRole('button', { name: /^Cobalt billing 40h estimate, .*\. Open details$/ }),
     );
     const details = await screen.findByRole('dialog', { name: 'Cobalt billing' });
     // AC-07: who changed it last; the week's overbooking from the cell.
@@ -255,13 +269,12 @@ describe('board editing (US-03)', () => {
     const openHistory = vi.fn();
     renderAt(
       <AllocationEditingContext.Provider value={editing(vi.fn(), false, openHistory)}>
-        <PeopleGrid board={everyStateBoard()} currentMonday={W47} />
+        <PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />
       </AllocationEditingContext.Provider>,
     );
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Show allocations for Taras Melnyk' }));
     await user.click(
-      screen.getByRole('button', { name: 'Cobalt billing, 24h in W47 2026. Open details' }),
+      screen.getByRole('button', { name: /^Cobalt billing 40h estimate, .*\. Open details$/ }),
     );
     const details = await screen.findByRole('dialog', { name: 'Cobalt billing' });
     expect(within(details).queryByRole('button', { name: 'Edit' })).toBeNull();
@@ -275,7 +288,7 @@ describe('board editing (US-03)', () => {
     const open = vi.fn();
     renderAt(
       <AllocationEditingContext.Provider value={editing(open)}>
-        <PeopleGrid board={everyStateBoard()} currentMonday={W47} />
+        <PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />
       </AllocationEditingContext.Provider>,
     );
     const user = userEvent.setup();
@@ -291,9 +304,340 @@ describe('board editing (US-03)', () => {
     cleanup();
     renderAt(
       <AllocationEditingContext.Provider value={editing(open, false)}>
-        <PeopleGrid board={everyStateBoard()} currentMonday={W47} />
+        <PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />
       </AllocationEditingContext.Provider>,
     );
     expect(screen.queryByRole('button', { name: /^New allocation for/ })).toBeNull();
+  });
+});
+
+// ---------- schedule-effort-allocations T16: project rows and gestures on the weeks board ----------
+
+describe('weeks board project rows (D-15, AC-14, AC-08, AC-21)', () => {
+  /** On the board for a viewer: bars open their details. */
+  const asViewer = (grid: React.ReactNode) => (
+    <AllocationEditingContext.Provider
+      value={{ canEdit: false, today: '2026-11-18', open: vi.fn(), openHistory: vi.fn() }}
+    >
+      {grid}
+    </AllocationEditingContext.Provider>
+  );
+  const rowHeaders = () =>
+    screen
+      .getAllByRole('rowheader')
+      .filter((h) => h.getAttribute('scope') === 'row')
+      .map((h) => h.getAttribute('aria-label') ?? h.textContent);
+
+  it('draws a person with two projects as a summary row, two project rows and the leave row (AC-14)', () => {
+    renderAt(asViewer(<PeopleGrid board={weeksBoard()} currentMonday={W47} />));
+    expect(rowHeaders()).toEqual([
+      expect.stringContaining('Olena Kovalenko'),
+      'Olena Kovalenko · Atlas CRM',
+      'Olena Kovalenko · Cobalt billing',
+      'Olena Kovalenko · Leave',
+    ]);
+    // The summary row keeps its states in text and icon (QS-7).
+    const summary = screen.getByRole('cell', { name: /^Olena Kovalenko, W48 2026: / });
+    expect(summary.querySelector('[data-state="overbooked"]')?.textContent).toContain('Overbooked');
+    expect(summary.querySelector('svg')).toBeTruthy();
+    // Each project's bars sit on that project's row only.
+    const atlasRow = document.querySelector('[data-row="Olena Kovalenko · Atlas CRM"]');
+    expect(atlasRow?.querySelectorAll('[data-bar]')).toHaveLength(1);
+    expect(atlasRow?.querySelector('[data-bar="work"]')?.textContent).toContain('CRM discovery');
+  });
+
+  it('spans a bar from Wednesday to the next Tuesday across the two week columns, by day', () => {
+    renderAt(asViewer(<PeopleGrid board={weeksBoard()} currentMonday={W47} />));
+    const bar = screen.getByRole('button', {
+      name: 'CRM discovery 40h estimate, Atlas CRM, Wed 18 Nov 09:00 – Tue 24 Nov 17:00. Open details',
+    });
+    const place = bar.closest<HTMLElement>('[data-place]');
+    // Wed 18 is day 2 of 14; through Tue 24 it covers 7 days: 2/14 to 9/14 of the two weeks.
+    expect(place?.dataset.place).toBe('2+7');
+    expect(place?.style.left).toBe(`${(2 / 14) * 100}%`);
+    expect(place?.style.width).toBe('50%');
+  });
+
+  it('marks the part past the project close as needing attention, in words too (AC-08)', () => {
+    renderAt(asViewer(<PeopleGrid board={weeksBoard()} currentMonday={W47} />));
+    const bar = screen.getByRole('button', {
+      name: 'Cobalt billing 16h estimate, Wed 25 Nov 09:00 – Thu 26 Nov 17:00, needs attention. Open details',
+    });
+    // Thursday of the Wed–Thu bar: its right half.
+    expect(bar.querySelector<HTMLElement>('[data-overflow]')?.style.left).toBe('50%');
+    cleanup();
+    // A viewer who may not see the mark gets neither the mark nor the words (AC-22).
+    renderAt(asViewer(<PeopleGrid board={weeksBoard({ attention: false })} currentMonday={W47} />));
+    const plain = screen.getByRole('button', {
+      name: /^Cobalt billing 16h estimate, [^,]*\. Open details$/,
+    });
+    expect(plain.querySelector('[data-overflow]')).toBeNull();
+  });
+
+  it('shows leave as «Away» to a viewer who may not see its type (AC-21, AC-29)', () => {
+    renderAt(
+      asViewer(<PeopleGrid board={weeksBoard({ leaveReasons: false })} currentMonday={W47} />),
+    );
+    const leave = screen.getByRole('button', { name: 'Away, Fri 27 Nov. Open details' });
+    expect(leave.closest('[data-row]')?.getAttribute('data-row')).toBe('Olena Kovalenko · Leave');
+    expect(screen.queryByText('Sick leave')).toBeNull();
+    cleanup();
+    renderAt(asViewer(<PeopleGrid board={weeksBoard()} currentMonday={W47} />));
+    expect(
+      screen.getByRole('button', { name: 'Sick leave, Fri 27 Nov. Open details' }),
+    ).toBeTruthy();
+  });
+
+  it('opens the details with the title, start, end and estimate', async () => {
+    renderAt(
+      <AllocationEditingContext.Provider
+        value={{ canEdit: false, today: '2026-11-18', open: vi.fn(), openHistory: vi.fn() }}
+      >
+        <PeopleGrid board={weeksBoard()} currentMonday={W47} />
+      </AllocationEditingContext.Provider>,
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: /^CRM discovery 40h estimate, Atlas CRM/ }),
+    );
+    const details = await screen.findByRole('dialog', { name: 'Atlas CRM' });
+    const terms = [...details.querySelectorAll('dt')].map((dt) => [
+      dt.textContent,
+      dt.nextElementSibling?.textContent,
+    ]);
+    expect(terms.slice(0, 4)).toEqual([
+      ['Title', 'CRM discovery'],
+      ['Start', 'Wed 18 Nov, 09:00'],
+      ['End', 'Tue 24 Nov, 17:00'],
+      ['Estimate', '40h'],
+    ]);
+  });
+});
+
+describe('weeks board gestures (AC-09, AC-10; ADR-0003)', () => {
+  // jsdom has no layout: the first week header is 700 px wide from x = 0, so a day is 100 px and
+  // the gesture kit's `x(day)` counts days from Mon 16 Nov; bar roots are 100 px wide.
+  const realRect = HTMLElement.prototype.getBoundingClientRect;
+  beforeEach(() => {
+    stubLayout();
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      return this.matches('th[scope="col"]')
+        ? ({ left: 0, width: 700, top: 0, height: 56, right: 700, bottom: 56 } as DOMRect)
+        : realRect.call(this);
+    };
+  });
+  afterEach(() => {
+    HTMLElement.prototype.getBoundingClientRect = realRect;
+    vi.unstubAllGlobals();
+  });
+
+  const NO_OVERFLOW = { pastEmploymentEnd: false, pastProjectClose: false };
+  const table = (
+    allocationId: string,
+    kind: 'move' | 'end',
+    positions: GestureStepTable['positions'],
+  ): GestureStepTable => ({
+    allocationId,
+    version: 3,
+    kind,
+    scale: 'week',
+    from: W47 as never,
+    to: '2026-11-29' as never,
+    positions,
+  });
+  const TABLES: Record<string, GestureStepTable> = {
+    [`${WEEKS_ATLAS}:move`]: table(WEEKS_ATLAS, 'move', [
+      step(1, at('2026-11-19', 540), at('2026-11-25', 1020), { estimateMinutes: 2400 }),
+      step(-1, at('2026-11-17', 540), at('2026-11-23', 1020), {
+        estimateMinutes: 2400,
+        touchesPast: true,
+      }),
+    ]),
+    [`${WEEKS_ATLAS}:end`]: table(WEEKS_ATLAS, 'end', [
+      step(1, at('2026-11-18', 540), at('2026-11-25', 1020), {
+        estimateMinutes: 2880,
+        shifted: [
+          {
+            allocationId: WEEKS_COBALT,
+            kind: 'shifted',
+            project: COBALT,
+            title: null,
+            before: { startsAt: at('2026-11-25', 540), endsAt: at('2026-11-26', 1020) } as never,
+            after: { startsAt: at('2026-11-26', 540), endsAt: at('2026-11-27', 1020) } as never,
+            touchesPast: false,
+            overflow: NO_OVERFLOW,
+          },
+        ],
+      }),
+    ]),
+    [`${WEEKS_LEAVE}:move`]: table(WEEKS_LEAVE, 'move', [
+      step(1, at('2026-11-30', 0), at('2026-11-30', 1440), { estimateMinutes: null }),
+      step(-1, at('2026-11-26', 0), at('2026-11-26', 1440), { estimateMinutes: null }),
+    ]),
+  };
+
+  type Answer = { body: unknown; status?: number };
+
+  function setup({
+    today = TODAY,
+    answers = [{ body: { ok: true, intent: 'change', allocationId: WEEKS_ATLAS } }] as Answer[],
+  } = {}) {
+    const fetchTable = vi.fn(async (href: string) => {
+      const query = new URL(href, 'http://web.test').searchParams;
+      return Response.json({
+        ok: true,
+        table: TABLES[`${query.get('allocationId')}:${query.get('gesture')}`],
+      });
+    });
+    vi.stubGlobal('fetch', fetchTable);
+    const sent: Array<Record<string, FormDataEntryValue>> = [];
+    const report = vi.fn();
+    const value: AllocationEditing = {
+      canEdit: true,
+      today,
+      open: vi.fn(),
+      openHistory: vi.fn(),
+      gestures: { report },
+    };
+    const Stub = createRoutesStub([
+      {
+        path: '/schedule',
+        Component: () => (
+          <AllocationEditingContext.Provider value={value}>
+            <PeopleGrid board={weeksBoard()} currentMonday={W47} />
+          </AllocationEditingContext.Provider>
+        ),
+      },
+      {
+        path: PATHS.allocations,
+        action: async ({ request }) => {
+          sent.push(Object.fromEntries(await request.formData()));
+          const answer = answers.shift() ?? answers[answers.length - 1];
+          return data(answer?.body ?? null, { status: answer?.status ?? 200 });
+        },
+      },
+    ]);
+    render(<Stub initialEntries={['/schedule']} />);
+    const barOf = (id: string) => {
+      const bar = document.querySelector<HTMLElement>(
+        `[data-gesture-bar][data-allocation-id="${id}"]`,
+      );
+      if (!bar) throw new Error(`no gesture layer on ${id}`);
+      return bar;
+    };
+    return { barOf, fetchTable, sent, report };
+  }
+
+  it('drags a bar by working days: the table is read at the week step and the drop sends the new start (AC-09)', async () => {
+    const { barOf, fetchTable, sent, report } = setup();
+    const bar = barOf(WEEKS_ATLAS);
+    // Grab it on Wednesday (day 2) and let go on Thursday.
+    press(bar, 2);
+    moveTo(bar, 3);
+    await waitFor(() => expect(bar.dataset.shownFrom).toBe('2026-11-19'));
+    const href = String(fetchTable.mock.calls[0]?.[0]);
+    expect(Object.fromEntries(new URL(href, 'http://web.test').searchParams)).toEqual({
+      gesture: 'move',
+      scale: 'week',
+      allocationId: WEEKS_ATLAS,
+      from: W47,
+      weeks: '2',
+    });
+    release(bar, 3);
+    await waitFor(() =>
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ tone: 'done' })),
+    );
+    expect(sent).toEqual([
+      {
+        intent: 'gesture',
+        kind: 'move',
+        allocationId: WEEKS_ATLAS,
+        version: '3',
+        projectName: 'Atlas CRM',
+        startsOn: '2026-11-19',
+        startsAtMinute: '540',
+      },
+    ]);
+  });
+
+  it('drags the right edge to change the estimate, showing the neighbour it pushes (AC-10)', async () => {
+    const { barOf, sent, report } = setup();
+    const bar = barOf(WEEKS_ATLAS);
+    const handle = bar.querySelector('[data-gesture-handle="end"]');
+    if (!handle) throw new Error('no right-edge handle');
+    // No left-edge handle (D-14).
+    expect(bar.querySelectorAll('[data-gesture-handle]')).toHaveLength(1);
+    press(handle, 8);
+    moveTo(bar, 9);
+    await waitFor(() => expect(bar.dataset.shownTo).toBe('2026-11-25'));
+    expect(barOf(WEEKS_COBALT).dataset.shownFrom).toBe('2026-11-26');
+    release(bar, 9);
+    await waitFor(() =>
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ tone: 'done' })),
+    );
+    expect(sent).toEqual([
+      expect.objectContaining({ kind: 'end', allocationId: WEEKS_ATLAS, estimateMinutes: '2880' }),
+    ]);
+  });
+
+  it('drags leave by whole days', async () => {
+    const { barOf, sent } = setup({
+      answers: [{ body: { ok: true, intent: 'change', allocationId: WEEKS_LEAVE } }],
+    });
+    const bar = barOf(WEEKS_LEAVE);
+    press(bar, 11);
+    moveTo(bar, 14);
+    await waitFor(() => expect(bar.dataset.shownFrom).toBe('2026-11-30'));
+    release(bar, 14);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      kind: 'move',
+      leave: 'true',
+      startsOn: '2026-11-30',
+      endsOn: '2026-11-30',
+    });
+  });
+
+  it('drags an ended bar too, and a drop into the past asks to confirm what moves (owner ruling 2026-11-29, AC-06)', async () => {
+    const affected = [
+      {
+        allocationId: WEEKS_ATLAS,
+        kind: 'changed',
+        projectId: ATLAS.id,
+        projectName: ATLAS.name,
+        title: 'CRM discovery',
+        before: {
+          startsOn: '2026-11-18',
+          startsAtMinute: 540,
+          endsOn: '2026-11-24',
+          endsAtMinute: 1020,
+        },
+        after: {
+          startsOn: '2026-11-17',
+          startsAtMinute: 540,
+          endsOn: '2026-11-23',
+          endsAtMinute: 1020,
+        },
+        touchesPast: true,
+      },
+    ];
+    // Today is after the bar's end: it has ended, and still drags.
+    const { barOf, sent } = setup({
+      today: '2026-11-27',
+      answers: [
+        { body: { ok: false, kind: 'confirm-past', affected }, status: 409 },
+        { body: { ok: true, intent: 'change', allocationId: WEEKS_ATLAS } },
+      ],
+    });
+    const bar = barOf(WEEKS_ATLAS);
+    expect(bar.querySelector('[data-gesture-handle="end"]')).toBeTruthy();
+    press(bar, 2);
+    moveTo(bar, 1);
+    await waitFor(() => expect(bar.dataset.shownFrom).toBe('2026-11-17'));
+    release(bar, 1);
+    const confirm = await screen.findByRole('alertdialog', { name: 'Change time before today?' });
+    expect(within(confirm).getByRole('table', { name: 'Allocations that move' })).toBeTruthy();
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Save change' }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toMatchObject({ startsOn: '2026-11-17', confirm: 'true' });
   });
 });

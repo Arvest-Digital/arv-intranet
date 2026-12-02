@@ -8,7 +8,6 @@ import {
   AllocationSaveResult,
   type AllocationTerms,
   type AllocationTermsChange,
-  type Board,
   BoardByPerson,
   type DayView,
   DayViewByPerson,
@@ -30,14 +29,14 @@ import { Schema } from 'effect';
 import { hc } from 'hono/client';
 import { API_BASE_URL, type ApiResult, bindingFetch, failure } from '../../shared/lib/api.server';
 import type { BoardParams, FilterOption, FreeParams } from './board';
-import { boardFromPersonRows, dayViewFromPersonRows, timelineFromPersonRows } from './person-rows';
+import { dayViewFromPersonRows, timelineFromPersonRows } from './person-rows';
 import type { TimelineParams } from './timeline';
 
-// The schedule reads answer person rows (schedule-effort-allocations T12); the board, day view and
-// timeline still draw the flat allocation list until T16–T18, so `person-rows.ts` bridges the two.
-// The own schedule reads the person rows as they come (T20).
-const decodeBoard = (json: unknown): Board =>
-  boardFromPersonRows(Schema.decodeUnknownSync(BoardByPerson)(json));
+// The schedule reads answer person rows (schedule-effort-allocations T12); the day view and
+// timeline still draw the flat allocation list until T17–T18, so `person-rows.ts` bridges the two.
+// The weeks board (T16) and the own schedule (T20) read the person rows as they come; the board's
+// by-project grouping bridges them in the view until T19.
+const decodeBoard = Schema.decodeUnknownSync(BoardByPerson);
 const decodeDayView = (json: unknown): DayView =>
   dayViewFromPersonRows(Schema.decodeUnknownSync(DayViewByPerson)(json));
 const decodeTimeline = (json: unknown): Timeline =>
@@ -96,7 +95,7 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
      * redacted for the viewer (AC-22, AC-29). Without view-whole-board or edit-allocations it
      * answers 403 (AC-03); a window out of range answers 400.
      */
-    async getBoard(params: BoardParams): Promise<ApiResult<Board>> {
+    async getBoard(params: BoardParams): Promise<ApiResult<BoardByPerson>> {
       const res = await scheduling.scheduling.board.$get({
         query: {
           ...(params.from ? { from: params.from } : {}),

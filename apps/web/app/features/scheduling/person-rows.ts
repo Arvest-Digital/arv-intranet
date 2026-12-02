@@ -27,7 +27,9 @@ import { withEffort } from './allocation';
 // shapes, one segment per laid-out day for work and the whole-day range for leave. Delete this file
 // once the last view reads `projects` / `leave` itself. The own schedule's week and day zooms read
 // them (T20); its desktop timeline still draws the shared timeline grid through
-// `myTimelineFromPersonRows` until T18 moves that grid.
+// `myTimelineFromPersonRows` until T18 moves that grid. The weeks board by people reads them
+// (T16); its by-project grouping still regroups `boardFromPersonRows` until T19, and its bars open
+// the details and the edit form with `barAllocation` / `leaveAllocation`.
 
 type PersonRows = Pick<BoardPersonRow, 'projects' | 'leave'>;
 
@@ -61,8 +63,8 @@ const segmentsOf = (bar: AllocationBar): BoardAllocation['segments'] => {
   return segments;
 };
 
-/** With the whole span, estimate and title the allocation form opens with (T14). */
-const workAllocation = (bar: AllocationBar): BoardAllocation =>
+/** A work bar as the details and the allocation form take it: with its whole span, estimate and title (T14). */
+export const barAllocation = (bar: AllocationBar): BoardAllocation =>
   withEffort(
     {
       id: bar.id,
@@ -85,7 +87,8 @@ const workAllocation = (bar: AllocationBar): BoardAllocation =>
     },
   );
 
-const leaveAllocation = (bar: LeaveBar): BoardAllocation => ({
+/** A leave bar as the details and the leave dialog take it. */
+export const leaveAllocation = (bar: LeaveBar): BoardAllocation => ({
   id: bar.id,
   project: bar.project,
   away: true,
@@ -101,7 +104,7 @@ const leaveAllocation = (bar: LeaveBar): BoardAllocation => ({
 
 /** The project rows and the leave row as one flat list, work first, as the views draw it. */
 export const flatAllocations = (rows: PersonRows): ReadonlyArray<BoardAllocation> => [
-  ...rows.projects.flatMap((row) => row.allocations.map(workAllocation)),
+  ...rows.projects.flatMap((row) => row.allocations.map(barAllocation)),
   ...rows.leave.map(leaveAllocation),
 ];
 

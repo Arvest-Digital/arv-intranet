@@ -865,6 +865,85 @@ const withPersonRows = <R extends { readonly allocations: ReadonlyArray<BoardAll
 export const boardAnswer = (b: Board) =>
   Schema.encodeSync(BoardByPerson)({ ...b, rows: b.rows.map(withPersonRows) });
 
+/** A board fixture as the api's person rows, decoded, as the weeks board draws it (T16). */
+export const boardByPerson = (b: Board): BoardByPerson =>
+  Schema.decodeUnknownSync(BoardByPerson)(boardAnswer(b));
+
+export const WEEKS_ATLAS = '01933b8e-0000-7000-8000-000000001201';
+export const WEEKS_COBALT = '01933b8e-0000-7000-8000-000000001202';
+export const WEEKS_LEAVE = '01933b8e-0000-7000-8000-000000001203';
+
+/**
+ * Olena on the weeks board, W47–W48 (schedule-effort-allocations T16): an Atlas CRM row with «CRM
+ * discovery» Wed 18 09:00 – Tue 24 17:00 (40h, across the two weeks), a Cobalt billing row with a
+ * bar Wed 25 – Thu 26 (16h) whose Thursday lies past the project's close date (needs attention,
+ * AC-08), and leave on Fri 27, its type shown only with `leaveReasons` (AC-21, AC-29).
+ */
+export function weeksBoard({
+  leaveReasons = true,
+  attention = true,
+}: {
+  leaveReasons?: boolean;
+  /** The viewer may see needing-attention marks (AC-22); else the api sends them as null. */
+  attention?: boolean;
+} = {}): BoardByPerson {
+  const atlas = {
+    ...ownBar(1, ATLAS, 'CRM discovery', [
+      '2026-11-18',
+      '2026-11-19',
+      '2026-11-20',
+      '2026-11-23',
+      '2026-11-24',
+    ]),
+    id: WEEKS_ATLAS,
+    version: 3,
+  };
+  const cobaltBar = ownBar(2, COBALT, null, ['2026-11-25', '2026-11-26']);
+  const cobalt: AllocationBar = {
+    ...cobaltBar,
+    id: WEEKS_COBALT,
+    pieces: cobaltBar.pieces.map((p) => ({
+      ...p,
+      needsAttention: attention ? p.date === '2026-11-26' : null,
+    })),
+    needsAttention: attention ? true : null,
+  };
+  return {
+    from: W47,
+    to: '2026-11-29',
+    weeks: [W47, W48],
+    rows: [
+      {
+        employee: {
+          id: '01933b8e-0000-7000-8000-000000000301',
+          fullName: 'Olena Kovalenko',
+          team: TEAM_DELIVERY,
+        },
+        employmentEnd: null,
+        incomplete: false,
+        cells: [cell(W47, 'partly-booked', 24, 40), cell(W48, 'overbooked', 48, 40, 1)],
+        projects: [
+          { project: ATLAS, allocations: [atlas] },
+          { project: COBALT, allocations: [cobalt] },
+        ],
+        leave: [
+          {
+            id: WEEKS_LEAVE,
+            project: leaveReasons ? SICK : null,
+            startsOn: '2026-11-27',
+            endsOn: '2026-11-27',
+            minutesPerWeek: [{ weekStart: W48, minutes: 480 }],
+            needsAttention: attention ? false : null,
+            version: 1,
+            lastChangedBy: MARKO_REF,
+            lastChangedAt: new Date('2026-11-10T09:00:00Z'),
+          },
+        ],
+      },
+    ],
+  };
+}
+
 /** `getMySchedule`'s answer for a my-schedule fixture. */
 export const myScheduleAnswer = (mine: MyScheduleByPerson) =>
   Schema.encodeSync(MyScheduleByPerson)(mine);

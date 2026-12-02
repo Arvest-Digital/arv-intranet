@@ -2,13 +2,20 @@ import { describe, expect, it } from 'vitest';
 import {
   boardHref,
   cellView,
+  dayLanes,
   dayWindowLabel,
   groupByProject,
   groupByTeam,
   isoWeek,
+  lastWorkDay,
+  leavePlace,
+  overflowShare,
   parseBoardParams,
+  placeDays,
+  windowDays,
   windowLabel,
   windowNav,
+  workPlace,
 } from './board';
 import {
   ATLAS,
@@ -21,7 +28,58 @@ import {
   SICK,
   W47,
   W48,
+  weeksBoard,
 } from './test-data';
+
+describe('bars on the weeks board (schedule-effort-allocations D-15, AC-08)', () => {
+  const days = windowDays([W47, W48]);
+  const olena = weeksBoard().rows[0];
+  const [atlas] = olena?.projects[0]?.allocations ?? [];
+  const [cobalt] = olena?.projects[1]?.allocations ?? [];
+  const [leave] = olena?.leave ?? [];
+
+  it('counts seven days per week column', () => {
+    expect(days).toHaveLength(14);
+    expect([days[0], days[6], days[7], days[13]]).toEqual([W47, '2026-11-22', W48, '2026-11-29']);
+  });
+
+  it('places a bar from its start day to its last working day, clipped to the window', () => {
+    if (!atlas || !leave) throw new Error('fixture');
+    // Wed 18 – Tue 24: day 2, seven days.
+    expect(workPlace(days, atlas)).toEqual({ start: 2, span: 7 });
+    expect(leavePlace(days, leave)).toEqual({ start: 11, span: 1 });
+    expect(placeDays(days, '2026-11-01', '2026-11-17')).toEqual({ start: 0, span: 2 });
+    expect(placeDays(days, '2026-11-28', '2026-12-31')).toEqual({ start: 12, span: 2 });
+    expect(placeDays(days, '2026-12-01', '2026-12-31')).toBeNull();
+  });
+
+  it('puts an end at midnight on the day before', () => {
+    expect(
+      lastWorkDay({
+        startsAt: { date: '2026-11-18', minute: 540 },
+        endsAt: { date: '2026-11-20', minute: 0 },
+      }),
+    ).toBe('2026-11-19');
+  });
+
+  it('marks the part from the first piece past a limit to the bar’s end (AC-08)', () => {
+    if (!atlas || !cobalt) throw new Error('fixture');
+    expect(overflowShare(days, cobalt)).toEqual({ left: 0.5 });
+    expect(overflowShare(days, atlas)).toBeNull();
+    const hidden = weeksBoard({ attention: false }).rows[0]?.projects[1]?.allocations[0];
+    if (!hidden) throw new Error('fixture');
+    expect(overflowShare(days, hidden)).toBeNull();
+  });
+
+  it('stacks bars that share a day in lanes', () => {
+    const lanes = dayLanes([
+      { item: 'a', place: { start: 0, span: 3 } },
+      { item: 'b', place: { start: 2, span: 2 } },
+      { item: 'c', place: { start: 3, span: 1 } },
+    ]);
+    expect(lanes.map((lane) => lane.map((p) => p.item))).toEqual([['a', 'c'], ['b']]);
+  });
+});
 
 const params = (query: string) => parseBoardParams(new URLSearchParams(query));
 
