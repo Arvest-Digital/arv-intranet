@@ -1,7 +1,7 @@
 import { type ProjectId, Today } from '@arv/kernel';
 import type { ResourceTerms } from '@arv/org';
 import type { ProjectInfo } from '@arv/projects';
-import { Effect } from 'effect';
+import { Effect, Option } from 'effect';
 import type { IsoDate } from '../domain/allocation';
 import { eachDay, type Holidays } from '../domain/capacity';
 import { type DayCell, dayCells } from '../domain/daily-figures';
@@ -90,6 +90,14 @@ export interface DayViewRow extends Omit<BoardRow, 'cells'> {
   readonly days: ReadonlyArray<DayViewCell>;
   /** One per ISO week, the same figures as the board: never sums of rounded days. */
   readonly weeks: ReadonlyArray<DayViewWeek>;
+  /**
+   * When the resource's working day starts, in minutes from midnight (schedule-effort-allocations
+   * T17): with each day's capacity it gives that day's working hours, as on the timeline. Null when
+   * no day of the window has working hours the viewer may see — an incomplete record, or every day
+   * non-working or after an employment end hidden from the viewer — the same days the timeline
+   * sends `workingHours: null`.
+   */
+  readonly workingDayStartMinute: number | null;
 }
 
 export interface DayView extends DayWindow {
@@ -144,8 +152,10 @@ export const buildDayViewRow = (
     window.from,
     window.to,
   );
+  const working = days.some((day) => Option.isSome(day.capacity) && day.capacity.value > 0);
   return {
     ...row,
+    workingDayStartMinute: working ? resource.workingDayStart : null,
     days: markTimeOverlaps(days, overlaps),
     weeks: weeksOfDays(days, window.from, window.to).map(({ week }) =>
       dayViewWeek(

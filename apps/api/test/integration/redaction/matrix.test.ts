@@ -248,6 +248,7 @@ const DAY_WINDOWS = () => [
 
 interface DayRowLike extends Omit<ScheduleLike, 'cells'> {
   readonly employmentEnd: string | null;
+  readonly workingDayStartMinute: number | null;
   readonly days: ReadonlyArray<{
     readonly date: string;
     readonly state: string;
@@ -277,6 +278,9 @@ const expectDayRow = (
   window: { readonly from: string; readonly to: string },
 ) => {
   expect(row.employmentEnd).toBe(maySeeEnd(v) ? END : null);
+  // Both windows hold working days before the end, so every viewer gets the start (T17), as the
+  // timeline gives them working hours before the end.
+  expect(row.workingDayStartMinute).toBe(540);
   const allocations = flatOf(v, r, row);
   const ids = allocations.map((a) => a.id);
   expect(ids).toContain(r.work);

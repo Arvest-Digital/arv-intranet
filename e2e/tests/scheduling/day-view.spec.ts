@@ -211,13 +211,18 @@ test('a viewer switches the board to the day view and back, keeping the filters 
   const leaveDay = stateOf(dayCell(days, a, nextThursday));
   await expect(leaveDay).toHaveAttribute('data-state', 'away');
   await expect(leaveDay).toContainText('Away');
-  // The allocation is one bar across its days, with the project and its hours; the leave is its
-  // own bar, «Away» for a viewer who may not see leave types.
+  // The allocation is one bar on its project row, with its estimate and its span to the hour
+  // (schedule-effort-allocations T17); the leave is its own bar on the leave row, «Away» for a
+  // viewer who may not see leave types.
   await expect(
     days.getByRole('button', {
-      name: `Test Project Alpha, Client, 4h/day, ${dayName(thisMonday)} – ${dayName(nextWednesday)}. Open details`,
+      name: new RegExp(
+        `^Test Project Alpha [\\d.]+h estimate, ${dayName(thisMonday)} 09:00 – ${dayName(nextWednesday)} 13:00\\. Open details$`,
+      ),
     }),
   ).toBeVisible();
+  await expect(days.getByRole('rowheader', { name: `${a} · Test Project Alpha` })).toBeVisible();
+  await expect(days.getByRole('rowheader', { name: `${a} · Leave` })).toBeVisible();
   await expect(
     days.getByRole('button', { name: `Away, ${dayName(nextThursday)}. Open details` }),
   ).toBeVisible();
@@ -305,7 +310,7 @@ test('a planner overbooks a day from the day view, is warned, and confirms (AC-0
   await expect(week).toContainText(`${weekdayShort(nextWednesday)} +8h`);
 });
 
-test('a planner selects days to open the allocation form filled in, and saves it (AC-09)', async ({
+test('a planner selects days to open the allocation form filled in, and saves it (AC-09; schedule-effort-allocations AC-13)', async ({
   page,
   baseURL,
 }) => {
@@ -327,32 +332,34 @@ test('a planner selects days to open the allocation form filled in, and saves it
     `${c} · ${dayName(nextTuesday)} – ${dayName(nextThursday)} · 3 working days`,
   );
 
-  // The existing form opens with that resource and those dates.
+  // The form opens with that resource, the start at Tuesday's working-day start and the three
+  // days' working hours as the estimate (schedule-effort-allocations AC-13).
   const dialog = page.getByRole('dialog', { name: 'New allocation' });
   await menu.getByRole('button', { name: 'New allocation' }).click();
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('Filled from your selection');
   await expect(dialog.getByLabel('Resource')).toContainText(c);
-  await expect(dialog.getByLabel('Start', { exact: true })).toHaveValue(nextTuesday);
-  await expect(dialog.getByLabel('End', { exact: true })).toHaveValue(nextThursday);
+  await expect(dialog.getByLabel('Start date', { exact: true })).toHaveValue(nextTuesday);
+  await expect(dialog.getByLabel('Start time', { exact: true })).toHaveValue('09:00');
+  await expect(dialog.getByLabel('Estimate (hours)', { exact: true })).toHaveValue('24');
   await dialog.getByLabel('Project').click();
   await page.getByRole('option', { name: 'Test Project Beta' }).click();
-  await dialog.getByLabel('Start time', { exact: true }).fill('09:00');
-  await dialog.getByLabel('End time', { exact: true }).fill('13:00');
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
 
-  // Within capacity: saved straight away, and the allocation shows on those days.
+  // Saved: the form shows where it runs, and the bar sits on C's Beta row on those days.
+  await expect(page.getByRole('dialog', { name: 'Allocation created' })).toBeVisible();
+  await page.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByRole('status').filter({ hasText: `Allocated ${c}` })).toHaveText(
     `Allocated ${c} to Test Project Beta.`,
   );
-  await expect(dialog).toBeHidden();
   await expect(
     days.getByRole('button', {
-      name: `Test Project Beta, Client, 4h/day, ${dayName(nextTuesday)} – ${dayName(nextThursday)}. Edit allocation`,
+      name: `Test Project Beta 24h estimate, ${dayName(nextTuesday)} 09:00 – ${dayName(nextThursday)} 17:00. Edit allocation`,
     }),
   ).toBeVisible();
+  await expect(days.getByRole('rowheader', { name: `${c} · Test Project Beta` })).toBeVisible();
   for (const date of [nextTuesday, nextWednesday, nextThursday]) {
-    await expect(stateOf(dayCell(days, c, date))).toContainText('4/8');
+    await expect(stateOf(dayCell(days, c, date))).toContainText('8/8');
   }
   await expect(stateOf(dayCell(days, c, nextMonday))).toContainText('0/8');
   await expect(stateOf(dayCell(days, c, addDays(nextMonday, 4)))).toContainText('0/8');
@@ -381,7 +388,9 @@ test('a viewer without edit-allocations gets the day view read only (AC-11)', as
 
   // Clicking the bar shows its details read only: project, dates, time — no edit, no remove.
   const bar = days.getByRole('button', {
-    name: `Test Project Alpha, Client, 4h/day, ${dayName(thisMonday)} – ${dayName(nextWednesday)}. Open details`,
+    name: new RegExp(
+      `^Test Project Alpha [\\d.]+h estimate, ${dayName(thisMonday)} 09:00 – ${dayName(nextWednesday)} 13:00\\. Open details$`,
+    ),
   });
   const details = page.getByRole('dialog', { name: 'Test Project Alpha' });
   await clickToOpen(bar, details);

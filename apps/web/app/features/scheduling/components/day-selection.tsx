@@ -14,7 +14,7 @@ import {
 import { cn } from '~/shared/lib/utils';
 import { Button } from '~/shared/ui/button';
 import { Popover, PopoverContent } from '~/shared/ui/popover';
-import { dayName, dayRangeName } from '../day-view';
+import { dayName, dayRangeName, selectionTerms, type WorkingRow, workingDaysIn } from '../day-view';
 import { AllocationEditingContext, useAllocationEditing } from './allocation-popover';
 
 // Starting a change from the day view (schedule-daily-view AC-09, AC-11, flow 7): an editor selects
@@ -49,6 +49,12 @@ export type DayRowTarget = {
   readonly employeeName: string;
   /** The project of a by-project row, to prefill. */
   readonly projectId: string | null;
+  /**
+   * The person's working-day start and days (schedule-effort-allocations T17): «New allocation»
+   * then opens at the first selected day's working-day start with the selection's working hours
+   * as the estimate (AC-13). Absent where the row has no working hours to read.
+   */
+  readonly working?: WorkingRow;
 };
 
 type Selection = {
@@ -134,6 +140,11 @@ export function DaySelectionScope({ children }: { children: React.ReactNode }) {
         projectId: target.projectId,
         from,
         to,
+        // Work opens at the first day's working-day start with the days' working hours (AC-13);
+        // leave stays whole days.
+        ...(kind === 'allocation' && target.working
+          ? selectionTerms(target.working, from, to)
+          : {}),
       });
     },
     [selection, editing],
@@ -157,20 +168,9 @@ export function DaySelectionScope({ children }: { children: React.ReactNode }) {
   );
 }
 
-/**
- * Days in the range the resource is there to work: not non-working (weekends, public holidays,
- * days off, and days outside employment with nothing booked), not past the employment end with
- * work still booked (`needs-attention`), and not away on leave.
- */
+/** Days in the range the resource is there to work (see `workingDaysIn`). */
 const workingDays = (days: ReadonlyArray<DayCell>, from: string, to: string) =>
-  days.filter(
-    (d) =>
-      d.date >= from &&
-      d.date <= to &&
-      d.state !== 'non-working' &&
-      d.state !== 'needs-attention' &&
-      !d.away,
-  ).length;
+  workingDaysIn(days, from, to).length;
 
 const ringEdges = (first: boolean, last: boolean) =>
   [

@@ -584,11 +584,18 @@ export const BoardPersonRow = Schema.Struct({
 export type BoardPersonRow = typeof BoardPersonRow.Type;
 export type BoardPersonRowEncoded = typeof BoardPersonRow.Encoded;
 
-/** OpenAPI `DayViewPersonRow` (week): day and week figures as the summary, then the rows. */
+/**
+ * OpenAPI `DayViewPersonRow` (week): day and week figures as the summary, then the rows.
+ * `workingDayStartMinute` (T17): when the working day starts; with a day's `capacityMinutes` it
+ * gives that day's working hours. Null when no day of the window has working hours the viewer may
+ * see (incomplete record, all days non-working or past a hidden employment end), as the timeline's
+ * `workingHours`.
+ */
 export const DayViewPersonRow = Schema.Struct({
   employee: EmployeeRef,
   employmentEnd: Schema.NullOr(IsoDate),
   incomplete: Schema.Boolean,
+  workingDayStartMinute: Schema.NullOr(MinuteOfDay),
   days: Schema.Array(DayCell),
   weeks: Schema.Array(BoardCell),
   ...PersonRowsFields,

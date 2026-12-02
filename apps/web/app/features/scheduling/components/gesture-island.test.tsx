@@ -4,7 +4,7 @@ import { createRoutesStub } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PATHS } from '~/shared/paths';
 import { ALLOCATION_MESSAGE } from '../allocation';
-import { dayViewFixture } from '../test-data';
+import { dayViewByPerson, dayViewFixture } from '../test-data';
 import { AllocationEditingContext } from './allocation-popover';
 import { PeopleDayGrid } from './day-grid';
 import {
@@ -387,7 +387,7 @@ describe('where the layer renders', () => {
               gestures: { report: vi.fn() },
             }}
           >
-            <PeopleDayGrid data={dayViewFixture()} today={TODAY} />
+            <PeopleDayGrid data={dayViewByPerson(dayViewFixture())} today={TODAY} />
           </AllocationEditingContext.Provider>
         ),
       },

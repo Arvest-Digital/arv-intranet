@@ -1,9 +1,11 @@
 import type { ProjectType } from '@arv/contracts/projects';
 import type {
+  AllocationBar,
   AllocationSegment,
   BoardAllocation,
   DayCell,
   DayView,
+  DayViewPersonRow,
   DayViewRow,
 } from '@arv/contracts/scheduling';
 import { intervalMinutes } from './allocation';
@@ -19,6 +21,7 @@ import {
   weekdayIndex,
   weekdayShort,
 } from './board';
+import type { Instant, Span, TimeScale } from './gesture';
 
 // The day view (schedule-daily-view AC-01, AC-01b, AC-05): the server sends one cell per
 // resource-day, the same week figures as the board and the allocations; this module only shapes
@@ -163,97 +166,141 @@ export function minutesPerDay(
   });
 }
 
-// ---------- bars ----------
+// ---------- hours in day cells (schedule-effort-allocations T17; D-13, AC-09, AC-10, AC-13) ----------
 
-/** An allocation drawn as one bar across the days it covers, clipped to the window (AC-01). */
-export type DayBarModel = {
-  readonly allocation: BoardAllocation;
-  readonly from: string;
-  readonly to: string;
-  /** Index of `from` in the window's days, and the number of days the bar spans. */
-  readonly start: number;
-  readonly span: number;
-  /** The project, the leave type, or «Away» when the viewer may not see it (AC-05). */
-  readonly name: string;
-  /** «4h/day» (several intervals in the window joined), or null for leave. */
-  readonly hoursPerDay: string | null;
-  readonly leave: boolean;
-};
+/** What placing time in a person's day cells reads of their row. */
+export type WorkingRow = Pick<DayViewPersonRow, 'workingDayStartMinute' | 'days'>;
 
-const hoursPerDayLabel = (segment: AllocationSegment) => {
-  const minutes = intervalMinutes(segment);
-  return minutes === null ? null : `${halfHours(minutes)}h/day`;
-};
+/** A day's working hours, or null when it has none to draw (non-working, unknown, no start). */
+const workingHoursOf = (start: number | null, capacity: number | null | undefined) =>
+  start !== null && capacity != null && capacity > 0 ? { start, length: capacity } : null;
 
-/** The bars of a row, earliest first; allocations with no day in the window are left out. */
-export function barsOf(
-  row: Pick<DayViewRow, 'allocations'>,
-  data: Pick<DayGridData, 'from' | 'to' | 'days'>,
-): ReadonlyArray<DayBarModel> {
-  const bars: DayBarModel[] = [];
-  for (const allocation of row.allocations) {
-    const inWindow = allocation.segments.filter(
-      (s) => s.startsOn <= data.to && s.endsOn >= data.from,
-    );
-    if (inWindow.length === 0) continue;
-    const first = inWindow.reduce((m, s) => (s.startsOn < m ? s.startsOn : m), data.to);
-    const last = inWindow.reduce((m, s) => (s.endsOn > m ? s.endsOn : m), data.from);
-    const from = first < data.from ? data.from : first;
-    const to = last > data.to ? data.to : last;
-    const start = data.days.indexOf(from);
-    const end = data.days.indexOf(to);
-    if (start < 0 || end < start) continue;
-    const labels = [
-      ...new Set(inWindow.map(hoursPerDayLabel).filter((l): l is string => l !== null)),
-    ];
-    bars.push({
-      allocation,
-      from,
-      to,
-      start,
-      span: end - start + 1,
-      name: allocationName(allocation),
-      hoursPerDay: allocation.away || labels.length === 0 ? null : labels.join(' → '),
-      leave: allocation.away,
-    });
-  }
-  return bars.sort((a, b) => a.start - b.start || b.span - a.span);
+/**
+ * Where an instant lies on a person's day columns, in days from the window's first day (0 = its
+ * left edge, `days.length` = its right edge), clipped to the window. A day cell is the person's
+ * working hours that day — from the working-day start for the day's capacity — so 14:00 on an
+ * 09:00–17:00 day lies 5/8 into its cell. A day without working hours (weekend, holiday, an
+ * incomplete record) spreads the whole day over its cell.
+ */
+export function dayPosition(days: ReadonlyArray<string>, row: WorkingRow): (at: Instant) => number {
+  const index = new Map(days.map((date, i) => [date, i]));
+  const capacity = new Map(row.days.map((cell) => [cell.date, cell.capacityMinutes]));
+  const first = days[0] ?? '';
+  const last = days[days.length - 1] ?? '';
+  return (at) => {
+    if (at.date < first) return 0;
+    if (at.date > last) return days.length;
+    const i = index.get(at.date) ?? 0;
+    const hours = workingHoursOf(row.workingDayStartMinute, capacity.get(at.date));
+    const share = hours ? (at.minute - hours.start) / hours.length : at.minute / 1440;
+    return i + Math.min(1, Math.max(0, share));
+  };
 }
 
-/** Bars stacked into lanes: a bar takes the first lane free on all its days (overlaps stack). */
-export function lanesOf(
-  bars: ReadonlyArray<DayBarModel>,
-): ReadonlyArray<ReadonlyArray<DayBarModel>> {
-  const lanes: DayBarModel[][] = [];
-  for (const bar of bars) {
-    const lane = lanes.find((l) => {
-      const lastBar = l[l.length - 1];
-      return lastBar !== undefined && lastBar.start + lastBar.span <= bar.start;
-    });
-    if (lane) lane.push(bar);
-    else lanes.push([bar]);
-  }
-  return lanes;
+/**
+ * The gesture layer's time scale on one person's day columns (ADR-0003, T17): the hour step
+ * (`day`), and a pointer read against that person's working hours in each cell — the inverse of
+ * `dayPosition`. `columns` measures the first day column at call time (it follows scroll).
+ */
+export function workingHoursScale({
+  days,
+  weeks,
+  row,
+  columns,
+}: {
+  readonly days: ReadonlyArray<string>;
+  readonly weeks: number;
+  readonly row: WorkingRow;
+  readonly columns: () => { readonly left: number; readonly width: number } | null;
+}): TimeScale {
+  const position = dayPosition(days, row);
+  const capacity = new Map(row.days.map((cell) => [cell.date, cell.capacityMinutes]));
+  const first = days[0] ?? '';
+  return {
+    scale: 'day',
+    from: first,
+    weeks,
+    at: (clientX) => {
+      const c = columns();
+      if (!c || c.width <= 0 || days.length === 0) return null;
+      const offset = Math.min(days.length * c.width - 1, Math.max(0, clientX - c.left));
+      const i = Math.floor(offset / c.width);
+      const share = (offset - i * c.width) / c.width;
+      const date = days[i] ?? first;
+      const hours = workingHoursOf(row.workingDayStartMinute, capacity.get(date));
+      const minute = hours ? hours.start + share * hours.length : share * 1440;
+      return { date, minute: Math.min(1439, Math.round(minute)) };
+    },
+    extent: (span: Span) => {
+      const c = columns();
+      if (!c || c.width <= 0 || days.length === 0) return null;
+      return {
+        left: c.left + position(span.startsAt) * c.width,
+        right: c.left + position(span.endsAt) * c.width,
+      };
+    },
+  };
 }
 
-/** A lane as table pieces: a bar spanning its days, or one empty day. */
-export type LanePiece =
-  | { readonly kind: 'bar'; readonly bar: DayBarModel }
-  | { readonly kind: 'gap'; readonly index: number };
+/** Where a span lies on the day columns, in days (fractions within a day); null outside the window. */
+export function hourPlace(
+  position: (at: Instant) => number,
+  span: Span,
+): { readonly start: number; readonly span: number } | null {
+  const start = position(span.startsAt);
+  const end = position(span.endsAt);
+  return end > start ? { start, span: end - start } : null;
+}
 
-export function lanePieces(
-  lane: ReadonlyArray<DayBarModel>,
-  dayCount: number,
-): ReadonlyArray<LanePiece> {
-  const pieces: LanePiece[] = [];
-  let i = 0;
-  for (const bar of lane) {
-    for (; i < bar.start; i++) pieces.push({ kind: 'gap', index: i });
-    pieces.push({ kind: 'bar', bar });
-    i = bar.start + bar.span;
-  }
-  for (; i < dayCount; i++) pieces.push({ kind: 'gap', index: i });
-  return pieces;
+/**
+ * The part of a work bar past the employment end or the project close (D-17, AC-08): from its
+ * first marked piece to its end, as a share of the bar from its left edge. Null when no piece in
+ * the window is marked, or the viewer may not see the mark (AC-22).
+ */
+export function hourOverflowShare(
+  position: (at: Instant) => number,
+  bar: Pick<AllocationBar, 'startsAt' | 'endsAt' | 'pieces'>,
+): { readonly left: number } | null {
+  const place = hourPlace(position, bar);
+  const marked = bar.pieces.find((p) => p.needsAttention === true);
+  if (!place || !marked) return null;
+  const at = position({ date: marked.date, minute: marked.startMinute });
+  return { left: Math.min(1, Math.max(0, (at - place.start) / place.span)) };
+}
+
+/**
+ * Days in a range the person is there to work: not non-working (weekends, public holidays, days
+ * off, days outside employment with nothing booked), not past the employment end with work still
+ * booked (`needs-attention`), and not away on leave.
+ */
+export const workingDaysIn = (days: ReadonlyArray<DayCell>, from: string, to: string) =>
+  days.filter(
+    (d) =>
+      d.date >= from &&
+      d.date <= to &&
+      d.state !== 'non-working' &&
+      d.state !== 'needs-attention' &&
+      !d.away,
+  );
+
+/**
+ * What «New allocation» opens with for days selected in a person's row (BRIEF «Create from the day
+ * view», AC-13): the start at the first day's working-day start, the estimate the working hours of
+ * the selected days (their capacity). Each is null when the read has none (an incomplete record).
+ */
+export function selectionTerms(
+  row: WorkingRow,
+  from: string,
+  to: string,
+): { readonly startsAtMinute: number | null; readonly estimateMinutes: number | null } {
+  const minutes = workingDaysIn(row.days, from, to).reduce(
+    (sum, d) => sum + (d.capacityMinutes ?? 0),
+    0,
+  );
+  return {
+    startsAtMinute: row.workingDayStartMinute,
+    estimateMinutes: minutes > 0 ? minutes : null,
+  };
 }
 
 // ---------- by people (AC-01) ----------
@@ -265,15 +312,21 @@ export type DayGroupTotal = {
   readonly title: string;
 };
 
-export type DayTeamGroup = {
+/** What grouping by team reads of a day-view row: the person and their days. */
+type DayTeamRow = Pick<DayViewRow, 'employee' | 'days'>;
+
+export type DayTeamGroup<R extends DayTeamRow = DayViewRow> = {
   readonly name: string;
-  readonly rows: ReadonlyArray<DayViewRow>;
+  readonly rows: ReadonlyArray<R>;
   readonly totals: ReadonlyArray<DayGroupTotal>;
 };
 
 /** Rows by team, teams by name, «No team» last, as the weekly board groups them. */
-export function groupDaysByTeam(data: DayGridData): ReadonlyArray<DayTeamGroup> {
-  const byTeam = new Map<string, DayViewRow[]>();
+export function groupDaysByTeam<R extends DayTeamRow>(data: {
+  readonly days: ReadonlyArray<string>;
+  readonly rows: ReadonlyArray<R>;
+}): ReadonlyArray<DayTeamGroup<R>> {
+  const byTeam = new Map<string, R[]>();
   for (const row of data.rows) {
     const name = row.employee.team?.name ?? NO_TEAM;
     byTeam.set(name, [...(byTeam.get(name) ?? []), row]);

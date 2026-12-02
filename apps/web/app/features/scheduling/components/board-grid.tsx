@@ -260,7 +260,8 @@ export function BoardTable({
 // ---------- bars across weeks (schedule-effort-allocations D-15, AC-08, AC-14, AC-16) ----------
 
 /** What a work bar is called: its title (AC-16), or its project when it has none. */
-const barName = (bar: Pick<AllocationBar, 'title' | 'project'>) => bar.title ?? bar.project.name;
+export const barName = (bar: Pick<AllocationBar, 'title' | 'project'>) =>
+  bar.title ?? bar.project.name;
 
 /** «Wed 18 Nov 09:00 – Tue 24 Nov 17:00»: the whole span, start to computed end. */
 const barSpanText = (bar: Pick<AllocationBar, 'startsAt' | 'endsAt'>) =>
@@ -272,7 +273,7 @@ const barSpanText = (bar: Pick<AllocationBar, 'startsAt' | 'endsAt'>) =>
  * titled, the span and the needs-attention mark: «CRM discovery 40h estimate, Atlas CRM, Wed 18 Nov
  * 09:00 – Tue 24 Nov 17:00».
  */
-const barDescription = (bar: AllocationBar) =>
+export const barDescription = (bar: AllocationBar) =>
   [
     `${barName(bar)} ${hours(bar.estimateMinutes)}h estimate`,
     bar.title === null ? null : bar.project.name,
@@ -283,7 +284,7 @@ const barDescription = (bar: AllocationBar) =>
     .join(', ');
 
 /** Leave by its type, or «Away» when the viewer may not see it (AC-21, AC-29). */
-const leaveName = (leave: Pick<LeaveBar, 'project'>) => leave.project?.name ?? 'Away';
+export const leaveName = (leave: Pick<LeaveBar, 'project'>) => leave.project?.name ?? 'Away';
 
 /** The person's row as the bars need it. */
 type BarsRow = Pick<BoardPersonRow, 'employee' | 'employmentEnd' | 'cells'>;

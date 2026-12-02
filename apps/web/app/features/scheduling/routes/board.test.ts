@@ -476,6 +476,10 @@ describe('day view, starting a change (AC-09, AC-10, AC-11)', () => {
     // Work has no end date: the estimate is entered, the end is computed (schedule-effort-allocations D-01).
     expect(inputValue(form, 'Start date')).toBe('2026-11-17');
     expect(within(form).queryByLabelText('End')).toBeNull();
+    // schedule-effort-allocations AC-13: Tuesday's working-day start, and Tue–Thu's working hours
+    // (three 8 h days) as the estimate.
+    expect(inputValue(form, 'Start time')).toBe('09:00');
+    expect(inputValue(form, 'Estimate (hours)')).toBe('24');
   });
 
   it('opens «Book leave» with the selected resource and days (AC-09)', async () => {
@@ -505,7 +509,7 @@ describe('day view, starting a change (AC-09, AC-10, AC-11)', () => {
     const user = await renderDayAs(EDITOR, '?zoom=day');
     await user.click(
       screen.getByRole('button', {
-        name: 'Atlas CRM, Client, 4h/day, Mon 16 Nov – Wed 25 Nov. Edit allocation',
+        name: 'Atlas CRM 28h estimate, Mon 16 Nov 09:00 – Wed 25 Nov 13:00. Edit allocation',
       }),
     );
     const form = await screen.findByRole('dialog', { name: 'Edit allocation' });
@@ -518,7 +522,7 @@ describe('day view, starting a change (AC-09, AC-10, AC-11)', () => {
     setToday(W47);
     const user = await renderDayAs(EDITOR, '?zoom=day');
     const bar = screen.getByRole('button', {
-      name: 'Atlas CRM, Client, 4h/day, Mon 16 Nov – Wed 25 Nov. Edit allocation',
+      name: 'Atlas CRM 28h estimate, Mon 16 Nov 09:00 – Wed 25 Nov 13:00. Edit allocation',
     });
     await user.click(bar);
     let form = await screen.findByRole('dialog', { name: 'Edit allocation' });
@@ -543,7 +547,7 @@ describe('day view, starting a change (AC-09, AC-10, AC-11)', () => {
     expect(screen.queryByRole('button', { name: 'New allocation' })).toBeNull();
     await user.click(
       screen.getByRole('button', {
-        name: 'Atlas CRM, Client, 4h/day, Mon 16 Nov – Wed 25 Nov. Open details',
+        name: 'Atlas CRM 28h estimate, Mon 16 Nov 09:00 – Wed 25 Nov 13:00. Open details',
       }),
     );
     const details = await screen.findByRole('dialog', { name: 'Atlas CRM' });
