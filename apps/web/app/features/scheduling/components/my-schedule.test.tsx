@@ -435,6 +435,11 @@ describe('own weeks, desktop: project rows with titles (AC-15, AC-16)', () => {
     ).toBeTruthy();
     expectReadOnly(table);
   });
+
+  it('makes the scrolling region a tab stop, since nothing inside takes the focus (WCAG 2.1.1)', () => {
+    renderAt(<MyWeekStrip schedule={mySchedule()} currentMonday={W47} />);
+    expect(screen.getByRole('region', { name: 'My weeks' }).getAttribute('tabindex')).toBe('0');
+  });
 });
 
 describe('own weeks, phone (390 px): grouped by project (AC-15, AC-16)', () => {

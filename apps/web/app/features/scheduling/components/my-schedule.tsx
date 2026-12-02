@@ -320,9 +320,13 @@ export function MyWeekStrip({
     })
     .filter(isPlaced);
   return (
+    // Read only (AC-15), so nothing inside takes the focus: the region itself is the tab stop that
+    // lets the keyboard scroll it (WCAG 2.1.1), as on «My days».
     <section
       aria-label="My weeks"
-      className="overflow-x-auto rounded-lg border border-border bg-background"
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region needs a tab stop
+      tabIndex={0}
+      className="overflow-x-auto rounded-lg border border-border bg-background outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
     >
       <table
         aria-label="My schedule, one column per week"
