@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { createPortal } from 'react-dom';
 import { createRoutesStub } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PATHS } from '~/shared/paths';
@@ -7,6 +8,7 @@ import { ALLOCATION_MESSAGE } from '../allocation';
 import { dayViewByPerson, dayViewFixture } from '../test-data';
 import { AllocationEditingContext } from './allocation-popover';
 import { PeopleDayGrid } from './day-grid';
+import { GestureBar, GestureScope } from './gesture-island';
 import {
   at,
   atlas,
@@ -19,6 +21,7 @@ import {
   setupLayer,
   step,
   stubLayout,
+  stubScale,
   TODAY,
 } from './gesture-test-kit';
 
@@ -368,6 +371,60 @@ describe('pointer edge cases', () => {
     press(bar, 0, { ctrlKey: true });
     moveTo(bar, 2);
     expect(fetchTable).not.toHaveBeenCalled();
+  });
+});
+
+describe('a portal rendered from a bar (its details popover)', () => {
+  it('keeps its own clicks: a press there is not a press on the bar', () => {
+    vi.stubGlobal('fetch', vi.fn());
+    const onBar = vi.fn();
+    const onEdit = vi.fn();
+    const Stub = createRoutesStub([
+      {
+        path: '/schedule',
+        Component: () => (
+          <AllocationEditingContext.Provider
+            value={{
+              canEdit: true,
+              today: TODAY,
+              open: vi.fn(),
+              openHistory: vi.fn(),
+              gestures: { report: vi.fn() },
+            }}
+          >
+            <GestureScope scale={stubScale}>
+              <GestureBar target={atlas}>
+                {(keys) => (
+                  <>
+                    <button {...keys} type="button" onClick={onBar}>
+                      Atlas
+                    </button>
+                    {createPortal(
+                      <button type="button" onClick={onEdit}>
+                        Edit
+                      </button>,
+                      document.body,
+                    )}
+                  </>
+                )}
+              </GestureBar>
+            </GestureScope>
+          </AllocationEditingContext.Provider>
+        ),
+      },
+    ]);
+    render(<Stub initialEntries={['/schedule']} />);
+    const edit = screen.getByRole('button', { name: 'Edit' });
+    expect(edit.closest('[data-gesture-bar]')).toBeNull();
+
+    // A real mouse press on the portal's button: down, up, then the browser's click.
+    press(edit, 0);
+    release(edit, 0);
+    fireEvent.click(edit);
+
+    expect(Element.prototype.setPointerCapture).not.toHaveBeenCalled();
+    expect(onBar).not.toHaveBeenCalled();
+    expect(onEdit).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -34,7 +34,9 @@ import {
 // opening the form, the queue's ripple shown while dragging and saved at the drop (D-04, D-16), two
 // planners dropping the same allocation (AC-17), and a keyboard-only run with the accessibility
 // audit (AC-19, sad §10 QS-7). The day view steps one working hour (T17), its day cells each the
-// person's working hours; T22 runs these on every view. The 300 ms preview budget (QG-3) is `gestures-perf.spec.ts`.
+// person's working hours. Move, right-edge resize, the plain horizontal drop and the keyboard on
+// every view (weeks, week, day, both project zooms) are `effort-allocations.spec.ts` (T22); the
+// 300 ms preview budget (QG-3) is `gestures-perf.spec.ts`.
 // Dates follow today (UTC, as the web counts them); every allocation starts next week, so none has
 // started. Work is start + estimate laid out 09:00–17:00 (`effortSeed`): Alpha's 16 h from next
 // Monday run Monday and Tuesday.

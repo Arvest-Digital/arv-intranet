@@ -347,6 +347,13 @@ const controlOf = (root: Element | null | undefined) =>
   root?.querySelector<HTMLElement>('button, [role="button"], a[href]') ??
   null;
 
+/**
+ * The event happened in the bar's own DOM, not in a portal rendered from it (the details popover),
+ * whose events React still bubbles through the bar.
+ */
+const insideBar = (event: React.SyntheticEvent) =>
+  event.target instanceof Node && event.currentTarget.contains(event.target);
+
 /** Pointer travel before a press becomes a drag: a shorter press stays a click. */
 const DRAG_THRESHOLD = 4;
 
@@ -496,6 +503,9 @@ function GestureBarIsland({
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
       return;
     }
+    // React bubbles events from a portal (the bar's details popover) through the bar: a press
+    // there is the popover's own, not a press on the bar.
+    if (!insideBar(event)) return;
     if (active || controls.store.get().phase !== 'idle') return;
     const onEnd =
       event.target instanceof Element && event.target.closest('[data-gesture-handle="end"]');
@@ -666,7 +676,9 @@ function GestureBarIsland({
             onPointerCancel,
             onLostPointerCapture,
             onClickCapture: (event: React.MouseEvent) => {
-              if (!swallowClick.current || !event.nativeEvent.isTrusted) return;
+              if (!swallowClick.current || !event.nativeEvent.isTrusted || !insideBar(event)) {
+                return;
+              }
               swallowClick.current = false;
               event.preventDefault();
               event.stopPropagation();

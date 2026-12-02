@@ -26,7 +26,7 @@
 | [T19](./t19-projects-view-dnd.md) | Projects view: same bars and gestures on the board grouped by project (weeks and week zoom) | S2 | ui | TBD lead | M | T16, T17 | done |
 | [T20](./t20-own-schedule-project-rows.md) | Own schedule (week and day): project rows and titles, read-only | S2 | ui | TBD lead | S | T12 | done |
 | [T21](./t21-history-and-reflow-notices.md) | Show the new history kinds and estimates, and replace overbooking warnings in employee-record and holiday dialogs with «what will move» | S2 | ui | TBD lead | M | T09, T12 | done |
-| [T22](./t22-e2e-effort-allocations.md) | E2E for the new model on every view, keyboard and axe; retire the obsolete overbooking/overlap specs; keep the 300 ms preview perf test | S3 | tests | TBD lead | L | T14, T16, T17, T18, T19, T20, T21 | todo |
+| [T22](./t22-e2e-effort-allocations.md) | E2E for the new model on every view, keyboard and axe; retire the obsolete overbooking/overlap specs; keep the 300 ms preview perf test | S3 | tests | TBD lead | L | T14, T16, T17, T18, T19, T20, T21 | done |
 | [T23](./t23-release-runbook-and-doc-folding.md) | Write the release runbook (guard, drop test allocations, migrate, re-seed with estimates) and fold the delta into base docs | S3 | docs | TBD lead | S | T06, T09, T12 | done |
 
 **Total:** 23 tasks, ~13.5 person-days (S1 backend core: ~7.25 · S2 UI: ~5 · S3 verify and release: ~1.25).
@@ -45,3 +45,5 @@
   - `splitOf` is exposed in history so a split part reads «Split off from …».
   - The extra superseded-AC pointers from T23 are accepted.
   - Backlog, after release: a cause column on history (migration), so the moved, reflowed and trimmed sentences can name the allocation or the event that caused them.
+- 2026-12-02 — The 2026-11-29 line «Leave drags still show the legacy empty confirm until T15» is stale: T16 verified that a leave drag into the past opens the normal past-change confirmation (`PastChangeView`, see T16 «Leave confirm»).
+- 2026-12-02 — T22 found and fixed two web bugs in their own commits: a mouse click on Edit / History / Remove in a draggable bar's details popover did nothing (the portal's press bubbled to the gesture layer), and the own weeks' scrolling region was not keyboard-reachable (axe `scrollable-region-focusable`). See T22 «As implemented».

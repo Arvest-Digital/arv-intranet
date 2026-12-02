@@ -1,9 +1,9 @@
 import {
+  type AllocationSeed,
   makeAllocation,
   makeEmployeeRecord,
   makeProject,
   makeTeam,
-  type SegmentSeed,
   seedAllocations,
   seedEmployeeRecords,
   seedProjects,
@@ -14,33 +14,34 @@ import { withDb } from '../../db';
 import { clickToOpen, open } from '../identity/session';
 import {
   addDays,
-  BOARD_TABLE,
   DAY_TABLE,
   dayName,
+  effortSeed,
   expectNoAxeViolations,
   fullDay,
-  hoursPerDay,
   MY_DAY_TABLE,
   nextMonday,
   PLANNER_PERMISSIONS,
   resetWithSignedInUser,
   signIn,
   VIEW_WHOLE_BOARD,
-  weekCell,
   zoomTo,
 } from './support';
 
-// Stage 3 of schedule-daily-view end to end: the board's one-day timeline (AC-21), a booking with
-// a time that overlaps another, warned and confirmed, then marked (AC-25), a working-day start
-// change moving the working hours on the timeline (AC-27), the resource's own timeline (AC-30),
-// and the accessibility audit of both timelines (sad §10 QS-7). The 390 px check of the own
-// timeline stays manual (QS-8); the vertical list is only asserted to be what a phone gets.
+// Stage 3 of schedule-daily-view end to end: the board's one-day timeline (AC-21), a time range
+// selected on it to book work (schedule-effort-allocations AC-12), a working-day start change
+// moving the work with it (AC-27, now schedule-effort-allocations AC-07), the resource's own
+// timeline (AC-30), and the accessibility audit of both timelines (sad §10 QS-7). The 390 px
+// check of the own timeline stays manual (QS-8); the vertical list is only asserted to be what a
+// phone gets. Since schedule-effort-allocations work is start + estimate laid out over working
+// hours (`effortSeed`): the «booked twice» confirmation (AC-25) is retired (D-16, AC-18), and work
+// can no longer be booked outside working hours or over other work (D-02, D-04), so those marks no
+// longer arise from a save (T22).
 
 const MANAGE_EMPLOYEE_RECORDS = 'org:manage-employee-records';
 
 const nextTuesday = addDays(nextMonday, 1);
 const nextWednesday = addDays(nextMonday, 2);
-const nextFriday = addDays(nextMonday, 4);
 
 /** «Tue 1 Dec 2026», as the timeline names its day. */
 const timelineDay = (date: string) => `${dayName(date)} ${date.slice(0, 4)}`;
@@ -61,32 +62,22 @@ const block = (table: Locator, label: string) =>
 const figureCell = (table: Locator, name: string, date: string) =>
   table.getByRole('cell', { name: new RegExp(`^${name}, ${timelineDay(date)}: `) });
 
-/**
- * The «Booked twice HH:MM–HH:MM» note under a row's track (the figure cell carries the bare mark,
- * named for screen readers only).
- */
-const overlapNote = (row: Locator) =>
-  row.locator('[data-mark="booked-twice"]').filter({ hasText: /Booked twice \d/ });
-
-/** A resource-day on a day grid, by its accessible name «Name, Wed 2 Dec: …». */
-const dayCell = (table: Locator, name: string, date: string) =>
-  table.getByRole('cell', { name: new RegExp(`^${name}, ${dayName(date)}: `) });
-
 /** The day header link that opens a day on the timeline (board and own day view). */
 const openTimeline = (page: Page, date: string) =>
   page.getByRole('link', { name: `${dayName(date)}, open the timeline` });
 
+/** Work in `seedAllocations`' shape, for one person. */
+const work = (employeeId: string, projectId: string, by: string, terms: Partial<AllocationSeed>) =>
+  makeAllocation({ employeeId, projectId, segments: [], ...terms, lastChangedBy: by });
+
 /**
  * A viewer and the plan of AC-21 next Tuesday: «Test Resource A» (team «Test Team Core», 40h Monday
- * to Friday from 09:00) on «Test Project Alpha» 09:00–13:00 and «Test Project Beta» 14:00–16:00, on
- * annual leave next Wednesday; «Test Resource B» (team «Test Team Other») on «Test Project Beta»
- * 17:00–19:00 next Tuesday, outside their working hours, which widens the axis to 19:00.
- * `overlap` adds «Test Project Gamma» 12:00–13:00 for A, booked twice with Alpha (for the audit).
+ * to Friday from 09:00) with 4 h on «Test Project Alpha» from 09:00 and 2 h on «Test Project Beta»
+ * from 14:00, on annual leave next Wednesday; «Test Resource B» (team «Test Team Other», working
+ * day from 11:00) with 2 h on «Test Project Beta» from 17:00 next Tuesday, which widens the axis
+ * to 19:00.
  */
-function seedTimeline(
-  permissions: ReadonlyArray<string>,
-  { overlap = false }: { overlap?: boolean } = {},
-) {
+function seedTimeline(permissions: ReadonlyArray<string>) {
   return withDb(async (db) => {
     const { userId: by, token } = await resetWithSignedInUser(db, 'Test Viewer', permissions);
     const [core, other] = await seedTeams(db, [
@@ -96,33 +87,45 @@ function seedTimeline(
     if (!core || !other) throw new Error('seedTimeline: no teams');
     const [a, b] = await seedEmployeeRecords(db, [
       makeEmployeeRecord({ fullName: 'Test Resource A', teamId: core.id, lastChangedBy: by }),
-      makeEmployeeRecord({ fullName: 'Test Resource B', teamId: other.id, lastChangedBy: by }),
+      makeEmployeeRecord({
+        fullName: 'Test Resource B',
+        teamId: other.id,
+        workingDayStartMinute: 11 * 60,
+        lastChangedBy: by,
+      }),
     ]);
-    const [alpha, beta, gamma, leave] = await seedProjects(db, [
+    const [alpha, beta, leave] = await seedProjects(db, [
       makeProject({ name: 'Test Project Alpha' }),
       makeProject({ name: 'Test Project Beta' }),
-      makeProject({ name: 'Test Project Gamma' }),
       makeProject({ name: 'Annual leave', type: 'leave' }),
     ]);
-    if (!a || !b || !alpha || !beta || !gamma || !leave) {
+    if (!a || !b || !alpha || !beta || !leave) {
       throw new Error('seedTimeline: no resource or project');
     }
-    const allocate = (employeeId: string, projectId: string, segment: SegmentSeed) =>
-      makeAllocation({ employeeId, projectId, segments: [segment], lastChangedBy: by });
     await seedAllocations(db, [
-      allocate(a.id, alpha.id, hoursPerDay(4, nextTuesday, nextTuesday)),
-      allocate(a.id, beta.id, hoursPerDay(2, nextTuesday, nextTuesday, 14 * 60)),
-      allocate(a.id, leave.id, fullDay(nextWednesday)),
-      allocate(b.id, beta.id, hoursPerDay(2, nextTuesday, nextTuesday, 17 * 60)),
-      ...(overlap
-        ? [allocate(a.id, gamma.id, hoursPerDay(1, nextTuesday, nextTuesday, 12 * 60))]
-        : []),
+      work(a.id, alpha.id, by, effortSeed(nextTuesday, 4)),
+      work(a.id, beta.id, by, effortSeed(nextTuesday, 2, 14 * 60)),
+      work(a.id, leave.id, by, { segments: [fullDay(nextWednesday)] }),
+      // B works 11:00–19:00: two hours from 17:00 lie inside them.
+      work(b.id, beta.id, by, {
+        startsOn: nextTuesday,
+        startsAtMinute: 17 * 60,
+        estimateMinutes: 2 * 60,
+        segments: [
+          {
+            startsOn: nextTuesday,
+            endsOn: nextTuesday,
+            startsAtMinute: 17 * 60,
+            endsAtMinute: 19 * 60,
+          },
+        ],
+      }),
     ]);
     return token;
   });
 }
 
-/** A planner and «Test Resource A» on «Test Project Alpha» 09:00–13:00 every working day next week. */
+/** A planner and «Test Resource A» with 4 h on «Test Project Alpha» from next Tuesday 09:00. */
 function seedPlanner() {
   return withDb(async (db) => {
     const { userId: by, token } = await resetWithSignedInUser(
@@ -138,21 +141,14 @@ function seedPlanner() {
       makeProject({ name: 'Test Project Beta' }),
     ]);
     if (!a || !alpha) throw new Error('seedPlanner: no resource or project');
-    await seedAllocations(db, [
-      makeAllocation({
-        employeeId: a.id,
-        projectId: alpha.id,
-        segments: [hoursPerDay(4, nextMonday, nextFriday)],
-        lastChangedBy: by,
-      }),
-    ]);
+    await seedAllocations(db, [work(a.id, alpha.id, by, effortSeed(nextTuesday, 4))]);
     return token;
   });
 }
 
 /**
  * Someone who manages employee records and views the board; «Test Resource A» (40h Monday to
- * Friday, working day from 09:00) on «Test Project Alpha» 09:00–13:00 next Tuesday.
+ * Friday, working day from 09:00) with 8 h on «Test Project Alpha» from next Tuesday 09:00.
  */
 function seedRecordManager() {
   return withDb(async (db) => {
@@ -165,21 +161,14 @@ function seedRecordManager() {
     ]);
     const [alpha] = await seedProjects(db, [makeProject({ name: 'Test Project Alpha' })]);
     if (!a || !alpha) throw new Error('seedRecordManager: no resource or project');
-    await seedAllocations(db, [
-      makeAllocation({
-        employeeId: a.id,
-        projectId: alpha.id,
-        segments: [hoursPerDay(4, nextTuesday, nextTuesday)],
-        lastChangedBy: by,
-      }),
-    ]);
+    await seedAllocations(db, [work(a.id, alpha.id, by, effortSeed(nextTuesday, 8))]);
     return token;
   });
 }
 
 /**
- * A resource with no access roles, signed in as themselves: next Tuesday «Test Project Alpha»
- * 09:00–13:00 and «Test Project Beta» 12:00–14:00 (booked twice 12:00–13:00), and annual leave
+ * A resource with no access roles, signed in as themselves: next Tuesday 4 h on «Test Project
+ * Alpha» from 09:00 and 2 h on «Test Project Beta» right behind it (13:00–15:00), and annual leave
  * next Wednesday.
  */
 function seedResource() {
@@ -194,12 +183,10 @@ function seedResource() {
       makeProject({ name: 'Annual leave', type: 'leave' }),
     ]);
     if (!me || !alpha || !beta || !leave) throw new Error('seedResource: no record or project');
-    const allocate = (projectId: string, segment: SegmentSeed) =>
-      makeAllocation({ employeeId: me.id, projectId, segments: [segment], lastChangedBy: by });
     await seedAllocations(db, [
-      allocate(alpha.id, hoursPerDay(4, nextTuesday, nextTuesday)),
-      allocate(beta.id, hoursPerDay(2, nextTuesday, nextTuesday, 12 * 60)),
-      allocate(leave.id, fullDay(nextWednesday)),
+      work(me.id, alpha.id, by, effortSeed(nextTuesday, 4)),
+      work(me.id, beta.id, by, effortSeed(nextTuesday, 2, 13 * 60)),
+      work(me.id, leave.id, by, { segments: [fullDay(nextWednesday)] }),
     ]);
     return token;
   });
@@ -224,28 +211,30 @@ test('a viewer opens a day on the timeline from the day view, steps a day and fi
       .getByRole('link', { name: 'Day', exact: true }),
   ).toHaveAttribute('aria-current', 'true');
 
-  // A's row: working hours 09:00–17:00, the two blocks at their times with project and hours,
+  // A's rows: working hours 09:00–17:00, the two blocks at their times with project and hours,
   // «6/8», and free time 13:00–14:00 and 16:00–17:00.
   const a = personRow(timeline, /^Test Resource A/);
   await expect(a.locator('[data-mark="working-hours"]')).toHaveText('Working hours09:00–17:00');
-  await expect(block(a, 'Test Project Alpha, 4h, 09:00–13:00')).toBeVisible();
-  await expect(block(a, 'Test Project Alpha, 4h, 09:00–13:00')).toContainText('Test Project Alpha');
-  await expect(block(a, 'Test Project Beta, 2h, 14:00–16:00')).toBeVisible();
+  await expect(block(timeline, 'Test Project Alpha, 4h, 09:00–13:00')).toBeVisible();
+  await expect(block(timeline, 'Test Project Alpha, 4h, 09:00–13:00')).toContainText(
+    'Test Project Alpha',
+  );
+  await expect(block(timeline, 'Test Project Beta, 2h, 14:00–16:00')).toBeVisible();
   await expect(figureCell(timeline, 'Test Resource A', nextTuesday)).toContainText('6/8');
   const free = a.locator('[data-mark="free"]');
   await expect(free).toHaveCount(2);
   await expect(free.nth(0)).toHaveAttribute('title', 'Free 13:00–14:00');
   await expect(free.nth(1)).toHaveAttribute('title', 'Free 16:00–17:00');
-  // B's work after hours is drawn at its time, marked, and widens the axis past 18:00.
-  const b = personRow(timeline, /^Test Resource B/);
-  await expect(block(b, 'Test Project Beta, 2h, 17:00–19:00, outside working hours')).toBeVisible();
+  // B works 11:00–19:00: the work from 17:00 is drawn at its time and widens the axis.
+  await expect(block(timeline, 'Test Project Beta, 2h, 17:00–19:00')).toBeVisible();
   await expect(
     timeline.getByRole('columnheader', { name: 'Time of day 08:00–19:00' }),
   ).toBeVisible();
 
-  // The block opens its details read only.
+  // The block opens its details read only (no History for a viewer here: open owner question,
+  // kept as built).
   const details = page.getByRole('dialog', { name: 'Test Project Alpha' });
-  await clickToOpen(block(a, 'Test Project Alpha, 4h, 09:00–13:00'), details);
+  await clickToOpen(block(timeline, 'Test Project Alpha, 4h, 09:00–13:00'), details);
   await expect(details).toContainText('The timeline is view only.');
   await expect(details.getByRole('button', { name: /Edit|Remove/ })).toHaveCount(0);
   await page.keyboard.press('Escape');
@@ -255,9 +244,7 @@ test('a viewer opens a day on the timeline from the day view, steps a day and fi
   await page.getByRole('link', { name: 'Next day' }).click();
   await expect(page).toHaveURL(new RegExp(`date=${nextWednesday}`));
   const wednesday = timelineTable(page, nextWednesday);
-  await expect(
-    block(personRow(wednesday, /^Test Resource A/), 'Away, 8h, 09:00–17:00'),
-  ).toBeVisible();
+  await expect(block(wednesday, 'Away, 8h, 09:00–17:00')).toBeVisible();
   await page.getByRole('link', { name: 'Previous day' }).click();
   await expect(timeline).toBeVisible();
 
@@ -289,89 +276,54 @@ test('a viewer opens a day on the timeline from the day view, steps a day and fi
   await expect(page.getByRole('link', { name: 'Open today’s timeline' })).toBeVisible();
 });
 
-test('a planner books a time that overlaps, is warned, confirms, and the overlap is marked (AC-25)', async ({
+test('a planner selects a time range in a project row to open the form filled in, and saves it (schedule-effort-allocations AC-12, AC-18)', async ({
   page,
   baseURL,
 }) => {
   await signIn(page, baseURL, await seedPlanner());
-  await open(page, `/schedule?zoom=day&from=${nextMonday}`);
-  const days = page.getByRole('table', { name: DAY_TABLE });
-  await expect(days).toBeVisible();
-  const a = 'Test Resource A';
-
-  // Next Tuesday 11:00–12:00 on Beta: within the day's 8h, but over Alpha's 09:00–13:00.
-  const menu = page.getByRole('dialog', { name: 'Selected days' });
-  await clickToOpen(
-    page.getByRole('button', { name: `Select ${dayName(nextTuesday)} for ${a}` }),
-    menu,
-  );
-  const dialog = page.getByRole('dialog', { name: 'New allocation' });
-  await menu.getByRole('button', { name: 'New allocation' }).click();
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByLabel('Start', { exact: true })).toHaveValue(nextTuesday);
-  await expect(dialog.getByLabel('End', { exact: true })).toHaveValue(nextTuesday);
-  await dialog.getByLabel('Project').click();
-  await page.getByRole('option', { name: 'Test Project Beta' }).click();
-  await dialog.getByLabel('Start time', { exact: true }).fill('11:00');
-  await dialog.getByLabel('End time', { exact: true }).fill('12:00');
-  await expect(dialog).toContainText('1h per day · 1 weekday · 1h in total');
-  await dialog.getByRole('button', { name: 'Create allocation' }).click();
-
-  // Warned: booked twice on Tuesday 11:00–12:00, both projects named; nothing saved yet.
-  const confirm = page.getByRole('alertdialog', { name: 'Test will be booked twice' });
-  await expect(confirm).toBeVisible();
-  await expect(confirm).toContainText('Test will be booked twice on 1 day.');
-  await expect(confirm.getByRole('table', { name: 'Overbooked days' })).toHaveCount(0);
-  const overlaps = confirm.getByRole('table', { name: 'Booked twice' }).getByRole('row');
-  await expect(overlaps).toHaveCount(1 + 1);
-  const [weekday, day, month] = dayName(nextTuesday).split(' ');
-  await expect(overlaps.nth(1)).toContainText(`${weekday} ${day} ${month}`);
-  await expect(overlaps.nth(1)).toContainText('11:00–12:00');
-  await expect(overlaps.nth(1)).toContainText('Test Project Alpha');
-  await expect(overlaps.nth(1)).toContainText('Test Project Beta');
-  await confirm.getByRole('button', { name: 'Save anyway' }).click();
-
-  await expect(page.getByRole('status').filter({ hasText: `Allocated ${a}` })).toHaveText(
-    `Allocated ${a} to Test Project Beta.`,
-  );
-  await expect(dialog).toBeHidden();
-
-  // The day view marks Tuesday booked twice, and no other day; 5/8, not overbooked.
-  const tuesday = dayCell(days, a, nextTuesday);
-  await expect(tuesday.locator('[data-mark="booked-twice"]')).toHaveCount(1);
-  await expect(tuesday.locator('[data-state]').first()).toContainText('5/8');
-  await expect(tuesday.locator('[data-state]').first()).toHaveAttribute(
-    'data-state',
-    'partly-booked',
-  );
-  for (const date of [nextMonday, nextWednesday]) {
-    await expect(dayCell(days, a, date).locator('[data-mark="booked-twice"]')).toHaveCount(0);
-  }
-
-  // The timeline marks the overlap at its time, on both blocks.
-  await openTimeline(page, nextTuesday).click();
+  await open(page, `/schedule/timeline?date=${nextTuesday}`);
   const timeline = timelineTable(page, nextTuesday);
   await expect(timeline).toBeVisible();
-  const row = personRow(timeline, /^Test Resource A/);
-  await expect(overlapNote(row)).toHaveText('Booked twice 11:00–12:00');
-  await expect(
-    figureCell(timeline, a, nextTuesday).locator('[data-mark="booked-twice"]'),
-  ).toHaveCount(1);
-  await expect(block(row, 'Test Project Alpha, 4h, 09:00–13:00, booked twice')).toBeVisible();
-  await expect(block(row, 'Test Project Beta, 1h, 11:00–12:00, booked twice')).toBeVisible();
-  await expect(figureCell(timeline, a, nextTuesday)).toContainText('5/8');
+  const a = 'Test Resource A';
 
-  // The weekly board does not change: 21h of 40h, not overbooked.
-  await page
-    .getByRole('navigation', { name: 'Zoom level' })
-    .getByRole('link', { name: 'Weeks' })
-    .click();
-  const week = weekCell(page.getByRole('table', { name: BOARD_TABLE }), a, nextMonday);
-  await expect(week).toContainText('21/40');
-  await expect(week).not.toContainText('Overbooked');
+  // Press on empty space in A's Alpha row at 14:00 and let go at 16:00.
+  const axis = timeline.locator('thead th[data-axis]');
+  const axisBox = await axis.boundingBox();
+  const track = personRow(timeline, `${a} · Test Project Alpha`).locator('[data-track]').first();
+  const trackBox = await track.boundingBox();
+  if (!axisBox || !trackBox) throw new Error('no timeline geometry');
+  const range = /(\d{2}):00–(\d{2}):00/.exec((await axis.textContent()) ?? '');
+  const [start, end] = [Number(range?.[1]) * 60, Number(range?.[2]) * 60];
+  const xAt = (minute: number) => axisBox.x + ((minute - start) / (end - start)) * axisBox.width;
+  const y = trackBox.y + trackBox.height / 2;
+  await page.mouse.move(xAt(14 * 60), y);
+  await page.mouse.down();
+  await page.mouse.move(xAt(15 * 60), y, { steps: 4 });
+  await page.mouse.move(xAt(16 * 60), y, { steps: 4 });
+  await page.mouse.up();
+
+  // The form: the person, the row's project, the day, the start and the selection's length.
+  const dialog = page.getByRole('dialog', { name: 'New allocation' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('Filled from your selection');
+  await expect(dialog.getByLabel('Resource')).toContainText(a);
+  await expect(dialog.getByLabel('Project')).toContainText('Test Project Alpha');
+  await expect(dialog.getByLabel('Start date', { exact: true })).toHaveValue(nextTuesday);
+  await expect(dialog.getByLabel('Start time', { exact: true })).toHaveValue('14:00');
+  await expect(dialog.getByLabel('Estimate (hours)', { exact: true })).toHaveValue('2');
+  await dialog.getByRole('button', { name: 'Create allocation' }).click();
+
+  // Saved with no question; the new block sits on A's Alpha row at its time.
+  await expect(page.getByRole('dialog', { name: 'Allocation created' })).toBeVisible();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Done' }).click();
+  const row = personRow(timeline, `${a} · Test Project Alpha`);
+  await expect(block(row, 'Test Project Alpha, 2h, 14:00–16:00')).toBeVisible();
+  await expect(block(row, 'Test Project Alpha, 4h, 09:00–13:00')).toBeVisible();
+  await expect(figureCell(timeline, a, nextTuesday)).toContainText('6/8');
 });
 
-test('moving the working-day start to 08:00 moves the working hours on the timeline, not the allocations (AC-27)', async ({
+test('moving the working-day start to 08:00 says what will move and moves the work with the working hours (AC-27; schedule-effort-allocations AC-07)', async ({
   page,
   baseURL,
 }) => {
@@ -400,8 +352,17 @@ test('moving the working-day start to 08:00 moves the working hours on the timel
     /8h\s*per working day ·\s*40h\s*per full week · working hours\s*08:00–16:00/,
   );
   await dialog.getByRole('button', { name: 'Save changes' }).click();
+
+  // What will move, before anything is saved (T21): the one allocation, estimates kept. Its start
+  // (09:00, still working time) stays: the queue is laid out again from it, so only its end moves
+  // (ADR-0001 reflow; an allocation after a gap keeps its start).
+  const confirm = page.getByRole('dialog', { name: 'Saving moves scheduled work' });
+  await expect(confirm).toBeVisible();
+  await expect(confirm).toContainText('1 allocation of 1 person will move');
+  await expect(confirm).toContainText('Estimates stay the same');
+  await confirm.getByRole('button', { name: 'Save and move' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Employee record saved' })).toBeVisible();
-  await expect(dialog).toBeHidden();
+  await expect(confirm).toBeHidden();
 
   // A new record starts at 09:00 unless set otherwise.
   await page.getByRole('button', { name: 'New employee record' }).click();
@@ -410,15 +371,24 @@ test('moving the working-day start to 08:00 moves the working hours on the timel
   await page.keyboard.press('Escape');
   await expect(created).toBeHidden();
 
-  // On the timeline: 08:00–16:00; the allocation still 09:00–13:00, the day still 4/8.
+  // On the timeline: 08:00–16:00; the 8 h from 09:00 now run to 16:00 and the last hour continues
+  // on Wednesday at 08:00.
   await open(page, `/schedule/timeline?date=${nextTuesday}`);
   await expect(row.locator('[data-mark="working-hours"]')).toContainText('08:00–16:00');
-  await expect(block(row, 'Test Project Alpha, 4h, 09:00–13:00')).toBeVisible();
-  await expect(figureCell(timeline, a, nextTuesday)).toContainText('4/8');
+  await expect(
+    block(timeline, `Test Project Alpha, 7h, 09:00–16:00, continues to ${dayName(nextWednesday)}`),
+  ).toBeVisible();
+  await expect(figureCell(timeline, a, nextTuesday)).toContainText('7/8');
   const free = row.locator('[data-mark="free"]');
-  await expect(free).toHaveCount(2);
+  await expect(free).toHaveCount(1);
   await expect(free.nth(0)).toHaveAttribute('title', 'Free 08:00–09:00');
-  await expect(free.nth(1)).toHaveAttribute('title', 'Free 13:00–16:00');
+  await page.getByRole('link', { name: 'Next day' }).click();
+  await expect(
+    block(
+      timelineTable(page, nextWednesday),
+      `Test Project Alpha, 1h, 08:00–09:00, continues from ${dayName(nextTuesday)}`,
+    ),
+  ).toBeVisible();
 });
 
 test('a resource opens a day of their own schedule on the timeline, read only (AC-30)', async ({
@@ -428,15 +398,10 @@ test('a resource opens a day of their own schedule on the timeline, read only (A
   await signIn(page, baseURL, await seedResource());
   const me = 'Test Resource Own';
 
-  // The own day view marks the overlap on Tuesday; its header opens the own timeline.
+  // The own day view's header opens the own timeline.
   await open(page, '/schedule/mine');
   await zoomTo(page, 'Days');
-  const days = page.getByRole('table', { name: MY_DAY_TABLE });
-  await expect(days).toBeVisible();
-  await expect(dayCell(days, me, nextTuesday).locator('[data-mark="booked-twice"]')).toHaveCount(1);
-  await expect(dayCell(days, me, nextWednesday).locator('[data-mark="booked-twice"]')).toHaveCount(
-    0,
-  );
+  await expect(page.getByRole('table', { name: MY_DAY_TABLE })).toBeVisible();
   await openTimeline(page, nextTuesday).click();
   await expect(page).toHaveURL(new RegExp(`/schedule/mine\\?zoom=timeline&date=${nextTuesday}$`));
 
@@ -444,15 +409,13 @@ test('a resource opens a day of their own schedule on the timeline, read only (A
   await expect(timeline).toBeVisible();
   const row = personRow(timeline, /^Test Resource Own/);
   await expect(row.locator('[data-mark="working-hours"]')).toContainText('09:00–17:00');
-  await expect(block(row, 'Test Project Alpha, 4h, 09:00–13:00, booked twice')).toBeVisible();
-  await expect(block(row, 'Test Project Beta, 2h, 12:00–14:00, booked twice')).toBeVisible();
-  await expect(overlapNote(row)).toHaveText('Booked twice 12:00–13:00');
+  await expect(block(timeline, 'Test Project Alpha, 4h, 09:00–13:00')).toBeVisible();
+  await expect(block(timeline, 'Test Project Beta, 2h, 13:00–15:00')).toBeVisible();
   await expect(figureCell(timeline, me, nextTuesday)).toContainText('6/8');
 
   // Nothing to change: the details are read only, and there is no edit control on the page.
   const details = page.getByRole('dialog', { name: 'Test Project Beta' });
-  await clickToOpen(block(row, 'Test Project Beta, 2h, 12:00–14:00, booked twice'), details);
-  await expect(details).toContainText('Booked twice 12:00–13:00, with Test Project Alpha.');
+  await clickToOpen(block(timeline, 'Test Project Beta, 2h, 13:00–15:00'), details);
   await expect(details).toContainText('The timeline is view only.');
   await page.keyboard.press('Escape');
   await expect(details).toBeHidden();
@@ -465,40 +428,46 @@ test('a resource opens a day of their own schedule on the timeline, read only (A
   const wednesday = page.getByRole('table', {
     name: `My timeline for ${timelineDay(nextWednesday)}`,
   });
-  await expect(
-    block(personRow(wednesday, /^Test Resource Own/), 'Annual leave, 8h, 09:00–17:00'),
-  ).toBeVisible();
+  await expect(block(wednesday, 'Annual leave, 8h, 09:00–17:00')).toBeVisible();
   await page.getByRole('link', { name: 'Previous day' }).click();
   await expect(timeline).toBeVisible();
 
-  // On a phone the day is a vertical list of time blocks instead (QS-8 stays a manual check).
+  // On a phone the day is a vertical list by project instead (T20; QS-8 stays a manual check).
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(timeline).toBeHidden();
-  const list = page.getByRole('list', { name: `${timelineDay(nextTuesday)}, by time of day` });
+  const list = page.getByRole('list', { name: `${timelineDay(nextTuesday)}, by project` });
   await expect(list).toBeVisible();
   await expect(
-    list.getByRole('listitem', { name: '09:00–13:00: Test Project Alpha, 4h, booked twice' }),
+    list
+      .getByRole('list', { name: 'Test Project Alpha, by time of day' })
+      .getByRole('listitem', { name: '09:00–13:00: Test Project Alpha, 4h' }),
   ).toBeVisible();
   await expect(
-    list.getByRole('listitem', {
-      name: /^12:00–13:00: Booked twice, Test Project (Alpha|Beta) and/,
-    }),
+    list
+      .getByRole('list', { name: 'Test Project Beta, by time of day' })
+      .getByRole('listitem', { name: '13:00–15:00: Test Project Beta, 2h' }),
   ).toBeVisible();
-  await expect(list.getByRole('listitem', { name: '14:00–17:00: Free' })).toBeVisible();
+  await expect(
+    page
+      .getByRole('list', { name: 'Free time' })
+      .getByRole('listitem', { name: '15:00–17:00: Free' }),
+  ).toBeVisible();
 });
 
 test('the board and own timelines pass the accessibility audit in light and dark (QS-7)', async ({
   page,
   baseURL,
 }) => {
-  await signIn(page, baseURL, await seedTimeline([VIEW_WHOLE_BOARD], { overlap: true }));
+  await signIn(page, baseURL, await seedTimeline([VIEW_WHOLE_BOARD]));
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
     await open(page, `/schedule/timeline?date=${nextTuesday}`);
     const timeline = timelineTable(page, nextTuesday);
     await expect(timeline).toBeVisible();
-    // Audited with what the timeline draws: an overlap, work outside hours, free time.
-    await expect(overlapNote(personRow(timeline, /^Test Resource A/))).toBeVisible();
+    // Audited with what the timeline draws: blocks, free time, a widened axis.
+    await expect(personRow(timeline, /^Test Resource A/).locator('[data-mark="free"]')).toHaveCount(
+      2,
+    );
     if (colorScheme === 'dark') await expect(page.locator('html')).toHaveClass(/\bdark\b/);
     else await expect(page.locator('html')).not.toHaveClass(/\bdark\b/);
     await expectNoAxeViolations(page);
@@ -522,7 +491,7 @@ test('the board and own timelines pass the accessibility audit in light and dark
     await page.setViewportSize({ width: 390, height: 844 });
     await open(page, `/schedule/mine?zoom=timeline&date=${nextTuesday}`);
     await expect(
-      page.getByRole('list', { name: `${timelineDay(nextTuesday)}, by time of day` }),
+      page.getByRole('list', { name: `${timelineDay(nextTuesday)}, by project` }),
     ).toBeVisible();
     await expectNoAxeViolations(page);
   }
