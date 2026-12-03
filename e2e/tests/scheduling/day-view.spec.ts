@@ -298,7 +298,7 @@ test('a planner books selected days over booked time: no overbooking question, t
   // over (AC-03).
   const bar = (project: string, hours: number, from: string, to: string) =>
     days.getByRole('button', {
-      name: `${project} ${hours}h estimate, ${dayName(from)} 09:00 – ${dayName(to)} 17:00. Edit allocation`,
+      name: `${project} ${hours}h estimate, ${dayName(from)} 09:00 – ${dayName(to)} 17:00. Open details`,
     });
   await expect(bar('Test Project Alpha', 16, nextMonday, nextTuesday)).toBeVisible();
   await expect(bar('Test Project Beta', 16, nextWednesday, nextThursday)).toBeVisible();
@@ -360,7 +360,7 @@ test('a planner selects days to open the allocation form filled in, and saves it
   );
   await expect(
     days.getByRole('button', {
-      name: `Test Project Beta 24h estimate, ${dayName(nextTuesday)} 09:00 – ${dayName(nextThursday)} 17:00. Edit allocation`,
+      name: `Test Project Beta 24h estimate, ${dayName(nextTuesday)} 09:00 – ${dayName(nextThursday)} 17:00. Open details`,
     }),
   ).toBeVisible();
   await expect(days.getByRole('rowheader', { name: `${c} · Test Project Beta` })).toBeVisible();

@@ -1,12 +1,11 @@
 import type { AllocationBar, DayViewPersonRow, LeaveBar } from '@arv/contracts/scheduling';
 import { CalendarXIcon, PlaneIcon } from 'lucide-react';
 import { projectColorStyle } from '~/shared/lib/project-color';
-import { allocationTerms } from '../allocation';
 import { hours, lastWorkDay, mondayOf } from '../board';
 import { dayRangeName } from '../day-view';
 import type { TimeScale } from '../gesture';
 import { barAllocation, leaveAllocation } from '../person-rows';
-import { AllocationPopover, useAllocationEditing } from './allocation-popover';
+import { AllocationPopover } from './allocation-popover';
 import { barDescription, barName, leaveName } from './board-grid';
 import { GestureBar, type GestureKeyProps, type GestureTarget } from './gesture-island';
 
@@ -48,8 +47,7 @@ const leaveTarget = (leave: LeaveBar, personName: string, to: string): GestureTa
 /**
  * A work bar (D-15, AC-16): the project block with its title and estimate. The part past the
  * employment end or the project close is outlined and the bar carries the needs-attention icon, in
- * words too (D-17, AC-08). For editors a bar that has not ended opens its «Edit allocation» form
- * (schedule-daily-view AC-10); everyone else, and ended bars, get the details popover.
+ * words too (D-17, AC-08). A click opens its details popover, as on the weeks board.
  */
 export function DayWorkBar({
   bar,
@@ -70,7 +68,6 @@ export function DayWorkBar({
   /** The row's time scale: the person's working hours per cell. */
   scale?: TimeScale | undefined;
 }) {
-  const editing = useAllocationEditing();
   const description = barDescription(bar);
   const personName = row.employee.fullName;
   const week = mondayOf(from);
@@ -98,38 +95,22 @@ export function DayWorkBar({
       <span className="num relative ml-auto shrink-0">{hours(bar.estimateMinutes)}h</span>
     </span>
   );
-  const editable = editing?.canEdit === true && !allocationTerms(allocation, editing.today).ended;
-  const control = (keys: GestureKeyProps) =>
-    editable ? (
-      <button
-        {...keys}
-        type="button"
-        aria-haspopup="dialog"
-        aria-label={`${description}. Edit allocation`}
-        onClick={() =>
-          editing.open({
-            mode: 'edit',
-            target: { allocation, employeeName: personName, employmentEnd: row.employmentEnd },
-          })
-        }
-        className="block w-full min-w-0 cursor-pointer rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
-      >
-        {block}
-      </button>
-    ) : (
-      <AllocationPopover
-        allocation={allocation}
-        employeeName={personName}
-        employmentEnd={row.employmentEnd}
-        week={week}
-        cell={row.weeks.find((w) => w.weekStart === week)}
-        label={`${description}. Open details`}
-        triggerClassName="block w-full"
-        triggerProps={keys}
-      >
-        {block}
-      </AllocationPopover>
-    );
+  // A click opens the details as on the weeks board (owner ruling 2026-12-03 on open question
+  // 12): Edit, Remove and History for editors, History for viewers.
+  const control = (keys: GestureKeyProps) => (
+    <AllocationPopover
+      allocation={allocation}
+      employeeName={personName}
+      employmentEnd={row.employmentEnd}
+      week={week}
+      cell={row.weeks.find((w) => w.weekStart === week)}
+      label={`${description}. Open details`}
+      triggerClassName="block w-full"
+      triggerProps={keys}
+    >
+      {block}
+    </AllocationPopover>
+  );
   return (
     <GestureBar target={workTarget(bar, personName, to)} scale={scale}>
       {control}

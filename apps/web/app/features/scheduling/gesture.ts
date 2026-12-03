@@ -13,7 +13,7 @@ import {
   type MoveValues,
   termsRuleErrors,
 } from './allocation';
-import { dayName, dayRangeName } from './day-view';
+import { dayColumnAt, dayName, dayRangeName } from './day-view';
 
 // The shared gesture layer's model (schedule-effort-allocations ADR-0003; D-12–D-14, D-16; AC-06,
 // AC-09–AC-11, AC-17, AC-19). One state machine for every view and every input: the pointer and the
@@ -536,10 +536,8 @@ export function dayColumnsScale({
     at: (clientX) => {
       const c = columns();
       if (!c || c.width <= 0 || days.length === 0) return null;
-      const offset = Math.min(days.length * c.width - 1, Math.max(0, clientX - c.left));
-      const i = Math.floor(offset / c.width);
-      const minute = Math.round(((offset - i * c.width) / c.width) * 1440);
-      return { date: days[i] ?? first, minute: Math.min(1439, minute) };
+      const { date, share } = dayColumnAt(days, c, clientX);
+      return { date, minute: Math.min(1439, Math.round(share * 1440)) };
     },
     extent: (span) => {
       const c = columns();

@@ -5,6 +5,7 @@ import type {
   DayViewPersonRow,
 } from '@arv/contracts/scheduling';
 import {
+  addDays,
   type CellKind,
   dayMonth,
   isoWeek,
@@ -141,6 +142,24 @@ const workingHoursOf = (start: number | null, capacity: number | null | undefine
   start !== null && capacity != null && capacity > 0 ? { start, length: capacity } : null;
 
 /**
+ * The day column under `clientX` and how far into it, on a grid of equal day columns from
+ * `days[0]`. Kept inside the window on the right; to the left it goes on counting days before the
+ * window (owner ruling 2026-12-03, open questions housekeeping): a move's table lists starts before
+ * the window, and the pointer reaches them as the keys do. Still no auto-scroll.
+ */
+export function dayColumnAt(
+  days: ReadonlyArray<string>,
+  columns: { readonly left: number; readonly width: number },
+  clientX: number,
+): { readonly date: string; readonly share: number } {
+  const first = days[0] ?? '';
+  const offset = Math.min(days.length * columns.width - 1, clientX - columns.left);
+  const i = Math.floor(offset / columns.width);
+  const share = (offset - i * columns.width) / columns.width;
+  return { date: i < 0 ? addDays(first, i) : (days[i] ?? first), share };
+}
+
+/**
  * Where an instant lies on a person's day columns, in days from the window's first day (0 = its
  * left edge, `days.length` = its right edge), clipped to the window. A day cell is the person's
  * working hours that day — from the working-day start for the day's capacity — so 14:00 on an
@@ -181,6 +200,7 @@ export function workingHoursScale({
   const position = dayPosition(days, row);
   const capacity = new Map(row.days.map((cell) => [cell.date, cell.capacityMinutes]));
   const first = days[0] ?? '';
+  const usual = row.days.find((cell) => (cell.capacityMinutes ?? 0) > 0)?.capacityMinutes;
   return {
     scale: 'day',
     from: first,
@@ -188,11 +208,13 @@ export function workingHoursScale({
     at: (clientX) => {
       const c = columns();
       if (!c || c.width <= 0 || days.length === 0) return null;
-      const offset = Math.min(days.length * c.width - 1, Math.max(0, clientX - c.left));
-      const i = Math.floor(offset / c.width);
-      const share = (offset - i * c.width) / c.width;
-      const date = days[i] ?? first;
-      const hours = workingHoursOf(row.workingDayStartMinute, capacity.get(date));
+      // Left of the window it counts days before it (`dayColumnAt`); their capacity is not read,
+      // so they take the window's usual working hours.
+      const { date, share } = dayColumnAt(days, c, clientX);
+      const hours = workingHoursOf(
+        row.workingDayStartMinute,
+        capacity.get(date) ?? (date < first ? usual : undefined),
+      );
       const minute = hours ? hours.start + share * hours.length : share * 1440;
       return { date, minute: Math.min(1439, Math.round(minute)) };
     },
