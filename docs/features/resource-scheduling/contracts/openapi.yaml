@@ -26,7 +26,7 @@ openapi: 3.1.0
 
 info:
   title: Resource scheduling API
-  version: 0.1.0
+  version: 0.2.0
   description: |
     Planning who works on what lives in a spreadsheet and in tracker tickets, with no combined view
     per person, so the people who plan cannot answer «who is free in the next 2 weeks?» without a
