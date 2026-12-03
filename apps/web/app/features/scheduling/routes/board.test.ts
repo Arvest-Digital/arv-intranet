@@ -1,5 +1,5 @@
 import { FreeList } from '@arv/contracts/scheduling';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Schema } from 'effect';
 import { createElement } from 'react';
@@ -502,40 +502,42 @@ describe('day view, starting a change (AC-09, AC-10, AC-11)', () => {
     expect(within(form).getByLabelText('Resource').textContent).toContain('Olena Kovalenko');
   });
 
-  it('opens the edit form of a clicked bar with its current values (AC-10)', async () => {
+  it('opens the edit form of a clicked bar from its details, with its current values (AC-10)', async () => {
     setToday(W47);
     const user = await renderDayAs(EDITOR, '?zoom=day');
-    await user.click(
+    // A plain click: the bar is draggable, and the gesture layer answers a real press itself.
+    fireEvent.click(
       screen.getByRole('button', {
-        name: 'Atlas CRM 28h estimate, Mon 16 Nov 09:00 – Wed 25 Nov 13:00. Edit allocation',
+        name: 'Atlas CRM 28h estimate, Mon 16 Nov 09:00 – Wed 25 Nov 13:00. Open details',
       }),
     );
+    const details = await screen.findByRole('dialog', { name: 'Atlas CRM' });
+    await user.click(within(details).getByRole('button', { name: 'Edit' }));
     const form = await screen.findByRole('dialog', { name: 'Edit allocation' });
     expect(form.textContent).toContain('Olena Kovalenko · Atlas CRM');
     expect(inputValue(form, 'Start date')).toBe('2026-11-16');
     expect(inputValue(form, 'Start time')).toBe('09:00');
   });
 
-  it("reaches Remove and History from a clicked bar's edit form (AC-10)", async () => {
+  it("reaches Remove and History from a clicked bar's details (AC-10, open question 12)", async () => {
     setToday(W47);
     const user = await renderDayAs(EDITOR, '?zoom=day');
     const bar = screen.getByRole('button', {
-      name: 'Atlas CRM 28h estimate, Mon 16 Nov 09:00 – Wed 25 Nov 13:00. Edit allocation',
+      name: 'Atlas CRM 28h estimate, Mon 16 Nov 09:00 – Wed 25 Nov 13:00. Open details',
     });
-    await user.click(bar);
-    let form = await screen.findByRole('dialog', { name: 'Edit allocation' });
-    await user.click(within(form).getByRole('button', { name: 'Remove' }));
+    fireEvent.click(bar);
+    let details = await screen.findByRole('dialog', { name: 'Atlas CRM' });
+    await user.click(within(details).getByRole('button', { name: 'Remove' }));
     expect(await screen.findByRole('dialog', { name: 'Remove allocation?' })).toBeTruthy();
     await user.keyboard('{Escape}');
     await waitFor(() =>
       expect(screen.queryByRole('dialog', { name: 'Remove allocation?' })).toBeNull(),
     );
 
-    await user.click(bar);
-    form = await screen.findByRole('dialog', { name: 'Edit allocation' });
-    await user.click(within(form).getByRole('button', { name: 'History' }));
+    fireEvent.click(bar);
+    details = await screen.findByRole('dialog', { name: 'Atlas CRM' });
+    await user.click(within(details).getByRole('button', { name: 'History' }));
     expect(await screen.findByRole('dialog', { name: 'History' })).toBeTruthy();
-    expect(screen.queryByRole('dialog', { name: 'Edit allocation' })).toBeNull();
   });
 
   it('gives a viewer read-only details and no selection (AC-11)', async () => {

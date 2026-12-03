@@ -354,10 +354,13 @@ describe('dayColumnsScale', () => {
     columns: () => ({ left: 100, width: 80 }),
   });
 
-  it('maps a pointer to the day under it and its minute, kept inside the window', () => {
+  it('maps a pointer to the day under it and its minute, past the left edge to days before', () => {
     expect(scale.at(100)).toEqual(at('2026-11-16', 0));
     expect(scale.at(220)).toEqual(at('2026-11-17', 720));
-    expect(scale.at(10)).toEqual(at('2026-11-16', 0));
+    // Left of the window it counts on (open questions housekeeping, 2026-12-03): 90 px before
+    // Monday is 7/8 into the Saturday before.
+    expect(scale.at(10)).toEqual(at('2026-11-14', 1260));
+    // Kept inside the window on the right.
     expect(scale.at(10_000)?.date).toBe('2026-11-19');
   });
 

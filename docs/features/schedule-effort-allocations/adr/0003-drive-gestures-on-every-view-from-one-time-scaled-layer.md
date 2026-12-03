@@ -69,7 +69,7 @@ Users also report that a drop sometimes applies only after pulling the bar upwar
 | day (one-day timeline) | 15 minutes | `quarter` | 1 day | ≤ 24 × 4 = 96 |
 | projects (grouping on weeks or week) | as the zoom it is on | `week` or `day` | as that zoom | as that zoom |
 
-The table covers the visible window only. A drag beyond it stops at the last position, with no auto-scroll (as in schedule-daily-view ADR-0006). That bounds a table at **about 200 positions per gesture** on every scale. T10's budget is ≤ 150 ms to compute a 4-week table locally.
+The table covers the visible window only. A drag beyond it stops at the last position, with no auto-scroll (as in schedule-daily-view ADR-0006). *Amended 2026-12-03:* on the day-column views (weeks board days, week view) the pointer left of the window goes on counting days before it, so it reaches the starts before the window that a move's table already lists, as the keys do. Still no auto-scroll; on the right the pointer stays inside the window. That bounds a table at **about 200 positions per gesture** on every scale. T10's budget is ≤ 150 ms to compute a 4-week table locally.
 
 The scale's steps are steps of the person's working time, not of wall-clock time. ADR-0001 lays work out over working time only (D-02), so a start placed in non-working time would lay out exactly like the next working instant and adds no distinct outcome. This is what keeps the hour scale near 160 positions over 4 weeks rather than 672 wall-clock hours. Contracts well above 40 h a week raise the week-view count proportionally.
 

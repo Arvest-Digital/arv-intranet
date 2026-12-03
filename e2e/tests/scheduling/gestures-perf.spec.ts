@@ -147,7 +147,7 @@ test('the preview updates within 300 ms of each arrow-key step on a 100 × 4-wee
   );
 
   const bar = days.getByRole('button', {
-    name: new RegExp(`^${TARGET_PROJECT} .*\\. Edit allocation$`),
+    name: new RegExp(`^${TARGET_PROJECT} .*\\. Open details$`),
   });
   await bar.focus();
   await page.keyboard.press('m');

@@ -283,14 +283,17 @@ describe('selecting days (AC-09)', () => {
 });
 
 describe('clicking a bar (AC-10)', () => {
-  it('opens the edit form of that allocation for an editor', async () => {
+  it('opens the details of that allocation, then its edit form, for an editor (open question 12)', async () => {
     const value = editing();
     const user = renderGrid(value, people());
     await user.click(
       screen.getByRole('button', {
-        name: 'Atlas CRM 28h estimate, Mon 16 Nov 09:00 – Wed 25 Nov 13:00. Edit allocation',
+        name: 'Atlas CRM 28h estimate, Mon 16 Nov 09:00 – Wed 25 Nov 13:00. Open details',
       }),
     );
+    const details = await screen.findByRole('dialog', { name: 'Atlas CRM' });
+    expect(within(details).getByRole('button', { name: 'History' })).toBeTruthy();
+    await user.click(within(details).getByRole('button', { name: 'Edit' }));
     expect(value.open).toHaveBeenCalledWith({
       mode: 'edit',
       target: expect.objectContaining({

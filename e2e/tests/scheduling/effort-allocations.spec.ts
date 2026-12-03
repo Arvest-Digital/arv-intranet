@@ -284,7 +284,7 @@ function barNamed(page: Page, view: View, project: string, [from, to]: [Instant,
     ? // The timeline names a block by its project, its hours that day and its time.
       new RegExp(`^${escapeRe(project)}, [\\d.]+h, ${hhmm(from.minute)}–${hhmm(to.minute)}\\.`)
     : new RegExp(
-        `^${escapeRe(project)} [\\d.]+h estimate, ${escapeRe(timeSpan(from, to))}\\. (Open details|Edit allocation)$`,
+        `^${escapeRe(project)} [\\d.]+h estimate, ${escapeRe(timeSpan(from, to))}\\. Open details$`,
       );
   return page.getByRole('button', { name });
 }
@@ -447,18 +447,20 @@ async function newAllocation(page: Page, project: string) {
   return dialog;
 }
 
-/** The history entries (newest first) of the allocation whose edit form `trigger` opens. */
+/** The history entries (newest first) of the allocation whose details `trigger` opens. */
 async function historyFrom(page: Page, trigger: Locator) {
-  const form = page.getByRole('dialog', { name: 'Edit allocation' });
-  await clickToOpen(trigger, form);
-  await form.getByRole('button', { name: 'History' }).click();
+  const details = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('button', { name: 'History' }) });
+  await clickToOpen(trigger, details);
+  await details.getByRole('button', { name: 'History' }).click();
   return page.getByRole('list', { name: 'Changes, newest first' }).getByRole('listitem');
 }
 
 /** A work bar on the week zoom (editors), by its project, estimate and span. */
 const weekBar = (page: Page, project: string, estimate: number, span: string) =>
   page.getByRole('button', {
-    name: `${project} ${estimate}h estimate, ${span}. Edit allocation`,
+    name: `${project} ${estimate}h estimate, ${span}. Open details`,
   });
 
 /** A person's row by its header, «Test Resource A · Test Project Alpha». */

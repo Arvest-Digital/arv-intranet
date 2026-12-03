@@ -138,6 +138,13 @@ describe('workingHoursScale', () => {
     expect(scale.at(550)).toEqual(at('2026-11-21', 720));
   });
 
+  it('reads the pointer left of the window as days before it, at the usual working hours', () => {
+    // Half a column before Monday: the Sunday before, read as 09:00–17:00 → 13:00.
+    expect(scale.at(-50)).toEqual(at('2026-11-15', 780));
+    // A column and a quarter before Monday: three quarters into Saturday, 15:00.
+    expect(scale.at(-125)).toEqual(at('2026-11-14', 900));
+  });
+
   it('draws a span where the grid places it', () => {
     const span = { startsAt: at('2026-11-16', 540), endsAt: at('2026-11-17', 840) };
     expect(scale.extent(span)).toEqual({ left: 0, right: 162.5 });

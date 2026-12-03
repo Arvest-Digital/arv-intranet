@@ -16,7 +16,7 @@ import {
 } from '@arv/db/testing';
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { type TestDb, withDb } from '../../db';
-import { open, useSession } from '../identity/session';
+import { clickToOpen, open, useSession } from '../identity/session';
 import {
   addDays,
   DAY_TABLE,
@@ -63,10 +63,10 @@ const MON_TUE = range(nextMonday, nextTuesday);
 const TUE_WED = range(nextTuesday, nextWednesday);
 const WED_THU = range(nextWednesday, nextThursday);
 
-/** A planner's work bar on the day view, by its accessible name «Project 16h estimate, span. Edit allocation». */
+/** A planner's work bar on the day view, by its accessible name «Project 16h estimate, span. Open details». */
 const workBar = (page: Page, project: string, span?: string) =>
   page.getByRole('table', { name: DAY_TABLE }).getByRole('button', {
-    name: new RegExp(`^${escapeRe(project)} .*${span ? escapeRe(span) : ''}\\. Edit allocation$`),
+    name: new RegExp(`^${escapeRe(project)} .*${span ? escapeRe(span) : ''}\\. Open details$`),
   });
 
 const preview = (page: Page) => page.getByRole('region', { name: 'Change preview' });
@@ -218,10 +218,9 @@ test('a planner drags an allocation two days later and it saves without a dialog
   // After a reload it is still there, and the history records the change and who made it.
   await open(page, DAY_VIEW);
   await expect(moved).toBeVisible();
-  await moved.click();
-  const form = page.getByRole('dialog', { name: 'Edit allocation' });
-  await expect(form).toBeVisible();
-  await form.getByRole('button', { name: 'History' }).click();
+  const details = page.getByRole('dialog', { name: ALPHA });
+  await clickToOpen(moved, details);
+  await details.getByRole('button', { name: 'History' }).click();
   const changes = page.getByRole('list', { name: 'Changes, newest first' });
   await expect(changes.getByRole('listitem').first()).toContainText('Changed');
   await expect(changes.getByRole('listitem').first()).toContainText('Test Planner');
@@ -253,15 +252,75 @@ test('a plain horizontal drag, let go without waiting for the preview, saves whe
   await expect(workBar(page, ALPHA, WED_THU)).toBeVisible();
 });
 
-test('a short press still opens the edit form (T13: the layer handles the press itself)', async ({
+test('a short press still opens the details, and Edit the form (T13; open question 12)', async ({
   page,
   baseURL,
 }) => {
   await signIn(page, baseURL, await seedPlanner());
   await open(page, DAY_VIEW);
   await workBar(page, ALPHA, MON_TUE).click();
-  await expect(page.getByRole('dialog', { name: 'Edit allocation' })).toBeVisible();
+  const details = page.getByRole('dialog', { name: ALPHA });
+  await expect(details).toBeVisible();
   await expect(preview(page)).toHaveCount(0);
+  await details.getByRole('button', { name: 'Edit' }).click();
+  await expect(page.getByRole('dialog', { name: 'Edit allocation' })).toBeVisible();
+});
+
+test('the pointer reaches starts before the window: dragged past its first day, the bar moves earlier (open questions housekeeping, 2026-12-03)', async ({
+  page,
+  baseURL,
+}) => {
+  // Alpha's 24 h from next Friday run Friday, and Monday and Tuesday the week after. The view shows
+  // that later week, so the bar enters it from the left; the move's table lists starts before it.
+  const nextFriday = addDays(nextMonday, 4);
+  const laterMonday = addDays(nextMonday, 7);
+  const laterTuesday = addDays(nextMonday, 8);
+  const token = await withDb(async (db) => {
+    const { userId: by, token } = await resetWithSignedInUser(
+      db,
+      'Test Planner',
+      PLANNER_PERMISSIONS,
+    );
+    const [a] = await seedEmployeeRecords(db, [
+      makeEmployeeRecord({ fullName: A, lastChangedBy: by }),
+    ]);
+    const [alpha] = await seedProjects(db, [makeProject({ name: ALPHA })]);
+    if (!a || !alpha) throw new Error('no resource or project');
+    await seedAllocations(db, [
+      makeAllocation({
+        employeeId: a.id,
+        projectId: alpha.id,
+        ...effortSeed(nextFriday, 24),
+        lastChangedBy: by,
+      }),
+    ]);
+    return token;
+  });
+  await signIn(page, baseURL, token);
+  await open(page, `/schedule?zoom=day&from=${laterMonday}`);
+  const bar = workBar(page, ALPHA, range(nextFriday, laterTuesday));
+  await expect(bar).toBeVisible();
+
+  // Grabbed on the window's Monday, dragged one column further left, over the names: a day earlier.
+  const box = await bar.boundingBox();
+  const header = await page
+    .getByRole('table', { name: DAY_TABLE })
+    .locator(`th[title^="${dayName(laterMonday)} ${laterMonday.slice(0, 4)}"]`)
+    .boundingBox();
+  if (!box || !header) throw new Error('no geometry');
+  const y = box.y + box.height / 2;
+  const fromX = header.x + header.width / 2;
+  await page.mouse.move(fromX, y);
+  await page.mouse.down();
+  await page.mouse.move(fromX - 12, y, { steps: 3 });
+  await page.mouse.move(fromX - header.width, y, { steps: 8 });
+  const earlier = range(nextThursday, laterMonday);
+  await expect(preview(page)).toContainText(earlier);
+  await page.mouse.up();
+
+  await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${earlier}.`);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(workBar(page, ALPHA, earlier)).toBeVisible();
 });
 
 test('dragging shows the allocation the queue pushes, and the drop saves it there (D-04, D-16)', async ({
