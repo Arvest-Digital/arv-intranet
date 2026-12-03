@@ -1,7 +1,13 @@
 import { Schema } from 'effect';
 import { IsoDate } from '../org/values';
-import { AllocationInstant, AllocationMove, AllocationOverflow, Minutes } from './reads';
-import { AllocationTermsRule } from './writes';
+import {
+  AllocationInstant,
+  AllocationMove,
+  AllocationOverflow,
+  MinuteOfDay,
+  Minutes,
+} from './reads';
+import { AllocationTermsRule, EstimateMinutes } from './writes';
 
 // The gesture outcome table with ripple, per view scale (schedule-effort-allocations T07;
 // docs/features/schedule-effort-allocations/contracts/openapi.yaml; ADR-0003). Served by T10 at
@@ -81,3 +87,37 @@ export const GestureStepsQuery = Schema.Struct({
   weeks: Schema.optional(Schema.NumberFromString.pipe(Schema.int())),
 });
 export type GestureStepsQuery = typeof GestureStepsQuery.Type;
+
+const LayoutPreviewTerms = {
+  startsOn: IsoDate,
+  startsAtMinute: Schema.NumberFromString.pipe(Schema.compose(MinuteOfDay)),
+  estimateMinutes: Schema.NumberFromString.pipe(Schema.compose(EstimateMinutes)),
+};
+
+/**
+ * `getLayoutPreview` query (schedule-effort-allocations AC-01; owner ruling 2026-12-03 on open
+ * question 13): the form's start and estimate before saving — for a new allocation of a person on
+ * a project, or for a change of one work allocation (`allocationId`; its person and project kept).
+ */
+export const LayoutPreviewQuery = Schema.Union(
+  Schema.Struct({ allocationId: Schema.UUID, ...LayoutPreviewTerms }),
+  Schema.Struct({ employeeId: Schema.UUID, projectId: Schema.UUID, ...LayoutPreviewTerms }),
+);
+export type LayoutPreviewQuery = typeof LayoutPreviewQuery.Type;
+
+/**
+ * OpenAPI `LayoutPreview` (AC-01): what saving the form would do, from the save's own layout and
+ * reflow on the data as read: the allocation's start and computed end, every other allocation that
+ * would move, whether it touches days before today (the save will ask to confirm) and any overflow.
+ * A broken rule answers as the save does (`scheduling.invalid_allocation`, …).
+ */
+export const LayoutPreview = Schema.Struct({
+  startsAt: AllocationInstant,
+  endsAt: AllocationInstant,
+  estimateMinutes: Minutes,
+  shifted: Schema.Array(AllocationMove),
+  touchesPast: Schema.Boolean,
+  overflow: AllocationOverflow,
+});
+export type LayoutPreview = typeof LayoutPreview.Type;
+export type LayoutPreviewEncoded = typeof LayoutPreview.Encoded;

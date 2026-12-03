@@ -31,7 +31,7 @@
 | [T24](./t24-release-copy-and-small-fixes.md) | Release fixes, copy and small UI: drop «view only» for the past, show Edit on ended allocations, honest working-day hint, slimmer 1-week summary, housekeeping | S4 | ui | TBD lead | M | T22 | done |
 | [T25](./t25-timeline-preview-leave-drag-viewer-history.md) | Timeline: fix the drag preview offset for a bar continuing from an earlier day, drag leave by whole days, History for viewers | S4 | ui | TBD lead | L | T22 | done |
 | [T26](./t26-day-view-popover-and-drag-before-window.md) | Day view: a click on a bar opens the details popover like the weeks board; pointer drag reaches days before the window's first day | S4 | ui | TBD lead | M | T22 | done |
-| [T27](./t27-computed-end-before-save.md) | Show the computed end in the allocation form before saving: a layout preview endpoint in scheduling and the dialog asking it as the fields change | S4 | ports | TBD lead | M | T22 | todo |
+| [T27](./t27-computed-end-before-save.md) | Show the computed end in the allocation form before saving: a layout preview endpoint in scheduling and the dialog asking it as the fields change | S4 | ports | TBD lead | M | T22 | done |
 | [T28](./t28-visual-check-and-full-test-run.md) | Before the PR: visual check of the day view, timeline and projects view in both themes at 1280 and 1920 px, then integration and e2e on the merged branch | S4 | tests | TBD lead | S | T24, T25, T26, T27 | todo |
 
 **Total:** 28 tasks, ~16.75 person-days (S1 backend core: ~7.25 · S2 UI: ~5 · S3 verify and release: ~1.25 · S4 release fixes from the owner rulings: ~3.25).

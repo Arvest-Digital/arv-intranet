@@ -8,7 +8,7 @@ files_hint: ["packages/contracts/src/scheduling/", "modules/scheduling/src/appli
 owner: "TBD lead"
 estimate: "M"
 stage: "S4"
-status: "todo"
+status: "done"
 ---
 
 # T27 — Show the computed end in the allocation form before saving: a layout preview endpoint in scheduling and the dialog asking it as the fields change
@@ -29,9 +29,17 @@ Files: `packages/contracts/src/scheduling/`, `modules/scheduling/src/application
 
 ## Definition of Done
 
-- [ ] Application test: the preview end equals the end after the same save (AC-01 numbers: Mon 10:00 + 20 h → Wed 14:00)
-- [ ] Integration test of the endpoint (auth, validation, 404 person)
-- [ ] Dialog test shows the end before saving
-- [ ] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean
+- [x] Application test: the preview end equals the end after the same save (AC-01 numbers: Mon 10:00 + 20 h → Wed 14:00)
+- [x] Integration test of the endpoint (auth, validation, 404 person)
+- [x] Dialog test shows the end before saving
+- [x] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean
 
 ## Notes
+
+### As implemented (T27)
+
+- Endpoint: `GET /scheduling/layout-preview` (`getLayoutPreview`), not the sketched `/people/{id}/…`: the query is a union — `allocationId` (a change; its person and project kept, so the edit form needs no person id) or `employeeId` + `projectId` (a new allocation) — plus `startsOn`, `startsAtMinute`, `estimateMinutes`. Answer `LayoutPreview`: `startsAt`, `endsAt`, `estimateMinutes`, `shifted`, `touchesPast`, `overflow`. Contract in `@arv/contracts/scheduling` (`gestures.ts`), base openapi path + schema + changelog line under 0.2.0 (not released yet).
+- `previewLayout` (`modules/scheduling/src/application/layout-preview.ts`) reads the queue without the lock and runs the save's own `createWorkAllocation` / `changeWorkAllocation`, then the gesture table's `stepOf` at step 0, so the preview and the save cannot drift. A change is previewed at the current version; an edit with unchanged values (no write) answers the allocation where it is. Errors as the save (400 rules, 404, 409 closed project).
+- Web: the allocation route's loader answers `?preview=layout` (`LayoutPreviewResult`, `ok: false` for anything refused); the form asks 300 ms after the last change once the terms check out (and, when creating, a person and a project are chosen) and shows «Ends Wed 14:00 (25 Nov 2026). Nothing else moves.» in a polite live region, plus «Changes time before today: you will be asked to confirm.» Until an answer, an edit says where it currently ends. «The new end is shown once saved» is gone.
+- The redaction matrix (`apps/api/test/integration/redaction/matrix.test.ts`) enumerates every read in the contract, so it got a `getLayoutPreview` entry (edit-allocations only; never names a leave project).
+- Checks: lint, typecheck, unit (web 653), `pnpm test:integration` 1140/1140, e2e `tests/scheduling` 43/43 (AC-01 now asserts «Ends Wed 14:00» before saving).

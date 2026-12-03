@@ -2,7 +2,7 @@ import { Either, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { ApiErrorBody } from '../shared';
 import { PastChangeNeedsConfirmation, SchedulingErrorCodes } from './errors';
-import { GestureStepsQuery, GestureStepTable } from './gestures';
+import { GestureStepsQuery, GestureStepTable, LayoutPreview, LayoutPreviewQuery } from './gestures';
 import {
   AllocationBar,
   AllocationDetail,
@@ -543,6 +543,43 @@ describe('schedule-effort-allocations reads', () => {
     expect(
       fails(BoardByPerson, { ...window, rows: [{ ...boardPersonRow, projects: undefined }] }),
     ).toBe(true);
+  });
+});
+
+describe('schedule-effort-allocations layout preview (AC-01, T27)', () => {
+  const decode = Schema.decodeUnknownEither(LayoutPreviewQuery);
+  const terms = { startsOn: '2026-11-23', startsAtMinute: '600', estimateMinutes: '1200' };
+  const ID = '01933b8e-0000-7000-8000-000000000701';
+
+  it('takes a new allocation (person + project) or a change (allocation id), from query strings', () => {
+    expect(Either.getOrThrow(decode({ ...terms, employeeId: ID, projectId: ID }))).toEqual({
+      startsOn: '2026-11-23',
+      startsAtMinute: 600,
+      estimateMinutes: 1200,
+      employeeId: ID,
+      projectId: ID,
+    });
+    expect(Either.getOrThrow(decode({ ...terms, allocationId: ID }))).toMatchObject({
+      allocationId: ID,
+      estimateMinutes: 1200,
+    });
+  });
+
+  it('refuses neither, a person without a project, and an estimate of 0', () => {
+    expect(Either.isLeft(decode(terms))).toBe(true);
+    expect(Either.isLeft(decode({ ...terms, employeeId: ID }))).toBe(true);
+    expect(Either.isLeft(decode({ ...terms, allocationId: ID, estimateMinutes: '0' }))).toBe(true);
+  });
+
+  it('round-trips the answer', () => {
+    roundTrips(LayoutPreview, {
+      startsAt: { date: '2026-11-23', minute: 600 },
+      endsAt: { date: '2026-11-25', minute: 840 },
+      estimateMinutes: 1200,
+      shifted: [],
+      touchesPast: false,
+      overflow: { pastEmploymentEnd: false, pastProjectClose: false },
+    });
   });
 });
 

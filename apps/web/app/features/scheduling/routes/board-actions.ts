@@ -8,6 +8,7 @@ import {
   type AllocationActionResult,
   dateErrors,
   type FieldErrors,
+  type LayoutPreviewResult,
   moveValues,
   type SavedWork,
   workTerms,
@@ -62,6 +63,7 @@ const savedWork = ({ allocation, shifted }: AllocationSaveResult): SavedWork | u
  */
 export async function loader({ request, context }: Route.LoaderArgs) {
   const query = new URL(request.url).searchParams;
+  if (query.get('preview') === 'layout') return layoutPreview(query, request, context);
   const kind = query.get('gesture');
   if (kind === null) throw data('Not found', { status: 404 });
   const scale = query.get('scale') ?? '';
@@ -87,6 +89,60 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     { ok: false, text: refused.ok ? table.message : failureText(refused) },
     table.status,
   );
+}
+
+const previewAnswer = (body: LayoutPreviewResult) => Response.json(body);
+
+/**
+ * With `preview=layout`: the allocation form's computed end before saving (schedule-effort-
+ * allocations AC-01; open question 13) for a new allocation (`employeeId`, `projectId`) or a change
+ * (`allocationId`), from the form's start and estimate. Anything the api refuses answers `ok:
+ * false` (the form shows no end; the save explains); a lost session is refused as everywhere.
+ */
+async function layoutPreview(
+  query: URLSearchParams,
+  request: Request,
+  context: Route.LoaderArgs['context'],
+) {
+  const get = (name: string) => query.get(name) ?? '';
+  const startsOn = get('startsOn');
+  const startsAtMinute = Number(get('startsAtMinute'));
+  const estimateMinutes = Number(get('estimateMinutes'));
+  const allocationId = get('allocationId');
+  const employeeId = get('employeeId');
+  const projectId = get('projectId');
+  const who = UUID.test(allocationId)
+    ? { allocationId }
+    : UUID.test(employeeId) && UUID.test(projectId)
+      ? { employeeId, projectId }
+      : null;
+  if (
+    who === null ||
+    !isIsoDate(startsOn) ||
+    !Number.isInteger(startsAtMinute) ||
+    !Number.isInteger(estimateMinutes) ||
+    estimateMinutes <= 0
+  ) {
+    return previewAnswer({ ok: false });
+  }
+  const gateway = schedulingGateway(context.cloudflare.env.API, await getSessionToken(request));
+  const answer = await gateway.getLayoutPreview({
+    startsOn,
+    startsAtMinute,
+    estimateMinutes,
+    ...who,
+  });
+  if (answer.ok) {
+    return previewAnswer({
+      ok: true,
+      endsOn: answer.value.endsAt.date,
+      endsAtMinute: answer.value.endsAt.minute,
+      shifted: answer.value.shifted.map(moveValues),
+      touchesPast: answer.value.touchesPast,
+    });
+  }
+  if (answer.status === 401) throw await refusalResponse(answer, request);
+  return previewAnswer({ ok: false });
 }
 
 /**

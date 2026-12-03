@@ -16,6 +16,7 @@ import {
   GestureStepTable,
   ImportResult,
   ImportStatus,
+  LayoutPreview,
   type LeaveBooking,
   MyDayViewByPerson,
   MyScheduleByPerson,
@@ -40,6 +41,7 @@ const decodeMySchedule = Schema.decodeUnknownSync(MyScheduleByPerson);
 const decodeSaveResult = Schema.decodeUnknownSync(AllocationSaveResult);
 const decodeRemoval = Schema.decodeUnknownSync(AllocationRemovalResult);
 const decodeGestureSteps = Schema.decodeUnknownSync(GestureStepTable);
+const decodeLayoutPreview = Schema.decodeUnknownSync(LayoutPreview);
 
 const decodeHistoryPage = Schema.decodeUnknownSync(AllocationHistoryPage);
 const decodeImportStatus = Schema.decodeUnknownSync(ImportStatus);
@@ -218,6 +220,32 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
       );
       if (!res.ok) return failure(res, 'Could not work out where the allocation can go');
       return { ok: true, value: decodeGestureSteps(await res.json()) };
+    },
+
+    /**
+     * What saving the allocation form would do, before saving (schedule-effort-allocations AC-01):
+     * the computed end and what would move — for a new allocation of a person on a project, or a
+     * change of one (`allocationId`). Broken rules answer 400 as the save does.
+     */
+    async getLayoutPreview(
+      query: {
+        readonly startsOn: string;
+        readonly startsAtMinute: number;
+        readonly estimateMinutes: number;
+      } & (
+        | { readonly employeeId: string; readonly projectId: string }
+        | { readonly allocationId: string }
+      ),
+    ): Promise<ApiResult<LayoutPreview>> {
+      const res = await scheduling.scheduling['layout-preview'].$get({
+        query: {
+          ...query,
+          startsAtMinute: String(query.startsAtMinute),
+          estimateMinutes: String(query.estimateMinutes),
+        },
+      });
+      if (!res.ok) return failure(res, 'Could not work out where the allocation would end');
+      return { ok: true, value: decodeLayoutPreview(await res.json()) };
     },
 
     /** Removes an allocation whole; the chain behind it is pulled back (AC-05, AC-06). */

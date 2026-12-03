@@ -186,8 +186,12 @@ export interface WorkGestureInput {
   readonly ctx: QueueContext;
 }
 
-const startOf = (a: WorkAllocation): Instant => ({ date: a.startsOn, minute: a.startsAtMinute });
-const endOf = (a: WorkAllocation): Instant => {
+/** A work allocation's start and (laid-out) end. */
+export const startOf = (a: WorkAllocation): Instant => ({
+  date: a.startsOn,
+  minute: a.startsAtMinute,
+});
+export const endOf = (a: WorkAllocation): Instant => {
   const last = a.pieces[a.pieces.length - 1];
   return last === undefined ? startOf(a) : { date: last.date, minute: last.endsAtMinute };
 };
