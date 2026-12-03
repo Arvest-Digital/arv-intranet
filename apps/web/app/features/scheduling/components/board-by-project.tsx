@@ -47,6 +47,43 @@ export function Swatch({ group }: { group: Pick<ProjectGroup, 'key' | 'leave'> }
  * their bars on the project across the weeks (D-12, T19) — the same bars and gestures as the board
  * by people. A leave group's rows hold whole-day leave bars, «Away» when redacted (AC-21, AC-29).
  */
+/**
+ * A project group's name cell (by project, weeks and days): the toggle, the swatch and the name
+ * on the column's width, its type and head count beneath (T28: on one line a long name was cut to
+ * «Test Pr…» at 1280 and 1920 px). The full name is its title.
+ */
+export function ProjectGroupName({
+  group,
+  open,
+  onToggle,
+}: {
+  group: Pick<ProjectGroup, 'key' | 'leave' | 'name' | 'type'> & {
+    readonly rows: ReadonlyArray<unknown>;
+  };
+  open: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <div className="flex min-w-0 items-start gap-2 py-1.5 pr-3 pl-2">
+      <ExpandToggle open={open} label={`${group.name} people`} onToggle={onToggle} />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-center gap-2">
+          <Swatch group={group} />
+          <span className="truncate font-semibold" title={group.name}>
+            {group.name}
+          </span>
+        </span>
+        <span className="flex items-center gap-2 text-xs text-muted-foreground">
+          {group.type ? <TypeChip leave={group.leave}>{TYPE_LABEL[group.type]}</TypeChip> : null}
+          <span>
+            {group.rows.length} {group.rows.length === 1 ? 'person' : 'people'}
+          </span>
+        </span>
+      </span>
+    </div>
+  );
+}
+
 function ProjectRows({
   group,
   board,
@@ -63,19 +100,7 @@ function ProjectRows({
     <TableBody className="[&_tr:last-child]:border-b-0">
       <TableRow className={rowClass}>
         <TableHead scope="rowgroup" className={cn(groupNameClass, 'font-normal')}>
-          <div className="flex h-9 min-w-0 items-center gap-2 pr-3 pl-2">
-            <ExpandToggle
-              open={open}
-              label={`${group.name} people`}
-              onToggle={() => setOpen(!open)}
-            />
-            <Swatch group={group} />
-            <span className="truncate font-semibold">{group.name}</span>
-            {group.type ? <TypeChip leave={group.leave}>{TYPE_LABEL[group.type]}</TypeChip> : null}
-            <span className="shrink-0 text-muted-foreground">
-              {group.rows.length} {group.rows.length === 1 ? 'person' : 'people'}
-            </span>
-          </div>
+          <ProjectGroupName group={group} open={open} onToggle={() => setOpen(!open)} />
         </TableHead>
         {totals.map((total, i) => {
           const week = board.weeks[i] ?? '';
