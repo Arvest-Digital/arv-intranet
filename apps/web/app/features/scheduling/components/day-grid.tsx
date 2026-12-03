@@ -5,13 +5,7 @@ import { Link } from 'react-router';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
-import {
-  dayLanes,
-  groupByProject,
-  type ProjectGroup,
-  type ProjectGroupRow,
-  TYPE_LABEL,
-} from '../board';
+import { dayLanes, groupByProject, type ProjectGroup, type ProjectGroupRow } from '../board';
 import {
   type DayGridData,
   type DayTeamGroup,
@@ -27,8 +21,8 @@ import {
   workingHoursScale,
 } from '../day-view';
 import { dayColumnsScale, type Instant, type TimeScale } from '../gesture';
-import { Swatch } from './board-by-project';
-import { cellTone, OverCount, TypeChip } from './board-cell';
+import { ProjectGroupName } from './board-by-project';
+import { cellTone, OverCount } from './board-cell';
 import {
   currentTint,
   ExpandToggle,
@@ -555,19 +549,7 @@ function DayProjectRows({
     <TableBody className="[&_tr:last-child]:border-b-0">
       <TableRow className={rowClass}>
         <TableHead scope="rowgroup" className={cn(groupNameClass, 'font-normal')}>
-          <div className="flex h-9 min-w-0 items-center gap-2 pr-3 pl-2">
-            <ExpandToggle
-              open={open}
-              label={`${group.name} people`}
-              onToggle={() => setOpen(!open)}
-            />
-            <Swatch group={group} />
-            <span className="truncate font-semibold">{group.name}</span>
-            {group.type ? <TypeChip leave={group.leave}>{TYPE_LABEL[group.type]}</TypeChip> : null}
-            <span className="shrink-0 text-muted-foreground">
-              {group.rows.length} {group.rows.length === 1 ? 'person' : 'people'}
-            </span>
-          </div>
+          <ProjectGroupName group={group} open={open} onToggle={() => setOpen(!open)} />
         </TableHead>
         {totals.map((total, i) => {
           const date = data.days[i] ?? '';

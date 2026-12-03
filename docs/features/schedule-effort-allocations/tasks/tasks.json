@@ -529,7 +529,7 @@
       "files_hint": ["apps/web/CLAUDE.md", "e2e/tests/scheduling/"],
       "estimate": "S",
       "stage": "S4",
-      "status": "todo"
+      "status": "done"
     }
   ]
 }
