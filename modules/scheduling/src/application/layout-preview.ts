@@ -1,0 +1,118 @@
+import { type EmployeeId, type ProjectId, requirePermission, Today } from '@arv/kernel';
+import { Effect, Option } from 'effect';
+import type { AllocationId, IsoDate } from '../domain/allocation';
+import {
+  changeWorkAllocation,
+  createWorkAllocation,
+  type QueueUpdate,
+  type WorkAllocation,
+} from '../domain/effort-allocation';
+import { AllocationNotFound } from '../domain/errors';
+import { endOf, type GestureStep, startOf, stepOf } from '../domain/gesture-outcomes';
+import { EDIT_ALLOCATIONS } from '../permissions';
+import { loadProject } from './allocations/context';
+import { readQueue } from './allocations/queue';
+import { AllocationRepository } from './ports';
+
+/** The form's terms before saving (contract `LayoutPreviewQuery`). */
+export type LayoutPreviewInput = {
+  readonly startsOn: IsoDate;
+  readonly startsAtMinute: number;
+  readonly estimateMinutes: number;
+} & (
+  | { readonly employeeId: EmployeeId; readonly projectId: ProjectId }
+  /** A change of this work allocation: its person and project are kept. */
+  | { readonly allocationId: AllocationId }
+);
+
+/** What saving would do (contract `LayoutPreview`): the step the gesture table would list here. */
+export type LayoutPreview = Pick<
+  GestureStep,
+  'start' | 'end' | 'estimateMinutes' | 'shifted' | 'touchesPast' | 'overflow'
+>;
+
+/**
+ * The computed end of the allocation form before saving (schedule-effort-allocations AC-01; owner
+ * ruling 2026-12-03 on open question 13). Read only, no lock: the person's queue as the save reads
+ * it, run through the save's own command (`createWorkAllocation` / `changeWorkAllocation`), so the
+ * preview predicts the save exactly on the data it was computed from.
+ *
+ * - Missing `scheduling:edit-allocations` → `PermissionDenied`, nothing read.
+ * - Unknown person or project → `EmployeeRecordNotFound` / `ProjectNotFound`; an `allocationId`
+ *   that is gone or is leave → `AllocationNotFound`.
+ * - Broken rules and a closed project answer as the save does (`AllocationTermsRulesBroken`,
+ *   `ProjectClosed`). A change is previewed at the allocation's current version, so it never
+ *   conflicts; the save still checks the version the form was opened at (AC-17).
+ */
+export const previewLayout = (input: LayoutPreviewInput) =>
+  Effect.gen(function* () {
+    yield* requirePermission(EDIT_ALLOCATIONS);
+    const today = yield* (yield* Today).date;
+
+    if ('allocationId' in input) {
+      const id = input.allocationId;
+      const found = yield* (yield* AllocationRepository).findAllocation(id);
+      if (Option.isNone(found)) return yield* new AllocationNotFound({ allocationId: id });
+      const queue = yield* readQueue(found.value.allocation.employeeId, today, [input.startsOn]);
+      const current = queue.work.find((a) => a.id === id);
+      if (current === undefined) return yield* new AllocationNotFound({ allocationId: id });
+      const update = yield* changeWorkAllocation(
+        queue.work,
+        id,
+        current.version,
+        {
+          startsOn: input.startsOn,
+          startsAtMinute: input.startsAtMinute,
+          estimateMinutes: input.estimateMinutes,
+        },
+        queue.context(),
+      ).pipe(Effect.catchTag('AllocationVersionConflict', (e) => Effect.die(e)));
+      return previewOf(id, update, current);
+    }
+
+    const project = yield* loadProject(input.projectId);
+    const queue = yield* readQueue(input.employeeId, today, [input.startsOn], [project]);
+    const update = yield* createWorkAllocation(
+      queue.work,
+      {
+        projectId: input.projectId,
+        isLeaveProject: project.type === 'leave',
+        startsOn: input.startsOn,
+        startsAtMinute: input.startsAtMinute,
+        estimateMinutes: input.estimateMinutes,
+        title: null,
+      },
+      queue.context(),
+    );
+    // The aggregate puts the created allocation first.
+    const own = update.writes[0];
+    if (own === undefined) return yield* Effect.dieMessage('a create wrote nothing');
+    return previewOf(own.allocationId, update, null);
+  });
+
+/**
+ * The preview of `update` for allocation `id`. A change to the values it already has writes
+ * nothing: it then stays where it is (`current`).
+ */
+const previewOf = (
+  id: string,
+  update: QueueUpdate,
+  current: WorkAllocation | null,
+): LayoutPreview => {
+  const step = stepOf(
+    0,
+    id,
+    update,
+    current === null
+      ? { start: { date: '' as IsoDate, minute: 0 }, end: { date: '' as IsoDate, minute: 0 } }
+      : { start: startOf(current), end: endOf(current) },
+  );
+  return {
+    start: step.start,
+    end: step.end,
+    estimateMinutes: step.estimateMinutes ?? current?.estimateMinutes ?? null,
+    shifted: step.shifted,
+    touchesPast: step.touchesPast,
+    overflow: step.overflow,
+  };
+};

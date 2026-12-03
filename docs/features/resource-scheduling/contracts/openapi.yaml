@@ -27,7 +27,8 @@
 #   0.2.0 (2026-12-03) — the schedule-effort-allocations fold above (T23, not additive: no production
 #     data, its ADR-0002); `DayViewPersonRow.workingDayStartMinute` (its T17); `getGestureOutcomes`
 #     serves leave on the `quarter` scale over 7 days each side of the day (its ADR-0003 «Leave on
-#     the timeline», T25).
+#     the timeline», T25); `getLayoutPreview` and `LayoutPreview`, the form's computed end before
+#     saving (its AC-01, T27).
 #   0.1.0 — derived by api-forge; the schedule-daily-view stages 1 and 3 folded in.
 openapi: 3.1.0
 
@@ -1255,6 +1256,83 @@ paths:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
               examples:
                 notFound: { $ref: "#/components/examples/AllocationNotFound" }
+
+  /scheduling/layout-preview:
+    get:
+      tags: [scheduling]
+      x-stage: effort-allocations (T27)
+      summary: What saving the allocation form would do, before saving
+      description: |
+        schedule-effort-allocations AC-01 (owner ruling 2026-12-03 on open question 13). Requires
+        `scheduling:edit-allocations`. The form's start and estimate laid out through the save's
+        own command on the person's queue as read (no lock, nothing written): the start, the
+        computed end, every other allocation that would move (`shifted`; a part a split would
+        create has `allocationId: null`), whether the save touches days before today (it will ask
+        to confirm) and any overflow. Either a new allocation (`employeeId` + `projectId`) or a
+        change of one work allocation (`allocationId`; its person and project kept). A change is
+        previewed at the allocation's current version; the save still checks the version the
+        form was opened at (AC-17). Broken rules answer as the save does.
+      operationId: getLayoutPreview
+      parameters:
+        - in: query
+          name: allocationId
+          description: A change of this work allocation. Without it, `employeeId` and `projectId` are required.
+          schema: { type: string, format: uuid }
+        - in: query
+          name: employeeId
+          schema: { type: string, format: uuid }
+        - in: query
+          name: projectId
+          schema: { type: string, format: uuid }
+        - in: query
+          name: startsOn
+          required: true
+          schema: { type: string, format: date }
+        - in: query
+          name: startsAtMinute
+          required: true
+          schema: { $ref: "#/components/schemas/MinuteOfDay" }
+        - in: query
+          name: estimateMinutes
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: What the save would do
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LayoutPreview" }
+        "400":
+          description: |
+            `platform.validation_failed` (neither `allocationId` nor `employeeId` + `projectId`, a
+            malformed value), or the save's rule errors: `scheduling.invalid_allocation`,
+            `scheduling.outside_employment_period`, `scheduling.past_project_close_date`; details
+            `AllocationTermsRuleViolations`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                offStep: { $ref: "#/components/examples/EstimateOffQuarterHour" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: Missing `scheduling:edit-allocations`
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                forbidden: { $ref: "#/components/examples/ForbiddenEditAllocations" }
+        "404":
+          description: "`scheduling.allocation_not_found` (gone, or leave), `scheduling.employee_record_not_found` or `scheduling.project_not_found`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                notFound: { $ref: "#/components/examples/AllocationNotFound" }
+        "409":
+          description: "`scheduling.project_closed`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
 
   /scheduling/allocations/{allocationId}/history:
     parameters:
@@ -2882,6 +2960,21 @@ components:
         positions:
           type: array
           items: { $ref: "#/components/schemas/GestureStepOutcome" }
+    LayoutPreview:
+      x-stage: effort-allocations (T27)
+      description: "`getLayoutPreview` answer (AC-01): what saving the form would do."
+      type: object
+      required: [startsAt, endsAt, estimateMinutes, shifted, touchesPast, overflow]
+      additionalProperties: false
+      properties:
+        startsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        endsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        estimateMinutes: { $ref: "#/components/schemas/Minutes" }
+        shifted:
+          type: array
+          items: { $ref: "#/components/schemas/AllocationMove" }
+        touchesPast: { type: boolean }
+        overflow: { $ref: "#/components/schemas/AllocationOverflow" }
     FreeListEntry:
       type: object
       required: [employee, freeMinutesTotal, freeMinutesPerWeek]

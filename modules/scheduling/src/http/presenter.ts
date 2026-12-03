@@ -21,6 +21,7 @@ import {
   type ImportProblemRowsDetails,
   ImportResult as ImportResultDto,
   ImportStatus as ImportStatusDto,
+  LayoutPreview as LayoutPreviewDto,
   type MissingPermissions,
   MyScheduleByPerson,
   type PastChangeNeedsConfirmationEncoded,
@@ -46,6 +47,7 @@ import type { FreeListResource } from '../application/free-list';
 import type { GestureOutcomeTable } from '../application/gesture-outcomes';
 import type { AllocationView } from '../application/get-allocation';
 import type { AllocationHistoryItem } from '../application/history';
+import type { LayoutPreview } from '../application/layout-preview';
 import type { MySchedule } from '../application/my-schedule';
 import type { Page } from '../application/page';
 import type { StoredImportRun } from '../application/ports';
@@ -767,6 +769,25 @@ export const presentGestureOutcomes = ({ value: table, refs }: WithRefs<GestureO
       overflow: position.overflow,
       refusal: position.refusal === null ? null : gestureRefusalDto(position.refusal),
     })),
+  });
+};
+
+/**
+ * OpenAPI `LayoutPreview` (AC-01): what saving the form would do. `allocationId` is null for a
+ * neighbour the save would create (a split part), as in the gesture table.
+ */
+export const presentLayoutPreview = ({ value: preview, refs }: WithRefs<LayoutPreview>) => {
+  const move = moveDto(refs);
+  return Schema.encodeSync(LayoutPreviewDto)({
+    startsAt: preview.start,
+    endsAt: preview.end,
+    estimateMinutes: preview.estimateMinutes ?? 0,
+    shifted: preview.shifted.map((w) => ({
+      ...move(w),
+      allocationId: w.before === null ? null : w.allocationId,
+    })),
+    touchesPast: preview.touchesPast,
+    overflow: preview.overflow,
   });
 };
 

@@ -9,6 +9,7 @@ import {
   FreeListQuery,
   GestureStepsQuery,
   ImportUpload,
+  LayoutPreviewQuery,
   LeaveBooking,
   MyDayViewQuery,
   MyScheduleQuery,
@@ -32,6 +33,7 @@ import { getGestureOutcomes } from '../application/gesture-outcomes';
 import { type AllocationView, getAllocation, viewAllocation } from '../application/get-allocation';
 import { listAllocationHistory } from '../application/history';
 import { getImportStatus, importSpreadsheet } from '../application/import-commit';
+import { previewLayout } from '../application/layout-preview';
 import { bookLeave } from '../application/leave';
 import { getMyDayView, getMySchedule, getMyTimeline } from '../application/my-schedule';
 import { withRefs } from '../application/refs';
@@ -56,6 +58,7 @@ import {
   presentGestureOutcomes,
   presentImportResult,
   presentImportStatus,
+  presentLayoutPreview,
   presentMySchedule,
   presentRemovalResult,
   presentSaveResult,
@@ -263,6 +266,28 @@ export const schedulingRoutes = new Hono<HttpEnv>()
       );
     },
   )
+  // The allocation form's computed end before saving (AC-01; open question 13, 2026-12-03).
+  .get('/scheduling/layout-preview', validate('query', LayoutPreviewQuery), (c) => {
+    const query = c.req.valid('query');
+    return runEffect(
+      c,
+      previewLayout({
+        startsOn: query.startsOn as IsoDate,
+        startsAtMinute: query.startsAtMinute,
+        estimateMinutes: query.estimateMinutes,
+        ...('allocationId' in query
+          ? { allocationId: AllocationId.make(query.allocationId) }
+          : {
+              employeeId: EmployeeId.make(query.employeeId),
+              projectId: ProjectId.make(query.projectId),
+            }),
+      }).pipe(
+        Effect.flatMap(withRefs((preview) => ({ projectIds: projectsOfWrites(preview.shifted) }))),
+        Effect.map(presentLayoutPreview),
+        mapSchedulingErrors,
+      ),
+    );
+  })
   .get('/scheduling/allocations/:allocationId', validate('param', AllocationIdPath), (c) =>
     runEffect(
       c,
