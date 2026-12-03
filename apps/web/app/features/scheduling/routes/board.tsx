@@ -6,7 +6,7 @@ import {
 } from '@arv/contracts/scheduling';
 import {
   CircleCheckIcon,
-  LockIcon,
+  HistoryIcon,
   PlaneIcon,
   PlusIcon,
   TriangleAlertIcon,
@@ -240,14 +240,14 @@ function allocateFromUrl(search: URLSearchParams): AllocationDialogState | null 
   };
 }
 
-/** The «in the past, view only» banner above the grid. */
+/** The «in the past» banner above the grid; for editors, that changes there ask to confirm (D-09). */
 function PastNote({ children }: { children: React.ReactNode }) {
   return (
     <div
       role="status"
       className="flex items-center gap-2 border-b border-border bg-muted/50 px-4 py-2 text-[13px]"
     >
-      <LockIcon aria-hidden="true" className="size-4" />
+      <HistoryIcon aria-hidden="true" className="size-4" />
       {children}
     </div>
   );
@@ -274,6 +274,8 @@ function BoardScreen({
   const permissions = me?.permissions ?? [];
   const canEdit = permissions.includes(EDIT_ALLOCATIONS);
   const canSeeLeaveReasons = permissions.includes(SEE_LEAVE_REASONS);
+  // D-09: editors may change the past; the save asks to confirm what moves (AC-06).
+  const pastChanges = canEdit ? ' Changes there ask you to confirm what moves.' : '';
   // AC-22: the needing-attention mark only for those who may see it.
   const showAttention =
     permissions.includes(EDIT_ALLOCATIONS) || permissions.includes(MANAGE_EMPLOYEE_RECORDS);
@@ -432,12 +434,12 @@ function BoardScreen({
           {loaderData.kind === 'day' ? (
             shown.from < today ? (
               <PastNote>
-                Days before today ({dayName(today)}) are in the past and view only.
+                Days before today ({dayName(today)}) are in the past.{pastChanges}
               </PastNote>
             ) : null
           ) : firstWeek < currentMonday ? (
             <PastNote>
-              Weeks before W{isoWeek(currentMonday)} are in the past and view only.
+              Weeks before W{isoWeek(currentMonday)} are in the past.{pastChanges}
             </PastNote>
           ) : null}
           {/* Scroll padding: what focus scrolls into view (a bar, a day) clears the sticky name

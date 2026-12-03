@@ -7,7 +7,7 @@ import type {
   LeaveBar,
   ProjectRef,
 } from '@arv/contracts/scheduling';
-import { CalendarXIcon, ChevronDownIcon, ClockIcon, LockIcon, PlaneIcon } from 'lucide-react';
+import { CalendarXIcon, ChevronDownIcon, ClockIcon, PlaneIcon } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
@@ -33,13 +33,13 @@ import {
 } from '../board';
 import { dayName, dayRangeName } from '../day-view';
 import { dayColumnsScale } from '../gesture';
-import { barAllocation, flatAllocations, leaveAllocation } from '../person-rows';
+import { barAllocation, leaveAllocation } from '../person-rows';
 import { clockOf } from '../timeline';
 import { AllocationPopover, NewAllocationCellButton } from './allocation-popover';
 import { cellTone, OverCount, TypeChip, WeekCell, WeekDetailCell } from './board-cell';
 import { GestureBar, GestureScope, type GestureTarget } from './gesture-island';
 
-/** Where a week sits relative to today, for its tint and «view only» (AC-01). */
+/** Where a week sits relative to today, for its tint and «Past» mark (AC-01). */
 export const weekWhen = (week: string, currentMonday: string) =>
   week < currentMonday ? 'past' : week === currentMonday ? 'current' : 'future';
 
@@ -216,7 +216,7 @@ export function BoardTable({
               <TableHead
                 key={week}
                 scope="col"
-                title={`${weekName(week)} · ${weekRange(week)}${when === 'past' ? ' · Past week, view only' : ''}`}
+                title={`${weekName(week)} · ${weekRange(week)}${when === 'past' ? ' · Past week, changes ask to confirm' : ''}`}
                 className={cn(
                   'sticky top-0 z-10 h-14 overflow-hidden border-b border-l border-border bg-background px-2 text-xs leading-4 font-normal',
                   when === 'current' && cn(currentTint, 'shadow-[inset_0_2px_0_var(--primary)]'),
@@ -232,10 +232,7 @@ export function BoardTable({
                     {one ? weekRange(week) : dayMonth(week)}
                   </span>
                   {when === 'past' ? (
-                    <span className="inline-flex items-center gap-1 text-muted-foreground">
-                      <LockIcon aria-hidden="true" className="size-3" />
-                      View only
-                    </span>
+                    <span className="text-muted-foreground">Past</span>
                   ) : when === 'current' ? (
                     <span className="inline-flex items-center gap-1">
                       <ClockIcon aria-hidden="true" className="size-3" />
@@ -564,14 +561,7 @@ function PersonRows({
               )}
             >
               {one ? (
-                <WeekDetailCell
-                  view={view}
-                  week={week}
-                  allocations={flatAllocations(row)}
-                  personName={name}
-                  cell={cell}
-                  employmentEnd={row.employmentEnd}
-                />
+                <WeekDetailCell view={view} />
               ) : (
                 <>
                   <WeekCell view={view} />

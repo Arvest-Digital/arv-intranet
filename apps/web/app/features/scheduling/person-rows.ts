@@ -1,17 +1,10 @@
-import type {
-  AllocationBar,
-  BoardAllocation,
-  BoardPersonRow,
-  LeaveBar,
-} from '@arv/contracts/scheduling';
+import type { AllocationBar, BoardAllocation, LeaveBar } from '@arv/contracts/scheduling';
 import { withEffort } from './allocation';
 
 // Every view reads the api's person rows (projects[] + leave[], schedule-effort-allocations T12)
 // as they come (T16–T20). What is left here maps a bar onto the allocation shape that the details
-// popover, the allocation form and the 1-week detail cell still take: one segment per run of
+// popover, the allocation form and the gesture layer take: one segment per run of
 // laid-out days for work, the whole-day range for leave.
-
-type PersonRows = Pick<BoardPersonRow, 'projects' | 'leave'>;
 
 const nextDay = (date: string): string => {
   const d = new Date(`${date}T00:00:00Z`);
@@ -81,9 +74,3 @@ export const leaveAllocation = (bar: LeaveBar): BoardAllocation => ({
   lastChangedBy: bar.lastChangedBy,
   lastChangedAt: bar.lastChangedAt,
 });
-
-/** The project rows and the leave row as one flat list, work first, as the views draw it. */
-export const flatAllocations = (rows: PersonRows): ReadonlyArray<BoardAllocation> => [
-  ...rows.projects.flatMap((row) => row.allocations.map(barAllocation)),
-  ...rows.leave.map(leaveAllocation),
-];

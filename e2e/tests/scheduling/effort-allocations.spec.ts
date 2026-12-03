@@ -581,21 +581,21 @@ test('a change touching days before today lists every allocation that moves; can
     name: `${ALPHA} 120h estimate, ${spanName(addDays(lastMonday, 1), 9 * H, afterNext, 17 * H)}. Open details`,
   });
 
-  // An ended allocation offers History but no Edit (open owner question: kept as built).
+  // An ended allocation offers History and Edit (owner ruling 2026-12-03, D-09).
   const gammaDetails = page.getByRole('dialog', { name: GAMMA });
   await clickToOpen(
     page.getByRole('button', { name: new RegExp(`^${GAMMA} 8h estimate`) }),
     gammaDetails,
   );
   await expect(gammaDetails.getByRole('button', { name: 'History' })).toBeVisible();
-  await expect(gammaDetails.getByRole('button', { name: 'Edit' })).toHaveCount(0);
+  await expect(gammaDetails.getByRole('button', { name: 'Edit' })).toBeVisible();
   await page.keyboard.press('Escape');
 
-  // Alpha started last week: its details say past weeks are view only, yet it can be edited
-  // (open owner question on the wording: kept as built).
+  // Alpha started last week: its details say a change there asks to confirm, and it can be
+  // edited (owner ruling 2026-12-03).
   const details = page.getByRole('dialog', { name: ALPHA });
   await clickToOpen(alpha, details);
-  await expect(details).toContainText('Past weeks are view only.');
+  await expect(details).toContainText('Changes here ask you to confirm what moves.');
   const form = page.getByRole('dialog', { name: 'Edit allocation' });
   // A mouse click on the popover's Edit (it did nothing before the T22 fix).
   await details.getByRole('button', { name: 'Edit' }).click();

@@ -83,7 +83,7 @@ export const useAllocationEditing = () => useContext(AllocationEditingContext);
 
 /**
  * «New allocation» over an empty part of a week cell: opens the dialog for this person from this
- * week (US-03). Only for editors, and only from the current week on (past weeks are view only).
+ * week (US-03). Only for editors; a save that touches the past asks to confirm (D-09, AC-06).
  */
 export function NewAllocationCellButton({
   employeeId,
@@ -158,6 +158,8 @@ export function AllocationPopover({
   const name = allocationName(allocation);
   const pastWeek = week < mondayOf(editing.today);
   const mayEdit = editing.canEdit && !terms.ended;
+  // An ended allocation is still editable: a save before today asks to confirm (D-09, AC-06).
+  const mayChange = editing.canEdit;
   const target = { allocation, employeeName, employmentEnd };
   // Work is a start plus an estimate laid out to a computed end (D-01); leave stays whole days.
   const effort = allocation.away ? null : effortOf(allocation);
@@ -258,13 +260,13 @@ export function AllocationPopover({
             <span>{over}</span>
           </div>
         ) : null}
-        {pastWeek ? (
+        {pastWeek && editing.canEdit ? (
           <p className="mt-3 text-xs text-muted-foreground">
-            This week is in the past. Past weeks are view only.
+            This week is in the past. Changes here ask you to confirm what moves.
           </p>
         ) : null}
         <div className="mt-3 flex items-center gap-1 border-t border-border pt-3">
-          {mayEdit && !allocation.away ? (
+          {mayChange && !allocation.away ? (
             <PopoverClose
               render={<Button variant="outline" size="sm" />}
               onClick={() => editing.open({ mode: 'edit', target })}

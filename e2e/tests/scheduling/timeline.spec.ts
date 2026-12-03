@@ -346,7 +346,9 @@ test('moving the working-day start to 08:00 says what will move and moves the wo
   await start.click();
   await page.getByRole('option', { name: '08:00', exact: true }).click();
   await expect(start).toContainText('08:00');
-  await expect(dialog).toContainText('Work from today on moves to the new hours.');
+  await expect(dialog).toContainText(
+    'Work from today on is laid out again over the new hours. Start times stay.',
+  );
   // Capacity unchanged, working hours from the new start.
   await expect(dialog).toContainText(
     /8h\s*per working day ·\s*40h\s*per full week · working hours\s*08:00–16:00/,

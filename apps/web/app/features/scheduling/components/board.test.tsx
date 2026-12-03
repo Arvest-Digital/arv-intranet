@@ -115,7 +115,7 @@ describe('board by people', () => {
     expect(screen.getByRole('rowheader', { name: 'Taras Melnyk · Leave' })).toBeTruthy();
   });
 
-  it('lists the hours per project inside the 1-week cell', () => {
+  it('keeps only the load and state in the 1-week summary cell', () => {
     const one = board(
       [
         row(
@@ -128,12 +128,10 @@ describe('board by people', () => {
       [W47],
     );
     renderAt(<PeopleGrid board={boardByPerson(one)} currentMonday={W47} />);
-    const list = screen.getByRole('list', { name: 'Allocations for Taras Melnyk this week' });
+    // The allocations are on the project rows; the summary keeps the load and state only.
     expect(
-      within(list)
-        .getAllByRole('listitem')
-        .map((li) => li.textContent),
-    ).toEqual(['Cobalt billingClient24h', 'Away24h']);
+      screen.queryByRole('list', { name: 'Allocations for Taras Melnyk this week' }),
+    ).toBeNull();
     expect(screen.getByText('Overbooked')).toBeTruthy();
   });
 });
@@ -315,6 +313,28 @@ describe('board editing (US-03)', () => {
         target: expect.objectContaining({ employeeName: 'Taras Melnyk' }),
       }),
     );
+  });
+
+  it('offers Edit on an ended allocation in a past week (owner ruling 2026-12-03, D-09, AC-06)', async () => {
+    const open = vi.fn();
+    renderAt(
+      <AllocationEditingContext.Provider value={{ ...editing(open), today: '2027-06-01' }}>
+        <PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />
+      </AllocationEditingContext.Provider>,
+    );
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole('button', { name: /^Cobalt billing 40h estimate, .*\. Open details$/ }),
+    );
+    const details = await screen.findByRole('dialog', { name: 'Cobalt billing' });
+    expect(
+      within(details).getByText(
+        'This week is in the past. Changes here ask you to confirm what moves.',
+      ),
+    ).toBeTruthy();
+    expect(within(details).queryByText(/view only/)).toBeNull();
+    await user.click(within(details).getByRole('button', { name: 'Edit' }));
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ mode: 'edit' }));
   });
 
   it('opens an allocation’s history from its details, for viewers too (US-05)', async () => {
