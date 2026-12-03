@@ -22,6 +22,13 @@
 # lives on only in the schedule-daily-view delta as history. Both deltas are now history; this file
 # is the contract. `x-stage` marks where a shape came from (`effort-allocations` = this fold);
 # `x-effect-schema` names the @arv/contracts schema where its name differs during the rollout.
+#
+# Changelog (`info.version`):
+#   0.2.0 (2026-12-03) — the schedule-effort-allocations fold above (T23, not additive: no production
+#     data, its ADR-0002); `DayViewPersonRow.workingDayStartMinute` (its T17); `getGestureOutcomes`
+#     serves leave on the `quarter` scale over 7 days each side of the day (its ADR-0003 «Leave on
+#     the timeline», T25).
+#   0.1.0 — derived by api-forge; the schedule-daily-view stages 1 and 3 folded in.
 openapi: 3.1.0
 
 info:
@@ -1196,8 +1203,10 @@ paths:
         `kind=end` drags the right edge and changes the estimate (D-14). Leave positions move whole
         days and carry `estimateMinutes: null` (D-11). The window follows the scale: `week` is the
         weeks board's (`weeks` 1–12), `day` the week view's (`weeks` 1–4), `quarter` the timeline's
-        one day `from` (`weeks` absent or 1); outside it → `scheduling.window_out_of_range`. Read
-        only: the drop is `updateAllocation`, recomputed on fresh data.
+        one day `from` (`weeks` absent or 1); outside it → `scheduling.window_out_of_range`. Leave
+        on `quarter` is served over 7 days each side of that day (`from` / `to` of the table say
+        so): leave moves by whole working days, which a one-day window would not hold. Read only:
+        the drop is `updateAllocation`, recomputed on fresh data.
       operationId: getGestureOutcomes
       parameters:
         - in: query
