@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fakeApi, json } from '../../../test/fake-api';
 import { HOLIDAY_MESSAGE } from '../holiday';
-import { olena, page } from '../test-data';
+import { page } from '../test-data';
 import { action, loader } from './holidays';
 
 const WEB = 'http://web.test';

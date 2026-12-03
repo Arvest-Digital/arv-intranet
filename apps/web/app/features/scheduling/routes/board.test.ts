@@ -327,9 +327,7 @@ describe('board loader, zoom=day (schedule-daily-view ADR-0001)', () => {
     expect(screen.getByRole('link', { name: 'Next week' }).getAttribute('href')).toBe(
       `/schedule?zoom=day&from=${W48}`,
     );
-    expect(
-      screen.getByText('Days before today (Wed 18 Nov) are in the past and view only.'),
-    ).toBeTruthy();
+    expect(screen.getByText(/^Days before today \(Wed 18 Nov\) are in the past\./)).toBeTruthy();
   });
 
   it('offers no step back at 12 months back (AC-02)', async () => {

@@ -1,4 +1,4 @@
-import { Layers2Icon, LockIcon, PlaneIcon } from 'lucide-react';
+import { HistoryIcon, Layers2Icon, PlaneIcon } from 'lucide-react';
 import type { StateKind } from '../board';
 import { STATE_LABEL } from '../board';
 import { StateIcon } from './board-cell';
@@ -58,8 +58,8 @@ export function BoardLegend({
             <span className="num text-muted-foreground">· 3d</span>
           </span>
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-            <LockIcon aria-hidden="true" className="size-3.5" />
-            Past, view only
+            <HistoryIcon aria-hidden="true" className="size-3.5" />
+            Past, changes ask to confirm
           </span>
         </>
       ) : (

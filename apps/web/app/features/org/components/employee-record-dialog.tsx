@@ -444,7 +444,11 @@ function WorkingDayStartField({
     <Field
       label="Working day starts"
       error={error}
-      hint={moved ? 'Work from today on moves to the new hours.' : undefined}
+      hint={
+        moved
+          ? 'Work from today on is laid out again over the new hours. Start times stay.'
+          : undefined
+      }
     >
       {(props) => (
         <Select

@@ -1,4 +1,4 @@
-import type { BoardAllocation, BoardCell } from '@arv/contracts/scheduling';
+import type { BoardAllocation } from '@arv/contracts/scheduling';
 import {
   BanIcon,
   CalendarXIcon,
@@ -12,16 +12,7 @@ import {
 } from 'lucide-react';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
-import {
-  allocationName,
-  type CellView,
-  hours,
-  minutesIn,
-  type StateKind,
-  TYPE_LABEL,
-  weekName,
-} from '../board';
-import { AllocationPopover } from './allocation-popover';
+import type { CellView, StateKind } from '../board';
 
 /** One icon per state, so states differ by shape as well as by text (QS-7). */
 export const STATE_ICON: Record<StateKind, LucideIcon> = {
@@ -166,30 +157,14 @@ export function AllocationBlock({
 }
 
 /**
- * The 1-week zoom's wide cell: the state label and figure with a bar, the hours per project from
- * `minutesPerWeek`, and «away · N days».
+ * The 1-week zoom's wide cell: the state label and figure with a bar, and «away · N days». The
+ * allocations themselves are on the project rows below (open question 11, 2026-12-03).
  */
-export function WeekDetailCell({
-  view,
-  week,
-  allocations,
-  personName,
-  cell,
-  employmentEnd = null,
-}: {
-  view: CellView;
-  week: string;
-  allocations: ReadonlyArray<BoardAllocation>;
-  personName: string;
-  /** The week's cell, for the details' overbooking note. */
-  cell?: BoardCell;
-  employmentEnd?: string | null;
-}) {
-  const thisWeek = allocations.filter((a) => minutesIn(a, week) > 0);
+export function WeekDetailCell({ view }: { view: CellView }) {
   return (
     <div
       data-state={view.kind}
-      className="grid grid-cols-[minmax(0,15rem)_minmax(0,1fr)_auto] items-start gap-x-8 gap-y-2 py-2.5 pr-4 pl-3 max-md:grid-cols-1"
+      className="grid grid-cols-[minmax(0,15rem)_auto] items-start gap-x-8 gap-y-2 py-2.5 pr-4 pl-3 max-md:grid-cols-1"
     >
       <div
         className={cn(
@@ -210,38 +185,6 @@ export function WeekDetailCell({
         <FillBar view={view} className="h-1" />
         {view.note ? <span className="text-xs font-medium">{view.note}</span> : null}
       </div>
-      <ul aria-label={`Allocations for ${personName} this week`} className="flex flex-wrap gap-1.5">
-        {thisWeek.length === 0 ? (
-          <li className="text-[13px] leading-8 text-muted-foreground">No allocations this week</li>
-        ) : (
-          thisWeek.map((allocation) => (
-            <li key={allocation.id}>
-              <AllocationPopover
-                allocation={allocation}
-                employeeName={personName}
-                employmentEnd={employmentEnd}
-                week={week}
-                cell={cell}
-                label={`${allocationName(allocation)}, ${hours(minutesIn(allocation, week))}h in ${weekName(week)}. Open details`}
-                triggerClassName="inline-flex rounded-md"
-              >
-                <span className="inline-flex h-8 items-center gap-2 rounded-md border border-border bg-background pr-2.5 pl-2 text-[13px]">
-                  <AllocationBlock allocation={allocation} className="size-3 rounded-[2px]">
-                    {null}
-                  </AllocationBlock>
-                  <span>{allocationName(allocation)}</span>
-                  {allocation.project ? (
-                    <TypeChip leave={allocation.away}>
-                      {TYPE_LABEL[allocation.project.type]}
-                    </TypeChip>
-                  ) : null}
-                  <span className="num font-semibold">{hours(minutesIn(allocation, week))}h</span>
-                </span>
-              </AllocationPopover>
-            </li>
-          ))
-        )}
-      </ul>
       {view.away ? (
         <span className="inline-flex h-8 items-center gap-1.5 text-[13px] font-medium whitespace-nowrap">
           <PlaneIcon aria-hidden="true" className="size-3.5" />

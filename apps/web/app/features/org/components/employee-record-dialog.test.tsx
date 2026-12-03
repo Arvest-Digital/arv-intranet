@@ -236,7 +236,11 @@ describe('EmployeeRecordDialog', () => {
     const user = userEvent.setup();
     const dialog = await screen.findByRole('dialog', { name: 'Edit employee record' });
     expect(within(dialog).getByText('09:00–17:00')).toBeTruthy();
-    expect(within(dialog).queryByText('Work from today on moves to the new hours.')).toBeNull();
+    expect(
+      within(dialog).queryByText(
+        'Work from today on is laid out again over the new hours. Start times stay.',
+      ),
+    ).toBeNull();
 
     await user.click(within(dialog).getByLabelText('Working day starts'));
     await user.click(await screen.findByRole('option', { name: '08:00' }));
@@ -244,7 +248,11 @@ describe('EmployeeRecordDialog', () => {
     expect(within(dialog).getByText('08:00–16:00')).toBeTruthy();
     expect(within(dialog).getByText('8h')).toBeTruthy();
     expect(within(dialog).getByText('40h')).toBeTruthy();
-    expect(within(dialog).getByText('Work from today on moves to the new hours.')).toBeTruthy();
+    expect(
+      within(dialog).getByText(
+        'Work from today on is laid out again over the new hours. Start times stay.',
+      ),
+    ).toBeTruthy();
 
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(forms).toHaveLength(1));

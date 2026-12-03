@@ -1,8 +1,8 @@
 import type { AllocationBar } from '@arv/contracts/scheduling';
 import { describe, expect, it } from 'vitest';
-import { flatAllocations } from './person-rows';
+import { barAllocation } from './person-rows';
 
-// A bar as the allocation shape the details, the form and the 1-week detail cell take (T12).
+// A bar as the allocation shape the details, the form and the gesture layer take (T12).
 
 const ATLAS = {
   id: '01933b8e-0000-7000-8000-000000000501',
@@ -44,18 +44,10 @@ describe('person rows as allocations', () => {
       ...bar,
       pieces: [piece('2026-11-19', 540, 780), piece('2026-11-20', 540, 780)],
     };
-    const [joined] = flatAllocations({
-      projects: [{ project: ATLAS, allocations: [twoDays] }],
-      leave: [],
-    });
-    expect(joined?.segments).toEqual([
+    expect(barAllocation(twoDays).segments).toEqual([
       { startsOn: '2026-11-19', endsOn: '2026-11-20', startsAtMinute: 540, endsAtMinute: 780 },
     ]);
-    const [split] = flatAllocations({
-      projects: [{ project: ATLAS, allocations: [bar] }],
-      leave: [],
-    });
-    expect(split?.segments.map((s) => [s.startsOn, s.endsOn])).toEqual([
+    expect(barAllocation(bar).segments.map((s) => [s.startsOn, s.endsOn])).toEqual([
       ['2026-11-19', '2026-11-19'],
       ['2026-11-20', '2026-11-20'],
       ['2026-11-23', '2026-11-23'],
