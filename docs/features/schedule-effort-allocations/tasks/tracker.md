@@ -28,8 +28,13 @@
 | [T21](./t21-history-and-reflow-notices.md) | Show the new history kinds and estimates, and replace overbooking warnings in employee-record and holiday dialogs with «what will move» | S2 | ui | TBD lead | M | T09, T12 | done |
 | [T22](./t22-e2e-effort-allocations.md) | E2E for the new model on every view, keyboard and axe; retire the obsolete overbooking/overlap specs; keep the 300 ms preview perf test | S3 | tests | TBD lead | L | T14, T16, T17, T18, T19, T20, T21 | done |
 | [T23](./t23-release-runbook-and-doc-folding.md) | Write the release runbook (guard, drop test allocations, migrate, re-seed with estimates) and fold the delta into base docs | S3 | docs | TBD lead | S | T06, T09, T12 | done |
+| [T24](./t24-release-copy-and-small-fixes.md) | Release fixes, copy and small UI: drop «view only» for the past, show Edit on ended allocations, honest working-day hint, slimmer 1-week summary, housekeeping | S4 | ui | TBD lead | M | T22 | todo |
+| [T25](./t25-timeline-preview-leave-drag-viewer-history.md) | Timeline: fix the drag preview offset for a bar continuing from an earlier day, drag leave by whole days, History for viewers | S4 | ui | TBD lead | L | T22 | todo |
+| [T26](./t26-day-view-popover-and-drag-before-window.md) | Day view: a click on a bar opens the details popover like the weeks board; pointer drag reaches days before the window's first day | S4 | ui | TBD lead | M | T22 | todo |
+| [T27](./t27-computed-end-before-save.md) | Show the computed end in the allocation form before saving: a layout preview endpoint in scheduling and the dialog asking it as the fields change | S4 | ports | TBD lead | M | T22 | todo |
+| [T28](./t28-visual-check-and-full-test-run.md) | Before the PR: visual check of the day view, timeline and projects view in both themes at 1280 and 1920 px, then integration and e2e on the merged branch | S4 | tests | TBD lead | S | T24, T25, T26, T27 | todo |
 
-**Total:** 23 tasks, ~13.5 person-days (S1 backend core: ~7.25 · S2 UI: ~5 · S3 verify and release: ~1.25).
+**Total:** 28 tasks, ~16.75 person-days (S1 backend core: ~7.25 · S2 UI: ~5 · S3 verify and release: ~1.25 · S4 release fixes from the owner rulings: ~3.25).
 
 **Gates outside the DAG:**
 - **T13** can start today on the current code. Its root cause feeds T02/T15.
@@ -47,3 +52,5 @@
   - Backlog, after release: a cause column on history (migration), so the moved, reflowed and trimmed sentences can name the allocation or the event that caused them.
 - 2026-12-02 — The 2026-11-29 line «Leave drags still show the legacy empty confirm until T15» is stale: T16 verified that a leave drag into the past opens the normal past-change confirmation (`PastChangeView`, see T16 «Leave confirm»).
 - 2026-12-02 — T22 found and fixed two web bugs in their own commits: a mouse click on Edit / History / Remove in a draggable bar's details popover did nothing (the portal's press bubbled to the gesture layer), and the own weeks' scrolling region was not keyboard-reachable (axe `scrollable-region-focusable`). See T22 «As implemented».
+- 2026-12-02 — All 23 tasks are done and merged. The open owner questions from T16–T22 and the steps before release are collected in [open-questions.md](./open-questions.md).
+- 2026-12-03 — Owner rulings on open questions 1–13 and housekeeping: see the table in [open-questions.md](./open-questions.md#owner-rulings-2026-12-03). Accepted as is: 7, 8, 9, 10. Everything else is fixed before release.

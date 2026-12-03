@@ -8,7 +8,7 @@ files_hint: ["docs/features/schedule-effort-allocations/release.md", "docs/featu
 owner: "TBD lead"
 estimate: "S"
 stage: "S3"
-status: "todo"
+status: "done"
 ---
 
 # T23 — Write the release runbook (guard, drop test allocations, migrate, re-seed with estimates) and fold the delta into base docs

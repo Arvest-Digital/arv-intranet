@@ -8,7 +8,7 @@ files_hint: ["apps/web/app/features/scheduling/components/gesture-island.tsx", "
 owner: "TBD lead"
 estimate: "L"
 stage: "S2"
-status: "todo"
+status: "done"
 ---
 
 # T15 — Build the shared gesture layer: time scale per view, move and right-edge resize, live ripple preview from the outcome table, drop, past confirm, keyboard

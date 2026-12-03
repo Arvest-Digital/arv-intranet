@@ -436,6 +436,103 @@
       "estimate": "S",
       "stage": "S3",
       "status": "done"
+    },
+    {
+      "id": "T24",
+      "title": "Release fixes, copy and small UI: drop «view only» for the past, show Edit on ended allocations, honest working-day hint, slimmer 1-week summary, housekeeping",
+      "layer": "ui",
+      "deps": ["T22"],
+      "acs": ["AC-06", "AC-07", "AC-14"],
+      "dod": "Unit tests and T22 e2e assert the new copy, Edit on an ended allocation (opens the form; save into the past asks to confirm), and the 1-week summary without the list; `pnpm lint` has no warning from `holidays.test.ts`; `pnpm lint && pnpm typecheck && pnpm test` clean",
+      "files_hint": [
+        "apps/web/app/features/scheduling/components/allocation-popover.tsx",
+        "apps/web/app/features/scheduling/components/board-grid.tsx",
+        "apps/web/app/features/scheduling/components/board-legend.tsx",
+        "apps/web/app/features/scheduling/routes/board.tsx",
+        "apps/web/app/features/scheduling/components/day-bar.tsx",
+        "apps/web/app/features/org/components/employee-record-dialog.tsx",
+        "apps/web/app/features/org/routes/holidays.test.ts",
+        "docs/features/resource-scheduling/contracts/openapi.yaml",
+        "e2e/tests/scheduling/effort-allocations.spec.ts"
+      ],
+      "estimate": "M",
+      "stage": "S4",
+      "status": "todo"
+    },
+    {
+      "id": "T25",
+      "title": "Timeline: fix the drag preview offset for a bar continuing from an earlier day, drag leave by whole days, History for viewers",
+      "layer": "ui",
+      "deps": ["T22"],
+      "acs": ["AC-09", "AC-20"],
+      "dod": "A component test fails on the old preview offset and passes now; e2e: leave dragged a day forward on the timeline saves, keyboard too; a viewer opens History on the timeline; The leave gesture on the timeline is recorded in ADR-0003; `pnpm lint && pnpm typecheck && pnpm test` clean",
+      "files_hint": [
+        "apps/web/app/features/scheduling/components/timeline-grid.tsx",
+        "apps/web/app/features/scheduling/components/timeline-block.tsx",
+        "apps/web/app/features/scheduling/routes/timeline.tsx",
+        "apps/web/app/features/scheduling/components/gesture-island.tsx",
+        "apps/web/app/features/scheduling/components/gesture-preview.tsx",
+        "apps/web/app/features/scheduling/components/timeline-grid.test.tsx",
+        "e2e/tests/scheduling/timeline.spec.ts"
+      ],
+      "estimate": "L",
+      "stage": "S4",
+      "status": "todo"
+    },
+    {
+      "id": "T26",
+      "title": "Day view: a click on a bar opens the details popover like the weeks board; pointer drag reaches days before the window's first day",
+      "layer": "ui",
+      "deps": ["T22"],
+      "acs": ["AC-09", "AC-11"],
+      "dod": "Component test: a click on a day-view bar opens the popover; e2e updated; e2e: a pointer drag lands before the window's first day and saves; `pnpm lint && pnpm typecheck && pnpm test` clean",
+      "files_hint": [
+        "apps/web/app/features/scheduling/components/day-bar.tsx",
+        "apps/web/app/features/scheduling/components/day-grid.tsx",
+        "apps/web/app/features/scheduling/components/allocation-popover.tsx",
+        "apps/web/app/features/scheduling/components/gesture-island.tsx",
+        "apps/web/app/features/scheduling/components/day-grid.test.tsx",
+        "e2e/tests/scheduling/day-view.spec.ts"
+      ],
+      "estimate": "M",
+      "stage": "S4",
+      "status": "todo"
+    },
+    {
+      "id": "T27",
+      "title": "Show the computed end in the allocation form before saving: a layout preview endpoint in scheduling and the dialog asking it as the fields change",
+      "layer": "ports",
+      "deps": ["T22"],
+      "acs": ["AC-01"],
+      "dod": "Application test: the preview end equals the end after the same save (AC-01 numbers: Mon 10:00 + 20 h → Wed 14:00); Integration test of the endpoint (auth, validation, 404 person); Dialog test shows the end before saving; `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean",
+      "files_hint": [
+        "packages/contracts/src/scheduling/",
+        "modules/scheduling/src/application/",
+        "modules/scheduling/src/http/routes.ts",
+        "modules/scheduling/src/http/presenter.ts",
+        "apps/web/app/features/scheduling/components/allocation-dialog.tsx",
+        "apps/web/app/features/scheduling/components/allocation-dialog.test.tsx",
+        "apps/api/test/integration/scheduling/",
+        "docs/features/resource-scheduling/contracts/openapi.yaml"
+      ],
+      "estimate": "M",
+      "stage": "S4",
+      "status": "todo"
+    },
+    {
+      "id": "T28",
+      "title": "Before the PR: visual check of the day view, timeline and projects view in both themes at 1280 and 1920 px, then integration and e2e on the merged branch",
+      "layer": "tests",
+      "deps": ["T24", "T25", "T26", "T27"],
+      "acs": [],
+      "dod": "Screenshots or a short note per view × theme × width in this task's Notes; `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration && pnpm test:e2e` green on the merged branch",
+      "files_hint": [
+        "apps/web/CLAUDE.md",
+        "e2e/tests/scheduling/"
+      ],
+      "estimate": "S",
+      "stage": "S4",
+      "status": "todo"
     }
   ]
 }

@@ -8,7 +8,7 @@ files_hint: ["apps/web/app/features/scheduling/components/history-panel.tsx", "a
 owner: "TBD lead"
 estimate: "M"
 stage: "S2"
-status: "todo"
+status: "done"
 ---
 
 # T21 — Show the new history kinds and estimates, and replace overbooking warnings in employee-record and holiday dialogs with «what will move»
