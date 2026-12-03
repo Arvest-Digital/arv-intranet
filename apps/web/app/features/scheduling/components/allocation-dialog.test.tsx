@@ -1,7 +1,7 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRoutesStub } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ALLOCATION_MESSAGE,
   type AllocationActionResult,
@@ -12,7 +12,17 @@ import type { FilterOption } from '../board';
 import { ATLAS, allocation, COBALT, W47, W48 } from '../test-data';
 import { AllocationDialog, type AllocationDialogState, type Resource } from './allocation-dialog';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+// The form asks for its end before saving (T27); unless a test answers it, there is none.
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ ok: false })),
+  );
+});
 
 const TODAY = '2026-11-18';
 const OLENA: Resource = {
@@ -265,6 +275,104 @@ const pastChange: AllocationActionResult = {
     cobaltShifted,
   ],
 };
+
+describe('AllocationDialog: the end before saving (AC-01; open question 13)', () => {
+  /** Answers the form's preview reads with `answer`, and records what they asked. */
+  const stubPreview = (answer: object) => {
+    const asked: URLSearchParams[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (href: string) => {
+        asked.push(new URL(href, 'http://web.test').searchParams);
+        return Response.json(answer);
+      }),
+    );
+    return asked;
+  };
+
+  it('shows «Ends Wed 14:00» and what would move once the terms are typed, before saving', async () => {
+    const asked = stubPreview({
+      ok: true,
+      endsOn: '2026-11-25',
+      endsAtMinute: 840,
+      shifted: [cobaltShifted],
+      touchesPast: false,
+    });
+    const { forms } = renderDialog(
+      { mode: 'create', employeeId: OLENA.id, startsOn: W48, endsOn: null },
+      [],
+    );
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
+    await user.click(within(dialog).getByLabelText('Project'));
+    await user.click(await screen.findByRole('option', { name: 'Atlas CRM' }));
+    await user.type(within(dialog).getByLabelText('Start time'), '10:00');
+    await user.type(within(dialog).getByLabelText('Estimate (hours)'), '20');
+
+    const end = await waitFor(() => {
+      const line = dialog.querySelector('[data-end-preview]');
+      expect(line?.textContent).toContain('Wed 14:00');
+      return line as HTMLElement;
+    });
+    expect(end.textContent).toBe('Ends Wed 14:00 (25 Nov 2026). 1 other allocation moves.');
+    expect(end.getAttribute('aria-live')).toBe('polite');
+    const last = asked.at(-1);
+    expect(Object.fromEntries(last ?? [])).toEqual({
+      preview: 'layout',
+      employeeId: OLENA.id,
+      projectId: ATLAS.id,
+      startsOn: W48,
+      startsAtMinute: '600',
+      estimateMinutes: '1200',
+    });
+    // Nothing was saved.
+    expect(forms).toHaveLength(0);
+  });
+
+  it('asks a change by its allocation, and says a change before today will ask to confirm', async () => {
+    const asked = stubPreview({
+      ok: true,
+      endsOn: '2026-11-30',
+      endsAtMinute: 1020,
+      shifted: [],
+      touchesPast: true,
+    });
+    const target = atlasForOlena();
+    renderDialog({ mode: 'edit', target }, []);
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'Edit allocation' });
+    const estimate = within(dialog).getByLabelText('Estimate (hours)');
+    await user.clear(estimate);
+    await user.type(estimate, '88');
+    await waitFor(() =>
+      expect(dialog.querySelector('[data-end-preview]')?.textContent).toBe(
+        'Ends Mon 17:00 (30 Nov 2026). Nothing else moves. Changes time before today: you will be asked to confirm.',
+      ),
+    );
+    const last = Object.fromEntries(asked.at(-1) ?? []);
+    expect(last).toMatchObject({
+      allocationId: target.allocation.id,
+      estimateMinutes: '5280',
+    });
+    expect(last).not.toHaveProperty('employeeId');
+  });
+
+  it('asks nothing while the terms are incomplete, and shows no end when the api gives none', async () => {
+    const asked = stubPreview({ ok: false });
+    renderDialog({ mode: 'create', employeeId: OLENA.id, startsOn: W48, endsOn: null }, []);
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
+    await user.type(within(dialog).getByLabelText('Estimate (hours)'), '20');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    // No project and no start time yet.
+    expect(asked).toHaveLength(0);
+    await user.click(within(dialog).getByLabelText('Project'));
+    await user.click(await screen.findByRole('option', { name: 'Atlas CRM' }));
+    await user.type(within(dialog).getByLabelText('Start time'), '10:00');
+    await waitFor(() => expect(asked.length).toBeGreaterThan(0));
+    expect(dialog.querySelector('[data-end-preview]')?.textContent).toBe('');
+  });
+});
 
 describe('AllocationDialog: edit', () => {
   it('opens with the start, estimate and title, and the current end', async () => {

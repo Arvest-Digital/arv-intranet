@@ -50,6 +50,8 @@ import {
   type FieldErrors,
   firstName,
   instantText,
+  type LayoutPreviewResult,
+  layoutPreviewHref,
   longDate,
   type MoveValues,
   parseClock,
@@ -243,6 +245,32 @@ function FormBody({
     setValues((v) => ({ ...v, ...patch }));
     setChecked(null);
   };
+
+  // The computed end before saving (AC-01; open question 13): asked once the terms check out.
+  const typed = workTerms(values);
+  const previewQuery = !typed.ok
+    ? null
+    : editing
+      ? {
+          allocationId: editing.allocation.id,
+          startsOn: typed.terms.startsOn,
+          startsAtMinute: typed.terms.startsAtMinute,
+          estimateMinutes: typed.terms.estimateMinutes,
+        }
+      : values.employeeId && values.projectId
+        ? {
+            employeeId: values.employeeId,
+            projectId: values.projectId,
+            startsOn: typed.terms.startsOn,
+            startsAtMinute: typed.terms.startsAtMinute,
+            estimateMinutes: typed.terms.estimateMinutes,
+          }
+        : null;
+  const preview = useLayoutPreview(
+    previewQuery && !(editing && closedProject(editing, projects))
+      ? layoutPreviewHref(ALLOCATION_ACTION, previewQuery)
+      : null,
+  );
 
   const result = fetcher.state === 'idle' ? fetcher.data : undefined;
   const failure = result && !result.ok ? result : null;
@@ -607,13 +635,7 @@ function FormBody({
         />
       </FieldShell>
 
-      {editing && effort ? (
-        <p className="text-[13px] text-muted-foreground">
-          Currently ends{' '}
-          <span className="num">{instantText(effort.endsOn, effort.endsAtMinute)}</span> (
-          {longDate(effort.endsOn)}). The new end is shown once saved.
-        </p>
-      ) : null}
+      <EndPreview preview={preview} current={effort} />
 
       {editing ? (
         <p className="text-xs text-muted-foreground">
@@ -844,6 +866,71 @@ const startText = (v: AllocationValues) =>
   v.startsAtMinute === null || !isIsoDate(v.startsOn)
     ? v.startsOn
     : `${v.startsOn} ${clockText(v.startsAtMinute)}`;
+
+/** How long the form waits after the last keystroke before it asks for the end. */
+const PREVIEW_DELAY_MS = 300;
+
+/**
+ * The form's preview read (AC-01): fetched `PREVIEW_DELAY_MS` after `href` last changed, the older
+ * one aborted. Null while there is nothing to ask or the answer is on its way; `ok: false` when the
+ * api gave none (the save still checks and explains).
+ */
+function useLayoutPreview(href: string | null): LayoutPreviewResult | null {
+  const [answer, setAnswer] = useState<{ href: string; result: LayoutPreviewResult } | null>(null);
+  useEffect(() => {
+    if (href === null) return;
+    const abort = new AbortController();
+    const timer = setTimeout(() => {
+      fetch(href, { signal: abort.signal, headers: { Accept: 'application/json' } })
+        .then((res) => res.json() as Promise<LayoutPreviewResult>)
+        .then((result) => setAnswer({ href, result }))
+        .catch(() => {
+          if (!abort.signal.aborted) setAnswer({ href, result: { ok: false } });
+        });
+    }, PREVIEW_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      abort.abort();
+    };
+  }, [href]);
+  return href !== null && answer?.href === href ? answer.result : null;
+}
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/**
+ * «Ends Wed 14:00 (Wednesday 18 November 2026). Nothing else moves.» before saving (AC-01, D-16),
+ * and that the save will ask to confirm a change before today (AC-06). Until the answer comes, a
+ * change says where it currently ends.
+ */
+function EndPreview({
+  preview,
+  current,
+}: {
+  preview: LayoutPreviewResult | null;
+  current: { readonly endsOn: string; readonly endsAtMinute: number } | null;
+}) {
+  return (
+    <p data-end-preview="" aria-live="polite" className="text-[13px] text-muted-foreground">
+      {preview?.ok ? (
+        <>
+          Ends <span className="num">{instantText(preview.endsOn, preview.endsAtMinute)}</span> (
+          {longDate(preview.endsOn)}).{' '}
+          {preview.shifted.length === 0
+            ? 'Nothing else moves.'
+            : `${plural(preview.shifted.length, 'other allocation')} ${preview.shifted.length === 1 ? 'moves' : 'move'}.`}
+          {preview.touchesPast ? ' Changes time before today: you will be asked to confirm.' : ''}
+        </>
+      ) : current ? (
+        <>
+          Currently ends{' '}
+          <span className="num">{instantText(current.endsOn, current.endsAtMinute)}</span> (
+          {longDate(current.endsOn)}).
+        </>
+      ) : null}
+    </p>
+  );
+}
 
 /** The rows compared; `End` is theirs only, since the user's end is computed on save. */
 const COMPARED = [

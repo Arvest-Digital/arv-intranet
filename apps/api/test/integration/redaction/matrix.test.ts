@@ -14,6 +14,7 @@ import {
   FreeList,
   GestureStepTable,
   ImportStatus,
+  LayoutPreview,
   MyDayViewByPerson as MyDayView,
   MyScheduleByPerson as MySchedule,
   MyTimelineByPerson as MyTimeline,
@@ -636,6 +637,29 @@ const MATRIX: Record<string, ReadCheck> = {
             for (const moved of position.shifted) expect(moved.project.type).not.toBe('leave');
           }
         }
+      }
+    }
+  },
+
+  // schedule-effort-allocations T27 (AC-01): the form's end before saving, edit-allocations only.
+  // Like the gesture table it names only work allocations it would move, so no leave type shows;
+  // a rule the moved start breaks answers 400 as the save does, which leaks nothing either.
+  async getLayoutPreview(v) {
+    for (const r of [v.own, f.other]) {
+      for (const id of [r.work, r.late]) {
+        const res = await get(
+          `/scheduling/layout-preview?allocationId=${id}&startsOn=${LEAVE_MONDAY}&startsAtMinute=540&estimateMinutes=480`,
+          v,
+        );
+        expectNoSickLeave(v, res.text);
+        if (!holds(v, 'E')) {
+          expectForbidden(res, 'scheduling');
+          continue;
+        }
+        expect([200, 400]).toContain(res.status);
+        if (res.status !== 200) continue;
+        const preview = decode(LayoutPreview, res.text);
+        for (const moved of preview.shifted) expect(moved.project.type).not.toBe('leave');
       }
     }
   },

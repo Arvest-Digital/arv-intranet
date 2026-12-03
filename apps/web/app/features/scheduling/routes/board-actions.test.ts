@@ -553,6 +553,64 @@ describe('gesture outcome table (ADR-0003)', () => {
   });
 });
 
+describe('the form’s end before saving (AC-01; open question 13)', () => {
+  const preview = {
+    startsAt: { date: '2026-11-23', minute: 600 },
+    endsAt: { date: '2026-11-25', minute: 840 },
+    estimateMinutes: 1200,
+    shifted: [],
+    touchesPast: false,
+    overflow: { pastEmploymentEnd: false, pastProjectClose: false },
+  };
+  const terms = 'startsOn=2026-11-23&startsAtMinute=600&estimateMinutes=1200';
+
+  it('asks the api for a new allocation and answers its computed end', async () => {
+    const api = fakeApi(() => json(preview));
+    const res = await readTable(
+      api,
+      `preview=layout&employeeId=${EMPLOYEE}&projectId=${ATLAS.id}&${terms}`,
+    );
+    expect(await res.json()).toEqual({
+      ok: true,
+      endsOn: '2026-11-25',
+      endsAtMinute: 840,
+      shifted: [],
+      touchesPast: false,
+    });
+    const url = new URL(api.requests[0]!.url);
+    expect(url.pathname).toBe('/scheduling/layout-preview');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      employeeId: EMPLOYEE,
+      projectId: ATLAS.id,
+      startsOn: '2026-11-23',
+      startsAtMinute: '600',
+      estimateMinutes: '1200',
+    });
+  });
+
+  it('asks a change by its allocation alone', async () => {
+    const api = fakeApi(() => json(preview));
+    await readTable(api, `preview=layout&allocationId=${ALLOCATION}&${terms}`);
+    const url = new URL(api.requests[0]!.url);
+    expect(url.searchParams.get('allocationId')).toBe(ALLOCATION);
+    expect(url.searchParams.has('employeeId')).toBe(false);
+  });
+
+  it('answers no end for incomplete terms without calling the api, and for a refusal', async () => {
+    const api = fakeApi(() =>
+      apiError('ValidationError', 'scheduling.invalid_allocation', 'Broken rules', 400),
+    );
+    const none = await readTable(api, `preview=layout&employeeId=${EMPLOYEE}&${terms}`);
+    expect(await none.json()).toEqual({ ok: false });
+    expect(api.requests).toHaveLength(0);
+    const refused = await readTable(
+      api,
+      `preview=layout&employeeId=${EMPLOYEE}&projectId=${ATLAS.id}&${terms}`,
+    );
+    expect(await refused.json()).toEqual({ ok: false });
+  });
+});
+
 describe('allocation action: gesture drop (AC-09, AC-10, AC-06, AC-17)', () => {
   const drop = {
     intent: 'gesture',

@@ -95,6 +95,37 @@ export type AllocationValues = {
 };
 
 /** What the board's allocation action answers the dialog. */
+/**
+ * What the form shows before saving (schedule-effort-allocations AC-01; open question 13): the
+ * computed end and what would move, or nothing to show (`ok: false`) — the save still checks.
+ */
+export type LayoutPreviewResult =
+  | {
+      readonly ok: true;
+      readonly endsOn: string;
+      readonly endsAtMinute: number;
+      readonly shifted: ReadonlyArray<MoveValues>;
+      readonly touchesPast: boolean;
+    }
+  | { readonly ok: false };
+
+/** The form's preview read: the allocation route with `preview=layout` and the form's terms. */
+export const layoutPreviewHref = (
+  base: string,
+  query: {
+    readonly startsOn: string;
+    readonly startsAtMinute: number;
+    readonly estimateMinutes: number;
+  } & (
+    | { readonly employeeId: string; readonly projectId: string }
+    | { readonly allocationId: string }
+  ),
+) =>
+  `${base}?${new URLSearchParams({
+    preview: 'layout',
+    ...Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)])),
+  })}`;
+
 export type AllocationActionResult =
   | {
       readonly ok: true;

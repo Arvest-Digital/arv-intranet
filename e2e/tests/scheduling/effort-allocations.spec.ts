@@ -485,6 +485,9 @@ test('a planner books Monday 10:00 + 20 h and sees it end Wednesday 14:00, with 
     estimate: '20',
     title: 'Discovery workshop',
   });
+  // The form shows the computed end before saving (AC-01; open question 13, T27).
+  await expect(dialog.locator('[data-end-preview]')).toContainText('Ends Wed 14:00');
+  await expect(dialog.locator('[data-end-preview]')).toContainText('Nothing else moves.');
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
 
   // The computed end over 09:00–17:00: Mon 10–17, Tue 09–17, Wed 09–14 (AC-01). No confirmation.
