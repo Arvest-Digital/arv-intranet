@@ -32,7 +32,7 @@
 | [T25](./t25-timeline-preview-leave-drag-viewer-history.md) | Timeline: fix the drag preview offset for a bar continuing from an earlier day, drag leave by whole days, History for viewers | S4 | ui | TBD lead | L | T22 | done |
 | [T26](./t26-day-view-popover-and-drag-before-window.md) | Day view: a click on a bar opens the details popover like the weeks board; pointer drag reaches days before the window's first day | S4 | ui | TBD lead | M | T22 | done |
 | [T27](./t27-computed-end-before-save.md) | Show the computed end in the allocation form before saving: a layout preview endpoint in scheduling and the dialog asking it as the fields change | S4 | ports | TBD lead | M | T22 | done |
-| [T28](./t28-visual-check-and-full-test-run.md) | Before the PR: visual check of the day view, timeline and projects view in both themes at 1280 and 1920 px, then integration and e2e on the merged branch | S4 | tests | TBD lead | S | T24, T25, T26, T27 | todo |
+| [T28](./t28-visual-check-and-full-test-run.md) | Before the PR: visual check of the day view, timeline and projects view in both themes at 1280 and 1920 px, then integration and e2e on the merged branch | S4 | tests | TBD lead | S | T24, T25, T26, T27 | done |
 
 **Total:** 28 tasks, ~16.75 person-days (S1 backend core: ~7.25 · S2 UI: ~5 · S3 verify and release: ~1.25 · S4 release fixes from the owner rulings: ~3.25).
 
@@ -54,3 +54,4 @@
 - 2026-12-02 — T22 found and fixed two web bugs in their own commits: a mouse click on Edit / History / Remove in a draggable bar's details popover did nothing (the portal's press bubbled to the gesture layer), and the own weeks' scrolling region was not keyboard-reachable (axe `scrollable-region-focusable`). See T22 «As implemented».
 - 2026-12-02 — All 23 tasks are done and merged. The open owner questions from T16–T22 and the steps before release are collected in [open-questions.md](./open-questions.md).
 - 2026-12-03 — Owner rulings on open questions 1–13 and housekeeping: see the table in [open-questions.md](./open-questions.md#owner-rulings-2026-12-03). Accepted as is: 7, 8, 9, 10. Everything else is fixed before release.
+- 2026-12-04 — T24–T28 are done and merged: the owner rulings of 2026-12-03 are in, and the merged branch passes lint, typecheck, unit, integration (1140) and e2e (48). What is left for the owner is under «After the rulings» in [open-questions.md](./open-questions.md#after-the-rulings-2026-12-04).

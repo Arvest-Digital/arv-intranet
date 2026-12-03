@@ -21,6 +21,18 @@
 | 13 | Show the computed end in the form before saving, through the api (AC-01). | api preview of layout end + dialog |
 | H | Housekeeping, all before release: bump openapi `info.version`; visual check of T17–T19 (light/dark, 1280/1920); remove the unused import in `holidays.test.ts`; pointer drag past the window's first day. | — |
 
+All work before release from this table is done in T24–T28.
+
+## After the rulings (2026-12-04)
+
+Small questions the release fixes left open. None blocks the release.
+
+1. **Remove on an ended allocation** (T24). Edit is now offered; Remove is still hidden. Show it too?
+2. **Timeline-only notes for viewers** (T25). Viewers now get the board's popover (with History), which does not carry the timeline's «away this day», «booked twice» and «outside working hours» notes. Editors never had them there. Add them to the shared popover?
+3. **Pointer before the window on the timeline** (T26). The day-column views reach starts before the window; the timeline (one day, a time-of-day axis) does not. Follow?
+4. **A form opened from a selection in the past** (T24 notes). `prefilledDates` still clamps the start to today. Keep or allow the past start (it would ask to confirm)?
+5. **Day-view legend** (T28). It still lists «Booked twice» and «Work on a leave day», which saves no longer produce (old data still can). Keep or drop?
+
 The questions below are kept as asked.
 
 ## Before release
