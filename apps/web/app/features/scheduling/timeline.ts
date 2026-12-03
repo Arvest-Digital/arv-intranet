@@ -290,19 +290,26 @@ export const blockHours = (minutes: number) => String(Number((minutes / 60).toFi
 /**
  * The timeline's time scale for the shared gesture layer (ADR-0003 «Steps per view»): 15 working
  * minutes (`quarter`) over the one day shown. `track` measures the axis column at call time (it
- * follows scroll); null before layout. A span reaching into another day is drawn to the axis edge.
+ * follows scroll); null before layout. A span reaching into another day is drawn to the edge of
+ * the person's working hours (`hours`), where its piece on this day starts or ends: work is laid
+ * out over working time only (ADR-0001). Without working hours, to the axis edge. The grid's scale
+ * passes no `hours`; each row's bars take the row's own (open question 4, 2026-12-03).
  */
 export function timelineScale({
   date,
   axis,
   track,
+  hours = null,
 }: {
   readonly date: string;
   readonly axis: Pick<TimelineAxis, 'startMinute' | 'endMinute'>;
   readonly track: () => { readonly left: number; readonly width: number } | null;
+  readonly hours?: TimeSpan | null;
 }): TimeScale {
   const length = axis.endMinute - axis.startMinute;
   const clamp = (minute: number) => Math.min(axis.endMinute, Math.max(axis.startMinute, minute));
+  const dayStart = clamp(hours?.startMinute ?? axis.startMinute);
+  const dayEnd = clamp(hours?.endMinute ?? axis.endMinute);
   return {
     scale: 'quarter',
     from: date,
@@ -319,17 +326,57 @@ export function timelineScale({
       const x = (minute: number) => t.left + ((minute - axis.startMinute) / length) * t.width;
       const start =
         span.startsAt.date < date
-          ? axis.startMinute
+          ? dayStart
           : span.startsAt.date > date
             ? axis.endMinute
             : clamp(span.startsAt.minute);
       const end =
         span.endsAt.date > date
-          ? axis.endMinute
+          ? dayEnd
           : span.endsAt.date < date
             ? axis.startMinute
             : clamp(span.endsAt.minute);
       return { left: x(start), right: x(end) };
+    },
+  };
+}
+
+/**
+ * Leave's scale on the timeline (owner ruling 2026-12-03 on open question 5; ADR-0003 «Leave on
+ * the timeline»): leave moves by whole working days and the window is one day, so the pointer aims
+ * by steps: dragged past the day's start (over the names) one working day back, past its end one
+ * on, back inside the day where it was. The keys step further (the table reaches a week each way).
+ * Leave on the day is drawn over the working hours (`hours`), else the whole axis; moved off the
+ * day, at the edge it left by.
+ */
+export function timelineLeaveScale({
+  date,
+  axis,
+  track,
+  hours = null,
+}: {
+  readonly date: string;
+  readonly axis: Pick<TimelineAxis, 'startMinute' | 'endMinute'>;
+  readonly track: () => { readonly left: number; readonly width: number } | null;
+  readonly hours?: TimeSpan | null;
+}): TimeScale {
+  const base = timelineScale({ date, axis, track });
+  const length = axis.endMinute - axis.startMinute;
+  const covered = hours ?? { startMinute: axis.startMinute, endMinute: axis.endMinute };
+  return {
+    ...base,
+    stepAt: (clientX) => {
+      const t = track();
+      if (!t || t.width <= 0) return null;
+      return clientX < t.left ? -1 : clientX > t.left + t.width ? 1 : 0;
+    },
+    extent: (span) => {
+      const t = track();
+      if (!t || t.width <= 0) return null;
+      const x = (minute: number) => t.left + ((minute - axis.startMinute) / length) * t.width;
+      if (span.endsAt.date < date) return { left: x(axis.startMinute), right: x(axis.startMinute) };
+      if (span.startsAt.date > date) return { left: x(axis.endMinute), right: x(axis.endMinute) };
+      return { left: x(covered.startMinute), right: x(covered.endMinute) };
     },
   };
 }

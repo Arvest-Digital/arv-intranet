@@ -363,8 +363,8 @@ type Press = {
   readonly kind: GestureKind;
   /** Past the threshold: the gesture runs. */
   started: boolean;
-  /** The last instant the pointer aimed at, for a drop after a lost capture. */
-  last: Instant | null;
+  /** Where the pointer last aimed, for a drop after a lost capture. */
+  last: Aim | null;
 };
 
 /** What the bar's focusable control carries for keyboard gestures (AC-19). */
@@ -472,6 +472,16 @@ function GestureBarIsland({
     };
   }, [active, state?.phase, cancel]);
 
+  /** Where the pointer at `clientX` aims: by steps on a stepping scale, else at an instant. */
+  const aimAt = (clientX: number): Aim | null => {
+    if (scale.stepAt) {
+      const steps = scale.stepAt(clientX);
+      return steps === null ? null : { by: 'steps', steps };
+    }
+    const at = scale.at(clientX);
+    return at ? { by: 'point', at } : null;
+  };
+
   const gestureOfKind = (kind: GestureKind, grab: Instant | null, keyboard: boolean): Gesture => ({
     allocationId: target.allocationId,
     version: target.version,
@@ -528,19 +538,17 @@ function GestureBarIsland({
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     const p = press.current;
     if (!p || event.pointerId !== p.pointerId) return;
-    const at = scale.at(event.clientX);
-    if (!at) return;
+    const aim = aimAt(event.clientX);
+    if (!aim) return;
     if (!p.started) {
       // Only the horizontal travel counts: a gesture changes time only (D-12).
       if (Math.abs(event.clientX - p.x) < DRAG_THRESHOLD) return;
       p.started = true;
-      controls.start(gestureOfKind(p.kind, p.kind === 'move' ? scale.at(p.x) : null, false), {
-        by: 'point',
-        at,
-      });
+      const grab = p.kind === 'move' && !scale.stepAt ? scale.at(p.x) : null;
+      controls.start(gestureOfKind(p.kind, grab, false), aim);
     }
-    p.last = at;
-    controls.aim({ by: 'point', at });
+    p.last = aim;
+    controls.aim(aim);
   };
 
   const onPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -554,8 +562,8 @@ function GestureBarIsland({
       controlOf(root.current)?.click();
       return;
     }
-    const at = scale.at(event.clientX) ?? p.last;
-    if (at) controls.aim({ by: 'point', at });
+    const aim = aimAt(event.clientX) ?? p.last;
+    if (aim) controls.aim(aim);
     controls.drop();
   };
 
@@ -565,7 +573,7 @@ function GestureBarIsland({
     const p = press.current;
     if (!p || event.pointerId !== p.pointerId || !p.started) return;
     press.current = null;
-    if (p.last) controls.aim({ by: 'point', at: p.last });
+    if (p.last) controls.aim(p.last);
     controls.drop();
   };
 

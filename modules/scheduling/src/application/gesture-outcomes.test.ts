@@ -135,4 +135,24 @@ describe('getGestureOutcomes', () => {
       [a.id, '2026-11-04'],
     ]);
   });
+
+  it('serves leave on the one-day timeline a week each way, by working days (open question 5)', async () => {
+    const leaveProject = fakes.seedProject({ type: 'leave', name: 'Leave' });
+    const plannerId = planner._tag === 'User' ? planner.id : (undefined as never);
+    const leave = fakes.seedLeaveAllocation(
+      { employeeId: ann, projectId: leaveProject.id, startsOn: MON, endsOn: MON },
+      plannerId,
+    ).allocation;
+    const result = right(await run(table(leave.id, { scale: 'quarter', from: MON, weeks: 1 })));
+    expect(result).toMatchObject({ from: '2026-10-26', to: '2026-11-09' });
+    // One step back is the Friday before (the weekend is skipped), one step on is Tuesday.
+    expect(result.positions.find((p) => p.steps === -1)?.start.date).toBe('2026-10-30');
+    expect(result.positions.find((p) => p.steps === 1)?.start.date).toBe(TUE);
+    expect(Math.max(...result.positions.map((p) => p.steps))).toBe(5);
+
+    // Work keeps the one-day window.
+    const a = await work(MON);
+    const workTable = right(await run(table(a.id, { scale: 'quarter', from: MON, weeks: 1 })));
+    expect(workTable).toMatchObject({ from: MON, to: MON });
+  });
 });
