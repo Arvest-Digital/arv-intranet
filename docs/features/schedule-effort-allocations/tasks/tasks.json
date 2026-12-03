@@ -526,10 +526,7 @@
       "deps": ["T24", "T25", "T26", "T27"],
       "acs": [],
       "dod": "Screenshots or a short note per view × theme × width in this task's Notes; `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration && pnpm test:e2e` green on the merged branch",
-      "files_hint": [
-        "apps/web/CLAUDE.md",
-        "e2e/tests/scheduling/"
-      ],
+      "files_hint": ["apps/web/CLAUDE.md", "e2e/tests/scheduling/"],
       "estimate": "S",
       "stage": "S4",
       "status": "todo"
