@@ -2,7 +2,7 @@
 status: Accepted
 owner: "dmitro.b"
 reviewers: ["Tech Lead"]
-updated_at: "2026-11-28"
+updated_at: "2026-12-03"
 feature_size: L
 stage: "04-05"
 ticket: "BRIEF D-12–D-14, D-16; R-3, R-4, R-6 (docs/features/schedule-effort-allocations/BRIEF.md)"
@@ -84,6 +84,14 @@ The scale's steps are steps of the person's working time, not of wall-clock time
 - **`end`** (AC-10): the right edge moves by the view's step. The new estimate is the working time between the unchanged start and the new end. The left edge has no handle; the start changes only by `move` (D-14).
 - **Leave** stays a whole-day date range and drags by whole days on every view (D-11, AC-20). A leave drag reflows the person's work (AC-07, AC-20), so its steps carry the same «what moves» list as work steps.
 - No gesture changes the person or the project (D-12).
+
+### Leave on the timeline (amendment 2026-12-03)
+
+The owner ruled on open question 5 (T18 had left leave fixed on the timeline) that leave drags on the one-day timeline too. The window is one day, so a whole-day step has nowhere to land inside it:
+- **Pointer:** leave aims by steps, not at an instant. Dragged past the day's start (over the names) it is one working day earlier, past the day's end (over the day figures) one working day later, and back inside the day it is where it was. The view supplies this through an optional `stepAt` on its time scale; work keeps aiming at the instant under the pointer.
+- **Keys:** M (and E for leave that ends that day), then the arrows step a working day at a time.
+- **Table:** a leave table on the `quarter` scale covers seven calendar days each side of the day (`TIMELINE_LEAVE_REACH_DAYS`), so the keys can go past the neighbouring working day. Work tables keep the one-day window.
+- On the timeline, leave moved off the day is drawn as a sliver at the edge it left by; the preview names the new days.
 
 ### Outcome table (sketch)
 

@@ -25,6 +25,7 @@ import {
   timelineDay,
   timelineDayName,
   timelineHref,
+  timelineLeaveScale,
   timelineScale,
   timeSpanText,
 } from './timeline';
@@ -222,6 +223,45 @@ describe('timelineScale (ADR-0003: 15 minutes over the one day)', () => {
       scale.extent({ startsAt: on('2026-11-23', 540), endsAt: on('2026-11-25', 600) }),
     ).toEqual({ left: 100, right: 1100 });
     expect(timelineScale({ date: TIMELINE_DAY, axis, track: () => null }).at(300)).toBeNull();
+  });
+});
+
+describe('a person’s bar scales on the timeline (open questions 4 and 5, 2026-12-03)', () => {
+  const axis = { startMinute: 480, endMinute: 1080 };
+  const track = () => ({ left: 100, width: 1000 });
+  const hours = { startMinute: 540, endMinute: 1020 };
+  const on = (date: string, minute: number) => ({ date, minute });
+
+  it('draws the part of work from another day from the working hours, where its piece lies', () => {
+    const work = timelineScale({ date: TIMELINE_DAY, axis, track, hours });
+    // From Monday 09:00 to 12:00 today: today's piece is 09:00–12:00, not 08:00–12:00.
+    expect(work.extent({ startsAt: on('2026-11-23', 540), endsAt: on(TIMELINE_DAY, 720) })).toEqual(
+      { left: 200, right: 500 },
+    );
+    // Today 13:00 to Wednesday: to 17:00, the working day's end.
+    expect(work.extent({ startsAt: on(TIMELINE_DAY, 780), endsAt: on('2026-11-25', 660) })).toEqual(
+      { left: 600, right: 1000 },
+    );
+    expect(work.stepAt).toBeUndefined();
+  });
+
+  it('steps leave a working day past either edge of the day, and draws it over the working hours', () => {
+    const leave = timelineLeaveScale({ date: TIMELINE_DAY, axis, track, hours });
+    expect(leave.scale).toBe('quarter');
+    expect([
+      leave.stepAt?.(99),
+      leave.stepAt?.(100),
+      leave.stepAt?.(1100),
+      leave.stepAt?.(1101),
+    ]).toEqual([-1, 0, 0, 1]);
+    const days = (from: string, to: string) => ({ startsAt: on(from, 0), endsAt: on(to, 1440) });
+    expect(leave.extent(days(TIMELINE_DAY, TIMELINE_DAY))).toEqual({ left: 200, right: 1000 });
+    // Moved off the day: at the edge it left by.
+    expect(leave.extent(days('2026-11-23', '2026-11-23'))).toEqual({ left: 100, right: 100 });
+    expect(leave.extent(days('2026-11-25', '2026-11-25'))).toEqual({ left: 1100, right: 1100 });
+    expect(
+      timelineLeaveScale({ date: TIMELINE_DAY, axis, track: () => null }).stepAt?.(0),
+    ).toBeNull();
   });
 });
 

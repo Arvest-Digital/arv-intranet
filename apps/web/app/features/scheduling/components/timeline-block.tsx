@@ -21,6 +21,7 @@ import {
 import { firstName } from '../allocation';
 import { lastWorkDay, mondayOf, TYPE_LABEL } from '../board';
 import { dayName } from '../day-view';
+import type { TimeScale } from '../gesture';
 import { barAllocation, leaveAllocation } from '../person-rows';
 import {
   blockHours,
@@ -33,6 +34,7 @@ import {
 } from '../timeline';
 import { AllocationPopover, useAllocationEditing } from './allocation-popover';
 import { TypeChip } from './board-cell';
+import { leaveTarget } from './board-grid';
 import { GestureBar, type GestureKeyProps, type GestureTarget } from './gesture-island';
 
 /** A block's lane height and the gap above it, in px: lanes stack bars that share time. */
@@ -68,6 +70,17 @@ const workTarget = (block: DayBlock, row: BlockRow, date: string): GestureTarget
   };
 };
 
+/** A person's bar geometry on the timeline: work by 15 minutes, leave by whole days. */
+export type BarScales = { readonly work: TimeScale; readonly leave: TimeScale };
+
+/**
+ * A leave block as the gesture layer sees it: whole days (D-11), dragged past the day's edge a
+ * working day at a time (owner ruling 2026-12-03 on open question 5). Its end has a handle when it
+ * ends this day.
+ */
+const leaveBlockTarget = (block: DayBlock, row: BlockRow, date: string): GestureTarget | null =>
+  block.source.kind === 'leave' ? leaveTarget(block.source.leave, row, date) : null;
+
 /** A span kept on the axis. */
 const clip = (span: DayBlock['span'], axis: TimelineAxis) => ({
   startMinute: Math.max(axis.startMinute, span.startMinute),
@@ -82,8 +95,8 @@ const clip = (span: DayBlock['span'], axis: TimelineAxis) => ({
  * day carries the overbooked mark (AC-22); the part outside the working hours is dotted and marked,
  * with no warning (AC-26). With the board's editing context (editors on the team timeline) it opens
  * the allocation's details with «Edit», «Remove» and «History», and a work bar plugs into the
- * shared gesture layer at 15 minutes (AC-09, AC-10); otherwise it opens its details read only.
- * Leave stays put: it drags by whole days, and the timeline shows one. Narrow blocks drop their
+ * shared gesture layer at 15 minutes (AC-09, AC-10), leave by whole days past the day's edge;
+ * otherwise it opens its details read only. Narrow blocks drop their
  * hours, then truncate the name; the full text is in the accessible name.
  */
 export function TimelineBlockView({
@@ -93,6 +106,7 @@ export function TimelineBlockView({
   axis,
   lane,
   overlaps,
+  scales,
 }: {
   block: DayBlock;
   row: BlockRow;
@@ -101,6 +115,8 @@ export function TimelineBlockView({
   lane: number;
   /** The person's overlaps that day, for the «booked twice» mark. */
   overlaps: ReadonlyArray<TimeOverlap>;
+  /** The person's bar geometry; the grid's scale without it. */
+  scales?: BarScales | undefined;
 }) {
   const editing = useAllocationEditing();
   const name = blockName(block);
@@ -202,7 +218,14 @@ export function TimelineBlockView({
           row={row}
           date={date}
           label={label}
-          target={editing.canEdit ? workTarget(block, row, date) : null}
+          target={
+            editing.canEdit
+              ? block.away
+                ? leaveBlockTarget(block, row, date)
+                : workTarget(block, row, date)
+              : null
+          }
+          scale={block.away ? scales?.leave : scales?.work}
           face={face}
         />
       ) : (
@@ -243,6 +266,7 @@ function EditableBlock({
   date,
   label,
   target,
+  scale,
   face,
 }: {
   block: DayBlock;
@@ -250,6 +274,7 @@ function EditableBlock({
   date: string;
   label: string;
   target: GestureTarget | null;
+  scale: TimeScale | undefined;
   face: React.ReactNode;
 }) {
   const allocation =
@@ -272,7 +297,13 @@ function EditableBlock({
       </span>
     </AllocationPopover>
   );
-  return target ? <GestureBar target={target}>{popover}</GestureBar> : popover({});
+  return target ? (
+    <GestureBar target={target} scale={scale}>
+      {popover}
+    </GestureBar>
+  ) : (
+    popover({})
+  );
 }
 
 /** The read-only details: the own timeline and tests that render the grid alone. */

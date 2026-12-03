@@ -5,6 +5,7 @@ import { createRoutesStub, data } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PATHS } from '~/shared/paths';
 import {
+  ANNUAL,
   ATLAS,
   DAY_ATLAS,
   DAY_COBALT,
@@ -479,6 +480,130 @@ describe('dragging on the timeline at 15 minutes (AC-09, AC-10; ADR-0003)', () =
       version: '3',
       estimateMinutes: '720',
     });
+  });
+});
+
+describe('timeline fixes before release (open questions 4–6, 2026-12-03)', () => {
+  const LEAVE_ID = '01933b8e-0000-7000-8000-000000001399';
+  /** The effort timeline with Olena on leave today only. */
+  const withLeave = (): TimelineByPerson => {
+    const timeline = effortTimeline();
+    const [row] = timeline.rows;
+    if (!row) throw new Error('no row');
+    return {
+      ...timeline,
+      rows: [
+        {
+          ...row,
+          leave: [
+            {
+              id: LEAVE_ID,
+              project: ANNUAL,
+              startsOn: TIMELINE_DAY,
+              endsOn: TIMELINE_DAY,
+              minutesPerWeek: [],
+              needsAttention: null,
+              version: 4,
+              lastChangedBy: { id: '01933b8e-0000-7000-8000-000000000201', name: 'Marko Ivanov' },
+              lastChangedAt: new Date('2026-11-10T09:00:00Z'),
+            },
+          ],
+        },
+      ] as TimelineByPerson['rows'],
+    };
+  };
+  const leaveStep = (steps: number, date: string) =>
+    step(steps, at(date, 0), at(date, 1440), { estimateMinutes: null });
+
+  beforeEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('previews a bar that continues from an earlier day from where it is drawn (question 4)', async () => {
+    renderEditor({
+      tables: {
+        [`${DAY_ATLAS}:move`]: quarterTable(DAY_ATLAS, 'move', [
+          step(1, at(TIMELINE_DAY, 540), at(TIMELINE_DAY, 1020), { estimateMinutes: 660 }),
+        ]),
+      },
+    });
+    const user = userEvent.setup();
+    const control = screen.getByRole('button', { name: /^CRM discovery/ });
+    control.focus();
+    await user.keyboard('m');
+    await user.keyboard('{ArrowRight}');
+    const preview = await screen.findByRole('region', { name: 'Change preview' });
+    await waitFor(() => expect(preview.textContent).toContain('Tue 24 Nov 09:00'));
+    // Drawn today at 09:00–12:00; now 09:00–17:00 today: it stays at 09:00 and grows by 5 hours.
+    const moved = barRoot(/^CRM discovery/).querySelector<HTMLElement>('div[style]');
+    expect(moved?.style.transform).toBe('translateX(0px)');
+    expect(moved?.style.width).toBe(`${100 + 5 * HOUR_PX}px`);
+    await user.keyboard('{Escape}');
+  });
+
+  it('drags leave past the end of the day to the next working day (question 5)', async () => {
+    const { sent } = renderEditor({
+      timeline: withLeave(),
+      tables: {
+        [`${LEAVE_ID}:move`]: quarterTable(LEAVE_ID, 'move', [
+          leaveStep(-1, '2026-11-23'),
+          leaveStep(1, '2026-11-25'),
+          leaveStep(2, '2026-11-26'),
+        ]),
+      },
+    });
+    const bar = barRoot(/^Annual leave/);
+    pointer('down', bar, xAt(12));
+    pointer('move', bar, xAt(14));
+    const preview = await screen.findByRole('region', { name: 'Change preview' });
+    // Still inside the day: where it was.
+    await waitFor(() => expect(preview.textContent).toContain('nothing changes'));
+    pointer('move', bar, xAt(18, 30));
+    await waitFor(() => expect(preview.textContent).toContain('Wed 25 Nov'));
+    pointer('up', bar, xAt(18, 30));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      intent: 'gesture',
+      kind: 'move',
+      leave: 'true',
+      allocationId: LEAVE_ID,
+      version: '4',
+      startsOn: '2026-11-25',
+      endsOn: '2026-11-25',
+    });
+  });
+
+  it('moves leave by working days from the keyboard too (question 5, AC-19)', async () => {
+    const { sent } = renderEditor({
+      timeline: withLeave(),
+      tables: {
+        [`${LEAVE_ID}:move`]: quarterTable(LEAVE_ID, 'move', [
+          leaveStep(-1, '2026-11-23'),
+          leaveStep(1, '2026-11-25'),
+          leaveStep(2, '2026-11-26'),
+        ]),
+      },
+    });
+    const user = userEvent.setup();
+    screen.getByRole('button', { name: /^Annual leave/ }).focus();
+    await user.keyboard('m');
+    await user.keyboard('{ArrowRight}{ArrowRight}');
+    const preview = await screen.findByRole('region', { name: 'Change preview' });
+    await waitFor(() => expect(preview.textContent).toContain('Thu 26 Nov'));
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ leave: 'true', startsOn: '2026-11-26', endsOn: '2026-11-26' });
+  });
+
+  it('opens a bar’s History for a viewer, with no Edit and no drag (question 6)', async () => {
+    renderEditor({ canEdit: false });
+    const user = userEvent.setup();
+    const trigger = screen.getByRole('button', { name: /^CRM discovery.*Open details$/ });
+    expect(trigger.closest('[data-gesture-bar]')).toBeNull();
+    await user.click(trigger);
+    const details = await screen.findByRole('dialog', { name: 'Atlas CRM' });
+    expect(within(details).getByRole('button', { name: 'History' })).toBeTruthy();
+    expect(within(details).queryByRole('button', { name: 'Edit' })).toBeNull();
   });
 });
 

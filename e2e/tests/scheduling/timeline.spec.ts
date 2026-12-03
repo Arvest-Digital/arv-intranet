@@ -231,11 +231,11 @@ test('a viewer opens a day on the timeline from the day view, steps a day and fi
     timeline.getByRole('columnheader', { name: 'Time of day 08:00–19:00' }),
   ).toBeVisible();
 
-  // The block opens its details read only (no History for a viewer here: open owner question,
-  // kept as built).
+  // The block opens its details with History, as on the weeks board, and nothing to change (owner
+  // ruling 2026-12-03 on open question 6).
   const details = page.getByRole('dialog', { name: 'Test Project Alpha' });
   await clickToOpen(block(timeline, 'Test Project Alpha, 4h, 09:00–13:00'), details);
-  await expect(details).toContainText('The timeline is view only.');
+  await expect(details.getByRole('button', { name: 'History' })).toBeVisible();
   await expect(details.getByRole('button', { name: /Edit|Remove/ })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(details).toBeHidden();
@@ -321,6 +321,50 @@ test('a planner selects a time range in a project row to open the form filled in
   await expect(block(row, 'Test Project Alpha, 2h, 14:00–16:00')).toBeVisible();
   await expect(block(row, 'Test Project Alpha, 4h, 09:00–13:00')).toBeVisible();
   await expect(figureCell(timeline, a, nextTuesday)).toContainText('6/8');
+});
+
+test('a planner drags leave past the end of the day to the next working day, and back with the keys (schedule-effort-allocations AC-20; open question 5)', async ({
+  page,
+  baseURL,
+}) => {
+  await signIn(page, baseURL, await seedTimeline(PLANNER_PERMISSIONS));
+  await open(page, `/schedule/timeline?date=${nextWednesday}`);
+  const timeline = timelineTable(page, nextWednesday);
+  await expect(timeline).toBeVisible();
+  const leaveBlock = (table: Locator) =>
+    table.getByRole('button', { name: /^(Annual leave|Away), 8h, 09:00–17:00/ });
+  const away = leaveBlock(timeline);
+  await expect(away).toBeVisible();
+
+  // Pressed in the middle, dragged past the day's end (over the day figures), let go.
+  const box = await away.boundingBox();
+  const axisBox = await timeline.locator('thead th[data-axis]').boundingBox();
+  if (!box || !axisBox) throw new Error('no timeline geometry');
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 40, y, { steps: 4 });
+  await page.mouse.move(axisBox.x + axisBox.width + 30, y, { steps: 6 });
+  const preview = page.getByRole('region', { name: 'Change preview' });
+  await expect(preview).toContainText(dayName(addDays(nextWednesday, 1)));
+  await page.mouse.up();
+  await expect(page.getByText(/now runs/)).toBeVisible();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(leaveBlock(timeline)).toHaveCount(0);
+
+  // On Thursday now; M, ← and Enter put it back on Wednesday.
+  await page.getByRole('link', { name: 'Next day' }).click();
+  const thursday = timelineTable(page, addDays(nextWednesday, 1));
+  await expect(leaveBlock(thursday)).toBeVisible();
+  await leaveBlock(thursday).focus();
+  await page.keyboard.press('m');
+  await page.keyboard.press('ArrowLeft');
+  await expect(preview).toContainText(dayName(nextWednesday));
+  await page.keyboard.press('Enter');
+  await expect(page.getByText(/now runs/)).toBeVisible();
+  await expect(leaveBlock(thursday)).toHaveCount(0);
+  await open(page, `/schedule/timeline?date=${nextWednesday}`);
+  await expect(leaveBlock(timelineTable(page, nextWednesday))).toBeVisible();
 });
 
 test('moving the working-day start to 08:00 says what will move and moves the work with the working hours (AC-27; schedule-effort-allocations AC-07)', async ({

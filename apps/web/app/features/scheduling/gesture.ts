@@ -52,6 +52,12 @@ export type TimeScale = {
   readonly at: (clientX: number) => Instant | null;
   /** Where `span` is drawn, clipped to the window; null before layout. */
   readonly extent: (span: Span) => Extent | null;
+  /**
+   * When set, the pointer aims by steps instead of at an instant: the signed steps under `clientX`
+   * (leave on the one-day timeline: past the day's start −1, past its end +1, else 0; owner ruling
+   * 2026-12-03 on open question 5). Null before layout.
+   */
+  readonly stepAt?: (clientX: number) => number | null;
 };
 
 /** One step of each scale, as the keyboard help and the mode announcement say it (AC-19). */

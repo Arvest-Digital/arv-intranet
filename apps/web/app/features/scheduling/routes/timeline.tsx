@@ -157,29 +157,26 @@ function TimelineScreen({
   const [done, setDone] = useState<string | null>(null);
   /** Why a gesture put the allocation back (schedule-effort-allocations AC-06, AC-17). */
   const [refused, setRefused] = useState<string | null>(null);
-  // Editors get the board's editing context (schedule-effort-allocations T18): the allocation's
-  // details with Edit, Remove and History, and dragging bars by 15 minutes (ADR-0003). Viewers keep
-  // the read-only details.
-  const editing = useMemo<AllocationEditing | null>(
-    () =>
-      canEdit
-        ? {
-            canEdit,
-            today,
-            open: (state) => {
-              setDone(null);
-              setRefused(null);
-              setDialog(state);
-            },
-            openHistory: setHistory,
-            gestures: {
-              report: (notice: Notice) => {
-                setDone(notice.tone === 'done' ? notice.text : null);
-                setRefused(notice.tone === 'refused' ? notice.text : null);
-              },
-            },
-          }
-        : null,
+  // Everyone gets the board's editing context, as on the weeks board: the allocation's details with
+  // History (open question 6, 2026-12-03); editors also Edit and Remove, and drag bars by 15
+  // minutes and leave by whole days (schedule-effort-allocations T18, ADR-0003).
+  const editing = useMemo<AllocationEditing>(
+    () => ({
+      canEdit,
+      today,
+      open: (state) => {
+        setDone(null);
+        setRefused(null);
+        setDialog(state);
+      },
+      openHistory: setHistory,
+      gestures: {
+        report: (notice: Notice) => {
+          setDone(notice.tone === 'done' ? notice.text : null);
+          setRefused(notice.tone === 'refused' ? notice.text : null);
+        },
+      },
+    }),
     [canEdit, today],
   );
   /**
@@ -239,7 +236,7 @@ function TimelineScreen({
           onNew={
             canEdit
               ? () =>
-                  editing?.open({ mode: 'create', employeeId: null, startsOn: date, endsOn: null })
+                  editing.open({ mode: 'create', employeeId: null, startsOn: date, endsOn: null })
               : undefined
           }
         />

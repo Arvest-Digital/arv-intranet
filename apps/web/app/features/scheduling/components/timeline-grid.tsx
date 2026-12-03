@@ -16,7 +16,7 @@ import {
   PlaneIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import { Fragment, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useMemo, useRef, useState } from 'react';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
@@ -34,6 +34,7 @@ import {
   timelineAxis,
   timelineDay,
   timelineDayName,
+  timelineLeaveScale,
   timelineScale,
   timeSpanText,
 } from '../timeline';
@@ -42,7 +43,7 @@ import { nameCellClass, PersonName, rowClass, weekCellClass } from './board-grid
 import { DayCellContent } from './day-cell';
 import { useIsPhone } from './day-selection';
 import { GestureScope } from './gesture-island';
-import { LANE, LANE_GAP, TimelineBlockView } from './timeline-block';
+import { type BarScales, LANE, LANE_GAP, TimelineBlockView } from './timeline-block';
 
 /** What the timeline marks, each with a text label and an icon, never colour alone (sad §8). */
 export type TimelineMark =
@@ -149,18 +150,23 @@ export function TimelineGrid({
     [days],
   );
   const table = useRef<HTMLTableElement>(null);
-  const scale = useMemo(
-    () =>
-      timelineScale({
-        date,
-        axis,
-        track: () => {
-          const rect = table.current?.querySelector('thead th[data-axis]')?.getBoundingClientRect();
-          return rect ? { left: rect.left, width: rect.width } : null;
-        },
-      }),
-    [date, axis],
-  );
+  const track = useCallback(() => {
+    const rect = table.current?.querySelector('thead th[data-axis]')?.getBoundingClientRect();
+    return rect ? { left: rect.left, width: rect.width } : null;
+  }, []);
+  const scale = useMemo(() => timelineScale({ date, axis, track }), [date, axis, track]);
+  // Each person's bars: drawn against their own working hours (open questions 4 and 5).
+  const scalesOf = useMemo(() => {
+    const byPerson = new Map<string, BarScales>();
+    for (const { row } of days) {
+      const hours = row.workingHours;
+      byPerson.set(row.employee.id, {
+        work: timelineScale({ date, axis, track, hours }),
+        leave: timelineLeaveScale({ date, axis, track, hours }),
+      });
+    }
+    return byPerson;
+  }, [days, date, axis, track]);
   const phone = useIsPhone();
   const select = phone ? undefined : onSelect;
   const trackWidth = ((axis.endMinute - axis.startMinute) / 60) * MIN_HOUR_WIDTH;
@@ -220,6 +226,7 @@ export function TimelineGrid({
             day={day}
             date={date}
             axis={axis}
+            scales={scalesOf.get(row.employee.id)}
             onSelect={select}
           />
         ))}
@@ -347,6 +354,7 @@ function BlockRow({
   day,
   date,
   axis,
+  scales,
   select,
 }: {
   label: string;
@@ -356,6 +364,7 @@ function BlockRow({
   day: TimelineDay;
   date: string;
   axis: TimelineAxis;
+  scales: BarScales | undefined;
   select: ((range: TimeSpan) => void) | null;
 }) {
   const lanes = blockLanes(blocks);
@@ -380,6 +389,7 @@ function BlockRow({
               axis={axis}
               lane={lanes[i] ?? 0}
               overlaps={day.overlaps}
+              scales={scales}
             />
           ))}
         </Track>
@@ -394,12 +404,14 @@ function TimelinePerson({
   day,
   date,
   axis,
+  scales,
   onSelect,
 }: {
   row: TimelinePersonRow;
   day: TimelineDay;
   date: string;
   axis: TimelineAxis;
+  scales: BarScales | undefined;
   onSelect: ((selection: TimeSelection) => void) | undefined;
 }) {
   const name = row.employee.fullName;
@@ -425,6 +437,7 @@ function TimelinePerson({
           day={day}
           date={date}
           axis={axis}
+          scales={scales}
           select={selectIn(project.id)}
         />
       ))}
@@ -441,6 +454,7 @@ function TimelinePerson({
         day={day}
         date={date}
         axis={axis}
+        scales={scales}
         select={null}
       />
     </TableBody>

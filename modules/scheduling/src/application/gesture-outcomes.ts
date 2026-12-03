@@ -1,6 +1,7 @@
 import { requirePermission, Today } from '@arv/kernel';
 import { Effect, Either, Option } from 'effect';
 import type { AllocationId, IsoDate } from '../domain/allocation';
+import { addDays } from '../domain/capacity';
 import { changeLeave } from '../domain/effort-allocation';
 import {
   AllocationNotFound,
@@ -66,6 +67,22 @@ const windowOf = (
 };
 
 /**
+ * How far leave reaches on the one-day timeline, in calendar days each way (owner ruling
+ * 2026-12-03 on open question 5, ADR-0003 «Leave on the timeline»). Leave moves by whole working
+ * days, so a window of one day would list no position for a one-day leave: its table covers a week
+ * to each side instead. The pointer steps it one working day past the day's edge; the keys go on.
+ */
+export const TIMELINE_LEAVE_REACH_DAYS = 7;
+
+const leaveWindowOf = (scale: Scale, window: GestureWindow): GestureWindow =>
+  scale === 'quarter'
+    ? {
+        from: addDays(window.from, -TIMELINE_LEAVE_REACH_DAYS),
+        to: addDays(window.to, TIMELINE_LEAVE_REACH_DAYS),
+      }
+    : window;
+
+/**
  * Critical flow «gesture» (schedule-effort-allocations ADR-0003; AC-06, AC-08–AC-10): every
  * position one gesture on one allocation can reach in the view's window at its scale, computed
  * once at gesture start. Read only; the drop is `changeAllocation`, recomputed on fresh data.
@@ -78,23 +95,27 @@ const windowOf = (
  *   exactly on the data it was computed from. Leave positions run the leave save and its reflow.
  * - Redaction as the board: positions name only work allocations (leave is never reflowed into
  *   `shifted`), so no leave type shows; edit-allocations sees employment ends.
+ * - Leave on the `quarter` scale is served over `TIMELINE_LEAVE_REACH_DAYS` each side of the day.
  */
 export const getGestureOutcomes = (id: AllocationId, query: GestureOutcomesQuery) =>
   Effect.gen(function* () {
     yield* requirePermission(EDIT_ALLOCATIONS);
     const today = yield* (yield* Today).date;
     const window = yield* windowOf(today, query);
+    // Read wide enough for leave on the timeline; work keeps the view's window.
+    const leaveWindow = leaveWindowOf(query.scale, window);
 
     const found = yield* (yield* AllocationRepository).findAllocation(id);
     if (Option.isNone(found)) return yield* new AllocationNotFound({ allocationId: id });
     const queue = yield* readQueue(found.value.allocation.employeeId, today, [
-      window.from,
-      window.to,
+      leaveWindow.from,
+      leaveWindow.to,
     ]);
     const current = queue.all.find((a) => a.id === id);
     if (current === undefined) return yield* new AllocationNotFound({ allocationId: id });
 
     let positions: ReadonlyArray<GestureStep>;
+    let served = window;
     if (current.kind === 'work') {
       positions = workGestureOutcomes({
         queue: queue.work,
@@ -109,7 +130,8 @@ export const getGestureOutcomes = (id: AllocationId, query: GestureOutcomesQuery
       // The queue reads the project of every allocation it holds.
       if (project === undefined) return yield* Effect.dieMessage(`project of ${id} not read`);
       const ctx = queue.leaveContext(project);
-      positions = leavePositions(current, query.kind, window, queue.calendar).map((position) => {
+      served = leaveWindow;
+      positions = leavePositions(current, query.kind, served, queue.calendar).map((position) => {
         const changed = changeLeave(
           current,
           current.version,
@@ -134,8 +156,8 @@ export const getGestureOutcomes = (id: AllocationId, query: GestureOutcomesQuery
       version: current.version,
       kind: query.kind,
       scale: query.scale,
-      from: window.from,
-      to: window.to,
+      from: served.from,
+      to: served.to,
       positions,
     };
     return table;

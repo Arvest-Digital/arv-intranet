@@ -294,8 +294,12 @@ const workTarget = (bar: AllocationBar, row: BarsRow, to: string): GestureTarget
   endInWindow: lastWorkDay(bar) <= to,
 });
 
-/** A leave bar as the gesture layer sees it: whole days (D-11). */
-const leaveTarget = (leave: LeaveBar, row: BarsRow, to: string): GestureTarget => ({
+/** A leave bar as the gesture layer sees it: whole days (D-11). Its end has a handle up to `to`. */
+export const leaveTarget = (
+  leave: LeaveBar,
+  row: Pick<BarsRow, 'employee'>,
+  to: string,
+): GestureTarget => ({
   allocationId: leave.id,
   version: leave.version,
   leave: true,
