@@ -308,7 +308,7 @@ describe('an employee creates their own work on a member project (AC-03, AC-04)'
 
     const preview = await send(
       'GET',
-      `/scheduling/layout-preview?employeeId=${s.olena.id}&projectId=${s.atlas.id}&startsOn=${MON}&startsAtMinute=540&estimateMinutes=480`,
+      `/scheduling/layout-preview?employeeId=${s.olena.id}&projectId=${s.atlas.id}&startsOn=${MON}&startsAtMinute=540&estimateMinutes=540`,
       s.ownerToken,
     );
     expect(preview.status, await preview.clone().text()).toBe(200);
@@ -318,7 +318,7 @@ describe('an employee creates their own work on a member project (AC-03, AC-04)'
     const saved = (await body(AllocationSaveResult, res)).allocation;
     expect(saved).toMatchObject({
       startsAt: { date: MON, minute: 540 },
-      estimateMinutes: 8 * H,
+      estimateMinutes: 9 * H,
       version: 1,
       lastChangedBy: { id: s.owner.id },
     });
