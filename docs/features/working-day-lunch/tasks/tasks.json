@@ -1,0 +1,198 @@
+{
+  "slug": "working-day-lunch",
+  "tasks": [
+    {
+      "id": "T01",
+      "title": "Accept ADR-0001 (window and lunch owned by org, lunch once per day, work minutes per piece); update ARCHITECTURE.md, CONTEXT.md and supersede pointers",
+      "layer": "docs",
+      "deps": [],
+      "acs": ["AC-01", "AC-02", "AC-03", "AC-04"],
+      "dod": "ADR-0001 Accepted, with open question 1 ruled or the default confirmed. ARCHITECTURE.md describes the window (start + capacity + lunch, from OrgApi terms) and `work_minutes`; `pnpm check:modules` passes with the graph unchanged. CONTEXT.md «working hours» amended. Supersede pointers on the items of BRIEF §4.",
+      "files_hint": [
+        "docs/features/working-day-lunch/adr/0001-widen-the-working-window-by-a-lunch-hour-and-store-work-minutes-per-piece.md",
+        "ARCHITECTURE.md",
+        "CONTEXT.md",
+        "docs/features/schedule-daily-view/PRD.md",
+        "docs/features/schedule-daily-view/BRIEF.md",
+        "docs/features/schedule-effort-allocations/BRIEF.md",
+        "docs/features/schedule-effort-allocations/adr/0001-lay-out-allocations-from-start-and-estimate-in-a-per-person-queue.md"
+      ],
+      "estimate": "S",
+      "stage": "S1",
+      "status": "todo"
+    },
+    {
+      "id": "T02",
+      "title": "Org domain: LUNCH_MINUTES, workingDayEnd = start + capacity + lunch, midnight check with lunch, ResourceTerms.lunchMinutes",
+      "layer": "domain",
+      "deps": ["T01"],
+      "acs": ["AC-01", "AC-12", "AC-13"],
+      "dod": "Domain tests: 40h/5 from 09:00 ends 18:00, 20h/5 ends 14:00, start 15:15 + 8h refused, unchanged stored hours past 24:00 still save. OrgApi terms carry `lunchMinutes: 60`. `pnpm lint && pnpm typecheck && pnpm test` clean",
+      "files_hint": [
+        "modules/org/src/domain/employee-record.ts",
+        "modules/org/src/domain/employee-record.test.ts",
+        "modules/org/src/application/org-api.ts",
+        "modules/org/src/http/presenter.test.ts"
+      ],
+      "estimate": "S",
+      "stage": "S1",
+      "status": "todo"
+    },
+    {
+      "id": "T03",
+      "title": "Scheduling domain: the window and the once-per-day lunch rule in the work calendar, layout and estimateUntil; DayPiece.workMinutes",
+      "layer": "domain",
+      "deps": ["T01"],
+      "acs": ["AC-02", "AC-03", "AC-04", "AC-08", "AC-10"],
+      "dod": "Domain tests: every BRIEF example (D-04, AC-03, 4h/day), two pieces a day never above capacity, a start after the half, window cut at 24:00, part-timer end off the grid, `estimateUntil(layout(...).end) === estimate` outside the lunch hour and the half inside it. `pnpm lint && pnpm typecheck && pnpm test` clean",
+      "files_hint": [
+        "modules/scheduling/src/domain/work-calendar.ts",
+        "modules/scheduling/src/domain/work-calendar.test.ts",
+        "modules/scheduling/src/domain/working-hours.ts",
+        "modules/scheduling/src/domain/working-hours.test.ts",
+        "modules/scheduling/src/domain/layout.ts",
+        "modules/scheduling/src/domain/layout.test.ts"
+      ],
+      "estimate": "L",
+      "stage": "S1",
+      "status": "todo"
+    },
+    {
+      "id": "T04",
+      "title": "Scheduling domain: reflow cuts and joins, gesture outcomes, import queue, employment-end trim and load read work minutes",
+      "layer": "domain",
+      "deps": ["T03"],
+      "acs": ["AC-04", "AC-05", "AC-10"],
+      "dod": "Every `endsAtMinute − startsAtMinute` on a work piece replaced by its work minutes; cut pieces recompute them by the T03 rule. Tests: ripple and split across a lunch piece, `hasFreeTimeBetween` false on a full day, gesture outcome table matches the save around the half, load of an old 09:00–17:00 piece still 8h. `pnpm lint && pnpm typecheck && pnpm test` clean",
+      "files_hint": [
+        "modules/scheduling/src/domain/reflow.ts",
+        "modules/scheduling/src/domain/reflow.test.ts",
+        "modules/scheduling/src/domain/gesture-outcomes.ts",
+        "modules/scheduling/src/domain/gesture-outcomes.test.ts",
+        "modules/scheduling/src/domain/import-queue.ts",
+        "modules/scheduling/src/domain/effort-allocation.ts",
+        "modules/scheduling/src/domain/capacity.ts",
+        "modules/scheduling/src/domain/capacity.test.ts"
+      ],
+      "estimate": "L",
+      "stage": "S1",
+      "status": "todo"
+    },
+    {
+      "id": "T05",
+      "title": "Add scheduling.allocation_segments.work_minutes (nullable) and its backfill through drizzle-generated migrations; adapter and history snapshot",
+      "layer": "migration",
+      "deps": ["T03"],
+      "acs": ["AC-05", "AC-11"],
+      "dod": "ADD COLUMN by `pnpm db:generate`, backfill by `drizzle-kit generate --custom`; `pnpm db:generate` then reports no changes, `pnpm db:migrate` and `pnpm db:status` clean. Adapter writes and reads `work_minutes`, falls back to the wall length on null. Integration test: backfill gives the wall length, leave stays null. `pnpm test:integration` clean",
+      "files_hint": [
+        "modules/scheduling/src/infrastructure/schema.ts",
+        "modules/scheduling/src/infrastructure/drizzle-allocation-repository.ts",
+        "modules/scheduling/src/infrastructure/history-snapshot.ts",
+        "modules/scheduling/src/infrastructure/history-snapshot.test.ts",
+        "packages/migrations/drizzle/",
+        "apps/api/test/integration/scheduling/work-minutes-migration.test.ts"
+      ],
+      "estimate": "M",
+      "stage": "S1",
+      "status": "todo"
+    },
+    {
+      "id": "T06",
+      "title": "Scheduling reads and writes: calendars from OrgApi lunchMinutes, free time trimmed to free capacity, LayoutPiece.minutes and DayCell.workingHours, redacted estimate by work minutes",
+      "layer": "ports",
+      "deps": ["T02", "T04", "T05"],
+      "acs": ["AC-01", "AC-02", "AC-05", "AC-06", "AC-07", "AC-14"],
+      "dod": "Calendars built with `lunchMinutes` in queue, events, import preview, day view and timeline. Timeline: full day without free time, 09:00–13:00 booked gives 4h free, leave fills 09:00–18:00. Board and history cut the estimate by work minutes; redaction matrix row for a cut lunch piece. Contracts additive, openapi delta written. `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean",
+      "files_hint": [
+        "modules/scheduling/src/application/allocations/queue.ts",
+        "modules/scheduling/src/application/allocations/events.ts",
+        "modules/scheduling/src/application/import-preview.ts",
+        "modules/scheduling/src/application/day-view.ts",
+        "modules/scheduling/src/application/timeline.ts",
+        "modules/scheduling/src/application/board.ts",
+        "modules/scheduling/src/application/history.ts",
+        "modules/scheduling/src/http/presenter.ts",
+        "modules/scheduling/src/http/day-view-presenter.ts",
+        "packages/contracts/src/scheduling/reads.ts",
+        "apps/api/test/integration/scheduling/timeline.test.ts",
+        "apps/api/test/integration/redaction/matrix.test.ts",
+        "docs/features/working-day-lunch/contracts/openapi.yaml"
+      ],
+      "estimate": "L",
+      "stage": "S1",
+      "status": "todo"
+    },
+    {
+      "id": "T07",
+      "title": "One-off re-layout from today for every person over the new window (release command through the terms-change reflow)",
+      "layer": "app",
+      "deps": ["T06"],
+      "acs": ["AC-11"],
+      "dod": "The command lays out every person's work from today with estimates kept; pieces before today untouched; each moved allocation gets a `reflowed` entry; a second run changes nothing. Integration test on a 09:00–17:00 layout. `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean",
+      "files_hint": [
+        "modules/scheduling/src/application/schedule-reflow-hook.ts",
+        "modules/scheduling/src/application/scheduling-api.ts",
+        "apps/api/test/integration/scheduling/event-reflow.test.ts"
+      ],
+      "estimate": "M",
+      "stage": "S2",
+      "status": "todo"
+    },
+    {
+      "id": "T08",
+      "title": "Web: day view cells and timeline read the window and piece minutes from the api; org dialog shows the window",
+      "layer": "ui",
+      "deps": ["T06"],
+      "acs": ["AC-01", "AC-02", "AC-06", "AC-07", "AC-09", "AC-10", "AC-13"],
+      "dod": "Web tests: 14:00 lies 5/9 into an 09:00–18:00 cell, a 09:00–18:00 block reads «8h», band 09:00–18:00, selection 09:00–18:00 offers 9h, org dialog live hint and record show 09:00–18:00, no lunch field. Light and dark, 1280 and 1920 px. `pnpm lint && pnpm typecheck && pnpm test` clean",
+      "files_hint": [
+        "apps/web/app/features/scheduling/day-view.ts",
+        "apps/web/app/features/scheduling/day-view.test.ts",
+        "apps/web/app/features/scheduling/timeline.ts",
+        "apps/web/app/features/scheduling/timeline.test.ts",
+        "apps/web/app/features/scheduling/components/timeline-grid.tsx",
+        "apps/web/app/features/scheduling/components/timeline-block.tsx",
+        "apps/web/app/features/scheduling/components/my-timeline-list.tsx",
+        "apps/web/app/features/org/employee-record.ts",
+        "apps/web/app/features/org/components/employee-record-dialog.tsx"
+      ],
+      "estimate": "M",
+      "stage": "S2",
+      "status": "todo"
+    },
+    {
+      "id": "T09",
+      "title": "E2E: full day to 18:00, part day, resize across the half, free time and leave on the timeline, org working hours",
+      "layer": "tests",
+      "deps": ["T07", "T08"],
+      "acs": ["AC-01", "AC-02", "AC-03", "AC-06", "AC-07", "AC-09", "AC-10"],
+      "dod": "`pnpm test:e2e` clean with the 17:00 assertions updated. `pnpm test:all` clean",
+      "files_hint": [
+        "e2e/tests/scheduling/timeline.spec.ts",
+        "e2e/tests/scheduling/day-view.spec.ts",
+        "e2e/tests/scheduling/effort-allocations.spec.ts",
+        "e2e/tests/scheduling/gestures.spec.ts"
+      ],
+      "estimate": "M",
+      "stage": "S3",
+      "status": "todo"
+    },
+    {
+      "id": "T10",
+      "title": "Release notes and runbook (migrate, deploy, run the re-layout), fold the openapi delta and ARCHITECTURE.md",
+      "layer": "docs",
+      "deps": ["T09"],
+      "acs": [],
+      "dod": "Runbook lists the order and the count of records whose window passes 24:00. Release notes reviewed by the owner. Openapi delta folded; `info.version` bumped.",
+      "files_hint": [
+        "docs/features/working-day-lunch/release.md",
+        "docs/features/resource-scheduling/contracts/openapi.yaml",
+        "ARCHITECTURE.md"
+      ],
+      "estimate": "S",
+      "stage": "S3",
+      "status": "todo"
+    }
+  ]
+}
