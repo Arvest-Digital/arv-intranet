@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { Alert } from '~/shared/ui/alert';
 import { Button } from '~/shared/ui/button';
 import type { Notice } from '../gesture';
+import type { TimeSelection } from '../timeline';
 import { AllocationDialog, type AllocationDialogState, type Resource } from './allocation-dialog';
 import {
   type AllocationEditing,
@@ -45,8 +46,10 @@ function NoticeLine({ notice, onDismiss }: { notice: Notice; onDismiss: () => vo
 
 /**
  * Provides the editing context for the own schedule's grids when `canEdit`, with the form, the
- * history panel and the line that tells how a change ended (`children` places it). Without
- * `canEdit` (AC-13, or a read that offers nothing) it renders `children` alone, as before.
+ * history panel and the line that tells how a change ended (`children` places it). `children` also
+ * gets the own timeline's time-range selection (AC-03, as the board timeline's AC-12): «New
+ * allocation» from the range's start with its length as the estimate. Without `canEdit` (AC-13,
+ * or a read that offers nothing) it renders `children` alone, as before, with no selection.
  */
 export function OwnScheduleEditing({
   canEdit,
@@ -60,7 +63,10 @@ export function OwnScheduleEditing({
   /** What «New allocation» may offer: filtered to those open on the start date by the form. */
   projectOptions: ReadonlyArray<ProjectOption>;
   today: string;
-  children: (notice: React.ReactNode) => React.ReactNode;
+  children: (
+    notice: React.ReactNode,
+    selectTime: ((selection: TimeSelection) => void) | undefined,
+  ) => React.ReactNode;
 }) {
   const [dialog, setDialog] = useState<AllocationDialogState | null>(null);
   const [history, setHistory] = useState<HistoryTarget | null>(null);
@@ -103,10 +109,34 @@ export function OwnScheduleEditing({
     [canEdit, today, person],
   );
 
-  if (!canEdit) return <>{children(null)}</>;
+  /**
+   * A time range selected on the own timeline: «New allocation» from its start, its length the
+   * estimate; a project row's project is kept when the read offers it (the form drops it when it
+   * closed before the start date), as the board timeline keeps an open work project.
+   */
+  const selectTime = (selection: TimeSelection) => {
+    setNotice(null);
+    setDialog({
+      mode: 'create',
+      employeeId: person.id,
+      startsOn: selection.date,
+      endsOn: null,
+      startsAtMinute: selection.startMinute,
+      estimateMinutes: selection.endMinute - selection.startMinute,
+      projectId: projectOptions.some((p) => p.id === selection.projectId)
+        ? selection.projectId
+        : null,
+      fromSelection: true,
+    });
+  };
+
+  if (!canEdit) return <>{children(null, undefined)}</>;
   return (
     <AllocationEditingContext.Provider value={editing}>
-      {children(notice ? <NoticeLine notice={notice} onDismiss={() => setNotice(null)} /> : null)}
+      {children(
+        notice ? <NoticeLine notice={notice} onDismiss={() => setNotice(null)} /> : null,
+        selectTime,
+      )}
       <AllocationDialog
         state={dialog}
         resources={[person]}
@@ -133,8 +163,17 @@ export function OwnScheduleEditing({
   );
 }
 
-/** «New allocation» for the employee from today (AC-03); desktop only, nothing without editing. */
-export function NewOwnAllocationButton({ className }: { className?: string }) {
+/**
+ * «New allocation» for the employee (AC-03), from `startsOn` (the timeline's day) or today;
+ * desktop only, nothing without editing.
+ */
+export function NewOwnAllocationButton({
+  className,
+  startsOn = null,
+}: {
+  className?: string;
+  startsOn?: string | null;
+}) {
   const editing = useAllocationEditing();
   if (!editing?.canEdit) return null;
   return (
@@ -142,9 +181,7 @@ export function NewOwnAllocationButton({ className }: { className?: string }) {
       size="sm"
       aria-haspopup="dialog"
       className={className}
-      onClick={() =>
-        editing.open({ mode: 'create', employeeId: null, startsOn: null, endsOn: null })
-      }
+      onClick={() => editing.open({ mode: 'create', employeeId: null, startsOn, endsOn: null })}
     >
       <PlusIcon aria-hidden="true" />
       New allocation

@@ -128,7 +128,8 @@ const laneHeight = (lanes: number) => LANE_GAP + Math.max(1, lanes) * (LANE + LA
  * editing context) the rows sit in the shared gesture layer at 15 minutes (ADR-0003): a press on a
  * bar drags it, or its right edge. With `onSelect`, a press and drag on empty space in a person's
  * summary or project row selects a time range on the 15-minute grid (AC-12); viewers and phones get
- * none. The own timeline (AC-30) draws its one row under its own `label`, read only.
+ * none. The own timeline (AC-30) draws its one row under its own `label`: read only, or with
+ * `canEdit` in the own schedule's editing context and selection (own-schedule-editing AC-01).
  */
 export function TimelineGrid({
   data,

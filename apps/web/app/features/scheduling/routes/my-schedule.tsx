@@ -101,7 +101,8 @@ async function failed(result: Extract<ApiResult<unknown>, { ok: false }>, reques
  * week by default (`from`, `weeks`); with `zoom=day` day by day over 1–4 weeks, two by default and
  * one on a phone (schedule-daily-view AC-12, flow 8). A login not linked to an employee record gets
  * AC-18's explanation, in every zoom (AC-04). With `zoom=timeline` one day (`date`, today when
- * absent) on the own timeline, read only (AC-30, flow 10 own branch); a day the api refuses as out
+ * absent) on the own timeline (AC-30, flow 10 own branch), editable with `canEdit`
+ * (own-schedule-editing AC-01); a day the api refuses as out
  * of range gets the day view's explanation (AC-03).
  */
 export async function loader({ request, context }: Route.LoaderArgs) {
@@ -420,63 +421,83 @@ export default function MyScheduleRoute({ loaderData }: Route.ComponentProps) {
 
 /**
  * One day of the own schedule on the timeline (schedule-daily-view AC-30): the own working hours,
- * allocations at their times, the own leave type, overlaps and overbooking, read only. Desktop
- * draws the board's time axis with the one row (AC-21's layout); a phone (390 px) gets the day as a
- * vertical list of time blocks (PRD §6 Device support). Steps one day at a time within the day
- * view's limits (AC-02).
+ * allocations at their times, the own leave type, overlaps and overbooking. Desktop draws the
+ * board's time axis with the one row (AC-21's layout); a phone (390 px) gets the day as a vertical
+ * list of time blocks (PRD §6 Device support), read only. Steps one day at a time within the day
+ * view's limits (AC-02). With `canEdit` (own-schedule-editing AC-01–AC-03, AC-06, AC-14) the
+ * desktop row sits in the board timeline's editing context: bars drag and resize by 15 minutes, a
+ * time range selected on empty space opens «New allocation» with the person fixed, and a bar's
+ * details offer Edit, Remove and History; leave stays as it is (AC-08).
  */
 function MyTimelineScreen({ today, timeline }: { today: string; timeline: MyTimelineByPerson }) {
-  const { date, row } = timeline;
+  const { date, row, canEdit } = timeline;
   const nav = dayNav(today, date);
   const team = row.employee.team?.name ?? 'No team';
   const dayLabel = timelineDayName(date);
   return (
-    <main className="flex flex-col gap-4">
-      <Heading>
-        {row.employee.fullName} · {team}
-        <span className="sm:hidden"> · read-only</span>
-      </Heading>
-      <div className="flex flex-wrap items-center gap-1">
-        <ZoomSwitch zoom="timeline" from={mondayOf(date)} today={today} day={date} />
-        <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />
-        {/* One group that never splits: previous, today, next and the day they step. */}
-        <div data-day-steps className="flex items-center gap-1">
-          <Step to={nav.prev === null ? null : myTimelineHref(nav.prev)} label="Previous day">
-            <ChevronLeftIcon aria-hidden="true" />
-          </Step>
-          <Step to={nav.today === null ? null : myTimelineHref(null)}>Today</Step>
-          <Step to={nav.next === null ? null : myTimelineHref(nav.next)} label="Next day">
-            <ChevronRightIcon aria-hidden="true" />
-          </Step>
-          <span className="num mx-1 ml-2 text-[13px] whitespace-nowrap" aria-live="polite">
-            {dayLabel}
-          </span>
-        </div>
-      </div>
-      <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:hidden">
-        {/* Read only: the region is the tab stop that lets the keyboard scroll it (WCAG 2.1.1). */}
-        <section
-          aria-label="My timeline"
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region needs a tab stop
-          tabIndex={0}
-          className="overflow-x-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
-        >
-          <TimelineGrid data={{ date, rows: [row] }} label={`My timeline for ${dayLabel}`} />
-          {nothingOn({ date, rows: [row] }) ? (
-            <p
-              role="status"
-              className="sticky left-0 w-max px-4 py-2.5 text-sm text-muted-foreground"
+    <OwnScheduleEditing
+      canEdit={canEdit}
+      employee={row.employee}
+      projectOptions={timeline.projectOptions}
+      today={today}
+    >
+      {(notice, selectTime) => (
+        <main className="flex flex-col gap-4">
+          <Heading>
+            {row.employee.fullName} · {team}
+            <span className="sm:hidden"> · read-only</span>
+          </Heading>
+          {notice}
+          <div className="flex flex-wrap items-center gap-1">
+            <ZoomSwitch zoom="timeline" from={mondayOf(date)} today={today} day={date} />
+            <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />
+            {/* One group that never splits: previous, today, next and the day they step. */}
+            <div data-day-steps className="flex items-center gap-1">
+              <Step to={nav.prev === null ? null : myTimelineHref(nav.prev)} label="Previous day">
+                <ChevronLeftIcon aria-hidden="true" />
+              </Step>
+              <Step to={nav.today === null ? null : myTimelineHref(null)}>Today</Step>
+              <Step to={nav.next === null ? null : myTimelineHref(nav.next)} label="Next day">
+                <ChevronRightIcon aria-hidden="true" />
+              </Step>
+              <span className="num mx-1 ml-2 text-[13px] whitespace-nowrap" aria-live="polite">
+                {dayLabel}
+              </span>
+            </div>
+            <NewOwnAllocationButton className="ml-auto max-sm:hidden" startsOn={date} />
+          </div>
+          <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:hidden">
+            {/* Read only, nothing inside takes the focus: the region itself is the tab stop that
+            lets the keyboard scroll it (WCAG 2.1.1). Editable, its bars do. */}
+            <section
+              aria-label="My timeline"
+              tabIndex={canEdit ? undefined : 0}
+              className="overflow-x-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
             >
-              No allocations on this day.
-            </p>
-          ) : null}
-        </section>
-        <TimelineLegend />
-      </div>
-      <p className="text-xs text-muted-foreground max-sm:hidden">{READ_ONLY_NOTE}</p>
-      <div className="sm:hidden">
-        <MyTimelineList data={timeline} />
-      </div>
-    </main>
+              <TimelineGrid
+                data={{ date, rows: [row] }}
+                label={`My timeline for ${dayLabel}`}
+                onSelect={selectTime}
+              />
+              {nothingOn({ date, rows: [row] }) ? (
+                <p
+                  role="status"
+                  className="sticky left-0 w-max px-4 py-2.5 text-sm text-muted-foreground"
+                >
+                  No allocations on this day.
+                </p>
+              ) : null}
+            </section>
+            <TimelineLegend />
+          </div>
+          {canEdit ? null : (
+            <p className="text-xs text-muted-foreground max-sm:hidden">{READ_ONLY_NOTE}</p>
+          )}
+          <div className="sm:hidden">
+            <MyTimelineList data={timeline} />
+          </div>
+        </main>
+      )}
+    </OwnScheduleEditing>
   );
 }
