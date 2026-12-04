@@ -9,6 +9,7 @@ export const ProjectsErrorCode = Schema.Literal(
   'projects.project_not_found',
   'projects.project_closed',
   'projects.closing_confirmation_required',
+  'projects.member_not_found',
 );
 export type ProjectsErrorCode = typeof ProjectsErrorCode.Type;
 
@@ -20,6 +21,7 @@ export const ProjectsErrorCodes = {
   projectNotFound: 'projects.project_not_found',
   projectClosed: 'projects.project_closed',
   closingConfirmationRequired: 'projects.closing_confirmation_required',
+  memberNotFound: 'projects.member_not_found',
 } as const satisfies Record<string, ProjectsErrorCode>;
 
 /** `details` of `projects.close_date_in_past` (OpenAPI `RuleViolations`, AC-25). */
