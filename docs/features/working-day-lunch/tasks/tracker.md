@@ -5,7 +5,7 @@
 | # | Task | Stage | Layer | Owner | Estimate | Blocked by | Status |
 |---|---|---|---|---|---|---|---|
 | [T01](./t01-adr-window-plus-one-hour.md) | Accept ADR-0001 (window = start + capacity + 60, owned by org; overbooking above the window); update ARCHITECTURE.md, CONTEXT.md and supersede pointers | S1 | docs | TBD lead | S | — | done |
-| [T02](./t02-org-window-end.md) | Org domain: WORKING_DAY_RESERVE_MINUTES, workingDayEnd = start + capacity + 60, midnight check with the hour, ResourceTerms.reserveMinutes | S1 | domain | TBD lead | S | T01 | todo |
+| [T02](./t02-org-window-end.md) | Org domain: WORKING_DAY_RESERVE_MINUTES, workingDayEnd = start + capacity + 60, midnight check with the hour, ResourceTerms.reserveMinutes | S1 | domain | TBD lead | S | T01 | done |
 | [T03](./t03-scheduling-window-from-terms.md) | Scheduling: work calendar and working hours = start + capacity + reserve from OrgApi terms (cut at 24:00) in every calendar; DayCell.workingHours on the wire | S1 | app | TBD lead | M | T02 | todo |
 | [T04](./t04-overbooking-above-the-window.md) | Scheduling domain: a day is overbooked above its window (capacity + reserve), a week above capacity + reserve per day with capacity (open question 1, ruled C2) | S1 | domain | TBD lead | S | T02 | todo |
 | [T05](./t05-web-window-and-overbooking.md) | Web: day view reads the window from DayCell.workingHours; org form hint shows the window; overbooking texts and popover follow the rule | S2 | ui | TBD lead | M | T03, T04 | todo |

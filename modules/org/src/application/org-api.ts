@@ -1,7 +1,7 @@
 import type { EmployeeId, UserId } from '@arv/kernel';
 import { Context, Effect, Layer, Option } from 'effect';
 import type { CalendarDate, IsoWeekday } from '../domain/calendar';
-import type { EmployeeRecord } from '../domain/employee-record';
+import { type EmployeeRecord, WORKING_DAY_RESERVE_MINUTES } from '../domain/employee-record';
 import type { DuplicateTeamName, ImportedRecordInvalid } from '../domain/errors';
 import type { TeamId } from '../domain/team';
 import { importOrgRecords, type OrgImport } from './import';
@@ -23,10 +23,15 @@ export interface ResourceTerms {
   readonly employmentStart: CalendarDate | null;
   readonly employmentEnd: CalendarDate | null;
   /**
-   * The stored working-day start, minutes from midnight (540 = 09:00); working hours are this plus
-   * the daily capacity (schedule-daily-view AC-27).
+   * The stored working-day start, minutes from midnight (540 = 09:00); the working window is this
+   * plus the daily capacity plus `reserveMinutes` (working-day-lunch ADR-0001 B1).
    */
   readonly workingDayStart: number;
+  /**
+   * The reserve on top of the daily capacity that widens the working window (60 for everyone,
+   * `WORKING_DAY_RESERVE_MINUTES`); capacity itself stays contract hours ÷ working days.
+   */
+  readonly reserveMinutes: number;
 }
 
 /** A company-wide non-working date (US-09). */
@@ -131,6 +136,7 @@ const toResourceTerms = (record: EmployeeRecord): ResourceTerms => ({
   employmentStart: record.employmentStart,
   employmentEnd: record.employmentEnd,
   workingDayStart: record.workingDayStart,
+  reserveMinutes: WORKING_DAY_RESERVE_MINUTES,
 });
 
 export const OrgApiLive = Layer.effect(

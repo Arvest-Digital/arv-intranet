@@ -384,9 +384,10 @@ describe('working-day start (schedule-daily-view AC-27, AC-27b, flow 12)', () =>
       body: { fullName: 'Test User 3', contractMinutes: 2400 },
     });
     expect(plain.status).toBe(201);
+    // The window end: start + capacity + the reserve hour (working-day-lunch AC-01).
     expect(await recordOf(plain)).toMatchObject({
       workingDayStartMinute: 540,
-      workingDayEndMinute: 1020,
+      workingDayEndMinute: 1080,
     });
 
     const early = await call('/org/employee-records', {
@@ -397,7 +398,7 @@ describe('working-day start (schedule-daily-view AC-27, AC-27b, flow 12)', () =>
     expect(early.status).toBe(201);
     expect(await recordOf(early)).toMatchObject({
       workingDayStartMinute: 480,
-      workingDayEndMinute: 960,
+      workingDayEndMinute: 1020,
     });
 
     const incomplete = await call('/org/employee-records', {
@@ -411,7 +412,7 @@ describe('working-day start (schedule-daily-view AC-27, AC-27b, flow 12)', () =>
     });
   });
 
-  it('AC-27: PATCH 08:00 saves working hours 08:00–16:00, capacity unchanged', async () => {
+  it('AC-27: PATCH 08:00 saves the window 08:00–17:00, capacity unchanged', async () => {
     const { manager } = await setup();
     const row = await seedOne(manager.id);
 
@@ -421,7 +422,7 @@ describe('working-day start (schedule-daily-view AC-27, AC-27b, flow 12)', () =>
     const saved = await recordOf(res);
     expect(saved).toMatchObject({
       workingDayStartMinute: 480,
-      workingDayEndMinute: 960,
+      workingDayEndMinute: 1020,
       contractMinutes: 2400,
       workingDays: [1, 2, 3, 4, 5],
       version: 2,
@@ -491,39 +492,72 @@ describe('working-day start (schedule-daily-view AC-27, AC-27b, flow 12)', () =>
     });
   });
 
-  it('AC-27b: an end off a 15-minute step is accepted and shown exactly (09:00 + 6 h 24 min)', async () => {
+  it('AC-27b: an end off a 15-minute step is accepted and shown exactly (09:00 + 6 h 24 min + 1 h)', async () => {
     const { manager } = await setup();
     const row = await seedOne(manager.id);
     const res = await patch(manager.token, row.id, { version: 1, contractMinutes: 1920 });
     expect(res.status).toBe(200);
     expect(await recordOf(res)).toMatchObject({
       workingDayStartMinute: 540,
-      workingDayEndMinute: 924,
+      workingDayEndMinute: 984,
     });
   });
 
   it('T14 review: a record stored past 24:00 takes a rename; its hours are re-checked when changed', async () => {
     const { manager } = await setup();
-    // 60 h over Monday–Wednesday from the backfilled 09:00 ends at 29:00.
+    // 60 h over Monday–Wednesday from the backfilled 09:00: the window ends at 30:00.
     const row = await seedOne(manager.id, { contractMinutes: 3600, workingDays: [1, 2, 3] });
 
     const renamed = await patch(manager.token, row.id, { version: 1, fullName: 'Test User 9' });
     expect(renamed.status).toBe(200);
     expect(await recordOf(renamed)).toMatchObject({
       fullName: 'Test User 9',
-      workingDayEndMinute: 1740,
+      workingDayEndMinute: 1800,
     });
 
     const hours = await patch(manager.token, row.id, { version: 2, contractMinutes: 3540 });
     expect(hours.status).toBe(400);
     expect((await errorOf(hours)).details).toEqual({ rules: ['working_day_ends_after_midnight'] });
 
-    const fixed = await patch(manager.token, row.id, { version: 2, workingDayStartMinute: 240 });
+    const fixed = await patch(manager.token, row.id, { version: 2, workingDayStartMinute: 180 });
     expect(fixed.status).toBe(200);
     expect(await recordOf(fixed)).toMatchObject({
-      workingDayStartMinute: 240,
+      workingDayStartMinute: 180,
       workingDayEndMinute: 1440,
     });
+  });
+
+  it('working-day-lunch AC-10: 15:15 + 8 h + 1 h is refused; 15:00 ends the window at 24:00', async () => {
+    const { manager } = await setup();
+    const row = await seedOne(manager.id);
+
+    const late = await patch(manager.token, row.id, { version: 1, workingDayStartMinute: 915 });
+    expect(late.status).toBe(400);
+    expect((await errorOf(late)).details).toEqual({ rules: ['working_day_ends_after_midnight'] });
+
+    const fits = await patch(manager.token, row.id, { version: 1, workingDayStartMinute: 900 });
+    expect(fits.status).toBe(200);
+    expect(await recordOf(fits)).toMatchObject({
+      workingDayStartMinute: 900,
+      workingDayEndMinute: 1440,
+    });
+  });
+
+  it('working-day-lunch Q3: hours stored before the reserve hour keep saving unchanged', async () => {
+    const { manager } = await setup();
+    // 15:15 + 8 h ended at 23:15; with the reserve hour the window reads 24:15.
+    const row = await seedOne(manager.id, { workingDayStartMinute: 915 });
+
+    const renamed = await patch(manager.token, row.id, { version: 1, fullName: 'Test User 9' });
+    expect(renamed.status).toBe(200);
+    expect(await recordOf(renamed)).toMatchObject({
+      workingDayStartMinute: 915,
+      workingDayEndMinute: 1455,
+    });
+
+    const moved = await patch(manager.token, row.id, { version: 2, workingDayStartMinute: 930 });
+    expect(moved.status).toBe(400);
+    expect((await errorOf(moved)).details).toEqual({ rules: ['working_day_ends_after_midnight'] });
   });
 });
 

@@ -78,7 +78,8 @@ describe('presentEmployeeRecord', () => {
       contractMinutes: 2400,
       workingDays: [1, 2, 3, 4, 5],
       workingDayStartMinute: 540,
-      workingDayEndMinute: 1020,
+      // The window end: 09:00 + 8 h + the reserve hour (working-day-lunch ADR-0001).
+      workingDayEndMinute: 1080,
       employmentStart: '2026-11-02',
       employmentEnd: '2027-03-31',
       incomplete: false,
@@ -104,11 +105,11 @@ describe('presentEmployeeRecord', () => {
     });
   });
 
-  it('shows an end off a 15-minute step exactly: 09:00 + 6 h 24 min ends at 15:24 (AC-27b)', () => {
+  it('shows an end off a 15-minute step exactly: 09:00 + 6 h 24 min + 1 h ends at 16:24 (AC-27b)', () => {
     const partTimer = new EmployeeRecord({ ...record, contractMinutes: 1920 });
     expect(presentEmployeeRecord({ ...view, record: partTimer })).toMatchObject({
       workingDayStartMinute: 540,
-      workingDayEndMinute: 924,
+      workingDayEndMinute: 984,
     });
   });
 });
@@ -136,7 +137,7 @@ describe('employee-record errors', () => {
 
   it('a working day ending after 24:00 → 400 org.invalid_employee_record with the AC-27b sentence', () => {
     const error = new InvalidEmployeeRecord({
-      violations: [new WorkingDayEndsAfterMidnight({ workingDayStart: 1020, workingDayEnd: 1500 })],
+      violations: [new WorkingDayEndsAfterMidnight({ workingDayStart: 1020, workingDayEnd: 1560 })],
     });
     expect(body(toOrgContractError(error))).toEqual({
       status: 400,

@@ -42,6 +42,13 @@ export const WORKING_DAY_START_STEP = 15;
  */
 export const MAX_WORKING_DAY_START = MINUTES_PER_DAY - WORKING_DAY_START_STEP;
 
+/**
+ * The reserve hour every working day gets on top of the daily capacity (working-day-lunch
+ * ADR-0001 B1): the window is start + capacity + 60. Not blocked, the same for everyone; the
+ * capacity (the norm) stays contract hours ÷ working days.
+ */
+export const WORKING_DAY_RESERVE_MINUTES = 60;
+
 /** A new employee record starts its working day at 09:00 unless set otherwise (AC-27). */
 export const DEFAULT_WORKING_DAY_START = 9 * 60;
 
@@ -66,7 +73,7 @@ export interface EmployeeTerms {
   readonly workingDays: ReadonlyArray<IsoWeekday>;
   readonly employmentStart: CalendarDate | null;
   readonly employmentEnd: CalendarDate | null;
-  /** Minutes from midnight; working hours are start + daily capacity (AC-27). */
+  /** Minutes from midnight; the working window is start + daily capacity + the reserve hour. */
   readonly workingDayStart: number;
 }
 
@@ -83,17 +90,19 @@ export interface EmployeeTermsInput {
 }
 
 /**
- * Where the working day ends (AC-27): the start plus the daily capacity, contract minutes ÷
- * working days. Computed, never stored (ADR-0002), and exact, so it may fall off a 15-minute step
- * for part-timers (6 h 24 min from 09:00 ends at 15:24). `null` without contract hours or working
- * days, when the daily capacity is unknown (AC-06).
+ * Where the working window ends (AC-27, working-day-lunch ADR-0001 B1): the start plus the daily
+ * capacity, contract minutes ÷ working days, plus the reserve hour. Computed, never stored
+ * (ADR-0002), and exact, so it may fall off a 15-minute step for part-timers (6 h 24 min from
+ * 09:00 ends at 16:24). `null` without contract hours or working days, when the daily capacity is
+ * unknown (AC-06). Not cut at 24:00: a stored record past the AC-27b check reads past midnight,
+ * scheduling cuts its window.
  */
 export const workingDayEnd = (
   terms: Pick<EmployeeTerms, 'contractMinutes' | 'workingDays' | 'workingDayStart'>,
 ): number | null => {
   const days = new Set(terms.workingDays).size;
   if (terms.contractMinutes === null || days === 0) return null;
-  return terms.workingDayStart + terms.contractMinutes / days;
+  return terms.workingDayStart + terms.contractMinutes / days + WORKING_DAY_RESERVE_MINUTES;
 };
 
 /** What decides a record's working hours: its start, contract hours and working days (AC-27). */
@@ -111,12 +120,14 @@ const hoursUnchanged = (stored: WorkingHoursTerms | undefined, next: WorkingHour
 
 /**
  * The AC-27b rules on the working-day start: on a 15-minute step between 00:00 and 23:45, and
- * start + daily capacity ending by 24:00. The end rule needs the daily capacity, so it is skipped
- * when that is unknown (no contract hours, AC-06) or the contract hours or working days already
+ * the window (start + daily capacity + the reserve hour, working-day-lunch AC-10) ending by
+ * 24:00. The end rule needs the daily capacity, so it is skipped when that is unknown (no contract hours, AC-06) or the contract hours or working days already
  * break an AC-20 rule. On an edit it is also skipped while the start, contract hours and working
  * days all stay as stored (T14 review, settled in T18): records saved before stage 3 were given
  * 09:00, so one working more than 15 h a day already ends after 24:00 and must still take a
- * rename, a team move or an employment-date change. Changing any of the three re-checks it.
+ * rename, a team move or an employment-date change. Changing any of the three re-checks it. The
+ * same skip keeps records saved before the reserve hour (ending 23:00–24:00 by capacity) saving
+ * unchanged (working-day-lunch open question 3).
  */
 const workingDayStartViolations = (
   workingDayStart: number,
@@ -135,10 +146,12 @@ const workingDayStartViolations = (
   ) {
     return [];
   }
-  // start + contract ÷ days ≤ 1440, compared in whole minutes so no rounding decides the boundary.
+  // start + contract ÷ days + reserve ≤ 1440, compared in whole minutes × days so no rounding
+  // decides the boundary.
+  const days = workingDays.length;
   if (
-    workingDayStart * workingDays.length + contractMinutes <=
-    MINUTES_PER_DAY * workingDays.length
+    workingDayStart * days + contractMinutes + WORKING_DAY_RESERVE_MINUTES * days <=
+    MINUTES_PER_DAY * days
   ) {
     return [];
   }

@@ -34,8 +34,9 @@ export class WorkingDayStartOffQuarterHour extends Schema.TaggedError<WorkingDay
 ) {}
 
 /**
- * `working_day_ends_after_midnight`: the working-day start plus the daily capacity ends after
- * 24:00 (1440). `workingDayEnd` is the computed end in minutes, possibly off a 15-minute step.
+ * `working_day_ends_after_midnight`: the working window (start + daily capacity + the reserve
+ * hour) ends after 24:00 (1440). `workingDayEnd` is the computed window end in minutes, possibly
+ * off a 15-minute step.
  */
 export class WorkingDayEndsAfterMidnight extends Schema.TaggedError<WorkingDayEndsAfterMidnight>()(
   'WorkingDayEndsAfterMidnight',

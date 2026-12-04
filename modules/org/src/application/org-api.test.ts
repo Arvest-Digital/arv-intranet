@@ -65,6 +65,8 @@ describe('OrgApi', () => {
         employmentStart: '2026-01-05',
         employmentEnd: null,
         workingDayStart: 540,
+        // The reserve hour on top of capacity (working-day-lunch ADR-0001 B1), 60 for everyone.
+        reserveMinutes: 60,
       },
       {
         employeeId: leaver.id,
@@ -77,6 +79,7 @@ describe('OrgApi', () => {
         employmentEnd: '2026-12-15',
         // The stored start, not a 09:00 default (schedule-daily-view AC-27).
         workingDayStart: 450,
+        reserveMinutes: 60,
       },
     ]);
     expect(terms.holidays).toEqual([

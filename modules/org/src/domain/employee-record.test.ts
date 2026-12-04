@@ -10,6 +10,7 @@ import {
   type EmployeeTermsInput,
   isIncomplete,
   validateEmployeeTerms,
+  WORKING_DAY_RESERVE_MINUTES,
   workingDayEnd,
 } from './employee-record';
 import {
@@ -96,9 +97,9 @@ describe('validateEmployeeTerms — working-day start (AC-27, AC-27b)', () => {
     expect(startOf({ ...valid, workingDayStart: undefined })).toEqual(Either.right(540));
   });
 
-  it('keeps a start set otherwise: 08:00 with 40 h over 5 days works 08:00–16:00 (AC-27)', () => {
+  it('keeps a start set otherwise: 08:00 with 40 h over 5 days has the window 08:00–17:00 (AC-27)', () => {
     const result = validateEmployeeTerms({ ...valid, workingDayStart: at('08:00') });
-    expect(Either.map(result, workingDayEnd)).toEqual(Either.right(at('16:00')));
+    expect(Either.map(result, workingDayEnd)).toEqual(Either.right(at('17:00')));
     expect(Either.map(result, (t) => t.contractMinutes)).toEqual(Either.right(2400));
   });
 
@@ -120,35 +121,41 @@ describe('validateEmployeeTerms — working-day start (AC-27, AC-27b)', () => {
       { contractMinutes: null, workingDayStart: 1440 },
       ['WorkingDayStartOffQuarterHour'],
     ],
-    ['16:00 + 8 h ends exactly at 24:00', { workingDayStart: at('16:00') }, []],
+    // The window includes the reserve hour (working-day-lunch AC-10): start + 8 h + 1 h ≤ 24:00.
+    ['15:00 + 8 h + 1 h ends exactly at 24:00', { workingDayStart: at('15:00') }, []],
     [
-      '16:15 + 8 h ends at 24:15',
-      { workingDayStart: at('16:15') },
+      '15:15 + 8 h + 1 h ends at 24:15 (AC-10)',
+      { workingDayStart: at('15:15') },
       ['WorkingDayEndsAfterMidnight'],
     ],
     [
-      '17:00 + 8 h ends at 25:00 (AC-27b)',
+      '16:00 + 8 h ended at 24:00 before the reserve hour; now at 25:00',
+      { workingDayStart: at('16:00') },
+      ['WorkingDayEndsAfterMidnight'],
+    ],
+    [
+      '17:00 + 8 h + 1 h ends at 26:00 (AC-27b)',
       { workingDayStart: at('17:00') },
       ['WorkingDayEndsAfterMidnight'],
     ],
     [
-      '09:00 + 6 h 24 min (32 h over 5 days) ends at 15:24, off a step (AC-27b)',
+      '09:00 + 6 h 24 min (32 h over 5 days) + 1 h ends at 16:24, off a step (AC-27b)',
       { contractMinutes: 32 * 60 },
       [],
     ],
     [
-      '17:36 + 6 h 24 min: start off a step, though it would end at 24:00',
-      { contractMinutes: 32 * 60, workingDayStart: at('17:36') },
+      '16:36 + 6 h 24 min + 1 h: start off a step, though it would end at 24:00',
+      { contractMinutes: 32 * 60, workingDayStart: at('16:36') },
       ['WorkingDayStartOffQuarterHour'],
     ],
     [
-      '17:30 + 6 h 24 min ends at 23:54',
-      { contractMinutes: 32 * 60, workingDayStart: at('17:30') },
+      '16:30 + 6 h 24 min + 1 h ends at 23:54',
+      { contractMinutes: 32 * 60, workingDayStart: at('16:30') },
       [],
     ],
     [
-      '17:45 + 6 h 24 min ends at 24:09',
-      { contractMinutes: 32 * 60, workingDayStart: at('17:45') },
+      '16:45 + 6 h 24 min + 1 h ends at 24:09',
+      { contractMinutes: 32 * 60, workingDayStart: at('16:45') },
       ['WorkingDayEndsAfterMidnight'],
     ],
     [
@@ -185,7 +192,7 @@ describe('validateEmployeeTerms — working-day start (AC-27, AC-27b)', () => {
     expect(brokenRules({ ...valid, ...change })).toEqual(rules);
   });
 
-  it('names the start and the computed end it refuses (AC-27b)', () => {
+  it('names the start and the computed window end it refuses (AC-27b)', () => {
     const result = validateEmployeeTerms({ ...valid, workingDayStart: at('17:00') });
     expect(result).toEqual(
       Either.left(
@@ -193,7 +200,7 @@ describe('validateEmployeeTerms — working-day start (AC-27, AC-27b)', () => {
           violations: [
             new WorkingDayEndsAfterMidnight({
               workingDayStart: at('17:00'),
-              workingDayEnd: at('25:00'),
+              workingDayEnd: at('26:00'),
             }),
           ],
         }),
@@ -214,7 +221,7 @@ describe('validateEmployeeTerms — working-day start (AC-27, AC-27b)', () => {
 });
 
 describe('validateEmployeeTerms — a record stored past 24:00 (T14 review, T18)', () => {
-  // 60 h over 3 days from the 09:00 every record got before stage 3: ends at 29:00.
+  // 60 h over 3 days from the 09:00 every record got before stage 3: the window ends at 30:00.
   const stored = { contractMinutes: 60 * 60, workingDays: [1, 2, 3] as IsoWeekday[] };
   const legacy: EmployeeTermsInput = { ...valid, ...stored, workingDayStart: at('09:00') };
   const storedHours = { ...stored, workingDayStart: at('09:00') };
@@ -238,12 +245,15 @@ describe('validateEmployeeTerms — a record stored past 24:00 (T14 review, T18)
     ]);
   });
 
-  it('saves once the start is early enough: 04:00 + 20 h ends at 24:00', () => {
+  it('saves once the start is early enough: 03:00 + 20 h + 1 h ends at 24:00', () => {
     expect(
       Either.isRight(
-        validateEmployeeTerms({ ...legacy, workingDayStart: at('04:00') }, storedHours),
+        validateEmployeeTerms({ ...legacy, workingDayStart: at('03:00') }, storedHours),
       ),
     ).toBe(true);
+    expect(brokenRules({ ...legacy, workingDayStart: at('04:00') })).toEqual([
+      'WorkingDayEndsAfterMidnight',
+    ]);
   });
 
   it('still refuses the same terms on a new record', () => {
@@ -251,12 +261,51 @@ describe('validateEmployeeTerms — a record stored past 24:00 (T14 review, T18)
   });
 });
 
-describe('workingDayEnd (AC-27)', () => {
+describe('validateEmployeeTerms — stored before the reserve hour (working-day-lunch Q3)', () => {
+  // 15:15 + 8 h ended at 23:15 and saved; with the reserve hour the window ends at 24:15.
+  const storedHours = {
+    contractMinutes: 40 * 60,
+    workingDays: [1, 2, 3, 4, 5] as IsoWeekday[],
+    workingDayStart: at('15:15'),
+  };
+  const stored: EmployeeTermsInput = { ...valid, ...storedHours };
+
+  it('keeps saving unchanged stored hours past the new limit (rename, dates)', () => {
+    expect(Either.isRight(validateEmployeeTerms(stored, storedHours))).toBe(true);
+    expect(
+      Either.isRight(
+        validateEmployeeTerms({ ...stored, employmentEnd: '2027-06-30' }, storedHours),
+      ),
+    ).toBe(true);
+  });
+
+  it.each<[string, Partial<EmployeeTermsInput>]>([
+    ['the start moves later', { workingDayStart: at('15:30') }],
+    ['the hours change', { contractMinutes: 39 * 60 }],
+    ['the days change', { workingDays: [1, 2, 3, 4, 6] }],
+  ])('refuses changed hours still ending after 24:00 when %s', (_, change) => {
+    const result = validateEmployeeTerms({ ...stored, ...change }, storedHours);
+    expect(Either.isLeft(result) && result.left.violations.map((v) => v._tag)).toEqual([
+      'WorkingDayEndsAfterMidnight',
+    ]);
+  });
+
+  it('refuses the same hours on a new record (AC-10)', () => {
+    expect(brokenRules(stored)).toEqual(['WorkingDayEndsAfterMidnight']);
+  });
+});
+
+describe('workingDayEnd: start + capacity + the reserve hour (AC-27, working-day-lunch AC-01)', () => {
+  it('reserves 60 minutes for everyone', () => {
+    expect(WORKING_DAY_RESERVE_MINUTES).toBe(60);
+  });
+
   it.each<[string, number | null, ReadonlyArray<IsoWeekday>, number, number | null]>([
-    ['40 h over 5 days from 09:00', 2400, [1, 2, 3, 4, 5], 540, at('17:00')],
-    ['20 h over 5 days from 09:00', 1200, [1, 2, 3, 4, 5], 540, at('13:00')],
-    ['32 h over 5 days from 09:00, off a step', 1920, [1, 2, 3, 4, 5], 540, at('15:24')],
-    ['25 h over 3 days from 09:00, exact', 1500, [1, 2, 3], 540, 540 + 500],
+    ['40 h over 5 days from 09:00', 2400, [1, 2, 3, 4, 5], 540, at('18:00')],
+    ['20 h over 5 days from 09:00', 1200, [1, 2, 3, 4, 5], 540, at('14:00')],
+    ['32 h over 5 days from 09:00, off a step', 1920, [1, 2, 3, 4, 5], 540, at('16:24')],
+    ['25 h over 3 days from 09:00, exact', 1500, [1, 2, 3], 540, 540 + 500 + 60],
+    ['40 h over 5 days from 15:00 ends at 24:00', 2400, [1, 2, 3, 4, 5], at('15:00'), 1440],
     ['no contract hours', null, [1, 2, 3, 4, 5], 540, null],
     ['no working day', 2400, [], 540, null],
   ])('%s', (_, contractMinutes, workingDays, workingDayStart, expected) => {
@@ -301,9 +350,9 @@ describe('EmployeeRecord', () => {
     expect(record({ teamId: null }).isIncomplete).toBe(false);
   });
 
-  it('works from its start to start + daily capacity, computed (AC-27)', () => {
-    expect(record().workingDayEnd).toBe(at('17:00'));
-    expect(record({ workingDayStart: at('08:00') }).workingDayEnd).toBe(at('16:00'));
+  it('has its window from the start to start + daily capacity + 1 h, computed (AC-27)', () => {
+    expect(record().workingDayEnd).toBe(at('18:00'));
+    expect(record({ workingDayStart: at('08:00') }).workingDayEnd).toBe(at('17:00'));
     expect(record({ contractMinutes: null }).workingDayEnd).toBeNull();
   });
 

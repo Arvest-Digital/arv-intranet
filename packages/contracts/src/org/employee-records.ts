@@ -28,8 +28,9 @@ export const EmployeeRecord = Schema.Struct({
   /** When the working day starts, minutes from midnight; 540 = 09:00 (AC-27). */
   workingDayStartMinute: WorkingDayStartMinute,
   /**
-   * Computed, never stored: start + daily capacity, exact even off a 15-minute step (AC-27b);
-   * null for a record without contract hours.
+   * Computed, never stored: the working window end, start + daily capacity + the reserve hour
+   * (working-day-lunch ADR-0001), exact even off a 15-minute step (AC-27b); null for a record
+   * without contract hours.
    */
   workingDayEndMinute: Schema.NullOr(ComputedMinutes),
   employmentStart: Schema.NullOr(IsoDate),

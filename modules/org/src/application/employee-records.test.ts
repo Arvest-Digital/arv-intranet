@@ -191,8 +191,9 @@ describe('createEmployeeRecord', () => {
         managerActor(manager),
       ),
     );
-    expect([plain.workingDayStart, plain.workingDayEnd]).toEqual([540, 1020]);
-    expect([early.workingDayStart, early.workingDayEnd]).toEqual([480, 960]);
+    // The window end: start + capacity + the reserve hour (working-day-lunch ADR-0001).
+    expect([plain.workingDayStart, plain.workingDayEnd]).toEqual([540, 1080]);
+    expect([early.workingDayStart, early.workingDayEnd]).toEqual([480, 1020]);
   });
 
   it('AC-19b: refuses a login already linked, naming the record that holds it', async () => {
@@ -407,7 +408,7 @@ describe('changeEmployeeRecord', () => {
 
     expect(saved).toMatchObject({
       workingDayStart: 480,
-      workingDayEnd: 960,
+      workingDayEnd: 1020,
       contractMinutes: record.contractMinutes,
       workingDays: record.workingDays,
       version: 2,
@@ -448,7 +449,7 @@ describe('changeEmployeeRecord', () => {
 
   it('T14 review: a record stored past 24:00 still takes a rename; changing its hours re-checks', async () => {
     const { fakes, manager } = setup();
-    // 60 h over 3 days from 09:00 ends at 29:00: saved before the rule existed.
+    // 60 h over 3 days from 09:00 ends at 30:00 with the reserve hour: saved before the rule.
     const record = fakes.seedRecord(
       { fullName: 'Test User 1', contractMinutes: 3600, workingDays: [1, 2, 3] },
       manager,
@@ -476,12 +477,12 @@ describe('changeEmployeeRecord', () => {
 
     const fixed = right(
       await run(
-        changeEmployeeRecord(record.id, { version: 2, workingDayStart: 4 * 60 }),
+        changeEmployeeRecord(record.id, { version: 2, workingDayStart: 3 * 60 }),
         fakes.layer,
         managerActor(manager),
       ),
     );
-    expect(fixed).toMatchObject({ workingDayStart: 240, workingDayEnd: 1440 });
+    expect(fixed).toMatchObject({ workingDayStart: 180, workingDayEnd: 1440 });
   });
 
   it('AC-20: checks the rules on the merged record', async () => {

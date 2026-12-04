@@ -8,7 +8,7 @@ files_hint: ["modules/org/src/domain/employee-record.ts", "modules/org/src/domai
 owner: "TBD lead"
 estimate: "S"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T02 — Org domain: WORKING_DAY_RESERVE_MINUTES, workingDayEnd = start + capacity + 60, midnight check with the hour, ResourceTerms.reserveMinutes
@@ -27,5 +27,7 @@ Files: `modules/org/src/domain/employee-record.ts`, `modules/org/src/domain/empl
 
 ## Definition of Done
 
-- [ ] Domain tests: 40h/5 from 09:00 ends 18:00, 20h/5 ends 14:00, start 15:15 + 8h refused (ends 24:15), start 15:00 + 8h accepted (ends 24:00), unchanged stored hours past the new limit still save. OrgApi terms carry `reserveMinutes: 60`. Integration: the record read gives `workingDayEndMinute: 1080`.
-- [ ] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean
+- [x] Domain tests: 40h/5 from 09:00 ends 18:00, 20h/5 ends 14:00, start 15:15 + 8h refused (ends 24:15), start 15:00 + 8h accepted (ends 24:00), unchanged stored hours past the new limit still save. OrgApi terms carry `reserveMinutes: 60`.
+- [ ] Integration: the record read gives `workingDayEndMinute: 1080` (written in `apps/api/test/integration/org/employee-records.test.ts`; run at merge)
+- [x] `pnpm lint && pnpm typecheck && pnpm test` clean
+- [ ] `pnpm test:integration` clean (run at merge)
