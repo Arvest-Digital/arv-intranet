@@ -29,7 +29,7 @@ Files: `modules/scheduling/src/domain/overbooking.ts`, `modules/scheduling/src/d
 
 - [x] Domain tests: 9/8 day partly booked (not overbooked); 9h15/8 overbooked by 15 min; leave day + 1h work overbooked; holiday + work overbooked; 45/40 week of five 9h days not overbooked; a week with one 10h day overbooked naming it; free list unchanged (a 40h allocation from Monday leaves 4h free on Friday). («holiday + work»: see As built.)
 - [x] `pnpm lint && pnpm typecheck && pnpm test` clean
-- [ ] `pnpm test:integration` clean: one expectation changed (`apps/api/test/integration/composition/ports.test.ts`, Wednesday 16/8 is now `overMinutes: 7 * H`); run at merge
+- [x] `pnpm test:integration` clean: one expectation changed (`apps/api/test/integration/composition/ports.test.ts`, Wednesday 16/8 is now `overMinutes: 7 * H`); ran at merge: 39 files, 1191 tests
 
 ## As built
 
