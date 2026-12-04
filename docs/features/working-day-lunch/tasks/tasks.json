@@ -71,7 +71,7 @@
     },
     {
       "id": "T04",
-      "title": "Scheduling domain: a day is overbooked above its window (capacity + reserve), a week above capacity + reserve per day with capacity (open question 1)",
+      "title": "Scheduling domain: a day is overbooked above its window (capacity + reserve), a week above capacity + reserve per day with capacity (open question 1, ruled C2)",
       "layer": "domain",
       "deps": ["T02"],
       "acs": ["AC-04"],

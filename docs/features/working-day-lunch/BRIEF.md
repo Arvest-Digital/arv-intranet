@@ -87,7 +87,7 @@ Defaults taken without asking. The five tied to open questions 1–5 were confir
 
 | Doc | Item | Status after this feature |
 |---|---|---|
-| schedule-daily-view | PRD.md:47 non-goal «breaks inside the working day — stage 3 keeps … working hours as one continuous span (BRIEF B-01)» | Still one continuous span, one hour longer than the daily capacity; no break is modelled (pointer added by T01) |
+| schedule-daily-view | PRD.md:48 non-goal «breaks inside the working day — stage 3 keeps … working hours as one continuous span (BRIEF B-01)» | Still one continuous span, one hour longer than the daily capacity; no break is modelled (pointer added by T01) |
 | schedule-daily-view | BRIEF B-01 decision 4 «The end = start + daily capacity (40h / 5 days → 09:00–17:00; 20h / 5 days → 09:00–13:00)» | Superseded: end = start + daily capacity + 60 min (09:00–18:00; 09:00–14:00) (pointer added by T01) |
 | schedule-effort-allocations | BRIEF D-02 example «Mon 10:00 + 20 h with a 09:00–17:00 day → Mon 10–17 (7 h), Tue 09–17 (8 h), Wed 09–14 (5 h)» | Superseded: with a 09:00–18:00 window → Mon 10–18 (8h), Tue 09–18 (9h), Wed 09–12 (3h) (pointer added by T01) |
 | schedule-effort-allocations | BRIEF AC-13 «the estimate equal to the working hours of the selected days» | Superseded: the estimate is the selected days' capacity (open question 4); working hours are now one hour longer (pointer added by T01) |

@@ -1,6 +1,6 @@
 ---
 id: T04
-title: "Scheduling domain: a day is overbooked above its window (capacity + reserve), a week above capacity + reserve per day with capacity (open question 1)"
+title: "Scheduling domain: a day is overbooked above its window (capacity + reserve), a week above capacity + reserve per day with capacity (open question 1, ruled C2)"
 layer: "domain"
 deps: ["T02"]
 acs: ["AC-04"]
@@ -11,7 +11,7 @@ stage: "S1"
 status: "todo"
 ---
 
-# T04 — Scheduling domain: a day is overbooked above its window (capacity + reserve), a week above capacity + reserve per day with capacity (open question 1)
+# T04 — Scheduling domain: a day is overbooked above its window (capacity + reserve), a week above capacity + reserve per day with capacity (open question 1, ruled C2)
 
 > layer `domain` · estimate S · blocked by T02 (open question 1 ruled C2, 2026-12-04) · ACs AC-04
 
