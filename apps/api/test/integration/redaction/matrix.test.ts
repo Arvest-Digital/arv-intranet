@@ -70,6 +70,14 @@ beforeAll(async () => {
 const holds = (v: Viewer, flag: Flag) => v.holds.has(flag);
 /** Board, free list, an allocation and its history (AC-03; edit includes view, AC-12b). */
 const mayViewBoard = (v: Viewer) => holds(v, 'V') || holds(v, 'E');
+/**
+ * One allocation and its history, also for its owner (own-schedule-editing AC-09, T05). The owner
+ * rows proper (no employment end through previews, outcomes and save results, AC-10) come in T06.
+ */
+const mayReadAllocation = (v: Viewer, r: ResourceFixture) => mayViewBoard(v) || r === v.own;
+/** Layout preview and gesture outcomes: edit-allocations, or the owner of a work allocation (T05). */
+const mayWrite = (v: Viewer, r: ResourceFixture, id: string) =>
+  holds(v, 'E') || (r === v.own && id !== r.leave);
 /** Employment end, allocations after it and needing-attention marks (AC-22). */
 const maySeeEnd = (v: Viewer) => holds(v, 'M') || holds(v, 'E');
 /** A leave's type: see-leave-reasons, or the resource's own leave (AC-29). */
@@ -582,7 +590,12 @@ const MATRIX: Record<string, ReadCheck> = {
       for (const id of [r.work, r.late, r.leave]) {
         const res = await get(`/scheduling/allocations/${id}`, v);
         expectNoSickLeave(v, res.text);
-        if (!mayViewBoard(v)) {
+        if (!mayReadAllocation(v, r)) {
+          expectForbidden(res, 'scheduling');
+          continue;
+        }
+        if (id === r.late && !maySeeEnd(v) && !mayViewBoard(v)) {
+          // The owner gets the answer they get for a foreign or missing id (T05).
           expectForbidden(res, 'scheduling');
           continue;
         }
@@ -625,7 +638,7 @@ const MATRIX: Record<string, ReadCheck> = {
             v,
           );
           expectNoSickLeave(v, res.text);
-          if (!holds(v, 'E')) {
+          if (!mayWrite(v, r, id)) {
             expectForbidden(res, 'scheduling');
             continue;
           }
@@ -652,7 +665,7 @@ const MATRIX: Record<string, ReadCheck> = {
           v,
         );
         expectNoSickLeave(v, res.text);
-        if (!holds(v, 'E')) {
+        if (!mayWrite(v, r, id)) {
           expectForbidden(res, 'scheduling');
           continue;
         }
@@ -669,7 +682,7 @@ const MATRIX: Record<string, ReadCheck> = {
       for (const id of [r.work, r.late, r.leave]) {
         const res = await get(`/scheduling/allocations/${id}/history`, v);
         expectNoSickLeave(v, res.text);
-        if (!mayViewBoard(v)) {
+        if (!mayReadAllocation(v, r)) {
           expectForbidden(res, 'scheduling');
           continue;
         }

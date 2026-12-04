@@ -416,7 +416,11 @@ describe('GET /scheduling/allocations/:allocationId (US-05; schedule-effort-allo
   it('answers 400 for an id that is not a uuid, 403 without permission', async () => {
     const s = await setup();
     expect((await call('/scheduling/allocations/42', s.token)).status).toBe(400);
-    expect((await call(`/scheduling/allocations/${s.annWork.id}`, s.linkedToken)).status).toBe(403);
+    // Ann's own login is now admitted as the owner (own-schedule-editing T05): use a login linked
+    // to no employee.
+    expect((await call(`/scheduling/allocations/${s.annWork.id}`, s.unlinkedToken)).status).toBe(
+      403,
+    );
   });
 });
 

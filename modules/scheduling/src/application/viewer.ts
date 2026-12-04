@@ -51,7 +51,7 @@ const ownEmployeeOf = (userId: UserId) =>
 /**
  * `requireBoardViewer`, or else the owner of one allocation (own-schedule-editing AC-09): a user
  * whose login is linked to the allocation's person (`ownerOf`, run only when the board check
- * fails). Board viewers are let through before anything is read, as before. Anyone else, and a
+ * fails and the login is linked to an employee). Board viewers are let through before anything is read, as before. Anyone else, and a
  * non-board viewer asking for an allocation `ownerOf` doesn't find → the board check's
  * `PermissionDenied`, so the answer doesn't reveal whether it exists. Redaction stays the viewer's:
  * an owner without board permissions sees what their own schedule shows.
@@ -67,8 +67,9 @@ export const requireBoardViewerOrOwner = <E, R>(
         const boardViewer: BoardViewer = { userId: user.id, viewer: viewerOf(user, null) };
         if (canViewBoard(boardViewer.viewer)) return Effect.succeed(boardViewer);
         return Effect.gen(function* () {
-          const owner = yield* ownerOf;
-          const own = Option.isSome(owner) ? yield* ownEmployeeOf(user.id) : Option.none();
+          // A login linked to no employee owns nothing: nothing else is read.
+          const own = yield* ownEmployeeOf(user.id);
+          const owner = Option.isSome(own) ? yield* ownerOf : Option.none();
           if (Option.isSome(owner) && Option.isSome(own) && owner.value === own.value) {
             return boardViewer;
           }
