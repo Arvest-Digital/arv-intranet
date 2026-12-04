@@ -33,8 +33,8 @@ import { api, resetDb, withDb } from '../../helpers';
  * (BRIEF AC-01–AC-08, AC-12; ADR-0001) through the real Worker and Postgres: change, remove, the
  * gesture outcomes and the layout preview of their own work answer as for a planner; a foreign,
  * missing or leave allocation answers 403 `scheduling.missing_permission`, the same for each, and
- * writes nothing. Creating needs membership of the project, which answers «no» until T04, so only
- * the refusal is covered here (the 201 joins with T04). Unit coverage of the policy itself is in
+ * writes nothing. Creating needs membership of the project (T04): a member creates on it, anyone
+ * else is refused. Unit coverage of the policy itself is in
  * `modules/scheduling/src/application/allocations.test.ts` (T05).
  */
 
@@ -144,6 +144,18 @@ const setup = () =>
   });
 
 type Setup = Awaited<ReturnType<typeof setup>>;
+
+/**
+ * Makes `employeeId` a member of `projectId` (own-schedule-editing T04). Straight into the table:
+ * the members routes are covered in `projects/members.test.ts`, and this setup has no manager.
+ */
+const addMember = (projectId: string, employeeId: string, addedBy: string) =>
+  withDb((db) =>
+    db.execute(
+      `INSERT INTO projects.project_members (project_id, employee_id, added_by)
+       VALUES ('${projectId}', '${employeeId}', '${addedBy}')`,
+    ),
+  );
 
 /**
  * A full day (9 h, the whole window) from Monday 09:00 on Atlas, for Olena unless overridden: a
@@ -289,6 +301,32 @@ describe('an employee writes their own work (AC-01, AC-02, AC-05, AC-09)', () =>
   });
 });
 
+describe('an employee creates their own work on a member project (AC-03, AC-04)', () => {
+  it('201: previews and books it for themselves, history naming them', async () => {
+    const s = await setup();
+    await addMember(s.atlas.id, s.olena.id, s.owner.id);
+
+    const preview = await send(
+      'GET',
+      `/scheduling/layout-preview?employeeId=${s.olena.id}&projectId=${s.atlas.id}&startsOn=${MON}&startsAtMinute=540&estimateMinutes=480`,
+      s.ownerToken,
+    );
+    expect(preview.status, await preview.clone().text()).toBe(200);
+
+    const res = await send('POST', '/scheduling/allocations', s.ownerToken, terms(s));
+    expect(res.status, await res.clone().text()).toBe(201);
+    const saved = (await body(AllocationSaveResult, res)).allocation;
+    expect(saved).toMatchObject({
+      startsAt: { date: MON, minute: 540 },
+      estimateMinutes: 8 * H,
+      version: 1,
+      lastChangedBy: { id: s.owner.id },
+    });
+    expect(await read(s, saved.id)).toMatchObject({ version: 1 });
+    expect(await countWork()).toBe(1);
+  });
+});
+
 describe("what isn't theirs is refused alike, nothing written (AC-04, AC-07, AC-08)", () => {
   it('answers 403 for a foreign, a missing and their own leave allocation, on every write path', async () => {
     const s = await setup();
@@ -322,8 +360,9 @@ describe("what isn't theirs is refused alike, nothing written (AC-04, AC-07, AC-
         endsOn: THU,
       }),
     );
-    // Membership answers «no» for everyone until T04 records it.
-    for (const overrides of [{}, { employeeId: s.ann.id }]) {
+    // Olena is a member of Beacon only: Atlas is refused for her, Beacon for Ann (someone else).
+    await addMember(s.beacon.id, s.olena.id, s.owner.id);
+    for (const overrides of [{}, { employeeId: s.ann.id, projectId: s.beacon.id }]) {
       await expectDenied(
         await send('POST', '/scheduling/allocations', s.ownerToken, terms(s, overrides)),
       );
@@ -364,7 +403,7 @@ describe('planners and the own reads (AC-03, AC-12, AC-13)', () => {
     expect(changed.status).toBe(200);
   });
 
-  it('tells the owner they may edit, offering no project until membership is recorded (T04)', async () => {
+  it('tells the owner they may edit, offering no project before they are a member of one', async () => {
     const s = await setup();
     const res = await send('GET', '/scheduling/my-schedule', s.ownerToken);
     expect(res.status).toBe(200);
@@ -372,5 +411,19 @@ describe('planners and the own reads (AC-03, AC-12, AC-13)', () => {
       canEdit: true,
       projectOptions: [],
     });
+  });
+
+  it('offers the owner their open member projects by name, never leave (AC-03)', async () => {
+    const s = await setup();
+    await addMember(s.beacon.id, s.olena.id, s.owner.id);
+    await addMember(s.atlas.id, s.olena.id, s.owner.id);
+    await addMember(s.sick.id, s.olena.id, s.owner.id);
+    await addMember(s.atlas.id, s.ann.id, s.owner.id);
+    const res = await send('GET', '/scheduling/my-schedule', s.ownerToken);
+    expect(res.status).toBe(200);
+    expect((await body(MyScheduleByPerson, res)).projectOptions).toEqual([
+      { id: s.atlas.id, name: 'Atlas', type: 'client', closeDate: null },
+      { id: s.beacon.id, name: 'Beacon', type: 'client', closeDate: null },
+    ]);
   });
 });
