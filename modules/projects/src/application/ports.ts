@@ -1,6 +1,7 @@
-import type { ProjectId, UserId } from '@arv/kernel';
+import type { EmployeeId, ProjectId, UserId } from '@arv/kernel';
 import { Context, Effect, Layer, type Option } from 'effect';
 import type { ClosingAllocation } from '../domain/errors';
+import type { MemberAdded, NewProjectMember, ProjectMember } from '../domain/membership';
 import type { NewProject, Project, ProjectNameKey, ProjectType } from '../domain/project';
 
 // Ports have no database error channel: adapters turn DB failures into defects (`Effect.orDie`).
@@ -38,6 +39,38 @@ export class ProjectRepository extends Context.Tag('projects/ProjectRepository')
       id: ProjectId,
       closeDate: string,
     ) => Effect.Effect<Option.Option<Project>>;
+  }
+>() {}
+
+/**
+ * Project membership (ADR-0002, AC-11): which employees are on which project. Members are plain
+ * `EmployeeId`s, never checked against org. Rows of different projects never mix.
+ */
+export class ProjectMemberRepository extends Context.Tag('projects/ProjectMemberRepository')<
+  ProjectMemberRepository,
+  {
+    /**
+     * Adds the member, the database assigning `addedAt`. Idempotent, as the domain's `addMember`
+     * rules: an existing member is kept as it is (original `addedAt` and `addedBy`) and answered
+     * with `changed: false`, also when a concurrent add won the race.
+     */
+    readonly add: (input: NewProjectMember) => Effect.Effect<MemberAdded>;
+    /**
+     * Removes the member and answers it; `None` when the employee isn't a member of the project,
+     * which the use case turns into `NotAMember` (domain `removeMember`).
+     */
+    readonly remove: (
+      projectId: ProjectId,
+      employeeId: EmployeeId,
+    ) => Effect.Effect<Option.Option<ProjectMember>>;
+    /** The project's members, ordered by `addedAt` then employee id; empty for an unknown project. */
+    readonly listByProject: (projectId: ProjectId) => Effect.Effect<ReadonlyArray<ProjectMember>>;
+    readonly isMember: (projectId: ProjectId, employeeId: EmployeeId) => Effect.Effect<boolean>;
+    /**
+     * The ids of the projects `employeeId` is a member of, in no particular order; callers order
+     * by name through `ProjectRepository.listByIds`.
+     */
+    readonly listProjectsOf: (employeeId: EmployeeId) => Effect.Effect<ReadonlyArray<ProjectId>>;
   }
 >() {}
 

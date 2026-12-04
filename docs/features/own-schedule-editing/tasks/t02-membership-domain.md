@@ -8,7 +8,7 @@ files_hint: ["modules/projects/src/domain/membership.ts", "modules/projects/src/
 owner: "TBD lead"
 estimate: "S"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T02 — Project membership in projects/domain: member set per project, add/remove rules, repository port
@@ -27,5 +27,5 @@ Files: `modules/projects/src/domain/membership.ts`, `modules/projects/src/domain
 
 ## Definition of Done
 
-- [ ] Domain tests cover add twice, remove a non-member, and members of two projects kept apart.
-- [ ] `pnpm lint && pnpm typecheck && pnpm test` clean
+- [x] Domain tests cover add twice, remove a non-member, and members of two projects kept apart.
+- [x] `pnpm lint && pnpm typecheck && pnpm test` clean
