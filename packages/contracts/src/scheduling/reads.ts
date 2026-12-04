@@ -197,10 +197,22 @@ export const ChangeKind = Schema.Literal(
 export type ChangeKind = typeof ChangeKind.Type;
 
 /**
+ * OpenAPI `TimeSpan` (schedule-daily-view S3): a span of one day in minutes from midnight. Computed
+ * spans (working hours, leave filling them, free time) may end off a 15-minute step or a whole
+ * minute for part-timers and are sent exactly (AC-27b).
+ */
+export const TimeSpan = Schema.Struct({
+  startMinute: Schema.Number.pipe(Schema.between(0, 1440)),
+  endMinute: Schema.Number.pipe(Schema.between(0, 1440)),
+});
+export type TimeSpan = typeof TimeSpan.Type;
+
+/**
  * OpenAPI `DayCell`: one resource-day (schedule-daily-view S1). `capacityMinutes` is null for an
  * incomplete record and 0 on a weekend, public holiday or non-working day. `away` (a leave day) and
  * `overbooked` can hold together. `timeOverlap`: the day has a time overlap between two non-leave
- * allocations (S3, AC-25).
+ * allocations (S3, AC-25). * `workingHours` (working-day-lunch ADR-0001 D1): the day's working window, start + capacity + the
+ * reserve hour, cut at 24:00; null on a day without one, as `TimelineRow.workingHours`.
  */
 export const DayCell = Schema.Struct({
   date: IsoDate,
@@ -209,6 +221,7 @@ export const DayCell = Schema.Struct({
   capacityMinutes: Schema.NullOr(Minutes),
   away: Schema.Boolean,
   timeOverlap: Schema.Boolean,
+  workingHours: Schema.NullOr(TimeSpan),
 });
 export type DayCell = typeof DayCell.Type;
 
@@ -251,17 +264,6 @@ export const MyDayView = Schema.Struct({
 });
 export type MyDayView = typeof MyDayView.Type;
 export type MyDayViewEncoded = typeof MyDayView.Encoded;
-
-/**
- * OpenAPI `TimeSpan` (schedule-daily-view S3): a span of one day in minutes from midnight. Computed
- * spans (working hours, leave filling them, free time) may end off a 15-minute step or a whole
- * minute for part-timers and are sent exactly (AC-27b).
- */
-export const TimeSpan = Schema.Struct({
-  startMinute: Schema.Number.pipe(Schema.between(0, 1440)),
-  endMinute: Schema.Number.pipe(Schema.between(0, 1440)),
-});
-export type TimeSpan = typeof TimeSpan.Type;
 
 /**
  * OpenAPI `TimelineBlock` (AC-21, AC-22, AC-26): an allocation at its time on the day. Leave has no

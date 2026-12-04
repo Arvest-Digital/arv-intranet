@@ -356,6 +356,9 @@ const day = (date: string, state: string, allocatedMinutes: number, capacityMinu
   capacityMinutes,
   away: false,
   timeOverlap: false,
+  // The window, 09:00 + capacity + the reserve hour (working-day-lunch ADR-0001 D1).
+  workingHours:
+    capacityMinutes > 0 ? { startMinute: 540, endMinute: 540 + capacityMinutes + 60 } : null,
 });
 const dayView = {
   from: '2026-11-30',
@@ -556,6 +559,18 @@ describe('schedule-daily-view stage 1 shapes are additive', () => {
     const { timeOverlap: _overlap, ...cell } = day('2026-12-01', 'free', 0, 480);
     expect(decodes(DayCell, cell)).toBe(false);
     expect(decodes(DayCell, { ...cell, timeOverlap: false, capacityMinutes: null })).toBe(true);
+  });
+
+  it('a day cell carries its working window, null without one (working-day-lunch ADR-0001 D1)', () => {
+    const cell = day('2026-12-01', 'free', 0, 480);
+    expect(cell.workingHours).toEqual({ startMinute: 540, endMinute: 1080 });
+    expect(decodes(DayCell, cell)).toBe(true);
+    expect(decodes(DayCell, { ...cell, workingHours: null })).toBe(true);
+    const { workingHours: _hours, ...without } = cell;
+    expect(decodes(DayCell, without)).toBe(false);
+    expect(decodes(DayCell, { ...cell, workingHours: { startMinute: 915, endMinute: 1500 } })).toBe(
+      false,
+    );
   });
 });
 

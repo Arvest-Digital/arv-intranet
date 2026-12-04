@@ -235,6 +235,7 @@ const dayCell = {
   capacityMinutes: 480,
   away: false,
   timeOverlap: false,
+  workingHours: { startMinute: 540, endMinute: 1080 },
 };
 
 const gestureTable = {
