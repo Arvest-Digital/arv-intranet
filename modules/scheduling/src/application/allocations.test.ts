@@ -1,4 +1,11 @@
-import { type Actor, type EmployeeId, PermissionDenied, type ProjectId } from '@arv/kernel';
+import {
+  Actor,
+  type EmployeeId,
+  PermissionDenied,
+  type ProjectId,
+  Unauthenticated,
+  type UserId,
+} from '@arv/kernel';
 import { Effect, Either, Layer } from 'effect';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { AllocationId } from '../domain/allocation';
@@ -12,6 +19,7 @@ import {
   removeAllocation,
 } from './allocations';
 import { AllocationChangedMeanwhile, PastChangeNeedsConfirmation } from './errors';
+import { bookLeave } from './leave';
 import { makeSchedulingFakes, type SchedulingFakes } from './testing';
 
 // Today (fakes) is Wednesday 28 October 2026. The resource works 40 h over Mon–Fri from 09:00,
@@ -271,5 +279,150 @@ describe('removeAllocation (AC-05, AC-06)', () => {
   it('refuses a stale version (AC-17)', async () => {
     const a = await created();
     expect(left(await run(removeAllocation(a.id, 3)))).toBeInstanceOf(AllocationChangedMeanwhile);
+  });
+});
+
+describe('owner writes (own-schedule-editing ADR-0001)', () => {
+  let owner: Actor;
+  let ownerId: UserId;
+  let bob: EmployeeId;
+
+  /** Bob's work allocation, booked by the planner. */
+  const bobsWork = (input: Partial<AllocationCreateInput> = {}) =>
+    created({ employeeId: bob, ...input });
+
+  /** Everything stored: a refused write must leave it as it was. */
+  const snapshot = () => ({
+    allocations: fakes.effortAllocations(),
+    history: fakes.termsHistory(),
+  });
+
+  const denied = new PermissionDenied({ permission: EDIT_ALLOCATIONS });
+
+  beforeEach(() => {
+    owner = fakes.user([]);
+    ownerId = (owner as Extract<Actor, { _tag: 'User' }>).id;
+    bob = fakes.seedResource({ fullName: 'Bob', userId: ownerId }).employeeId;
+    fakes.seedMember(atlas, bob);
+  });
+
+  it('creates their own work on a project they are a member of, stamped with them (AC-03, AC-09)', async () => {
+    const saved = right(await run(create({ employeeId: bob }), owner));
+    expect(saved.stored.allocation).toMatchObject({ employeeId: bob, projectId: atlas });
+    expect(saved.stored.lastChangedBy).toBe(ownerId);
+    expect(fakes.termsHistory()).toMatchObject([
+      { entry: { changeKind: 'created' }, changedBy: ownerId },
+    ]);
+  });
+
+  it('refuses a create for someone else or on a project they are no member of; nothing written (AC-04)', async () => {
+    expect(left(await run(create({ employeeId: ann }), owner))).toEqual(denied);
+    expect(left(await run(create({ employeeId: bob, projectId: beacon }), owner))).toEqual(denied);
+    expect(snapshot()).toEqual({ allocations: [], history: [] });
+  });
+
+  it('moves, resizes and retitles their own work; only their queue moves (AC-01, AC-02)', async () => {
+    const a = await bobsWork();
+    const b = await bobsWork({ startsOn: TUE, projectId: beacon });
+    const annsWork = await created({ startsOn: TUE });
+
+    const moved = right(await run(changeAllocation(a.id, { version: 1, startsOn: TUE }), owner));
+    expect(moved.stored.allocation).toMatchObject({ startsOn: TUE, version: 2 });
+    expect(moved.shifted.map((w) => w.allocationId)).toEqual([b.id]);
+
+    const resized = right(
+      await run(changeAllocation(a.id, { version: 2, estimateMinutes: 4 * H }), owner),
+    );
+    expect(resized.stored.allocation).toMatchObject({ estimateMinutes: 4 * H, version: 3 });
+
+    const retitled = right(await run(changeAllocation(a.id, { version: 3, title: 'Spec' }), owner));
+    expect(retitled.stored.allocation).toMatchObject({ title: 'Spec', version: 4 });
+    expect(retitled.stored.lastChangedBy).toBe(ownerId);
+    expect(stored(annsWork.id)).toMatchObject({ startsOn: TUE, version: 1 });
+  });
+
+  it('removes their own work and pulls the chain back (AC-05)', async () => {
+    const a = await bobsWork();
+    const b = await bobsWork({ startsOn: TUE, projectId: beacon });
+    const removed = right(await run(removeAllocation(a.id, 1), owner));
+    expect(removed.shifted.map((w) => w.allocationId)).toEqual([b.id]);
+    expect(fakes.effortAllocation(a.id)).toBeUndefined();
+    expect(stored(b.id)).toMatchObject({ startsOn: MON });
+  });
+
+  it('keeps changing their own work on a project they are no member of (membership gates creation only)', async () => {
+    const a = await bobsWork({ projectId: beacon });
+    right(await run(changeAllocation(a.id, { version: 1, title: 'Still mine' }), owner));
+    expect(stored(a.id)).toMatchObject({ title: 'Still mine' });
+  });
+
+  it('asks the same past confirmation as a planner (AC-06)', async () => {
+    const a = await bobsWork({ startsOn: PAST_MON, confirmPast: true });
+    const before = snapshot();
+    expect(
+      left(await run(changeAllocation(a.id, { version: 1, title: 'Spec' }), owner)),
+    ).toBeInstanceOf(PastChangeNeedsConfirmation);
+    expect(left(await run(removeAllocation(a.id, 1), owner))).toBeInstanceOf(
+      PastChangeNeedsConfirmation,
+    );
+    expect(left(await run(create({ employeeId: bob, startsOn: PAST_MON }), owner))).toBeInstanceOf(
+      PastChangeNeedsConfirmation,
+    );
+    expect(snapshot()).toEqual(before);
+    right(
+      await run(changeAllocation(a.id, { version: 1, title: 'Spec', confirmPast: true }), owner),
+    );
+    expect(stored(a.id)).toMatchObject({ title: 'Spec' });
+  });
+
+  it('refuses foreign, missing and leave allocations alike, before the version check; nothing written (AC-07, AC-08)', async () => {
+    const foreign = await created();
+    const gone = await bobsWork({ startsOn: WED });
+    right(await run(removeAllocation(gone.id, 1)));
+    const sick = fakes.seedProject({ type: 'leave' }).id;
+    const leave = fakes.seedLeaveAllocation(
+      { employeeId: bob, projectId: sick, startsOn: THU, endsOn: FRI },
+      ownerId,
+    ).allocation;
+    const before = snapshot();
+
+    for (const id of [foreign.id, gone.id, leave.id]) {
+      // A wrong version would answer AllocationChangedMeanwhile if the check came later.
+      expect(left(await run(changeAllocation(id, { version: 9, startsOn: TUE }), owner))).toEqual(
+        denied,
+      );
+      expect(left(await run(removeAllocation(id, 9), owner))).toEqual(denied);
+    }
+    expect(
+      left(
+        await run(
+          bookLeave({ employeeId: bob, projectId: sick, startsOn: MON, endsOn: MON }),
+          owner,
+        ),
+      ),
+    ).toEqual(denied);
+    expect(snapshot()).toEqual(before);
+  });
+
+  it('refuses a login linked to no employee, and an anonymous actor', async () => {
+    const stranger = fakes.user([]);
+    const a = await bobsWork();
+    expect(left(await run(create({ employeeId: bob }), stranger))).toEqual(denied);
+    expect(left(await run(changeAllocation(a.id, { version: 1, title: 'x' }), stranger))).toEqual(
+      denied,
+    );
+    expect(left(await run(removeAllocation(a.id, 1), Actor.Anonymous()))).toBeInstanceOf(
+      Unauthenticated,
+    );
+    expect(stored(a.id)).toMatchObject({ version: 1, title: null });
+  });
+
+  it('leaves planners as they were: anyone, any project, leave included (AC-12)', async () => {
+    // Bob is no member of beacon; the planner books him there all the same.
+    const a = await bobsWork({ projectId: beacon });
+    right(await run(changeAllocation(a.id, { version: 1, title: 'Planned' })));
+    const sick = fakes.seedProject({ type: 'leave' }).id;
+    right(await run(bookLeave({ employeeId: bob, projectId: sick, startsOn: FRI, endsOn: FRI })));
+    right(await run(removeAllocation(a.id, 2)));
   });
 });

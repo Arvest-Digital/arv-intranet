@@ -1,8 +1,8 @@
-import { type EmployeeId, type ProjectId, requirePermission, Today } from '@arv/kernel';
+import { type EmployeeId, type ProjectId, Today } from '@arv/kernel';
 import { Effect } from 'effect';
 import type { IsoDate } from '../../domain/allocation';
 import { createWorkAllocation } from '../../domain/effort-allocation';
-import { EDIT_ALLOCATIONS } from '../../permissions';
+import { requireAllocationWriter, requireOwnCreate } from '../viewer';
 import { changedBy, loadProject } from './context';
 import {
   type AllocationSaved,
@@ -31,7 +31,9 @@ export interface AllocationCreateInput {
  * Creates a work allocation by start + estimate in the person's queue (schedule-effort-allocations
  * AC-01, AC-03, AC-04, AC-06, AC-17, AC-18).
  *
- * - Missing `scheduling:edit-allocations` on this call's actor → `PermissionDenied`, nothing read.
+ * - `requireAllocationWriter` first: a planner (edit-allocations) books anyone; an owner only
+ *   themselves on a project they are a member of (own-schedule-editing AC-03, AC-04). Anyone else
+ *   → `PermissionDenied`, nothing written.
  * - Unknown project or person → `ProjectNotFound` / `EmployeeRecordNotFound`.
  * - Project closed before today → `ProjectClosed`; every broken rule → `AllocationTermsRulesBroken`
  *   (15-minute steps, start inside the employment period and not after the close date, a
@@ -46,7 +48,7 @@ export interface AllocationCreateInput {
  */
 export const createAllocation = (input: AllocationCreateInput) =>
   Effect.gen(function* () {
-    yield* requirePermission(EDIT_ALLOCATIONS);
+    yield* requireOwnCreate(yield* requireAllocationWriter, input);
     const actor = yield* changedBy;
     const today = yield* (yield* Today).date;
 

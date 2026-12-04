@@ -1,4 +1,4 @@
-import { requirePermission, Today } from '@arv/kernel';
+import { Today } from '@arv/kernel';
 import { Effect, Option } from 'effect';
 import type { AllocationId, IsoDate } from '../../domain/allocation';
 import { changeLeave, changeWorkAllocation } from '../../domain/effort-allocation';
@@ -7,8 +7,8 @@ import {
   AllocationRulesBroken,
   AllocationTermsRulesBroken,
 } from '../../domain/errors';
-import { EDIT_ALLOCATIONS } from '../../permissions';
 import { AllocationRepository } from '../ports';
+import { requireAllocationWriter, requireOwnWork } from '../viewer';
 import { withCurrentValues } from './conflict';
 import { changedBy, loadProject } from './context';
 import {
@@ -42,7 +42,9 @@ export interface AllocationChangeInput {
 /**
  * Changes an allocation (schedule-effort-allocations AC-04–AC-06, AC-10, AC-16–AC-18, AC-20).
  *
- * - Missing `scheduling:edit-allocations` on this call's actor → `PermissionDenied`, nothing read.
+ * - `requireAllocationWriter` first: a planner changes anyone's work and leave; an owner only their
+ *   own work. A foreign, missing or leave allocation → `PermissionDenied` for an owner, before any
+ *   version, rules or past check (own-schedule-editing AC-01, AC-02, AC-07, AC-08).
  * - Gone → `AllocationNotFound`; opened at an older version, or changed between the read and the
  *   write → `AllocationChangedMeanwhile` with the current values (AC-17).
  * - Project closed before today → `ProjectClosed` (resource-scheduling AC-11).
@@ -61,7 +63,7 @@ export interface AllocationChangeInput {
  */
 export const changeAllocation = (id: AllocationId, input: AllocationChangeInput) =>
   Effect.gen(function* () {
-    yield* requirePermission(EDIT_ALLOCATIONS);
+    const writer = yield* requireAllocationWriter;
     const actor = yield* changedBy;
     const today = yield* (yield* Today).date;
     const allocations = yield* AllocationRepository;
@@ -70,6 +72,7 @@ export const changeAllocation = (id: AllocationId, input: AllocationChangeInput)
       Effect.gen(function* () {
         // Read once for the person, then again under their lock with the rest of the queue.
         const found = yield* allocations.findAllocation(id);
+        yield* requireOwnWork(writer, found);
         if (Option.isNone(found)) return yield* new AllocationNotFound({ allocationId: id });
         const dates = [input.startsOn, input.endsOn].filter((d): d is IsoDate => d !== undefined);
         const queue = yield* loadQueue(found.value.allocation.employeeId, today, dates);

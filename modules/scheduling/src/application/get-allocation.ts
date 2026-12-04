@@ -1,13 +1,14 @@
-import { type EmployeeId, Today, type UserId } from '@arv/kernel';
+import { type EmployeeId, PermissionDenied, Today, type UserId } from '@arv/kernel';
 import { OrgApi } from '@arv/org';
 import { type ProjectInfo, ProjectsApi } from '@arv/projects';
 import { Effect, Option } from 'effect';
 import type { AllocationId, IsoDate } from '../domain/allocation';
 import type { LayoutPiece } from '../domain/effort-allocation';
 import { AllocationNotFound } from '../domain/errors';
-import { employmentEndView, ProjectLabel, projectLabel } from '../domain/visibility';
+import { canViewBoard, employmentEndView, ProjectLabel, projectLabel } from '../domain/visibility';
+import { VIEW_WHOLE_BOARD } from '../permissions';
 import { AllocationRepository, type StoredEffortAllocation } from './ports';
-import { type BoardViewer, requireBoardViewer, withOwnEmployee } from './viewer';
+import { type BoardViewer, requireBoardViewerOrOwner, withOwnEmployee } from './viewer';
 
 interface ViewCommon {
   readonly id: AllocationId;
@@ -53,28 +54,47 @@ export type AllocationView = WorkAllocationView | LeaveAllocationView;
  * US-05: one allocation with the version the edit form must send back and who changed it last
  * (AC-07, AC-12b, AC-22, AC-29; schedule-effort-allocations AC-17, AC-21).
  *
- * - Neither view-whole-board nor edit-allocations → `PermissionDenied`, nothing read.
- * - Unknown or removed → `AllocationNotFound`. So is one that starts after an employment end the
- *   viewer may not see: answering otherwise would reveal that the end exists (AC-22).
+ * - View-whole-board or edit-allocations, checked before anything is read; otherwise only the
+ *   owner of the allocation, its person linked to their login (own-schedule-editing AC-09). Anyone
+ *   else → `PermissionDenied`, also for an unknown id, so the answer doesn't reveal it exists.
+ * - Unknown or removed → `AllocationNotFound` for a board viewer. So is one that starts after an
+ *   employment end the viewer may not see: answering otherwise would reveal that the end exists
+ *   (AC-22). An owner without board permissions gets `PermissionDenied` there too, the same answer
+ *   as for a missing or foreign id.
  * - Leave shows as «away» without its project unless the viewer may see its type (AC-29).
  */
 export const getAllocation = (id: AllocationId) =>
   Effect.gen(function* () {
-    const boardViewer = yield* requireBoardViewer;
     const allocations = yield* AllocationRepository;
-    const found = yield* allocations.findAllocation(id);
+    // Read once: by the owner check when the board check fails, else after it.
+    const find = yield* Effect.cached(allocations.findAllocation(id));
+    const boardViewer = yield* requireBoardViewerOrOwner(
+      find.pipe(Effect.map(Option.map((stored) => stored.allocation.employeeId))),
+    );
+    const found = yield* find;
     if (Option.isNone(found))
       return yield* Effect.fail(new AllocationNotFound({ allocationId: id }));
-    return yield* allocationView(boardViewer, found.value);
+    return yield* allocationView(boardViewer, found.value).pipe(
+      Effect.catchTag('AllocationNotFound', (notFound) =>
+        Effect.fail<AllocationNotFound | PermissionDenied>(
+          canViewBoard(boardViewer.viewer)
+            ? notFound
+            : new PermissionDenied({ permission: VIEW_WHOLE_BOARD }),
+        ),
+      ),
+    );
   });
 
 /**
  * A stored allocation as the signed-in user may see it, e.g. the answer to their own save or the
- * current values of a version conflict (AC-17). Same access check and redaction as `getAllocation`;
- * edit-allocations, which every write needs, passes the check.
+ * current values of a version conflict (AC-17). Same access check and redaction as `getAllocation`:
+ * a planner passes as a board viewer, an owner as the owner of their own allocation.
  */
 export const viewAllocation = (stored: StoredEffortAllocation) =>
-  Effect.flatMap(requireBoardViewer, (boardViewer) => allocationView(boardViewer, stored));
+  Effect.flatMap(
+    requireBoardViewerOrOwner(Effect.succeed(Option.some(stored.allocation.employeeId))),
+    (boardViewer) => allocationView(boardViewer, stored),
+  );
 
 const allocationView = (boardViewer: BoardViewer, stored: StoredEffortAllocation) =>
   Effect.gen(function* () {

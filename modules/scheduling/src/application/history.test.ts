@@ -412,3 +412,45 @@ describe('getAllocationHistory — employment end (AC-22)', () => {
     expect(planner).toHaveLength(3);
   });
 });
+
+describe('getAllocationHistory for the owner (own-schedule-editing AC-09)', () => {
+  it('lists the history of their own allocation, naming them as the changer', async () => {
+    const owner = fakes.user([]);
+    const own = fakes.seedResource({ userId: idOf(owner) });
+    const client = fakes.seedProject();
+    record(
+      allocationId,
+      own.employeeId,
+      client.id,
+      owner,
+      '2026-10-01T09:00:00Z',
+      'created',
+      null,
+      work(client.id, [piece('2026-11-02')]),
+    );
+    expect(right(await run(getAllocationHistory(allocationId), owner))).toMatchObject([
+      { changeKind: 'created', changedBy: idOf(owner) },
+    ]);
+  });
+
+  it('refuses foreign and unknown allocations alike', async () => {
+    const owner = fakes.user([]);
+    fakes.seedResource({ userId: idOf(owner) });
+    const other = fakes.seedResource();
+    const client = fakes.seedProject();
+    record(
+      allocationId,
+      other.employeeId,
+      client.id,
+      viewer,
+      '2026-10-01T09:00:00Z',
+      'created',
+      null,
+      work(client.id, [piece('2026-11-02')]),
+    );
+    const denied = new PermissionDenied({ permission: VIEW_WHOLE_BOARD });
+    expect(left(await run(getAllocationHistory(allocationId), owner))).toEqual(denied);
+    const unknown = AllocationId.make('018f0000-0000-7000-8000-0000000000ff');
+    expect(left(await run(getAllocationHistory(unknown), owner))).toEqual(denied);
+  });
+});

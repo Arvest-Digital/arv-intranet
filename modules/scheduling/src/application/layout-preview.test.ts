@@ -139,3 +139,54 @@ describe('previewLayout (AC-01, open question 13)', () => {
     ).toBeInstanceOf(AllocationNotFound);
   });
 });
+
+describe('previewLayout for an owner (own-schedule-editing AC-04, AC-07)', () => {
+  let owner: Actor;
+  let bob: EmployeeId;
+  const denied = new PermissionDenied({ permission: EDIT_ALLOCATIONS });
+
+  beforeEach(() => {
+    owner = fakes.user([]);
+    const userId = (owner as Extract<Actor, { _tag: 'User' }>).id;
+    bob = fakes.seedResource({ fullName: 'Bob', userId }).employeeId;
+  });
+
+  const bobsWork = async () =>
+    right(
+      await run(
+        createAllocation({
+          employeeId: bob,
+          projectId: atlas,
+          startsOn: MON,
+          startsAtMinute: 9 * H,
+          estimateMinutes: 8 * H,
+          title: null,
+        }),
+      ),
+    ).stored.allocation as WorkAllocation;
+
+  it('previews a create for themselves on a member project, else PermissionDenied', async () => {
+    expect(left(await run(preview({ employeeId: bob }), owner))).toEqual(denied);
+    fakes.seedMember(atlas, bob);
+    expect(right(await run(preview({ employeeId: bob }), owner))).toMatchObject({
+      start: { date: MON, minute: 10 * H },
+    });
+    expect(left(await run(preview({ employeeId: ann }), owner))).toEqual(denied);
+  });
+
+  it('previews a change of their own work; foreign and missing alike are PermissionDenied', async () => {
+    const own = await bobsWork();
+    expect(right(await run(preview({ allocationId: own.id, startsOn: TUE }), owner))).toMatchObject(
+      { start: { date: TUE, minute: 10 * H } },
+    );
+    const foreign = await work(MON, 8 * H);
+    expect(left(await run(preview({ allocationId: foreign.id }), owner))).toEqual(denied);
+    expect(
+      left(await run(preview({ allocationId: '018f0000-0000-7000-8000-0000000000ff' }), owner)),
+    ).toEqual(denied);
+  });
+
+  it('refuses a login linked to no employee', async () => {
+    expect(left(await run(preview(), fakes.user([])))).toEqual(denied);
+  });
+});

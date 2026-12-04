@@ -1,4 +1,4 @@
-import { requirePermission, Today } from '@arv/kernel';
+import { Today } from '@arv/kernel';
 import { Effect, Either, Option } from 'effect';
 import type { AllocationId, IsoDate } from '../domain/allocation';
 import { addDays } from '../domain/capacity';
@@ -18,11 +18,11 @@ import {
   workGestureOutcomes,
 } from '../domain/gesture-outcomes';
 import type { Scale } from '../domain/layout';
-import { EDIT_ALLOCATIONS } from '../permissions';
 import { readQueue, withLeaveReflow } from './allocations/queue';
 import { boardWindow } from './board';
 import { DAY_VIEW_MAX_WEEKS, DAY_VIEW_WEEKS, dayWindow } from './day-view';
 import { AllocationRepository } from './ports';
+import { requireAllocationWriter, requireOwnWork } from './viewer';
 
 /** The gesture, the view's scale and its window (contract `GestureStepsQuery`). */
 export interface GestureOutcomesQuery {
@@ -87,7 +87,9 @@ const leaveWindowOf = (scale: Scale, window: GestureWindow): GestureWindow =>
  * position one gesture on one allocation can reach in the view's window at its scale, computed
  * once at gesture start. Read only; the drop is `changeAllocation`, recomputed on fresh data.
  *
- * - Missing `scheduling:edit-allocations` → `PermissionDenied`, nothing read.
+ * - `requireAllocationWriter` first: a planner asks for anyone's work and leave; an owner only for
+ *   their own work. A foreign, missing or leave allocation → `PermissionDenied` for an owner
+ *   (own-schedule-editing AC-07, AC-08).
  * - A window outside its scale's limits → `BoardWindowOutOfRange` / `DayWindowOutOfRange`.
  * - Gone → `AllocationNotFound`.
  * - The person's queue, terms, holidays and close dates are read as the save reads them (without
@@ -99,13 +101,14 @@ const leaveWindowOf = (scale: Scale, window: GestureWindow): GestureWindow =>
  */
 export const getGestureOutcomes = (id: AllocationId, query: GestureOutcomesQuery) =>
   Effect.gen(function* () {
-    yield* requirePermission(EDIT_ALLOCATIONS);
+    const writer = yield* requireAllocationWriter;
     const today = yield* (yield* Today).date;
     const window = yield* windowOf(today, query);
     // Read wide enough for leave on the timeline; work keeps the view's window.
     const leaveWindow = leaveWindowOf(query.scale, window);
 
     const found = yield* (yield* AllocationRepository).findAllocation(id);
+    yield* requireOwnWork(writer, found);
     if (Option.isNone(found)) return yield* new AllocationNotFound({ allocationId: id });
     const queue = yield* readQueue(found.value.allocation.employeeId, today, [
       leaveWindow.from,

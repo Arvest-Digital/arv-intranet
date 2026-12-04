@@ -156,3 +156,44 @@ describe('getGestureOutcomes', () => {
     expect(workTable).toMatchObject({ from: MON, to: MON });
   });
 });
+
+describe('getGestureOutcomes for an owner (own-schedule-editing AC-01, AC-07, AC-08)', () => {
+  let owner: Actor;
+  let bob: EmployeeId;
+  const denied = new PermissionDenied({ permission: EDIT_ALLOCATIONS });
+
+  beforeEach(() => {
+    owner = fakes.user([]);
+    const userId = (owner as Extract<Actor, { _tag: 'User' }>).id;
+    bob = fakes.seedResource({ fullName: 'Bob', userId }).employeeId;
+  });
+
+  it('serves the table of their own work, as a planner gets it', async () => {
+    const own = right(
+      await run(
+        createAllocation({
+          employeeId: bob,
+          projectId: atlas,
+          startsOn: MON,
+          startsAtMinute: 9 * H,
+          estimateMinutes: 8 * H,
+          title: null,
+        }),
+      ),
+    ).stored.allocation;
+    expect(right(await run(table(own.id), owner))).toEqual(right(await run(table(own.id))));
+  });
+
+  it('refuses foreign, missing and own leave alike', async () => {
+    const foreign = await work(MON);
+    const sick = fakes.seedProject({ type: 'leave' }).id;
+    const leave = fakes.seedLeaveAllocation(
+      { employeeId: bob, projectId: sick, startsOn: TUE, endsOn: THU },
+      (owner as Extract<Actor, { _tag: 'User' }>).id,
+    ).allocation;
+    const missing = AllocationId.make('018f0000-0000-7000-8000-0000000000ff');
+    for (const id of [foreign.id, leave.id, missing]) {
+      expect(left(await run(table(id), owner))).toEqual(denied);
+    }
+  });
+});

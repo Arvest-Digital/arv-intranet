@@ -1,14 +1,14 @@
 import { type EmployeeId, Today, type UserId } from '@arv/kernel';
 import { OrgApi } from '@arv/org';
 import { type ProjectInfo, ProjectsApi } from '@arv/projects';
-import { Effect, Equal } from 'effect';
+import { Effect, Equal, Option } from 'effect';
 import { type AllocationId, type IsoDate, Segment } from '../domain/allocation';
 import type { AllocationTerms, ChangeKind } from '../domain/effort-allocation';
 import { employmentEndView, ProjectLabel, projectLabel } from '../domain/visibility';
 import { type Instant, monthsBefore } from './board';
 import { type PageRequest, pageInOrder } from './page';
 import { AllocationHistoryRepository, type StoredTermsHistoryEntry } from './ports';
-import { requireBoardViewer, withOwnEmployee } from './viewer';
+import { requireBoardViewerOrOwner, withOwnEmployee } from './viewer';
 
 /** How far back an allocation's history goes (AC-16); older entries are purged monthly. */
 export const HISTORY_MONTHS = 12;
@@ -127,7 +127,9 @@ const sameSegments = (a: ReadonlyArray<Segment> | null, b: ReadonlyArray<Segment
  * Flow 7: an allocation's change history over the last 12 months, oldest first (AC-07a, AC-12b,
  * AC-16, AC-22, AC-29).
  *
- * - Neither view-whole-board nor edit-allocations → `PermissionDenied`, nothing read (AC-12b).
+ * - View-whole-board or edit-allocations, checked before anything is read (AC-12b); otherwise only
+ *   the owner of the allocation, its person linked to their login (own-schedule-editing AC-09).
+ *   Anyone else → `PermissionDenied`, also for an id with no entries.
  * - Every entry recorded in the last 12 months: creation or «imported», changes, splits, shifts
  *   and reflows (schedule-effort-allocations, by the user whose action caused them), trims (by the
  *   user who closed the project) and the removal, with who, when and the values before and after.
@@ -138,13 +140,32 @@ const sameSegments = (a: ReadonlyArray<Segment> | null, b: ReadonlyArray<Segment
  */
 export const getAllocationHistory = (allocationId: AllocationId) =>
   Effect.gen(function* () {
-    const boardViewer = yield* requireBoardViewer;
-    const today = yield* (yield* Today).date;
     const history = yield* AllocationHistoryRepository;
-    const since = new Date(`${monthsBefore(today, HISTORY_MONTHS)}T00:00:00Z`);
-    const entries = [...(yield* history.listTermsForAllocation(allocationId, since))].sort(
-      (a, b) => a.createdAt.getTime() - b.createdAt.getTime(),
+    const clock = yield* Today;
+    // Read once: by the owner check when the board check fails, else after it.
+    const read = yield* Effect.cached(
+      Effect.gen(function* () {
+        const today = yield* clock.date;
+        const since = new Date(`${monthsBefore(today, HISTORY_MONTHS)}T00:00:00Z`);
+        const listed = yield* history.listTermsForAllocation(allocationId, since);
+        return {
+          today,
+          entries: [...listed].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()),
+        };
+      }),
     );
+    const boardViewer = yield* requireBoardViewerOrOwner(
+      read.pipe(
+        Effect.map(({ entries }) => {
+          // An allocation never changes its person; every entry names the same one.
+          const first = entries[0]?.employeeId;
+          return first !== undefined && entries.every((e) => e.employeeId === first)
+            ? Option.some(first)
+            : Option.none();
+        }),
+      ),
+    );
+    const { today, entries } = yield* read;
     if (entries.length === 0) return [] as ReadonlyArray<AllocationHistoryItem>;
 
     const viewer = yield* withOwnEmployee(boardViewer);

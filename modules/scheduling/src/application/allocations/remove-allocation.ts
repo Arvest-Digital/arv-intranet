@@ -1,4 +1,4 @@
-import { requirePermission, Today } from '@arv/kernel';
+import { Today } from '@arv/kernel';
 import { Effect, Option } from 'effect';
 import type { AllocationId } from '../../domain/allocation';
 import {
@@ -7,8 +7,8 @@ import {
   removeWorkAllocation,
 } from '../../domain/effort-allocation';
 import { AllocationNotFound } from '../../domain/errors';
-import { EDIT_ALLOCATIONS } from '../../permissions';
 import { AllocationRepository } from '../ports';
+import { requireAllocationWriter, requireOwnWork } from '../viewer';
 import { withCurrentValues } from './conflict';
 import { changedBy, loadProject } from './context';
 import {
@@ -30,7 +30,9 @@ export interface AllocationRemoved {
  * Removes an allocation whole, past days included (schedule-effort-allocations AC-05, AC-06,
  * AC-17, AC-20). Its `removed` history entry is written by the remover and outlives it.
  *
- * - Missing `scheduling:edit-allocations` on this call's actor → `PermissionDenied`, nothing read.
+ * - `requireAllocationWriter` first: a planner removes anyone's work and leave; an owner only their
+ *   own work. A foreign, missing or leave allocation → `PermissionDenied` for an owner, before any
+ *   version or past check (own-schedule-editing AC-05, AC-07, AC-08).
  * - Gone → `AllocationNotFound`; stale `version` → `AllocationChangedMeanwhile` (AC-17).
  * - Project closed before today → `ProjectClosed` (resource-scheduling AC-11).
  * - Work: the contiguous chain behind it is pulled back (`shifted`, AC-05). Removing one that ran
@@ -43,7 +45,7 @@ export interface AllocationRemoved {
  */
 export const removeAllocation = (id: AllocationId, version: number, confirmPast?: boolean) =>
   Effect.gen(function* () {
-    yield* requirePermission(EDIT_ALLOCATIONS);
+    const writer = yield* requireAllocationWriter;
     const actor = yield* changedBy;
     const today = yield* (yield* Today).date;
     const allocations = yield* AllocationRepository;
@@ -51,6 +53,7 @@ export const removeAllocation = (id: AllocationId, version: number, confirmPast?
     return yield* inUnitOfWork(
       Effect.gen(function* () {
         const found = yield* allocations.findAllocation(id);
+        yield* requireOwnWork(writer, found);
         if (Option.isNone(found)) return yield* new AllocationNotFound({ allocationId: id });
         const queue = yield* loadQueue(found.value.allocation.employeeId, today, []);
         const current = queue.all.find((a) => a.id === id);

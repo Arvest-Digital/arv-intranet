@@ -260,3 +260,46 @@ describe('resolveRefs', () => {
     expect(refs.user(gone)).toEqual({ id: gone, name: null });
   });
 });
+
+describe('getAllocation for the owner (own-schedule-editing AC-09)', () => {
+  const ownerOf = (input: { employmentEnd?: string | null } = {}) => {
+    const owner = fakes.user([]);
+    const userId = (owner as Extract<Actor, { _tag: 'User' }>).id;
+    const employeeId = fakes.seedResource({ userId, ...input }).employeeId;
+    return { owner, employeeId };
+  };
+  const denied = new PermissionDenied({ permission: VIEW_WHOLE_BOARD });
+
+  it('opens their own allocation, leave type included', async () => {
+    const { owner, employeeId } = ownerOf();
+    const stored = seedWork(employeeId, fakes.seedProject().id);
+    expect(right(await run(getAllocation(stored.allocation.id), owner))).toMatchObject({
+      id: stored.allocation.id,
+      version: 1,
+      lastChangedBy: changer,
+    });
+    const sick = fakes.seedProject({ type: 'leave' });
+    const leave = fakes.seedLeaveAllocation(
+      { employeeId, projectId: sick.id, startsOn: '2026-12-07', endsOn: '2026-12-08' },
+      changer,
+    );
+    expect(right(await run(getAllocation(leave.allocation.id), owner))).toMatchObject({
+      kind: 'leave',
+      project: sick,
+    });
+  });
+
+  it('refuses foreign and missing alike', async () => {
+    const { owner } = ownerOf();
+    const foreign = seedWork(fakes.seedResource().employeeId, fakes.seedProject().id);
+    const missing = AllocationId.make('018f0000-0000-7000-8000-0000000000ff');
+    expect(left(await run(getAllocation(foreign.allocation.id), owner))).toEqual(denied);
+    expect(left(await run(getAllocation(missing), owner))).toEqual(denied);
+  });
+
+  it('sees no more than My Schedule shows: past their hidden employment end, PermissionDenied', async () => {
+    const { owner, employeeId } = ownerOf({ employmentEnd: '2026-11-27' });
+    const stored = seedWork(employeeId, fakes.seedProject().id);
+    expect(left(await run(getAllocation(stored.allocation.id), owner))).toEqual(denied);
+  });
+});

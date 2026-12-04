@@ -8,7 +8,7 @@ files_hint: ["modules/scheduling/src/application/viewer.ts", "modules/scheduling
 owner: "TBD lead"
 estimate: "L"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T05 — requireAllocationWriter: planner or owner of a work allocation on create, change, remove, layout preview and gesture outcomes; owner reads its allocation and history
@@ -29,5 +29,5 @@ Files: `modules/scheduling/src/application/viewer.ts`, `modules/scheduling/src/a
 
 ## Definition of Done
 
-- [ ] Use-case tests per AC: owner moves/resizes/retitles/creates/removes own work; foreign, missing, leave and non-member targets are `PermissionDenied` with nothing written; planner behavior unchanged; past change by owner needs `confirmPast`.
-- [ ] `pnpm lint && pnpm typecheck && pnpm test` clean
+- [x] Use-case tests per AC: owner moves/resizes/retitles/creates/removes own work; foreign, missing, leave and non-member targets are `PermissionDenied` with nothing written; planner behavior unchanged; past change by owner needs `confirmPast`.
+- [x] `pnpm lint && pnpm typecheck && pnpm test` clean

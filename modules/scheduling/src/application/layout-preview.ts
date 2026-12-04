@@ -1,4 +1,4 @@
-import { type EmployeeId, type ProjectId, requirePermission, Today } from '@arv/kernel';
+import { type EmployeeId, type ProjectId, Today } from '@arv/kernel';
 import { Effect, Option } from 'effect';
 import type { AllocationId, IsoDate } from '../domain/allocation';
 import {
@@ -9,10 +9,10 @@ import {
 } from '../domain/effort-allocation';
 import { AllocationNotFound } from '../domain/errors';
 import { endOf, type GestureStep, startOf, stepOf } from '../domain/gesture-outcomes';
-import { EDIT_ALLOCATIONS } from '../permissions';
 import { loadProject } from './allocations/context';
 import { readQueue } from './allocations/queue';
 import { AllocationRepository } from './ports';
+import { requireAllocationWriter, requireOwnCreate, requireOwnWork } from './viewer';
 
 /** The form's terms before saving (contract `LayoutPreviewQuery`). */
 export type LayoutPreviewInput = {
@@ -37,7 +37,9 @@ export type LayoutPreview = Pick<
  * it, run through the save's own command (`createWorkAllocation` / `changeWorkAllocation`), so the
  * preview predicts the save exactly on the data it was computed from.
  *
- * - Missing `scheduling:edit-allocations` → `PermissionDenied`, nothing read.
+ * - `requireAllocationWriter` first. A planner previews as before. An owner previews a change of
+ *   their own work allocation only (foreign, missing or leave → `PermissionDenied`), and a create
+ *   only for themselves on a project they are a member of (own-schedule-editing AC-04, AC-07).
  * - Unknown person or project → `EmployeeRecordNotFound` / `ProjectNotFound`; an `allocationId`
  *   that is gone or is leave → `AllocationNotFound`.
  * - Broken rules and a closed project answer as the save does (`AllocationTermsRulesBroken`,
@@ -46,12 +48,13 @@ export type LayoutPreview = Pick<
  */
 export const previewLayout = (input: LayoutPreviewInput) =>
   Effect.gen(function* () {
-    yield* requirePermission(EDIT_ALLOCATIONS);
+    const writer = yield* requireAllocationWriter;
     const today = yield* (yield* Today).date;
 
     if ('allocationId' in input) {
       const id = input.allocationId;
       const found = yield* (yield* AllocationRepository).findAllocation(id);
+      yield* requireOwnWork(writer, found);
       if (Option.isNone(found)) return yield* new AllocationNotFound({ allocationId: id });
       const queue = yield* readQueue(found.value.allocation.employeeId, today, [input.startsOn]);
       const current = queue.work.find((a) => a.id === id);
@@ -70,6 +73,7 @@ export const previewLayout = (input: LayoutPreviewInput) =>
       return previewOf(id, update, current);
     }
 
+    yield* requireOwnCreate(writer, input);
     const project = yield* loadProject(input.projectId);
     const queue = yield* readQueue(input.employeeId, today, [input.startsOn], [project]);
     const update = yield* createWorkAllocation(
