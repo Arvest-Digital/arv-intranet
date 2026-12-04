@@ -64,6 +64,13 @@
       "when": 1795880387348,
       "tag": "0008_scheduling_effort_allocations",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796412578242,
+      "tag": "0009_projects_members",
+      "breakpoints": true
     }
   ]
 }
