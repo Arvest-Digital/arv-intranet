@@ -73,18 +73,22 @@ const personWrites = (
   if (person.work.length === 0) return [];
   const current = termsOf(person.resource);
   const start = person.resource.workingDayStart;
+  // The reserve is org's, the same before and after a change of terms (working-day-lunch ADR-0001).
+  const reserve = person.resource.reserveMinutes;
   const sides =
     change.kind === 'terms_changed'
       ? {
           before: calendarOf(
             employmentTerms(change.before),
             change.before.workingDayStart,
+            reserve,
             queues.holidays,
             person.leave,
           ),
           after: calendarOf(
             employmentTerms(change.after),
             change.after.workingDayStart,
+            reserve,
             queues.holidays,
             person.leave,
           ),
@@ -93,12 +97,14 @@ const personWrites = (
           before: calendarOf(
             current,
             start,
+            reserve,
             withHoliday(queues.holidays, change.holidayDate, change.kind === 'holiday_removed'),
             person.leave,
           ),
           after: calendarOf(
             current,
             start,
+            reserve,
             withHoliday(queues.holidays, change.holidayDate, change.kind === 'holiday_added'),
             person.leave,
           ),

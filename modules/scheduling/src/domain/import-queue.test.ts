@@ -12,7 +12,8 @@ import type {
 } from './import-rows';
 import type { WorkCalendar } from './work-calendar';
 
-// Monday 2026-11-02; working hours 09:00–17:00 (40 h over Mon–Fri from 09:00).
+// Monday 2026-11-02; working hours 09:00–18:00 (40 h over Mon–Fri from 09:00, plus the reserve
+// hour of working-day-lunch ADR-0001).
 const TODAY: IsoDate = '2026-10-28';
 const EMPLOYEE = EmployeeId.make('00000000-0000-4000-8000-000000000001');
 const ATLAS: ImportRowProject = {
@@ -65,7 +66,13 @@ const queueOf = (resource: ImportResource): ImportQueue => {
         leaveDays.add(day);
       }
     }
-    return { terms, holidays: new Set(), leaveDays, workingDayStartMinute: 9 * 60 };
+    return {
+      terms,
+      holidays: new Set(),
+      leaveDays,
+      workingDayStartMinute: 9 * 60,
+      reserveMinutes: 60,
+    };
   };
   return {
     work: [],
@@ -131,7 +138,7 @@ const spans = (result: ReturnType<typeof run>) =>
   result.rows.map((r) => [r.row, r.startsOn, r.startsAtMinute, r.endsOn, r.endsAtMinute, r.parts]);
 
 describe('queueImport — laying rows out (AC-22, ADR-0001)', () => {
-  it('lays a start + estimate out over the working hours: AC-01 ends Wed 14:00', () => {
+  it('lays a start + estimate out over the working hours: working-day-lunch D-02 ends Wed 12:00', () => {
     const result = run([work(2, { startsAtMinute: 600, estimateMinutes: 20 * 60, title: 'API' })]);
     expect(result.problems).toEqual([]);
     expect(result.rows).toEqual([
@@ -143,7 +150,7 @@ describe('queueImport — laying rows out (AC-22, ADR-0001)', () => {
         estimateMinutes: 1200,
         title: 'API',
         endsOn: '2026-11-04',
-        endsAtMinute: 840,
+        endsAtMinute: 720,
         parts: 1,
         needsAttention: false,
       },
@@ -160,9 +167,9 @@ describe('queueImport — laying rows out (AC-22, ADR-0001)', () => {
       estimateMinutes: 1200,
       title: 'API',
       pieces: [
-        { date: '2026-11-02', startsAtMinute: 600, endsAtMinute: 1020 },
-        { date: '2026-11-03', startsAtMinute: 540, endsAtMinute: 1020 },
-        { date: '2026-11-04', startsAtMinute: 540, endsAtMinute: 840 },
+        { date: '2026-11-02', startsAtMinute: 600, endsAtMinute: 1080 },
+        { date: '2026-11-03', startsAtMinute: 540, endsAtMinute: 1080 },
+        { date: '2026-11-04', startsAtMinute: 540, endsAtMinute: 720 },
       ],
     });
     expect(write?.history).toMatchObject({ changeKind: 'imported', before: null, splitOf: null });
@@ -174,9 +181,9 @@ describe('queueImport — laying rows out (AC-22, ADR-0001)', () => {
       work(3, { projectKey: 'orion', startsAtMinute: 13 * 60, estimateMinutes: 4 * 60 }),
     ]);
     expect(result.problems).toEqual([]);
-    // Row 2 → Mon 09–13, then row 3 at Mon 13–17, then row 2's other 12 h Tue 09 – Wed 13 (AC-03).
+    // Row 2 → Mon 09–13, then row 3 at Mon 13–17, then row 2's other 12 h Mon 17 – Wed 11 (AC-03).
     expect(spans(result)).toEqual([
-      [2, '2026-11-02', 540, '2026-11-04', 780, 2],
+      [2, '2026-11-02', 540, '2026-11-04', 660, 2],
       [3, '2026-11-02', 780, '2026-11-02', 1020, 1],
     ]);
     expect(result.writes).toHaveLength(3);
@@ -196,7 +203,8 @@ describe('queueImport — laying rows out (AC-22, ADR-0001)', () => {
 
   it('ripple applies: a later row inside a chain pushes what follows (D-04, D-05)', () => {
     const result = run([
-      work(2),
+      // Row 2 fills Monday's window (9 h), so row 3 on Tuesday is contiguous with it.
+      work(2, { estimateMinutes: 9 * 60 }),
       work(3, { startsOn: '2026-11-03' }),
       work(4, { projectKey: 'orion', startsAtMinute: 13 * 60, estimateMinutes: 2 * 60 }),
     ]);
@@ -204,7 +212,7 @@ describe('queueImport — laying rows out (AC-22, ADR-0001)', () => {
     // Row 4 cuts row 2 at Mon 13:00; row 2's rest and row 3 move back 2 h.
     expect(spans(result)).toEqual([
       [2, '2026-11-02', 540, '2026-11-03', 660, 2],
-      [3, '2026-11-03', 660, '2026-11-04', 660, 1],
+      [3, '2026-11-03', 660, '2026-11-04', 600, 1],
       [4, '2026-11-02', 780, '2026-11-02', 900, 1],
     ]);
   });
@@ -213,7 +221,7 @@ describe('queueImport — laying rows out (AC-22, ADR-0001)', () => {
     const result = run([work(2, { startsAtMinute: 600, estimateMinutes: 20 * 60 }), leave(3)]);
     expect(result.problems).toEqual([]);
     expect(result.rows.map((r) => [r.row, r.kind, r.startsOn, r.endsOn, r.endsAtMinute])).toEqual([
-      [2, 'work', '2026-11-02', '2026-11-05', 840],
+      [2, 'work', '2026-11-02', '2026-11-05', 720],
       [3, 'leave', '2026-11-03', '2026-11-03', null],
     ]);
     expect(result.writes.map((w) => w.after?.kind)).toEqual(['leave', 'work']);

@@ -53,7 +53,10 @@ const mondayOf = (date: string) => {
   return addDays(date, -weekday);
 };
 
-/** Monday two weeks ahead; everyone works 09:00–17:00 Monday to Friday. */
+/**
+ * Monday two weeks ahead; everyone works 40 h Monday to Friday from 09:00, a 09:00–18:00 window
+ * with the reserve hour (working-day-lunch ADR-0001).
+ */
 const MON = addDays(mondayOf(day(0)), 14);
 const TUE = addDays(MON, 1);
 const THU = addDays(MON, 3);
@@ -142,13 +145,16 @@ const setup = () =>
 
 type Setup = Awaited<ReturnType<typeof setup>>;
 
-/** 8 h from Monday 09:00 on Atlas, for Olena unless overridden. */
+/**
+ * A full day (9 h, the whole window) from Monday 09:00 on Atlas, for Olena unless overridden: a
+ * queue of full days is contiguous, so a removal pulls the next one back.
+ */
 const terms = (s: Setup, overrides: Record<string, unknown> = {}) => ({
   employeeId: s.olena.id,
   projectId: s.atlas.id,
   startsOn: MON,
   startsAtMinute: 9 * H,
-  estimateMinutes: 8 * H,
+  estimateMinutes: 9 * H,
   ...overrides,
 });
 

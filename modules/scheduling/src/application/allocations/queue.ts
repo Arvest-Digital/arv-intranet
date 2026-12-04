@@ -125,6 +125,7 @@ export const readQueue = (
       terms: termsOf(resource),
       holidays: new Set(holidays.map((h) => h.holidayDate)),
       workingDayStartMinute: resource.workingDayStart,
+      reserveMinutes: resource.reserveMinutes,
     };
     const calendarWith = (l: ReadonlyArray<LeaveAllocation>): WorkCalendar => ({
       ...base,

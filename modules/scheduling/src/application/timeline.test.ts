@@ -104,7 +104,9 @@ describe('getTimeline — one day at its times (AC-21)', () => {
     const row = rowOf(timeline, 'Ada');
     expect(row.employmentEnd).toBeNull();
     expect(row.incomplete).toBe(false);
-    expect(row.workingHours).toEqual(span(540, 1020));
+    // The window is 09:00–18:00: capacity + the reserve hour (working-day-lunch ADR-0001).
+    expect(row.workingHours).toEqual(span(540, 1080));
+    expect(row.day.workingHours).toEqual(span(540, 1080));
     expect(barsOf(row)).toEqual([
       ['One', [span(540, 780)]],
       ['Two', [span(840, 960)]],
@@ -112,7 +114,24 @@ describe('getTimeline — one day at its times (AC-21)', () => {
     expect(figureOf(row)).toEqual([6, 8, 'partly-booked']);
     expect(row.day.date).toBe(NEXT_TUESDAY);
     expect(row.day.timeOverlap).toBe(false);
-    expect(row.freeTime).toEqual([span(780, 840), span(960, 1020)]);
+    expect(row.freeTime).toEqual([span(780, 840), span(960, 1080)]);
+  });
+
+  it('a day booked to its capacity, 09:00–17:00, still shows 17:00–18:00 free (working-day-lunch open question 5)', async () => {
+    const author = fakes.user([EDIT_ALLOCATIONS]);
+    const ada = fakes.seedResource({ fullName: 'Ada' });
+    const one = fakes.seedProject({ name: 'One' });
+    fakes.seedAllocation(
+      ada.employeeId,
+      one.id,
+      [at(NEXT_TUESDAY, NEXT_TUESDAY, 540, 1020)],
+      idOf(author),
+    );
+
+    const row = rowOf(right(await run(getTimeline({ date: NEXT_TUESDAY }))), 'Ada');
+
+    expect(figureOf(row)).toEqual([8, 8, 'partly-booked']);
+    expect(row.freeTime).toEqual([span(1020, 1080)]);
   });
 
   it('works out the working hours from the working-day start, exactly for a part-timer (AC-27, AC-27b)', async () => {
@@ -121,9 +140,9 @@ describe('getTimeline — one day at its times (AC-21)', () => {
 
     const timeline = right(await run(getTimeline({ date: NEXT_TUESDAY })));
 
-    expect(rowOf(timeline, 'Early').workingHours).toEqual(span(480, 960));
-    expect(rowOf(timeline, 'Part-timer').workingHours).toEqual(span(540, 924));
-    expect(rowOf(timeline, 'Part-timer').freeTime).toEqual([span(540, 924)]);
+    expect(rowOf(timeline, 'Early').workingHours).toEqual(span(480, 1020));
+    expect(rowOf(timeline, 'Part-timer').workingHours).toEqual(span(540, 984));
+    expect(rowOf(timeline, 'Part-timer').freeTime).toEqual([span(540, 984)]);
   });
 
   it('shows a bar outside working hours at its time, without any mark', async () => {
@@ -133,14 +152,14 @@ describe('getTimeline — one day at its times (AC-21)', () => {
     fakes.seedAllocation(
       ada.employeeId,
       client.id,
-      [at(NEXT_TUESDAY, NEXT_TUESDAY, 1020, 1140)],
+      [at(NEXT_TUESDAY, NEXT_TUESDAY, 1080, 1200)],
       idOf(author),
     );
 
     const row = rowOf(right(await run(getTimeline({ date: NEXT_TUESDAY }))), 'Ada');
 
-    expect(barsOf(row)).toEqual([['Client', [span(1020, 1140)]]]);
-    expect(row.freeTime).toEqual([span(540, 1020)]);
+    expect(barsOf(row)).toEqual([['Client', [span(1080, 1200)]]]);
+    expect(row.freeTime).toEqual([span(540, 1080)]);
   });
 
   it('shows an incomplete record without working hours (AC-06)', async () => {
@@ -234,7 +253,7 @@ describe('getTimeline — leave and public holidays (AC-22)', () => {
 
     const row = rowOf(right(await run(getTimeline({ date: NEXT_TUESDAY }))), 'Ada');
 
-    expect(row.workingHours).toEqual(span(540, 1020));
+    expect(row.workingHours).toEqual(span(540, 1080));
     expect(barsOf(row)).toEqual([
       ['Client', [span(600, 720)]],
       [null, NEXT_TUESDAY, NEXT_TUESDAY],
@@ -298,7 +317,7 @@ describe('time overlaps on the timeline and both day views (AC-25)', () => {
     ]);
     expect(row.day.timeOverlap).toBe(true);
     // Free time is what no block covers.
-    expect(row.freeTime).toEqual([span(780, 1020)]);
+    expect(row.freeTime).toEqual([span(780, 1080)]);
   });
 
   it('marks only the overlapping day on the day view and the own day view', async () => {
@@ -375,7 +394,7 @@ describe('getTimeline — redaction before the DTO (AC-29, QG-2)', () => {
     expect(tuesday.employmentEnd).toBeNull();
     expect(barsOf(tuesday)).toEqual([[null, NEXT_TUESDAY, NEXT_TUESDAY]]);
     const lastDay = rowOf(right(await run(getTimeline({ date: NEXT_WEDNESDAY }))), 'Leaver');
-    expect(lastDay.workingHours).toEqual(span(540, 1020));
+    expect(lastDay.workingHours).toEqual(span(540, 1080));
     expect(barsOf(lastDay)).toEqual([['One', [span(540, 780)]]]);
     // The bar stops at the hidden end (AC-21).
     expect(lastDay.projects[0]?.allocations[0]?.endsAt).toEqual({

@@ -258,7 +258,9 @@ describe('schedule reads as person → project rows (AC-14, AC-16, AC-08)', () =
       endsAt: { date: addDays(MON(), 3), minute: 840 },
       pieces: [{ date: WED(), startMinute: 840, endMinute: 1020, needsAttention: false }],
     });
-    expect(row!.freeTime).toEqual([]);
+    // Booked to capacity, 09:00–17:00: the reserve hour of the 09:00–18:00 window stays free
+    // (working-day-lunch ADR-0001, open question 5).
+    expect(row!.freeTime).toEqual([{ startMinute: 1020, endMinute: 1080 }]);
     expect(row!.day).toMatchObject({ allocatedMinutes: 480, timeOverlap: false });
   });
 

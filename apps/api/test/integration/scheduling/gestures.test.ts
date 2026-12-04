@@ -63,7 +63,10 @@ const body = async <S extends Schema.Schema.AnyNoContext>(
 ): Promise<Schema.Schema.Type<S>> => Schema.decodeUnknownSync(schema)(await res.json());
 const errorOf = async (res: Response) => (await body(ApiErrorBody, res)).error;
 
-/** A planner, a board viewer, Ann (09:00–17:00 Mon–Fri) and her queue A → B → gap → C on Atlas. */
+/**
+ * A planner, a board viewer, Ann (40 h Mon–Fri from 09:00: a 09:00–18:00 window with the reserve
+ * hour, working-day-lunch ADR-0001) and her queue A → B → gap → C on Atlas, each a full 9 h day.
+ */
 const setup = async () => {
   const s = await withDb(async (db) => {
     const users = await seedUsers(db, [
@@ -103,7 +106,7 @@ const setup = async () => {
       projectId: s.atlas,
       startsOn,
       startsAtMinute: 9 * H,
-      estimateMinutes: 8 * H,
+      estimateMinutes: 9 * H,
     });
     expect(res.status, await res.clone().text()).toBe(201);
     return (await body(AllocationSaveResult, res)).allocation.id;
@@ -178,8 +181,8 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
     const tue = at(table, 1);
     expect(tue).toMatchObject({
       startsAt: { date: TUE, minute: 9 * H },
-      endsAt: { date: TUE, minute: 17 * H },
-      estimateMinutes: 8 * H,
+      endsAt: { date: TUE, minute: 18 * H },
+      estimateMinutes: 9 * H,
       touchesPast: false,
       overflow: { pastEmploymentEnd: false, pastProjectClose: false },
       refusal: null,
@@ -189,8 +192,8 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
         allocationId: s.b,
         kind: 'shifted',
         project: expect.objectContaining({ id: s.atlas, name: 'Atlas' }),
-        before: { startsAt: { date: TUE, minute: 9 * H }, endsAt: { date: TUE, minute: 17 * H } },
-        after: { startsAt: { date: WED, minute: 9 * H }, endsAt: { date: WED, minute: 17 * H } },
+        before: { startsAt: { date: TUE, minute: 9 * H }, endsAt: { date: TUE, minute: 18 * H } },
+        after: { startsAt: { date: WED, minute: 9 * H }, endsAt: { date: WED, minute: 18 * H } },
       }),
     ]);
     // Wednesday: A in the gap, nothing else moves.
@@ -205,7 +208,7 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
       from: MON,
       weeks: 1,
     });
-    // Tue 10:00 (9 hours on): B is split; its rest takes the gap.
+    // Tue 10:00 (10 hours on): B is split; its rest takes the gap.
     const tue10 = table.positions.find(
       (p) => p.startsAt.date === TUE && p.startsAt.minute === 10 * H,
     );
@@ -227,15 +230,15 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
         },
       }),
     ]);
-    // Resize by the hour: one hour shorter pulls B back to Mon 16:00.
+    // Resize by the hour: one hour shorter pulls B back to Mon 17:00.
     const end = await tableOf(s.a, s.planner, { kind: 'end', scale: 'day', from: MON, weeks: 1 });
     const shorter = at(end, -1);
     expect(shorter).toMatchObject({
-      estimateMinutes: 7 * H,
-      endsAt: { date: MON, minute: 16 * H },
+      estimateMinutes: 8 * H,
+      endsAt: { date: MON, minute: 17 * H },
     });
     expect(shorter.shifted.map((m) => [m.allocationId, m.after?.startsAt])).toEqual([
-      [s.b, { date: MON, minute: 16 * H }],
+      [s.b, { date: MON, minute: 17 * H }],
     ]);
   });
 
@@ -246,15 +249,15 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
     const starts = table.positions.map((p) => p.startsAt);
     expect(starts.every((s) => s.minute % 15 === 0)).toBe(true);
     expect(at(table, 1).startsAt).toEqual({ date: TUE, minute: 9 * H + 15 });
-    expect(at(table, -1).startsAt).toEqual({ date: MON, minute: 17 * H - 15 });
+    expect(at(table, -1).startsAt).toEqual({ date: MON, minute: 18 * H - 15 });
     const end = await tableOf(s.b, s.planner, { kind: 'end', scale: 'quarter', from: TUE });
     // B ends at the day's end: on a one-day window its edge only goes back, a quarter at a time.
     expect(end.positions.map((p) => p.estimateMinutes)).toEqual(
-      Array.from({ length: 31 }, (_, i) => (i + 1) * 15),
+      Array.from({ length: 35 }, (_, i) => (i + 1) * 15),
     );
     expect(at(end, -1)).toMatchObject({
-      estimateMinutes: 8 * H - 15,
-      endsAt: { date: TUE, minute: 17 * H - 15 },
+      estimateMinutes: 9 * H - 15,
+      endsAt: { date: TUE, minute: 18 * H - 15 },
     });
   });
 

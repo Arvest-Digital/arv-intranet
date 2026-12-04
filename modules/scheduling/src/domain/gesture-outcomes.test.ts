@@ -41,6 +41,9 @@ const calendar = (overrides: Partial<WorkCalendar> = {}): WorkCalendar => ({
   holidays: new Set(),
   leaveDays: new Set(),
   workingDayStartMinute: 9 * H,
+  // No reserve: these cases pin the mechanics on a window of exactly the capacity (09:00–17:00);
+  // the reserve-hour window (working-day-lunch ADR-0001) is covered in work-calendar and layout.
+  reserveMinutes: 0,
   ...overrides,
 });
 
@@ -248,6 +251,23 @@ describe('workGestureOutcomes — end (right-edge resize)', () => {
     expect(steps.map((s) => s.estimateMinutes)).toEqual(
       Array.from({ length: 31 }, (_, i) => (i + 1) * 15),
     );
+  });
+
+  it('with the reserve hour, an end dragged to 18:00 gives 9 h (working-day-lunch AC-05)', () => {
+    const cal = calendar({ reserveMinutes: 60 });
+    const a = work(1, MON, 8 * H, { cal });
+    const steps = workGestureOutcomes({
+      queue: [a],
+      allocation: a,
+      kind: 'end',
+      window: { from: MON, to: MON },
+      ctx: ctx({ calendar: cal }),
+      scale: 'day',
+    });
+    const longer = at(steps, 1);
+    expect(longer.end).toEqual({ date: MON, minute: 18 * H });
+    expect(longer.estimateMinutes).toBe(9 * H);
+    expect(steps.at(-1)?.end).toEqual({ date: MON, minute: 18 * H });
   });
 });
 

@@ -185,6 +185,9 @@ const recordProblems = (
  */
 const placeholderId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
+/** See the OPEN note where `previewQueue` is called. */
+const PREVIEW_RESERVE_MINUTES = 0;
+
 /**
  * The queue of a record the import would create (preview): empty, laid out over its terms as
  * `org` would store them and the public holidays read, like `loadQueue` does for a stored one.
@@ -193,6 +196,7 @@ const previewQueue = (
   employeeId: EmployeeId,
   terms: EmploymentTerms,
   workingDayStartMinute: number,
+  reserveMinutes: number,
   holidays: Holidays,
   today: IsoDate,
   projectCloseDates: ReadonlyMap<string, IsoDate>,
@@ -204,6 +208,7 @@ const previewQueue = (
     holidays,
     leaveDays: leaveDaysOf(leave),
     workingDayStartMinute,
+    reserveMinutes,
   }),
   context: (calendar) => ({
     today,
@@ -319,6 +324,11 @@ export const planImport = (text: string) =>
           EmployeeId.make(placeholderId(10_000_000 + i)),
           terms,
           workingDayStart,
+          // OPEN (working-day-lunch T03): the record does not exist yet, so no `ResourceTerms`
+          // carries org's reserve, and the docs name no other source. Until that is decided the
+          // preview lays out over the window without the reserve, as before; the commit lays out
+          // over org's terms (`loadQueue`), reserve included.
+          PREVIEW_RESERVE_MINUTES,
           holidays,
           today,
           closeDates,

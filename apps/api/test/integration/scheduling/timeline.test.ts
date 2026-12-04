@@ -178,6 +178,7 @@ const setup = () =>
       }),
     ]);
     return {
+      changedBy,
       token,
       reasonsToken,
       linkedToken,
@@ -198,7 +199,7 @@ const setup = () =>
   });
 
 describe('GET /scheduling/timeline (AC-21, AC-22, AC-25, AC-29)', () => {
-  it('answers 200 with the AC-21 row: working hours 09:00–17:00, a row per project, 6/8 and the free time', async () => {
+  it('answers 200 with the AC-21 row: working hours 09:00–18:00, a row per project, 6/8 and the free time', async () => {
     const s = await setup();
     const res = await call(`/scheduling/timeline?date=${NEXT_TUESDAY()}`, s.token);
     expect(res.status).toBe(200);
@@ -222,9 +223,11 @@ describe('GET /scheduling/timeline (AC-21, AC-22, AC-25, AC-29)', () => {
         capacityMinutes: 480,
         away: false,
         timeOverlap: false,
+        workingHours: span(540, 1080),
       },
-      workingHours: span(540, 1020),
-      freeTime: [span(780, 840), span(960, 1020)],
+      // The window is capacity + the reserve hour (working-day-lunch ADR-0001).
+      workingHours: span(540, 1080),
+      freeTime: [span(780, 840), span(960, 1080)],
       projects: [
         {
           project: { id: s.atlas.id, name: 'Atlas', type: 'client' },
@@ -271,6 +274,8 @@ describe('GET /scheduling/timeline (AC-21, AC-22, AC-25, AC-29)', () => {
       bob.projects.map((r) => [r.project.name, r.allocations[0]!.pieces.map((p) => p.date)]),
     ).toEqual([['Atlas', [NEXT_TUESDAY()]]]);
     expect(bob.day).toMatchObject({ away: true, state: 'overbooked', timeOverlap: false });
+    // Leave fills the whole window, reserve hour included: no free time.
+    expect(bob.workingHours).toEqual(span(540, 1080));
     expect(bob.freeTime).toEqual([]);
 
     // The leave type for a viewer allowed to see it (AC-05).
@@ -291,7 +296,34 @@ describe('GET /scheduling/timeline (AC-21, AC-22, AC-25, AC-29)', () => {
     const holiday = wednesday.rows.find((r) => r.employee.id === s.bob.id)!;
     // The date range row covers the holiday but books nothing on it: no bar.
     expect(holiday).toMatchObject({ workingHours: null, projects: [], leave: [], freeTime: [] });
-    expect(holiday.day).toMatchObject({ state: 'non-working', capacityMinutes: 0 });
+    expect(holiday.day).toMatchObject({
+      state: 'non-working',
+      capacityMinutes: 0,
+      workingHours: null,
+    });
+  });
+
+  it('shows 17:00–18:00 free on a day booked to its capacity, 09:00–17:00 (working-day-lunch open question 5)', async () => {
+    const s = await setup();
+    const monday = NEXT_MONDAY();
+    await withDb((db) =>
+      seedAllocations(db, [
+        makeAllocation({
+          employeeId: s.ann.id,
+          projectId: s.atlas.id,
+          segments: [timed(monday, monday, 540, 1020)],
+          lastChangedBy: s.changedBy,
+        }),
+      ]),
+    );
+    const timeline = await body(
+      Timeline,
+      await call(`/scheduling/timeline?date=${monday}`, s.token),
+    );
+    const ann = timeline.rows.find((r) => r.employee.id === s.ann.id)!;
+    expect(ann.day).toMatchObject({ allocatedMinutes: 480, capacityMinutes: 480 });
+    expect(ann.workingHours).toEqual(span(540, 1080));
+    expect(ann.freeTime).toEqual([span(1020, 1080)]);
   });
 
   it('marks the day of an overlap left by date range rows, each project on its row (AC-25, D-15)', async () => {
@@ -368,7 +400,7 @@ describe('GET /scheduling/my-schedule/timeline (AC-29, AC-30)', () => {
     const mine = await body(MyTimeline, res);
     expect(mine.date).toBe(NEXT_TUESDAY());
     expect(mine.row.employee.id).toBe(s.ann.id);
-    expect(mine.row.workingHours).toEqual(span(540, 1020));
+    expect(mine.row.workingHours).toEqual(span(540, 1080));
     expect(mine.row.projects.flatMap((r) => r.allocations.map((b) => b.id))).toEqual([
       s.annAtlas.id,
       s.annBeacon.id,

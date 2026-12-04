@@ -35,39 +35,51 @@ const fullTime: EmploymentTerms = {
 describe('workingHours', () => {
   it.each([
     [
-      '40 h over 5 days from 09:00 → 09:00–17:00 (AC-21)',
+      '40 h over 5 days from 09:00 → 09:00–18:00 with the reserve hour (AC-21, working-day-lunch AC-01)',
       540,
       hoursToTicks(8),
-      at('09:00', '17:00'),
+      at('09:00', '18:00'),
     ],
-    ['20 h over 5 days from 09:00 → 09:00–13:00', 540, hoursToTicks(4), at('09:00', '13:00')],
+    ['20 h over 5 days from 09:00 → 09:00–14:00', 540, hoursToTicks(4), at('09:00', '14:00')],
     [
-      '40 h over 5 days from 08:00 → 08:00–16:00 (AC-27)',
+      '40 h over 5 days from 08:00 → 08:00–17:00 (AC-27)',
       480,
       hoursToTicks(8),
-      at('08:00', '16:00'),
+      at('08:00', '17:00'),
     ],
     [
-      '32 h over 5 days → 09:00–15:24, off a 15-minute step and shown exactly (AC-27b)',
+      '32 h over 5 days → 09:00–16:24, off a 15-minute step and shown exactly (AC-27b)',
       540,
       minutesToTicks(384),
-      at('09:00', '15:24'),
+      at('09:00', '16:24'),
+    ],
+    [
+      '8 h from 15:15 → cut at 24:00 (working-day-lunch open question 3)',
+      915,
+      hoursToTicks(8),
+      { startMinute: 915, endMinute: 1440 },
     ],
   ])('%s', (_, start, capacity, expected) => {
-    expect(workingHours(start, capacity)).toEqual(expected);
+    expect(workingHours(start, capacity, 60)).toEqual(expected);
   });
 
   it('keeps an end off a whole minute exact', () => {
     // 25 h over 7 days: 214 2/7 minutes a day.
-    const hours = workingHours(540, minutesToTicks((25 * 60) / 7));
-    expect(spanTicks(hours)).toBe(minutesToTicks((25 * 60) / 7));
+    const hours = workingHours(540, minutesToTicks((25 * 60) / 7), 60);
+    expect(spanTicks(hours)).toBe(minutesToTicks((25 * 60) / 7 + 60));
   });
 });
 
 describe('workingHoursOn', () => {
-  it('is start + daily capacity on a working day (AC-21)', () => {
-    expect(workingHoursOn(fullTime, NO_HOLIDAYS, TUE, 540)).toEqual(
-      Option.some(at('09:00', '17:00')),
+  it('is start + daily capacity + reserve on a working day (AC-21, working-day-lunch AC-01)', () => {
+    expect(workingHoursOn(fullTime, NO_HOLIDAYS, TUE, 540, 60)).toEqual(
+      Option.some(at('09:00', '18:00')),
+    );
+  });
+
+  it('is cut at 24:00 (working-day-lunch open question 3)', () => {
+    expect(workingHoursOn(fullTime, NO_HOLIDAYS, TUE, 915, 60)).toEqual(
+      Option.some({ startMinute: 915, endMinute: 1440 }),
     );
   });
 
@@ -82,7 +94,7 @@ describe('workingHoursOn', () => {
     ],
     ['an incomplete record (AC-06)', { ...fullTime, contractMinutes: null }, NO_HOLIDAYS, TUE],
   ])('has none on %s', (_, terms, holidays, date) => {
-    expect(workingHoursOn(terms, holidays, date, 540)).toEqual(Option.none());
+    expect(workingHoursOn(terms, holidays, date, 540, 60)).toEqual(Option.none());
   });
 });
 
@@ -135,13 +147,18 @@ describe('partsOutside', () => {
 });
 
 describe('AC-21 one-day timeline row', () => {
-  it('09:00–13:00 + 14:00–16:00 on a 40-hour week is «6/8» with free 13:00–14:00 and 16:00–17:00', () => {
-    const hours = Option.getOrThrow(workingHoursOn(fullTime, NO_HOLIDAYS, TUE, 540));
+  it('09:00–13:00 + 14:00–16:00 on a 40-hour week is «6/8» with free 13:00–14:00 and 16:00–18:00', () => {
+    const hours = Option.getOrThrow(workingHoursOn(fullTime, NO_HOLIDAYS, TUE, 540, 60));
     const blocks = [at('09:00', '13:00'), at('14:00', '16:00')];
     const booked = blocks.reduce((sum, span) => sum + spanTicks(span), 0);
     expect(booked).toBe(hoursToTicks(6));
-    expect(spanTicks(hours)).toBe(hoursToTicks(8));
-    expect(freeSpans(hours, blocks)).toEqual([at('13:00', '14:00'), at('16:00', '17:00')]);
+    expect(spanTicks(hours)).toBe(hoursToTicks(9));
+    expect(freeSpans(hours, blocks)).toEqual([at('13:00', '14:00'), at('16:00', '18:00')]);
     expect(blocks.some((span) => isOutsideWorkingHours(span, hours))).toBe(false);
+  });
+
+  it('a day booked to capacity, 09:00–17:00, keeps 17:00–18:00 free (open question 5)', () => {
+    const hours = Option.getOrThrow(workingHoursOn(fullTime, NO_HOLIDAYS, TUE, 540, 60));
+    expect(freeSpans(hours, [at('09:00', '17:00')])).toEqual([at('17:00', '18:00')]);
   });
 });

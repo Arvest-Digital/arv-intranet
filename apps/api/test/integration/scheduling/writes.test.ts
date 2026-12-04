@@ -51,7 +51,10 @@ const mondayOf = (date: string) => {
   return addDays(date, -weekday);
 };
 
-/** Monday two weeks ahead and its week; Ann works 09:00–17:00 Monday to Friday. */
+/**
+ * Monday two weeks ahead and its week; Ann works 40 h Monday to Friday from 09:00, a 09:00–18:00
+ * window with the reserve hour (working-day-lunch ADR-0001): a full day of work is 9 h.
+ */
 const MON = addDays(mondayOf(day(0)), 14);
 const TUE = addDays(MON, 1);
 const WED = addDays(MON, 2);
@@ -82,7 +85,9 @@ const detailsOf = <S extends Schema.Schema.AnyNoContext>(
   error: { readonly details?: unknown },
 ): Schema.Schema.Type<S> => Schema.decodeUnknownSync(schema)(error.details);
 
-const piece = (date: string, startMinute = 540, endMinute = 1020) => ({
+const DAY = 9 * 60;
+
+const piece = (date: string, startMinute = 540, endMinute = 1080) => ({
   date,
   startMinute,
   endMinute,
@@ -155,13 +160,13 @@ const setup = () =>
 
 type Setup = Awaited<ReturnType<typeof setup>>;
 
-/** Ann on Atlas, 8 h from Monday 09:00. */
+/** Ann on Atlas, a full day (9 h) from Monday 09:00. */
 const terms = (s: Setup, overrides: Record<string, unknown> = {}) => ({
   employeeId: s.ann.id,
   projectId: s.atlas.id,
   startsOn: MON,
   startsAtMinute: 9 * H,
-  estimateMinutes: 8 * H,
+  estimateMinutes: DAY,
   ...overrides,
 });
 
@@ -199,7 +204,7 @@ const countWork = () =>
   });
 
 describe('POST /scheduling/allocations (AC-01, AC-03, AC-04, AC-18)', () => {
-  it('answers 201 with Mon 10:00 + 20 h laid out to Wed 14:00, stamped by the planner (AC-01)', async () => {
+  it('answers 201 with Mon 10:00 + 20 h laid out to Wed 12:00, stamped by the planner (AC-01)', async () => {
     const s = await setup();
     const res = await create(s, { startsAtMinute: 10 * H, estimateMinutes: 20 * H, title: 'Spec' });
     expect(res.status).toBe(201);
@@ -211,9 +216,9 @@ describe('POST /scheduling/allocations (AC-01, AC-03, AC-04, AC-18)', () => {
       project: { id: s.atlas.id, name: 'Atlas' },
       title: 'Spec',
       startsAt: { date: MON, minute: 600 },
-      endsAt: { date: WED, minute: 840 },
+      endsAt: { date: WED, minute: 720 },
       estimateMinutes: 1200,
-      pieces: [piece(MON, 600), piece(TUE), piece(WED, 540, 840)],
+      pieces: [piece(MON, 600), piece(TUE), piece(WED, 540, 720)],
       version: 1,
       lastChangedBy: { id: s.planner.id, name: 'Test Planner' },
     });
@@ -222,7 +227,7 @@ describe('POST /scheduling/allocations (AC-01, AC-03, AC-04, AC-18)', () => {
 
   it('splits the allocation its start falls inside and stores both parts with history (AC-03)', async () => {
     const s = await setup();
-    const a = await created(s, { estimateMinutes: 24 * H, title: 'Feature' });
+    const a = await created(s, { estimateMinutes: 3 * DAY, title: 'Feature' });
     const res = await create(s, { projectId: s.beacon.id, startsOn: TUE });
     expect(res.status).toBe(201);
     const { allocation: x, shifted } = await body(AllocationSaveResult, res);
@@ -233,18 +238,18 @@ describe('POST /scheduling/allocations (AC-01, AC-03, AC-04, AC-18)', () => {
     expect(split).toMatchObject({
       allocationId: a.id,
       title: 'Feature',
-      after: { startsAt: { date: MON, minute: 540 }, endsAt: { date: MON, minute: 1020 } },
+      after: { startsAt: { date: MON, minute: 540 }, endsAt: { date: MON, minute: 1080 } },
     });
     expect(rest).toMatchObject({
       project: { id: s.atlas.id },
       title: 'Feature',
       before: null,
-      after: { startsAt: { date: WED, minute: 540 }, endsAt: { date: THU, minute: 1020 } },
+      after: { startsAt: { date: WED, minute: 540 }, endsAt: { date: THU, minute: 1080 } },
     });
 
-    expect(await read(s, a.id)).toMatchObject({ estimateMinutes: 8 * H, version: 2 });
+    expect(await read(s, a.id)).toMatchObject({ estimateMinutes: DAY, version: 2 });
     const a2 = await read(s, rest!.allocationId!);
-    expect(a2).toMatchObject({ estimateMinutes: 16 * H, title: 'Feature', version: 1 });
+    expect(a2).toMatchObject({ estimateMinutes: 2 * DAY, title: 'Feature', version: 1 });
     expect((await history(s, a.id)).map((i) => [i.changeKind, i.splitOf])).toEqual([
       ['created', null],
       ['split', null],
@@ -262,7 +267,7 @@ describe('POST /scheduling/allocations (AC-01, AC-03, AC-04, AC-18)', () => {
 
   it('never asks to confirm overbooking or a time overlap; the queue moves instead (AC-18)', async () => {
     const s = await setup();
-    const week = await created(s, { estimateMinutes: 40 * H });
+    const week = await created(s, { estimateMinutes: 5 * DAY });
     const res = await create(s, { projectId: s.beacon.id });
     expect(res.status).toBe(201);
     const { allocation, shifted } = await body(AllocationSaveResult, res);
@@ -270,7 +275,7 @@ describe('POST /scheduling/allocations (AC-01, AC-03, AC-04, AC-18)', () => {
     expect(shifted).toMatchObject([{ allocationId: week.id, kind: 'shifted', touchesPast: false }]);
     expect(await read(s, week.id)).toMatchObject({
       startsAt: { date: TUE, minute: 540 },
-      endsAt: { date: addDays(MON, 7), minute: 1020 },
+      endsAt: { date: addDays(MON, 7), minute: 1080 },
     });
   });
 
@@ -357,7 +362,7 @@ describe('PATCH /scheduling/allocations/:id (AC-04, AC-06, AC-16, AC-17)', () =>
 
     const res = await send('PATCH', `/scheduling/allocations/${a.id}`, s.plannerToken, {
       version: 1,
-      estimateMinutes: 16 * H,
+      estimateMinutes: 2 * DAY,
     });
     expect(res.status, await res.clone().text()).toBe(200);
     const { allocation, shifted } = await body(AllocationSaveResult, res);
@@ -390,7 +395,7 @@ describe('PATCH /scheduling/allocations/:id (AC-04, AC-06, AC-16, AC-17)', () =>
       projectId: s.beacon.id,
       confirmPast: true,
     });
-    const change = { version: 1, estimateMinutes: 16 * H };
+    const change = { version: 1, estimateMinutes: 2 * DAY };
     const refused = await send('PATCH', `/scheduling/allocations/${a.id}`, s.plannerToken, change);
     expect(refused.status).toBe(409);
     const { affected } = detailsOf(PastChangeNeedsConfirmation, await errorOf(refused));
@@ -432,7 +437,7 @@ describe('PATCH /scheduling/allocations/:id (AC-04, AC-06, AC-16, AC-17)', () =>
       id: a.id,
       version: 2,
       title: 'First',
-      estimateMinutes: 8 * H,
+      estimateMinutes: DAY,
     });
   });
 
@@ -524,7 +529,7 @@ describe('leave (D-11, AC-20)', () => {
 
   it('books leave over work and reflows the work around it, redacted for the booker (AC-20)', async () => {
     const s = await setup();
-    const a = await created(s, { estimateMinutes: 16 * H });
+    const a = await created(s, { estimateMinutes: 2 * DAY });
     const res = await book(s, TUE, TUE);
     expect(res.status, await res.clone().text()).toBe(201);
     const saved = await body(AllocationSaveResult, res);
@@ -537,7 +542,7 @@ describe('leave (D-11, AC-20)', () => {
     });
     expect(saved.shifted).toMatchObject([{ allocationId: a.id, kind: 'shifted' }]);
     expect(await read(s, a.id)).toMatchObject({
-      estimateMinutes: 16 * H,
+      estimateMinutes: 2 * DAY,
       pieces: [piece(MON), piece(WED)],
     });
     expect(await kinds(s, a.id)).toEqual(['created', 'reflowed']);
@@ -548,7 +553,7 @@ describe('leave (D-11, AC-20)', () => {
 
   it('moves leave by whole days and removes it, the work flowing back each time', async () => {
     const s = await setup();
-    const a = await created(s, { estimateMinutes: 16 * H });
+    const a = await created(s, { estimateMinutes: 2 * DAY });
     const leave = (await body(AllocationSaveResult, await book(s, WED, WED))).allocation;
 
     const moved = await send('PATCH', `/scheduling/allocations/${leave.id}`, s.plannerToken, {

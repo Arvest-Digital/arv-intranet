@@ -19,7 +19,12 @@ import { cellDto, employeeOfRow, minutes, ownEditingDto, personRowsDto } from '.
 // The day view (schedule-daily-view S1) and the timeline (S3): domain → contract DTO. Every result
 // arrives already redacted by its query (AC-05, AC-29, QG-2); this only renames and converts.
 
-/** OpenAPI `DayCell`, marked when the day has a time overlap (AC-25); exact minutes. */
+const spanDto = ({ startMinute, endMinute }: TimeSpan) => ({ startMinute, endMinute });
+
+/**
+ * OpenAPI `DayCell`, marked when the day has a time overlap (AC-25), with its working window
+ * (working-day-lunch ADR-0001 D1); exact minutes.
+ */
 const dayCellDto = (day: DayViewCell) => ({
   date: day.date,
   state: day.state,
@@ -27,6 +32,7 @@ const dayCellDto = (day: DayViewCell) => ({
   capacityMinutes: Option.match(day.capacity, { onNone: () => null, onSome: minutes }),
   away: day.away,
   timeOverlap: day.timeOverlap,
+  workingHours: day.workingHours === null ? null : spanDto(day.workingHours),
 });
 
 const dayViewRowDto = (refs: Refs) => (row: DayViewRow) => ({
@@ -59,8 +65,6 @@ export const presentMyDayView = ({ value: view, refs }: WithRefs<MyDayView>) =>
     row: dayViewRowDto(refs)(view.row),
     ...ownEditingDto(view),
   });
-
-const spanDto = ({ startMinute, endMinute }: TimeSpan) => ({ startMinute, endMinute });
 
 /** OpenAPI `TimelinePersonRow`: the day's summary, then the project rows and leave (AC-14). */
 const timelineRowDto = (refs: Refs) => (row: TimelineRow) => ({

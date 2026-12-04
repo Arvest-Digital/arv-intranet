@@ -197,6 +197,13 @@ describe('getDayView — cells and allocations (AC-01)', () => {
     // The viewer may not see leave types: the leave is «away» with no project.
     expect(row.projects.map((r) => r.project.name)).toEqual(['Client']);
     expect(row.leave.map((a) => a.project)).toEqual([null]);
+    // Each day carries its window, 09:00–18:00 (working-day-lunch ADR-0001 D1); a leave day keeps
+    // it, a weekend or holiday has none.
+    const window = { startMinute: 540, endMinute: 1080 };
+    const none = new Set(['2026-10-31', '2026-11-01', '2026-11-02', '2026-11-07', '2026-11-08']);
+    expect(row.days.map((d) => [d.date, d.workingHours])).toEqual(
+      row.days.map((d) => [d.date, none.has(d.date) ? null : window]),
+    );
   });
 
   it('marks an overbooked day and its week, even when the week stays within capacity (AC-06, AC-07)', async () => {
@@ -309,6 +316,8 @@ describe('getDayView — redaction before the DTO (AC-05, QG-2)', () => {
         overbooked: false,
         needsAttention: false,
         state: 'non-working',
+        // No window after the hidden end, as the timeline's working hours (AC-29).
+        workingHours: null,
       });
     }
     expect(row.weeks.map((w) => [w.allocated, w.state, w.overbookedDays])).toEqual([

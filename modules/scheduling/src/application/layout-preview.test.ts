@@ -85,13 +85,13 @@ describe('previewLayout (AC-01, open question 13)', () => {
     const answer = right(await run(preview()));
     expect(answer).toMatchObject({
       start: { date: MON, minute: 10 * H },
-      end: { date: WED, minute: 14 * H },
+      end: { date: WED, minute: 12 * H },
       estimateMinutes: 20 * H,
       shifted: [],
       touchesPast: false,
     });
     const saved = await work(MON, 20 * H, 10 * H);
-    expect(saved.pieces.at(-1)).toMatchObject({ date: WED, endsAtMinute: 14 * H });
+    expect(saved.pieces.at(-1)).toMatchObject({ date: WED, endsAtMinute: 12 * H });
   });
 
   it('names what a new allocation would move, and moves nothing yet', async () => {
@@ -113,7 +113,8 @@ describe('previewLayout (AC-01, open question 13)', () => {
         }),
       ),
     );
-    expect(answer.end).toEqual({ date: TUE, minute: 13 * H });
+    // 9 h on Monday's 09:00–18:00 window, the other 3 h on Tuesday (working-day-lunch ADR-0001).
+    expect(answer.end).toEqual({ date: TUE, minute: 12 * H });
     const saved = right(await run(changeAllocation(a.id, { version: 1, estimateMinutes: 12 * H })));
     expect(saved.stored.allocation.version).toBe(2);
     // Unchanged values: it stays where it is.
@@ -127,7 +128,7 @@ describe('previewLayout (AC-01, open question 13)', () => {
         }),
       ),
     );
-    expect(same).toMatchObject({ end: { date: TUE, minute: 13 * H }, estimateMinutes: 12 * H });
+    expect(same).toMatchObject({ end: { date: TUE, minute: 12 * H }, estimateMinutes: 12 * H });
   });
 
   it('answers a broken rule as the save does, and an unknown allocation as not found', async () => {

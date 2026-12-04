@@ -10,12 +10,13 @@ import { PastChangeNeedsConfirmation } from './errors';
 import { bookLeave } from './leave';
 import { makeSchedulingFakes, type SchedulingFakes } from './testing';
 
-// Today (fakes) is Wednesday 28 October 2026; Ann works Mon–Fri 09:00–17:00.
+// Today (fakes) is Wednesday 28 October 2026; Ann works 40 h Mon–Fri from 09:00, a 09:00–18:00
+// window with the reserve hour (working-day-lunch ADR-0001).
 const MON = '2026-11-02';
 const TUE = '2026-11-03';
 const WED = '2026-11-04';
 const H = 60;
-const day = (date: string): LayoutPiece => ({ date, startsAtMinute: 540, endsAtMinute: 1020 });
+const day = (date: string): LayoutPiece => ({ date, startsAtMinute: 540, endsAtMinute: 1080 });
 
 let fakes: SchedulingFakes;
 let planner: Actor;
@@ -63,7 +64,8 @@ const seedWork = async () =>
         projectId: atlas,
         startsOn: MON,
         startsAtMinute: 9 * H,
-        estimateMinutes: 16 * H,
+        // Two full days of the 09:00–18:00 window.
+        estimateMinutes: 18 * H,
         title: null,
       }),
     ),
@@ -93,7 +95,7 @@ describe('bookLeave (D-07, D-11, AC-20)', () => {
     expect(saved.shifted.map((w) => [w.allocationId, w.history.changeKind])).toEqual([
       [a.id, 'reflowed'],
     ]);
-    expect(work(a.id)).toMatchObject({ estimateMinutes: 16 * H, pieces: [day(MON), day(WED)] });
+    expect(work(a.id)).toMatchObject({ estimateMinutes: 18 * H, pieces: [day(MON), day(WED)] });
     expect(
       fakes
         .termsHistory()

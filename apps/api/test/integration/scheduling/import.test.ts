@@ -210,7 +210,9 @@ describe('POST /scheduling/import', () => {
       incompleteRecords: 1,
       overbookedWeeks: [],
     });
-    // Each row with its laid-out end (AC-22): working hours 09:00–17:00.
+    // Each row with its laid-out end (AC-22): working hours 09:00–17:00. The preview still lays out
+    // without the reserve hour (open in working-day-lunch T03, see `import-preview.ts`); the stored
+    // layout below uses the 09:00–18:00 window.
     expect(
       preview.rows.map((r) => [
         r.row,
@@ -306,7 +308,8 @@ describe('POST /scheduling/import', () => {
     ).toEqual([
       { change_kind: 'imported', split_of: null, before_values: null, changed_by: s.importer.id },
     ]);
-    // The stored terms and layout (D-03), as the queue laid them out.
+    // The stored terms and layout (D-03), as the queue laid them out over the 09:00–18:00 window
+    // (working-day-lunch ADR-0001): Atlas Mon 10–18, Tue 09–13, [Orion 13–17], Tue 17–18, Wed 09–16.
     expect(
       await select(
         `SELECT r.full_name, p.name AS project, a.starts_on::text AS start, a.starts_at_minute AS at,
@@ -329,10 +332,10 @@ describe('POST /scheduling/import', () => {
             'Test Atlas',
             '2026-01-05',
             600,
-            660,
+            720,
             null,
             [
-              ['2026-01-05', '2026-01-05', 600, 1020],
+              ['2026-01-05', '2026-01-05', 600, 1080],
               ['2026-01-06', '2026-01-06', 540, 780],
             ],
           ],
@@ -348,13 +351,13 @@ describe('POST /scheduling/import', () => {
           [
             'Test Ada',
             'Test Atlas',
-            '2026-01-07',
-            540,
-            540,
+            '2026-01-06',
+            1020,
+            480,
             null,
             [
-              ['2026-01-07', '2026-01-07', 540, 1020],
-              ['2026-01-08', '2026-01-08', 540, 600],
+              ['2026-01-06', '2026-01-06', 1020, 1080],
+              ['2026-01-07', '2026-01-07', 540, 960],
             ],
           ],
           [

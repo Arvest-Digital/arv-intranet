@@ -113,7 +113,7 @@ export const buildTimelineRow = (
   if (hidden) {
     return {
       ...row,
-      day: { ...figures, timeOverlap: false },
+      day: { ...figures, timeOverlap: false, workingHours: null },
       workingHours: null,
       freeTime: [],
       projects: [],
@@ -121,17 +121,23 @@ export const buildTimelineRow = (
     };
   }
 
-  const hours = workingHoursOn(terms, holidays, date, resource.workingDayStart);
+  const hours = workingHoursOn(
+    terms,
+    holidays,
+    date,
+    resource.workingDayStart,
+    resource.reserveMinutes,
+  );
   const taken = visible.flatMap((allocation) =>
     Option.toArray(
       spanOn(allocation, isLeave(projects, allocation), resource, holidays, date, hours),
     ),
   );
   const overlaps = timeOverlapsOf({ terms, allocations: visible }, holidays, date, date);
-  const [day] = markTimeOverlaps([figures], overlaps);
+  const [day] = markTimeOverlaps([figures], overlaps, () => Option.getOrNull(hours));
   return {
     ...row,
-    day: day ?? { ...figures, timeOverlap: false },
+    day: day ?? { ...figures, timeOverlap: false, workingHours: Option.getOrNull(hours) },
     workingHours: Option.getOrNull(hours),
     freeTime: Option.match(hours, {
       onNone: () => [],

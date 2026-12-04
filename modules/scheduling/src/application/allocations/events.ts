@@ -101,13 +101,23 @@ export const loadEventQueues = (
     return queues;
   });
 
-/** A person's work calendar over `terms` and `holidays`, skipping their leave. */
+/**
+ * A person's work calendar over `terms` and `holidays`, skipping their leave; the window is the
+ * start plus the day's capacity plus `reserveMinutes` (working-day-lunch ADR-0001).
+ */
 export const calendarOf = (
   terms: EmploymentTerms,
   workingDayStartMinute: number,
+  reserveMinutes: number,
   holidays: ReadonlySet<IsoDate>,
   leave: ReadonlyArray<LeaveAllocation>,
-): WorkCalendar => ({ terms, holidays, workingDayStartMinute, leaveDays: leaveDaysOf(leave) });
+): WorkCalendar => ({
+  terms,
+  holidays,
+  workingDayStartMinute,
+  reserveMinutes,
+  leaveDays: leaveDaysOf(leave),
+});
 
 /** The aggregate's context for one person of an event, over the calendar after it. */
 export const eventContext = (

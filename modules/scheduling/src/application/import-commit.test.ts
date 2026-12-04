@@ -240,7 +240,9 @@ describe('importSpreadsheet — preview, then confirm (AC-30, ADR-0010)', () => 
       ]);
     const ada = people.get('Ada Lovelace')?.employeeId;
     expect(stored).toEqual([
-      // Atlas Mon 10–13, Orion Mon 13–17 (split, D-06), then Atlas's other 17 h Tue 09 – Thu 10.
+      // Atlas Mon 10–13, Orion Mon 13–17 (split, D-06), then Atlas's other 17 h Mon 17 – Wed 16 over
+      // the 09:00–18:00 window (working-day-lunch ADR-0001). The preview above still lays out
+      // without the reserve hour (open in working-day-lunch T03, see `import-preview.ts`).
       // Grace's record is incomplete: nothing laid out (AC-06).
       [ada, atlas, 1, actorId, ['2026-11-02', 600, 180, null, [['2026-11-02', 600, 780]]]],
       [
@@ -256,14 +258,14 @@ describe('importSpreadsheet — preview, then confirm (AC-30, ADR-0010)', () => 
         1,
         actorId,
         [
-          '2026-11-03',
-          540,
+          '2026-11-02',
+          1020,
           1020,
           null,
           [
-            ['2026-11-03', 540, 1020],
-            ['2026-11-04', 540, 1020],
-            ['2026-11-05', 540, 600],
+            ['2026-11-02', 1020, 1080],
+            ['2026-11-03', 540, 1080],
+            ['2026-11-04', 540, 960],
           ],
         ],
       ],

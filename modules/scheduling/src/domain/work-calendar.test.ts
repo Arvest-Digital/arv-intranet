@@ -20,6 +20,7 @@ const calendar = (overrides: Partial<WorkCalendar> = {}): WorkCalendar => ({
   holidays: new Set(),
   leaveDays: new Set(),
   workingDayStartMinute: 540,
+  reserveMinutes: 60,
   ...overrides,
 });
 
@@ -27,18 +28,41 @@ const slot = (startMinute: number, endMinute: number) => Option.some({ startMinu
 
 describe('workingSlotOn', () => {
   it.each([
-    ['a full-time working day is 09:00–17:00', calendar(), MON, slot(540, 1020)],
+    [
+      'a full-time working day is 09:00–18:00 with the reserve hour (working-day-lunch AC-01)',
+      calendar(),
+      MON,
+      slot(540, 1080),
+    ],
+    [
+      'without a reserve it is the capacity alone, 09:00–17:00',
+      calendar({ reserveMinutes: 0 }),
+      MON,
+      slot(540, 1020),
+    ],
+    [
+      '20 h over 5 days is 09:00–14:00 (working-day-lunch AC-02)',
+      calendar({ terms: { ...fullTime, contractMinutes: 20 * 60 } }),
+      MON,
+      slot(540, 840),
+    ],
+    [
+      '8 h from 15:15 is cut at 24:00, less than the reserve hour (open question 3)',
+      calendar({ workingDayStartMinute: 915 }),
+      MON,
+      slot(915, 1440),
+    ],
     [
       'the working-day start moves the slot',
       calendar({ workingDayStartMinute: 480 }),
       MON,
-      slot(480, 960),
+      slot(480, 1020),
     ],
     [
-      "a part-timer's 32 h over 5 days is 09:00–15:24 (6 h 24 min)",
+      "a part-timer's 32 h over 5 days is 09:00–16:24 (6 h 24 min + the reserve hour)",
       calendar({ terms: { ...fullTime, contractMinutes: 32 * 60 } }),
       MON,
-      slot(540, 924),
+      slot(540, 984),
     ],
     [
       'an end off a whole minute is cut to the whole minute before it (38 h over 7 days)',
@@ -46,7 +70,7 @@ describe('workingSlotOn', () => {
         terms: { ...fullTime, contractMinutes: 38 * 60, workingDays: [1, 2, 3, 4, 5, 6, 7] },
       }),
       MON,
-      slot(540, 865),
+      slot(540, 925),
     ],
     [
       'a day reaching past midnight stops at 24:00',
@@ -58,13 +82,13 @@ describe('workingSlotOn', () => {
       'the last day of employment still works',
       calendar({ terms: { ...fullTime, employmentEnd: MON } }),
       MON,
-      slot(540, 1020),
+      slot(540, 1080),
     ],
     [
       'the first day of employment works',
       calendar({ terms: { ...fullTime, employmentStart: MON } }),
       MON,
-      slot(540, 1020),
+      slot(540, 1080),
     ],
   ])('%s', (_, cal, date, expected) => {
     expect(workingSlotOn(cal, date)).toEqual(expected);

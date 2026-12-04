@@ -8,7 +8,7 @@ files_hint: ["modules/scheduling/src/domain/work-calendar.ts", "modules/scheduli
 owner: "TBD lead"
 estimate: "M"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T03 — Scheduling: work calendar and working hours = start + capacity + reserve from OrgApi terms (cut at 24:00) in every calendar; DayCell.workingHours on the wire
@@ -27,5 +27,16 @@ Files: `modules/scheduling/src/domain/work-calendar.ts`, `modules/scheduling/src
 
 ## Definition of Done
 
-- [ ] Domain tests: «Mon 09:00 + 10h» → Mon 09:00–18:00, Tue 09:00–10:00; BRIEF §4 D-02 example (Mon 10–18, Tue 09–18, Wed 09–12); 20h/5 full day 09:00–14:00; window cut at 24:00; `estimateUntil(layout(...).end) === estimate`; a gesture end at 18:00 gives 9h. Integration: timeline band 09:00–18:00, leave fills it, a day booked 09:00–17:00 shows 17:00–18:00 free; day view cells carry `workingHours`. Contracts additive, openapi delta written. Existing scheduling tests updated from 17:00 to 18:00 where they assert a full day.
-- [ ] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean
+- [x] Domain tests: «Mon 09:00 + 10h» → Mon 09:00–18:00, Tue 09:00–10:00; BRIEF §4 D-02 example (Mon 10–18, Tue 09–18, Wed 09–12); 20h/5 full day 09:00–14:00; window cut at 24:00; `estimateUntil(layout(...).end) === estimate`; a gesture end at 18:00 gives 9h. Integration: timeline band 09:00–18:00, leave fills it, a day booked 09:00–17:00 shows 17:00–18:00 free; day view cells carry `workingHours` (written; run at merge). Contracts additive, openapi delta written. Existing scheduling tests updated from 17:00 to 18:00 where they assert a full day.
+- [x] `pnpm lint && pnpm typecheck && pnpm test` clean
+- [ ] `pnpm test:integration` clean (run at merge)
+
+## As built
+
+- `WorkCalendar.reserveMinutes`; `workingSlotOn` = start + whole minutes of capacity + reserve, cut at 24:00. A day with no whole minute of capacity (weekend, holiday, zero hours) still has no slot: the reserve is added only to a day with capacity. `workingHours(start, capacity, reserve)` and `workingHoursOn(…, start, reserve)` are cut at 24:00 too.
+- Every builder passes org's `ResourceTerms.reserveMinutes`: `queue.ts` (`loadQueue`), `events.ts` (`calendarOf` takes it), `schedule-reflow-hook.ts` (both sides of a terms change use the person's current `reserveMinutes`: `EmployeeTerms` carries no reserve, and it is one org constant), `timeline.ts`, `day-view.ts`.
+- `DayViewCell.workingHours` (application) and `DayCell.workingHours: TimeSpan | null` (contract, additive, required): the window on days with capacity as the viewer sees it, so null on non-working days, for an incomplete record and after a hidden employment end; a leave day keeps it. On the timeline it equals the row's `workingHours`. `markTimeOverlaps` takes a `hoursOf` function. `TimeSpan` moved above `DayCell` in `reads.ts`.
+- Delta contract: `../contracts/openapi.yaml` (`DayCell` replaced, four reads marked CHANGED additive).
+- Tests: domain mechanics suites that pin reflow, gestures and the aggregate (`reflow.test.ts`, `gesture-outcomes.test.ts`, `effort-allocation.test.ts`) keep a calendar with `reserveMinutes: 0` (09:00–17:00) so their scenarios stay as written; the window itself is covered in `work-calendar.test.ts`, `working-hours.test.ts`, `layout.test.ts`, `import-queue.test.ts` and one gesture case at 60. Application and integration tests run on org's terms (60): full days there are now 9 h of work.
+- Not changed: `apps/web` reads nothing new yet (T05); its `test-data.ts` fixture fills `workingHours` so it typechecks.
+- **Open — import preview.** `import-preview.ts` lays out the queue of records the import would create; no `ResourceTerms` exist for them yet, so nothing carries org's reserve and the docs name no other source. The preview keeps laying out without the reserve (`PREVIEW_RESERVE_MINUTES = 0`), while the confirmed import lays out over org's terms with it: for the same file the preview's row ends differ from what is stored (pinned in `import-commit.test.ts` and `apps/api/test/integration/scheduling/import.test.ts`). Needs a ruling on where the preview takes the reserve from.

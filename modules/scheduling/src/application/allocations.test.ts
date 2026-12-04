@@ -26,7 +26,9 @@ import { bookLeave } from './leave';
 import { makeSchedulingFakes, type SchedulingFakes } from './testing';
 
 // Today (fakes) is Wednesday 28 October 2026. The resource works 40 h over Mon–Fri from 09:00,
-// so 09:00–17:00 every working day.
+// so its window is 09:00–18:00 every working day (capacity + the reserve hour, working-day-lunch
+// ADR-0001), and a full day of work is 9 h.
+const FULL_DAY = 9 * 60;
 const MON = '2026-11-02';
 const TUE = '2026-11-03';
 const WED = '2026-11-04';
@@ -35,7 +37,7 @@ const FRI = '2026-11-06';
 const PAST_MON = '2026-10-26';
 const H = 60;
 
-const day = (date: string, from = 540, to = 1020): LayoutPiece => ({
+const day = (date: string, from = 540, to = 1080): LayoutPiece => ({
   date,
   startsAtMinute: from,
   endsAtMinute: to,
@@ -73,7 +75,7 @@ const create = (input: Partial<AllocationCreateInput> = {}) =>
     projectId: atlas,
     startsOn: MON,
     startsAtMinute: 9 * H,
-    estimateMinutes: 8 * H,
+    estimateMinutes: FULL_DAY,
     title: null,
     ...input,
   });
@@ -92,7 +94,7 @@ beforeEach(() => {
 });
 
 describe('createAllocation (schedule-effort-allocations AC-01, AC-03, AC-04, AC-18)', () => {
-  it('lays start + estimate out over working hours: Mon 10:00 + 20 h ends Wed 14:00 (AC-01)', async () => {
+  it('lays start + estimate out over working hours: Mon 10:00 + 20 h ends Wed 12:00 (AC-01)', async () => {
     const saved = right(
       await run(create({ startsAtMinute: 10 * H, estimateMinutes: 20 * H, title: 'Spec' })),
     );
@@ -106,7 +108,7 @@ describe('createAllocation (schedule-effort-allocations AC-01, AC-03, AC-04, AC-
       startsAtMinute: 600,
       estimateMinutes: 1200,
       title: 'Spec',
-      pieces: [day(MON, 600), day(TUE), day(WED, 540, 840)],
+      pieces: [day(MON, 600), day(TUE), day(WED, 540, 720)],
     });
     expect(fakes.termsHistory()).toMatchObject([
       { allocationId: saved.stored.allocation.id, entry: { changeKind: 'created', before: null } },
@@ -116,23 +118,23 @@ describe('createAllocation (schedule-effort-allocations AC-01, AC-03, AC-04, AC-
   });
 
   it('splits the allocation its start falls inside and moves the rest behind it (AC-03)', async () => {
-    const a = await created({ estimateMinutes: 24 * H, title: 'Feature' });
+    const a = await created({ estimateMinutes: 3 * FULL_DAY, title: 'Feature' });
     const x = right(await run(create({ projectId: beacon, startsOn: TUE })));
 
     expect(x.stored.allocation).toMatchObject({ startsOn: TUE, pieces: [day(TUE)] });
     const a1 = stored(a.id);
-    expect(a1).toMatchObject({ estimateMinutes: 8 * H, pieces: [day(MON)], version: 2 });
+    expect(a1).toMatchObject({ estimateMinutes: FULL_DAY, pieces: [day(MON)], version: 2 });
     const [split, rest] = x.shifted;
     expect(split).toMatchObject({ allocationId: a.id, history: { changeKind: 'split' } });
     expect(rest?.after).toMatchObject({
       projectId: atlas,
       title: 'Feature',
-      estimateMinutes: 16 * H,
+      estimateMinutes: 2 * FULL_DAY,
       pieces: [day(WED), day(THU)],
     });
     expect(rest?.history).toMatchObject({ changeKind: 'created', splitOf: a.id });
     // A1 + A2 keep A's estimate.
-    expect(a1.estimateMinutes + (rest!.after as WorkAllocation).estimateMinutes).toBe(24 * H);
+    expect(a1.estimateMinutes + (rest!.after as WorkAllocation).estimateMinutes).toBe(3 * FULL_DAY);
   });
 
   it('pushes the contiguous chain later and leaves allocations after a big enough gap (AC-04)', async () => {
@@ -185,7 +187,9 @@ describe('changeAllocation (AC-04–AC-06, AC-16, AC-17)', () => {
   it('grows an estimate and pushes the chain behind it, each moved one shifted (AC-04)', async () => {
     const a = await created();
     const b = await created({ startsOn: TUE, projectId: beacon });
-    const saved = right(await run(changeAllocation(a.id, { version: 1, estimateMinutes: 16 * H })));
+    const saved = right(
+      await run(changeAllocation(a.id, { version: 1, estimateMinutes: 2 * FULL_DAY })),
+    );
 
     expect(saved.stored.allocation).toMatchObject({ version: 2, pieces: [day(MON), day(TUE)] });
     expect(saved.shifted.map((w) => w.allocationId)).toEqual([b.id]);
@@ -232,7 +236,7 @@ describe('changeAllocation (AC-04–AC-06, AC-16, AC-17)', () => {
     const refused = left(await run(changeAllocation(a.id, { version: 1, estimateMinutes: 4 * H })));
     expect(refused).toBeInstanceOf(AllocationChangedMeanwhile);
     expect((refused as AllocationChangedMeanwhile).current.allocation.version).toBe(2);
-    expect(stored(a.id).estimateMinutes).toBe(8 * H);
+    expect(stored(a.id).estimateMinutes).toBe(FULL_DAY);
   });
 
   it('refuses an end date for work, whose end is computed', async () => {
@@ -439,7 +443,7 @@ describe('what an owner sees of their own writes past a hidden employment end (o
   /** Bob's employment ends on Tuesday; `a` fills Monday, `b` runs Tuesday into Wednesday. */
   const seed = async () => {
     const a = await created({ employeeId: bob });
-    const b = await created({ employeeId: bob, startsOn: TUE, estimateMinutes: 16 * H });
+    const b = await created({ employeeId: bob, startsOn: TUE, estimateMinutes: 2 * FULL_DAY });
     return { a, b };
   };
 
@@ -452,15 +456,15 @@ describe('what an owner sees of their own writes past a hidden employment end (o
 
   it('hides a neighbour the save pushes wholly past the end, and its mark; a planner sees both', async () => {
     const { a, b } = await seed();
-    const grow = changeAllocation(a.id, { version: 1, estimateMinutes: 16 * H });
+    const grow = changeAllocation(a.id, { version: 1, estimateMinutes: 2 * FULL_DAY });
     const seen = right(await run(grow, owner));
     expect(seen.shifted).toEqual([]);
     expect(stored(b.id)).toMatchObject({ startsOn: WED, version: 2 });
 
     // The planner's save of the same change, from the same start.
-    right(await run(changeAllocation(a.id, { version: 2, estimateMinutes: 8 * H })));
+    right(await run(changeAllocation(a.id, { version: 2, estimateMinutes: FULL_DAY })));
     const planned = right(
-      await run(changeAllocation(a.id, { version: 3, estimateMinutes: 16 * H })),
+      await run(changeAllocation(a.id, { version: 3, estimateMinutes: 2 * FULL_DAY })),
     );
     expect(planned.shifted).toMatchObject([
       { allocationId: b.id, overflow: { pastEmploymentEnd: true } },

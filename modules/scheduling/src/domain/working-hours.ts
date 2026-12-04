@@ -5,8 +5,8 @@ import { TICKS_PER_MINUTE, type Ticks } from './ticks';
 /**
  * Working hours and the time of day (schedule-daily-view AC-21, AC-26, AC-27; SAD §8 «Hour and
  * time arithmetic»). A time of day is minutes from midnight in the company time zone, 1440 = 24:00
- * (ADR-0002). Working hours are the working-day start plus the day's capacity, computed exactly
- * and never stored, so their end may fall off a 15-minute step or a whole minute for part-timers
+ * (ADR-0002). Working hours are the working-day start plus the day's capacity plus the reserve
+ * (working-day-lunch ADR-0001), cut at 24:00, computed exactly and never stored, so their end may fall off a 15-minute step or a whole minute for part-timers
  * (AC-27b). Every span here only copies or compares the endpoints it is given, so an exact end
  * stays exact.
  */
@@ -17,10 +17,19 @@ export interface TimeSpan {
   readonly endMinute: number;
 }
 
-/** The working hours of a day worth `capacity`: from `startMinute` for `capacity` (AC-27). */
-export const workingHours = (startMinute: number, capacity: Ticks): TimeSpan => ({
+const MINUTES_PER_DAY = 1440;
+
+/**
+ * The working hours of a day worth `capacity`: from `startMinute` for `capacity` plus
+ * `reserveMinutes` (AC-27, working-day-lunch ADR-0001), cut at 24:00 (owner ruling 2026-12-04).
+ */
+export const workingHours = (
+  startMinute: number,
+  capacity: Ticks,
+  reserveMinutes: number,
+): TimeSpan => ({
   startMinute,
-  endMinute: startMinute + capacity / TICKS_PER_MINUTE,
+  endMinute: Math.min(startMinute + capacity / TICKS_PER_MINUTE + reserveMinutes, MINUTES_PER_DAY),
 });
 
 /**
@@ -33,10 +42,11 @@ export const workingHoursOn = (
   holidays: Holidays,
   date: IsoDate,
   workingDayStartMinute: number,
+  reserveMinutes: number,
 ): Option.Option<TimeSpan> =>
   dailyCapacity(terms, holidays, date).pipe(
     Option.filter((capacity) => capacity > 0),
-    Option.map((capacity) => workingHours(workingDayStartMinute, capacity)),
+    Option.map((capacity) => workingHours(workingDayStartMinute, capacity, reserveMinutes)),
   );
 
 /** The span's length in exact ticks (e.g. a block's hours on the timeline). */

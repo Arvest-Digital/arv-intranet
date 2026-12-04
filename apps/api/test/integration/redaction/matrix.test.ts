@@ -359,6 +359,8 @@ const expectDayRow = (
         capacityMinutes: 0,
         away: false,
         state: 'non-working',
+        // No working window after a hidden end (working-day-lunch ADR-0001 D1).
+        workingHours: null,
       });
     }
     for (const w of weeksAfter) {
@@ -398,12 +400,13 @@ interface TimelineRowLike extends PersonRowsLike {
 
 /**
  * The timeline row of resource `r` on the leave Monday, before the end, as viewer `v` may see it
- * (schedule-daily-view AC-21, AC-22, AC-29): working hours 09:00–17:00 filled by the leave, «away»
+ * (schedule-daily-view AC-21, AC-22, AC-29): working hours 09:00–18:00 (with the reserve hour,
+ * working-day-lunch ADR-0001) filled by the leave, «away»
  * without type or project unless entitled, `work` drawn over it inside the working hours.
  */
 const expectTimelineLeaveDay = (v: Viewer, r: ResourceFixture, row: TimelineRowLike) => {
   expect(row.employmentEnd).toBe(maySeeEnd(v) ? END : null);
-  expect(row.workingHours).toEqual({ startMinute: 540, endMinute: 1020 });
+  expect(row.workingHours).toEqual({ startMinute: 540, endMinute: 1080 });
   const allocations = flatOf(v, r, row);
   expect(allocations.map((a) => a.id).sort()).toEqual([r.work, r.leave].sort());
   for (const a of allocations) expectAllocation(v, r, a);

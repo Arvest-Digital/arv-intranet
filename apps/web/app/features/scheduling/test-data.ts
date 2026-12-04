@@ -481,6 +481,11 @@ export const dayCell = (
   capacityMinutes: capacityHours === null ? null : capacityHours * H,
   away,
   timeOverlap: false,
+  // The api's window from 09:00: capacity + the reserve hour (working-day-lunch ADR-0001 D1).
+  workingHours:
+    capacityHours === null || capacityHours === 0
+      ? null
+      : { startMinute: 9 * H, endMinute: 9 * H + capacityHours * H + H },
 });
 
 /** Mon–Fri 8h except the holiday; `spec` overrides a day as [state, allocated, away?]. */

@@ -61,7 +61,10 @@ const body = async <S extends Schema.Schema.AnyNoContext>(
 ): Promise<Schema.Schema.Type<S>> => Schema.decodeUnknownSync(schema)(await res.json());
 const errorOf = async (res: Response) => (await body(ApiErrorBody, res)).error;
 
-/** A planner, a board viewer, Ann (09:00–17:00 Mon–Fri) and her queue A → B → gap → C on Atlas. */
+/**
+ * A planner, a board viewer, Ann (40 h Mon–Fri from 09:00: a 09:00–18:00 window with the reserve
+ * hour, working-day-lunch ADR-0001) and her queue A → B → gap → C on Atlas, each a full 9 h day.
+ */
 const setup = async () => {
   const s = await withDb(async (db) => {
     const users = await seedUsers(db, [
@@ -101,7 +104,7 @@ const setup = async () => {
       projectId: s.atlas,
       startsOn,
       startsAtMinute: 9 * H,
-      estimateMinutes: 8 * H,
+      estimateMinutes: 9 * H,
     });
     expect(res.status, await res.clone().text()).toBe(201);
     return (await body(AllocationSaveResult, res)).allocation.id;
@@ -131,7 +134,7 @@ describe('GET /scheduling/layout-preview', () => {
     expect((await previewOf(s.planner, { ...query, employeeId: UNKNOWN_ID })).status).toBe(404);
   });
 
-  it('shows Wed 10:00 + 20 h ending Fri 14:00 and what it would push, saving nothing (AC-01)', async () => {
+  it('shows Wed 10:00 + 20 h ending Fri 12:00 and what it would push, saving nothing (AC-01)', async () => {
     const s = await setup();
     const res = await previewOf(s.planner, {
       employeeId: s.ann,
@@ -142,10 +145,10 @@ describe('GET /scheduling/layout-preview', () => {
     });
     expect(res.status, await res.clone().text()).toBe(200);
     const preview = await body(LayoutPreview, res);
-    // Wed 10–17 fills the gap, Thu 9–17 lands on C (it moves behind), Fri 9–14.
+    // Wed 10–18 fills the gap, Thu 9–18 lands on C (it moves behind), Fri 9–12.
     expect(preview).toMatchObject({
       startsAt: { date: WED, minute: 10 * H },
-      endsAt: { date: addDays(MON, 4), minute: 14 * H },
+      endsAt: { date: addDays(MON, 4), minute: 12 * H },
       estimateMinutes: 20 * H,
       touchesPast: false,
     });
@@ -167,7 +170,7 @@ describe('GET /scheduling/layout-preview', () => {
     });
     expect(res.status, await res.clone().text()).toBe(200);
     const preview = await body(LayoutPreview, res);
-    expect(preview.endsAt).toEqual({ date: TUE, minute: 13 * H });
+    expect(preview.endsAt).toEqual({ date: TUE, minute: 12 * H });
     expect(preview.shifted.map((m) => m.allocationId)).toEqual([s.b]);
   });
 });

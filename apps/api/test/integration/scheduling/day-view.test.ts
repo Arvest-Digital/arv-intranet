@@ -203,6 +203,7 @@ describe('GET /scheduling/day-view (AC-01, AC-03, AC-04)', () => {
         d.capacityMinutes,
         d.away,
         d.timeOverlap,
+        d.workingHours,
       ]),
     ).toEqual(
       AC01_DAYS.map(([offset, state, allocated, capacity, away]) => [
@@ -212,6 +213,9 @@ describe('GET /scheduling/day-view (AC-01, AC-03, AC-04)', () => {
         capacity,
         away,
         false,
+        // Each day's window, 09:00–18:00 with the reserve hour (working-day-lunch ADR-0001 D1),
+        // the leave day included; none on a weekend or the holiday.
+        capacity > 0 ? { startMinute: 540, endMinute: 1080 } : null,
       ]),
     );
     expect(row!.weeks).toEqual([
@@ -281,6 +285,11 @@ describe('GET /scheduling/day-view (AC-01, AC-03, AC-04)', () => {
     expect(startOf('Early Resource')).toBe(480);
     // An incomplete record has no working hours, as on the timeline.
     expect(startOf('Incomplete Resource')).toBeNull();
+    // Each day carries its window from that start (working-day-lunch ADR-0001 D1).
+    const hoursOf = (name: string) =>
+      view.rows.find((r) => r.employee.fullName === name)?.days[0]?.workingHours;
+    expect(hoursOf('Early Resource')).toEqual({ startMinute: 480, endMinute: 1020 });
+    expect(hoursOf('Incomplete Resource')).toBeNull();
   });
 
   it('shows the leave type to a holder of see-leave-reasons (AC-01)', async () => {

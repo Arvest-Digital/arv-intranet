@@ -8,20 +8,23 @@ import type { LayoutPiece } from '../domain/effort-allocation';
 import { ScheduleReflowHookLive } from './schedule-reflow-hook';
 import { makeSchedulingFakes, type SchedulingFakes } from './testing';
 
-// Today is Wednesday 2026-10-28. Full-timers work 09:00–17:00, Monday to Friday.
+// Today is Wednesday 2026-10-28. Full-timers' window is 09:00–18:00 (8 h capacity + the reserve
+// hour, working-day-lunch ADR-0001), Monday to Friday; their work fills it.
 const HOLIDAY = '2026-11-03'; // a Tuesday
 
-/** `from`…`to` on the days `days` work, 09:00–17:00 (or `start` + 8 h). */
+/** `from`…`to` on the days `days` work, 09:00–18:00 (or `start` + 9 h). */
 const days = (from: string, to: string, start = 540, workdays = [1, 2, 3, 4, 5]) => {
   const pieces: LayoutPiece[] = [];
   for (let d = from; d <= to; d = addDays(d, 1)) {
     if (workdays.includes(isoWeekday(d)) && d !== skip.date)
-      pieces.push({ date: d, startsAtMinute: start, endsAtMinute: start + 480 });
+      pieces.push({ date: d, startsAtMinute: start, endsAtMinute: start + 540 });
   }
   return pieces;
 };
 /** A day `days` leaves out (a stored holiday). */
 const skip = { date: '' };
+/** One full day of work: the 09:00–18:00 window. */
+const DAY = 540;
 
 let fakes: SchedulingFakes;
 
@@ -129,7 +132,7 @@ describe('ScheduleReflowHook: public holidays (AC-07)', () => {
     expect(stored(a)).toMatchObject({
       version: 2,
       startsOn: '2026-10-26',
-      estimateMinutes: 10 * 480,
+      estimateMinutes: 10 * DAY,
       pieces: days('2026-10-26', '2026-11-09'),
     });
     expect(stored(b)).toMatchObject({ version: 2, pieces: days('2026-11-10', '2026-11-11') });
@@ -182,7 +185,7 @@ describe('ScheduleReflowHook: public holidays (AC-07)', () => {
 
     skip.date = HOLIDAY;
     expect(stored(c)).toMatchObject({
-      estimateMinutes: 5 * 480,
+      estimateMinutes: 5 * DAY,
       pieces: days('2026-11-02', '2026-11-09'),
     });
   });
@@ -229,7 +232,7 @@ describe('ScheduleReflowHook: employee terms (AC-07, AC-08, D-17)', () => {
     expect(stored(a)).toMatchObject({
       startsOn: '2026-10-26',
       startsAtMinute: 540,
-      estimateMinutes: 10 * 480,
+      estimateMinutes: 10 * DAY,
       pieces: [...days('2026-10-26', '2026-10-27'), ...days('2026-10-28', '2026-11-06', 480)],
     });
     expect(stored(b)?.pieces).toEqual(days('2026-11-09', '2026-11-10', 480));
@@ -264,7 +267,7 @@ describe('ScheduleReflowHook: employee terms (AC-07, AC-08, D-17)', () => {
 
     expect(stored(a)).toMatchObject({
       version: 2,
-      estimateMinutes: 8 * 480,
+      estimateMinutes: 8 * DAY,
       pieces: days('2026-10-26', '2026-11-04'),
     });
     expect(stored(b)).toBeUndefined();
@@ -274,7 +277,7 @@ describe('ScheduleReflowHook: employee terms (AC-07, AC-08, D-17)', () => {
       [a.allocation.id, 'trimmed', changer],
       [b.allocation.id, 'removed', changer],
     ]);
-    expect(fakes.termsHistory()[0]?.entry.before).toMatchObject({ estimateMinutes: 10 * 480 });
+    expect(fakes.termsHistory()[0]?.entry.before).toMatchObject({ estimateMinutes: 10 * DAY });
   });
 
   it('an employment end before today trims from today only (D-08)', async () => {

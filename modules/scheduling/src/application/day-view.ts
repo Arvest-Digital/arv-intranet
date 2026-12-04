@@ -10,6 +10,7 @@ import { type DayOver, overbookedDays as daysOverOf } from '../domain/overbookin
 import { type TimeOverlap, timeOverlapsOf } from '../domain/time-overlap';
 import { employmentEndView, type Viewer } from '../domain/visibility';
 import { type WeekFigures, weeksOfDays } from '../domain/weekly-figures';
+import { type TimeSpan, workingHoursOn } from '../domain/working-hours';
 import { termsOf } from './allocations/context';
 import {
   BOARD_WEEKS,
@@ -73,16 +74,50 @@ export interface DayViewWeek extends WeekFigures {
 export interface DayViewCell extends DayCell {
   /** The day has a time overlap between two non-leave allocations (schedule-daily-view AC-25). */
   readonly timeOverlap: boolean;
+  /**
+   * The day's working window: start + capacity + reserve, cut at 24:00 (working-day-lunch
+   * ADR-0001 D1). Null on a day without one — non-working, a public holiday, an incomplete record,
+   * or after an employment end hidden from the viewer — as the timeline's `workingHours`.
+   */
+  readonly workingHours: TimeSpan | null;
 }
 
-/** Marks the days of `days` on which `overlaps` fall (AC-25: timeline, day view, own day view). */
+/**
+ * Marks the days of `days` on which `overlaps` fall (AC-25: timeline, day view, own day view) and
+ * gives each its working window from `hoursOf`.
+ */
 export const markTimeOverlaps = (
   days: ReadonlyArray<DayCell>,
   overlaps: ReadonlyArray<TimeOverlap>,
+  hoursOf: (day: DayCell) => TimeSpan | null,
 ): ReadonlyArray<DayViewCell> => {
   const dates = new Set(overlaps.map((overlap) => overlap.date));
-  return days.map((day) => ({ ...day, timeOverlap: dates.has(day.date) }));
+  return days.map((day) => ({
+    ...day,
+    timeOverlap: dates.has(day.date),
+    workingHours: hoursOf(day),
+  }));
 };
+
+/**
+ * The working window of `day` for `resource` (working-day-lunch ADR-0001 D1): null when the day
+ * has no capacity as the viewer sees it, so a day after a hidden employment end (zero capacity,
+ * AC-29) gets none.
+ */
+const workingHoursOf =
+  (resource: ResourceTerms, holidays: Holidays) =>
+  (day: DayCell): TimeSpan | null =>
+    Option.isSome(day.capacity) && day.capacity.value > 0
+      ? Option.getOrNull(
+          workingHoursOn(
+            termsOf(resource),
+            holidays,
+            day.date,
+            resource.workingDayStart,
+            resource.reserveMinutes,
+          ),
+        )
+      : null;
 
 /** One resource row of the day view, already redacted for the viewer. */
 export interface DayViewRow extends Omit<BoardRow, 'cells'> {
@@ -157,7 +192,7 @@ export const buildDayViewRow = (
   return {
     ...row,
     workingDayStartMinute: working ? resource.workingDayStart : null,
-    days: markTimeOverlaps(days, overlaps),
+    days: markTimeOverlaps(days, overlaps, workingHoursOf(resource, holidays)),
     weeks: weeksOfDays(days, window.from, window.to).map(({ week }) =>
       dayViewWeek(
         week,

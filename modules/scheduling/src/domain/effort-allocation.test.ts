@@ -71,6 +71,9 @@ const calendar = (overrides: Partial<WorkCalendar> = {}): WorkCalendar => ({
   holidays: new Set(),
   leaveDays: new Set(),
   workingDayStartMinute: 9 * H,
+  // No reserve: these cases pin the mechanics on a window of exactly the capacity (09:00–17:00);
+  // the reserve-hour window (working-day-lunch ADR-0001) is covered in work-calendar and layout.
+  reserveMinutes: 0,
   ...overrides,
 });
 

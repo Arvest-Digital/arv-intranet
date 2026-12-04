@@ -62,20 +62,26 @@ const send = (method: string, path: string, token: string, json?: unknown) =>
 const errorOf = async (res: Response) =>
   Schema.decodeUnknownSync(ApiErrorBody)(await res.json()).error;
 
-/** Weekdays `from`…`to` as laid-out pieces, `start` + 8 h, without `skip`. */
+/**
+ * One full day of work: 8 h of capacity plus the reserve hour, the whole window
+ * (working-day-lunch ADR-0001).
+ */
+const DAY = 9 * H;
+
+/** Weekdays `from`…`to` as laid-out pieces, `start` + 9 h (a full window), without `skip`. */
 const weekdays = (from: string, to: string, start = 540, skip: string[] = []) => {
   const pieces: { date: string; startMinute: number; endMinute: number }[] = [];
   for (let d = from; d <= to; d = addDays(d, 1)) {
     const weekday = new Date(`${d}T00:00:00Z`).getUTCDay();
     if (weekday !== 0 && weekday !== 6 && !skip.includes(d))
-      pieces.push({ date: d, startMinute: start, endMinute: start + 8 * H });
+      pieces.push({ date: d, startMinute: start, endMinute: start + DAY });
   }
   return pieces;
 };
 
 /**
  * A planner, a manager of employee records, a holiday keeper and a project closer. Ann works Monday
- * to Friday 09:00–17:00; Pat Wednesday to Friday, 8 h a day. Atlas is open, Closing closes next
+ * to Friday 09:00–18:00 (8 h + the reserve hour); Pat Wednesday to Friday, 8 h a day. Atlas is open, Closing closes next
  * Wednesday.
  */
 const setup = () =>
@@ -172,7 +178,7 @@ const spans = async (s: Setup, id: string) => {
 };
 
 /**
- * Ann: A from last Monday 09:00 for 13 days of 8 h (to next Wednesday), B right behind it next
+ * Ann: A from last Monday 09:00 for 13 full days of 9 h (to next Wednesday), B right behind it next
  * Thursday. Pat: P next Wednesday (a Tuesday holiday takes nothing from her).
  */
 const queue = async (s: Setup) => ({
@@ -180,19 +186,19 @@ const queue = async (s: Setup) => ({
     employeeId: s.ann.id,
     projectId: s.atlas.id,
     startsOn: PAST_MON,
-    estimateMinutes: 13 * 8 * H,
+    estimateMinutes: 13 * DAY,
   }),
   b: await create(s, {
     employeeId: s.ann.id,
     projectId: s.atlas.id,
     startsOn: NEXT_THU,
-    estimateMinutes: 8 * H,
+    estimateMinutes: DAY,
   }),
   p: await create(s, {
     employeeId: s.pat.id,
     projectId: s.atlas.id,
     startsOn: NEXT_WED,
-    estimateMinutes: 8 * H,
+    estimateMinutes: DAY,
   }),
 });
 
@@ -223,7 +229,7 @@ describe('public holiday (AC-07)', () => {
     expect(saved.status, await saved.clone().text()).toBe(201);
 
     const after = await read(s, a);
-    expect(after.estimateMinutes).toBe(13 * 8 * H);
+    expect(after.estimateMinutes).toBe(13 * DAY);
     expect(after.pieces).toEqual(weekdays(PAST_MON, NEXT_THU, 540, [NEXT_TUE]));
     expect(after.pieces.filter((x) => x.date < TODAY)).toEqual(
       before.pieces.filter((x) => x.date < TODAY),
@@ -236,14 +242,14 @@ describe('public holiday (AC-07)', () => {
     expect((await spans(s, a)).at(-1)).toEqual({
       before: {
         startsAt: { date: PAST_MON, minute: 540 },
-        endsAt: { date: NEXT_WED, minute: 1020 },
-        estimateMinutes: 13 * 8 * H,
+        endsAt: { date: NEXT_WED, minute: 1080 },
+        estimateMinutes: 13 * DAY,
         title: null,
       },
       after: {
         startsAt: { date: PAST_MON, minute: 540 },
-        endsAt: { date: NEXT_THU, minute: 1020 },
-        estimateMinutes: 13 * 8 * H,
+        endsAt: { date: NEXT_THU, minute: 1080 },
+        estimateMinutes: 13 * DAY,
         title: null,
       },
     });
@@ -267,7 +273,7 @@ describe('public holiday (AC-07)', () => {
       employeeId: s.ann.id,
       projectId: s.closing.id,
       startsOn: NEXT_MON,
-      estimateMinutes: 3 * 8 * H,
+      estimateMinutes: 3 * DAY,
     });
     expect((await read(s, c)).needsAttention).toBe(false);
 
@@ -303,7 +309,7 @@ describe('public holiday (AC-07)', () => {
           employeeId: person!.id,
           projectId: s.atlas.id,
           startsOn,
-          estimateMinutes: days * 8 * H,
+          estimateMinutes: days * DAY,
         });
       }
     }
@@ -356,7 +362,7 @@ describe('employee terms (AC-07, D-17)', () => {
     expect(after.pieces.filter((x) => x.date >= TODAY).every((x) => x.startMinute === 480)).toBe(
       true,
     );
-    expect(after.pieces.at(-1)).toEqual({ date: NEXT_WED, startMinute: 480, endMinute: 960 });
+    expect(after.pieces.at(-1)).toEqual({ date: NEXT_WED, startMinute: 480, endMinute: 1020 });
     expect((await read(s, b)).pieces).toEqual(weekdays(NEXT_THU, NEXT_THU, 480));
     expect((await history(s, a)).at(-1)).toEqual({ kind: 'reflowed', by: s.ids.manager });
   });
@@ -374,7 +380,7 @@ describe('employee terms (AC-07, D-17)', () => {
 
     const after = await read(s, a);
     expect(after.pieces).toEqual(weekdays(PAST_MON, NEXT_TUE));
-    expect(after.estimateMinutes).toBe(12 * 8 * H);
+    expect(after.estimateMinutes).toBe(12 * DAY);
     expect((await send('GET', `/scheduling/allocations/${b}`, s.tokens.planner)).status).toBe(404);
     expect((await history(s, a)).at(-1)).toEqual({ kind: 'trimmed', by: s.ids.manager });
   });
@@ -403,7 +409,7 @@ describe('project close (AC-08, D-17)', () => {
 
     const after = await read(s, a);
     expect(after.pieces).toEqual(weekdays(PAST_MON, NEXT_MON));
-    expect(after.estimateMinutes).toBe(11 * 8 * H);
+    expect(after.estimateMinutes).toBe(11 * DAY);
     for (const gone of [b, p])
       expect((await send('GET', `/scheduling/allocations/${gone}`, s.tokens.planner)).status).toBe(
         404,

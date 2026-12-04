@@ -44,20 +44,42 @@ const calendar = (overrides: Partial<WorkCalendar> = {}): WorkCalendar => ({
   holidays: new Set(),
   leaveDays: new Set(),
   workingDayStartMinute: 540,
+  reserveMinutes: 60,
   ...overrides,
 });
 
 describe('layout', () => {
-  it('AC-01: Mon 10:00 + 20 h over 09:00–17:00 → Mon 10–17, Tue 09–17, Wed 09–14, end Wed 14:00', () => {
+  it('working-day-lunch D-02: Mon 10:00 + 20 h over 09:00–18:00 → Mon 10–18, Tue 09–18, Wed 09–12', () => {
     expect(layout(at(MON, '10:00'), hours(20), calendar())).toEqual({
       pieces: [
-        piece(MON, '10:00', '17:00'),
-        piece(TUE, '09:00', '17:00'),
-        piece(WED, '09:00', '14:00'),
+        piece(MON, '10:00', '18:00'),
+        piece(TUE, '09:00', '18:00'),
+        piece(WED, '09:00', '12:00'),
       ],
-      end: at(WED, '14:00'),
+      end: at(WED, '12:00'),
       overflowMinutes: 0,
     });
+  });
+
+  it('working-day-lunch AC-01: Mon 09:00 + 10 h → Mon 09:00–18:00, Tue 09:00–10:00', () => {
+    expect(layout(at(MON, '09:00'), hours(10), calendar())).toEqual({
+      pieces: [piece(MON, '09:00', '18:00'), piece(TUE, '09:00', '10:00')],
+      end: at(TUE, '10:00'),
+      overflowMinutes: 0,
+    });
+  });
+
+  it('working-day-lunch AC-02: 20 h over 5 days fills 09:00–14:00', () => {
+    const cal = calendar({ terms: { ...fullTime, contractMinutes: 20 * 60 } });
+    expect(layout(at(MON, '09:00'), hours(5), cal).pieces).toEqual([piece(MON, '09:00', '14:00')]);
+  });
+
+  it('a window cut at 24:00 lays out only up to midnight (open question 3)', () => {
+    const cal = calendar({ workingDayStartMinute: minute('15:15') });
+    expect(layout(at(MON, '15:15'), hours(10), cal).pieces).toEqual([
+      piece(MON, '15:15', '24:00'),
+      piece(TUE, '15:15', '16:30'),
+    ]);
   });
 
   it.each([
@@ -66,35 +88,35 @@ describe('layout', () => {
       calendar(),
       at(FRI, '13:00'),
       hours(8),
-      [piece(FRI, '13:00', '17:00'), piece(NEXT_MON, '09:00', '13:00')],
+      [piece(FRI, '13:00', '18:00'), piece(NEXT_MON, '09:00', '12:00')],
     ],
     [
       'skips a public holiday',
       calendar({ holidays: new Set([TUE]) }),
       at(MON, '09:00'),
       hours(16),
-      [piece(MON, '09:00', '17:00'), piece(WED, '09:00', '17:00')],
+      [piece(MON, '09:00', '18:00'), piece(WED, '09:00', '16:00')],
     ],
     [
       'skips a leave day',
       calendar({ leaveDays: new Set([TUE]) }),
       at(MON, '09:00'),
       hours(16),
-      [piece(MON, '09:00', '17:00'), piece(WED, '09:00', '17:00')],
+      [piece(MON, '09:00', '18:00'), piece(WED, '09:00', '16:00')],
     ],
     [
       'skips a non-working weekday',
       calendar({ terms: { ...fullTime, contractMinutes: 32 * 60, workingDays: [1, 2, 3, 4] } }),
       at(THU, '09:00'),
       hours(16),
-      [piece(THU, '09:00', '17:00'), piece(NEXT_MON, '09:00', '17:00')],
+      [piece(THU, '09:00', '18:00'), piece(NEXT_MON, '09:00', '16:00')],
     ],
     [
-      "follows a part-timer's 6 h 24 min day",
+      "follows a part-timer's 6 h 24 min day plus the reserve hour",
       calendar({ terms: { ...fullTime, contractMinutes: 32 * 60 } }),
       at(MON, '09:00'),
       hours(10),
-      [piece(MON, '09:00', '15:24'), piece(TUE, '09:00', '12:36')],
+      [piece(MON, '09:00', '16:24'), piece(TUE, '09:00', '11:36')],
     ],
     [
       'starts at the working-day start when the start is before it',
@@ -106,14 +128,14 @@ describe('layout', () => {
     [
       'continues on the next working day when the start is after working hours',
       calendar(),
-      at(MON, '18:00'),
+      at(MON, '19:00'),
       hours(2),
       [piece(TUE, '09:00', '11:00')],
     ],
     [
       'continues on the next working day when the start is exactly the day end',
       calendar(),
-      at(MON, '17:00'),
+      at(MON, '18:00'),
       hours(2),
       [piece(TUE, '09:00', '11:00')],
     ],
@@ -137,13 +159,12 @@ describe('layout', () => {
       at(MON, '09:00'),
       hours(52),
       [
-        piece(MON, '09:00', '17:00'),
-        piece(TUE, '09:00', '17:00'),
-        piece(WED, '09:00', '17:00'),
-        piece(THU, '09:00', '17:00'),
-        piece(FRI, '09:00', '17:00'),
-        piece(NEXT_MON, '09:00', '17:00'),
-        piece(NEXT_TUE, '09:00', '13:00'),
+        piece(MON, '09:00', '18:00'),
+        piece(TUE, '09:00', '18:00'),
+        piece(WED, '09:00', '18:00'),
+        piece(THU, '09:00', '18:00'),
+        piece(FRI, '09:00', '18:00'),
+        piece(NEXT_MON, '09:00', '16:00'),
       ],
     ],
   ])('%s', (_, cal, start, estimate, pieces) => {
@@ -155,7 +176,7 @@ describe('layout', () => {
   });
 
   it('ends at the day end, not the next morning, when the estimate fills the day exactly', () => {
-    expect(layout(at(MON, '09:00'), hours(8), calendar()).end).toEqual(at(MON, '17:00'));
+    expect(layout(at(MON, '09:00'), hours(9), calendar()).end).toEqual(at(MON, '18:00'));
   });
 
   it('lays out nothing for a zero estimate and ends at the start', () => {
@@ -170,9 +191,9 @@ describe('layout', () => {
     it('lays out up to the employment end and reports the rest as overflow', () => {
       const cal = calendar({ terms: { ...fullTime, employmentEnd: FRI } });
       expect(layout(at(THU, '09:00'), hours(24), cal)).toEqual({
-        pieces: [piece(THU, '09:00', '17:00'), piece(FRI, '09:00', '17:00')],
-        end: at(FRI, '17:00'),
-        overflowMinutes: hours(8),
+        pieces: [piece(THU, '09:00', '18:00'), piece(FRI, '09:00', '18:00')],
+        end: at(FRI, '18:00'),
+        overflowMinutes: hours(6),
       });
     });
 
@@ -226,11 +247,11 @@ describe('layoutPastLimits (ruling 2026-11-28: overflow option B)', () => {
   it('is the plain layout, unflagged, when nothing runs past a limit', () => {
     expect(layoutPastLimits(at(MON, '10:00'), hours(20), calendar())).toEqual({
       pieces: [
-        flagged(piece(MON, '10:00', '17:00')),
-        flagged(piece(TUE, '09:00', '17:00')),
-        flagged(piece(WED, '09:00', '14:00')),
+        flagged(piece(MON, '10:00', '18:00')),
+        flagged(piece(TUE, '09:00', '18:00')),
+        flagged(piece(WED, '09:00', '12:00')),
       ],
-      end: at(WED, '14:00'),
+      end: at(WED, '12:00'),
       unplacedMinutes: 0,
     });
   });
@@ -239,11 +260,11 @@ describe('layoutPastLimits (ruling 2026-11-28: overflow option B)', () => {
     const cal = calendar({ terms: { ...fullTime, employmentEnd: FRI } });
     expect(layoutPastLimits(at(THU, '09:00'), hours(24), cal)).toEqual({
       pieces: [
-        flagged(piece(THU, '09:00', '17:00')),
-        flagged(piece(FRI, '09:00', '17:00')),
-        flagged(piece(NEXT_MON, '09:00', '17:00'), true),
+        flagged(piece(THU, '09:00', '18:00')),
+        flagged(piece(FRI, '09:00', '18:00')),
+        flagged(piece(NEXT_MON, '09:00', '15:00'), true),
       ],
-      end: at(NEXT_MON, '17:00'),
+      end: at(NEXT_MON, '15:00'),
       unplacedMinutes: 0,
     });
   });
@@ -255,8 +276,8 @@ describe('layoutPastLimits (ruling 2026-11-28: overflow option B)', () => {
       leaveDays: new Set([NEXT_TUE]),
     });
     expect(layoutPastLimits(at(FRI, '09:00'), hours(12), cal).pieces).toEqual([
-      flagged(piece(FRI, '09:00', '17:00')),
-      flagged(piece('2026-11-25', '09:00', '13:00'), true),
+      flagged(piece(FRI, '09:00', '18:00')),
+      flagged(piece('2026-11-25', '09:00', '12:00'), true),
     ]);
   });
 
@@ -269,8 +290,8 @@ describe('layoutPastLimits (ruling 2026-11-28: overflow option B)', () => {
 
   it('flags pieces past the project close date', () => {
     expect(layoutPastLimits(at(WED, '09:00'), hours(16), calendar(), WED).pieces).toEqual([
-      flagged(piece(WED, '09:00', '17:00')),
-      flagged(piece(THU, '09:00', '17:00'), false, true),
+      flagged(piece(WED, '09:00', '18:00')),
+      flagged(piece(THU, '09:00', '16:00'), false, true),
     ]);
   });
 
@@ -295,20 +316,24 @@ describe('layoutPastLimits (ruling 2026-11-28: overflow option B)', () => {
 });
 
 describe('estimateUntil', () => {
-  it('AC-01 inverse: Mon 10:00 → Wed 14:00 over 09:00–17:00 is 20 h', () => {
-    expect(estimateUntil(at(MON, '10:00'), at(WED, '14:00'), calendar())).toBe(hours(20));
+  it('D-02 inverse: Mon 10:00 → Wed 12:00 over 09:00–18:00 is 20 h', () => {
+    expect(estimateUntil(at(MON, '10:00'), at(WED, '12:00'), calendar())).toBe(hours(20));
+  });
+
+  it('a full day, 09:00 → 18:00, is 9 h (working-day-lunch AC-05)', () => {
+    expect(estimateUntil(at(MON, '09:00'), at(MON, '18:00'), calendar())).toBe(hours(9));
   });
 
   it.each([
-    ['skips the weekend', calendar(), at(FRI, '13:00'), at(NEXT_MON, '13:00'), hours(8)],
+    ['skips the weekend', calendar(), at(FRI, '13:00'), at(NEXT_MON, '13:00'), hours(9)],
     [
       'skips a holiday and a leave day',
       calendar({ holidays: new Set([TUE]), leaveDays: new Set([WED]) }),
       at(MON, '09:00'),
-      at(THU, '17:00'),
-      hours(16),
+      at(THU, '18:00'),
+      hours(18),
     ],
-    ['ignores time after working hours', calendar(), at(MON, '10:00'), at(MON, '20:00'), hours(7)],
+    ['ignores time after working hours', calendar(), at(MON, '10:00'), at(MON, '20:00'), hours(8)],
     ['ignores time before working hours', calendar(), at(MON, '06:00'), at(MON, '10:00'), hours(1)],
     ['is zero when the end is the start', calendar(), at(MON, '10:00'), at(MON, '10:00'), 0],
     ['is zero when the end is before the start', calendar(), at(TUE, '10:00'), at(MON, '10:00'), 0],
@@ -316,15 +341,15 @@ describe('estimateUntil', () => {
       'counts nothing after the employment end',
       calendar({ terms: { ...fullTime, employmentEnd: MON } }),
       at(MON, '09:00'),
-      at(WED, '17:00'),
-      hours(8),
+      at(WED, '18:00'),
+      hours(9),
     ],
     [
       "follows a part-timer's day",
       calendar({ terms: { ...fullTime, contractMinutes: 32 * 60 } }),
       at(MON, '09:00'),
       at(TUE, '17:00'),
-      minute('12:48'),
+      minute('14:48'),
     ],
   ])('%s', (_, cal, start, end, expected) => {
     expect(estimateUntil(start, end, cal)).toBe(expected);
@@ -372,7 +397,7 @@ describe('estimateUntil', () => {
       at(MON, '11:30'),
       at(TUE, '09:15'),
       at(NEXT_MON, '16:45'),
-      at(WED, '17:00'),
+      at(WED, '18:00'),
     ]) {
       expect(layout(start, estimateUntil(start, end, calendar()), calendar()).end).toEqual(end);
     }
