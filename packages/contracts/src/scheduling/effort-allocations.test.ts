@@ -499,6 +499,11 @@ describe('schedule-effort-allocations reads', () => {
 
   it('round-trips every read answer as person rows (AC-14, AC-15)', () => {
     const window = { from: '2026-11-30', to: '2026-12-06', weeks: ['2026-11-30'] };
+    // own-schedule-editing AC-03: what the own schedule may edit, and the projects it offers.
+    const editing = {
+      canEdit: true,
+      projectOptions: [{ ...project2, closeDate: '2026-12-31' }],
+    };
     roundTrips(BoardByPerson, { ...window, rows: [boardPersonRow] });
     roundTrips(MyScheduleByPerson, {
       employee,
@@ -506,6 +511,7 @@ describe('schedule-effort-allocations reads', () => {
       cells: [weekCell],
       projects,
       leave: [leaveBar],
+      ...editing,
     });
     const days = [
       '2026-11-30',
@@ -527,7 +533,7 @@ describe('schedule-effort-allocations reads', () => {
       leave: [leaveBar],
     };
     roundTrips(DayViewByPerson, { ...window, days, rows: [dayRow] });
-    roundTrips(MyDayViewByPerson, { ...window, days, row: dayRow });
+    roundTrips(MyDayViewByPerson, { ...window, days, row: dayRow, ...editing });
     const timelineRow = {
       employee,
       employmentEnd: null,
@@ -539,7 +545,9 @@ describe('schedule-effort-allocations reads', () => {
       leave: [],
     };
     roundTrips(TimelineByPerson, { date: '2026-12-01', rows: [timelineRow] });
-    roundTrips(MyTimelineByPerson, { date: '2026-12-01', row: timelineRow });
+    roundTrips(MyTimelineByPerson, { date: '2026-12-01', row: timelineRow, ...editing });
+    // Additive but required: an own read without its editing context is not the contract.
+    expect(fails(MyTimelineByPerson, { date: '2026-12-01', row: timelineRow })).toBe(true);
     expect(
       fails(BoardByPerson, { ...window, rows: [{ ...boardPersonRow, projects: undefined }] }),
     ).toBe(true);

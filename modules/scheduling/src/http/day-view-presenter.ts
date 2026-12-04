@@ -14,7 +14,7 @@ import type { Refs, WithRefs } from '../application/refs';
 import type { Timeline, TimelineRow } from '../application/timeline';
 import type { DayWindowOutOfRange } from '../domain/errors';
 import type { TimeSpan } from '../domain/working-hours';
-import { cellDto, employeeOfRow, minutes, personRowsDto } from './presenter';
+import { cellDto, employeeOfRow, minutes, ownEditingDto, personRowsDto } from './presenter';
 
 // The day view (schedule-daily-view S1) and the timeline (S3): domain → contract DTO. Every result
 // arrives already redacted by its query (AC-05, AC-29, QG-2); this only renames and converts.
@@ -57,6 +57,7 @@ export const presentMyDayView = ({ value: view, refs }: WithRefs<MyDayView>) =>
     days: view.days,
     weeks: view.weeks,
     row: dayViewRowDto(refs)(view.row),
+    ...ownEditingDto(view),
   });
 
 const spanDto = ({ startMinute, endMinute }: TimeSpan) => ({ startMinute, endMinute });
@@ -84,6 +85,7 @@ export const presentMyTimeline = ({ value: timeline, refs }: WithRefs<MyTimeline
   Schema.encodeSync(MyTimelineByPerson)({
     date: timeline.date,
     row: timelineRowDto(refs)(timeline.row),
+    ...ownEditingDto(timeline),
   });
 
 /**

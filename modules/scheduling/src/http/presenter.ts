@@ -48,7 +48,7 @@ import type { GestureOutcomeTable } from '../application/gesture-outcomes';
 import type { AllocationView } from '../application/get-allocation';
 import type { AllocationHistoryItem } from '../application/history';
 import type { LayoutPreview } from '../application/layout-preview';
-import type { MySchedule } from '../application/my-schedule';
+import type { MySchedule, OwnEditing } from '../application/my-schedule';
 import type { Page } from '../application/page';
 import type { StoredImportRun } from '../application/ports';
 import type { ChangerRef, Refs, WithRefs } from '../application/refs';
@@ -206,6 +206,20 @@ export const presentBoard = ({ value: board, refs }: WithRefs<Board>) =>
     })),
   });
 
+/**
+ * OpenAPI `MySchedule`, `MyDayView`, `MyTimeline` editing fields (own-schedule-editing AC-03):
+ * whether the viewer may edit and the projects the create form offers (`ProjectOption`).
+ */
+export const ownEditingDto = ({ canEdit, projectOptions }: OwnEditing) => ({
+  canEdit,
+  projectOptions: projectOptions.map(({ id, name, type, closeDate }) => ({
+    id,
+    name,
+    type,
+    closeDate,
+  })),
+});
+
 /** OpenAPI `MySchedule`: the own week cells, project rows and leave (AC-15). */
 export const presentMySchedule = ({ value: mine, refs }: WithRefs<MySchedule>) =>
   Schema.encodeSync(MyScheduleByPerson)({
@@ -215,6 +229,7 @@ export const presentMySchedule = ({ value: mine, refs }: WithRefs<MySchedule>) =
     weeks: mine.weeks,
     cells: mine.cells.map(cellDto),
     ...personRowsDto(refs, mine),
+    ...ownEditingDto(mine),
   });
 
 /** OpenAPI `FreeList`. */
@@ -321,7 +336,9 @@ const subjectOf = (w: AllocationWrite): EffortAllocation => {
 
 /**
  * OpenAPI `AllocationMove` (D-04–D-06, D-09, D-17): one allocation a save writes. Saves move only
- * the person's work, which the writer (edit-allocations) may see in full, so nothing is redacted.
+ * the person's work, so no leave type shows. A planner sees it in full; for an owner who may not see
+ * their employment end the application has already cut the writes at it (own-schedule-editing
+ * AC-10, `writesUntil`).
  */
 const moveDto =
   (refs: Refs) =>

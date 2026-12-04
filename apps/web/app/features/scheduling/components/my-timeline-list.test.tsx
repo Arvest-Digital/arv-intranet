@@ -2,7 +2,13 @@ import type { MyTimelineByPerson } from '@arv/contracts/scheduling';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { createRoutesStub } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
-import { dayCell, myTimelineByPerson, TIMELINE_HOLIDAY, timelineRow } from '../test-data';
+import {
+  dayCell,
+  myTimelineByPerson,
+  READ_ONLY,
+  TIMELINE_HOLIDAY,
+  timelineRow,
+} from '../test-data';
 import { MyTimelineList } from './my-timeline-list';
 
 afterEach(cleanup);
@@ -131,7 +137,7 @@ describe('own timeline as a vertical list, phone (AC-30)', () => {
     } = timelineRow(1, 'Olena Kovalenko', dayCell(TIMELINE_HOLIDAY, 'non-working', 0, 0), null, []);
     renderAt(
       <MyTimelineList
-        data={{ date: TIMELINE_HOLIDAY, row: { ...row, projects: [], leave: [] } }}
+        data={{ date: TIMELINE_HOLIDAY, row: { ...row, projects: [], leave: [] }, ...READ_ONLY }}
       />,
     );
     const day = screen.getByRole('region', { name: 'My day' });

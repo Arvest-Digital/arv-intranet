@@ -19,6 +19,17 @@ export const ProjectRef = Schema.Struct({
 export type ProjectRef = typeof ProjectRef.Type;
 
 /**
+ * OpenAPI `ProjectOption` (own-schedule-editing AC-03): a project the own schedule's create form may
+ * offer. `ProjectRef` plus the close date (`null` = none), so the form narrows the list to the
+ * projects open on the start date; a project has no open date.
+ */
+export const ProjectOption = Schema.Struct({
+  ...ProjectRef.fields,
+  closeDate: Schema.NullOr(IsoDate),
+});
+export type ProjectOption = typeof ProjectOption.Type;
+
+/**
  * OpenAPI `MinuteOfDay`: a time of day, minutes from midnight in the company time zone; 1440 =
  * 24:00 (schedule-daily-view ADR-0002). The 15-minute step is a domain rule, not a schema one: an
  * off-step time answers `scheduling.invalid_allocation` with `interval_off_quarter_hour` (AC-24).
@@ -620,6 +631,14 @@ export type TimelinePersonRow = typeof TimelinePersonRow.Type;
 const WeekWindowFields = { from: IsoDate, to: IsoDate, weeks: Schema.Array(IsoDate) };
 
 /**
+ * What the own schedule may edit (own-schedule-editing AC-03, AC-12, AC-13): `canEdit` when the
+ * viewer may write here (a planner, or the employee on their own work), and `projectOptions`, the
+ * projects the create form offers (named apart from `projects`, the own project rows): every open work project for a planner, the employee's open member projects
+ * otherwise. Leave is never offered.
+ */
+const OwnEditingFields = { canEdit: Schema.Boolean, projectOptions: Schema.Array(ProjectOption) };
+
+/**
  * `getBoard` 200 from this feature on (OpenAPI `Board`, AC-14): one person row per resource. Named
  * apart from the old `Board` until the web moves over (T16).
  */
@@ -639,6 +658,7 @@ export const MyScheduleByPerson = Schema.Struct({
   ...WeekWindowFields,
   cells: Schema.Array(BoardCell),
   ...PersonRowsFields,
+  ...OwnEditingFields,
 });
 export type MyScheduleByPerson = typeof MyScheduleByPerson.Type;
 export type MyScheduleByPersonEncoded = typeof MyScheduleByPerson.Encoded;
@@ -654,7 +674,11 @@ export type DayViewByPerson = typeof DayViewByPerson.Type;
 export type DayViewByPersonEncoded = typeof DayViewByPerson.Encoded;
 
 /** `getMyDayView` 200 from this feature on (OpenAPI `MyDayView`, AC-15). */
-export const MyDayViewByPerson = Schema.Struct({ ...DayWindowFields, row: DayViewPersonRow });
+export const MyDayViewByPerson = Schema.Struct({
+  ...DayWindowFields,
+  row: DayViewPersonRow,
+  ...OwnEditingFields,
+});
 export type MyDayViewByPerson = typeof MyDayViewByPerson.Type;
 export type MyDayViewByPersonEncoded = typeof MyDayViewByPerson.Encoded;
 
@@ -667,7 +691,11 @@ export type TimelineByPerson = typeof TimelineByPerson.Type;
 export type TimelineByPersonEncoded = typeof TimelineByPerson.Encoded;
 
 /** `getMyTimeline` 200 from this feature on (OpenAPI `MyTimeline`, AC-15). */
-export const MyTimelineByPerson = Schema.Struct({ date: IsoDate, row: TimelinePersonRow });
+export const MyTimelineByPerson = Schema.Struct({
+  date: IsoDate,
+  row: TimelinePersonRow,
+  ...OwnEditingFields,
+});
 export type MyTimelineByPerson = typeof MyTimelineByPerson.Type;
 export type MyTimelineByPersonEncoded = typeof MyTimelineByPerson.Encoded;
 

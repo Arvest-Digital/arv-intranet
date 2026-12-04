@@ -6,7 +6,7 @@ import { BoardWindowOutOfRange, NotSetUpAsResource } from '../domain/errors';
 import { TICKS_PER_HOUR } from '../domain/ticks';
 import { EDIT_ALLOCATIONS } from '../permissions';
 import { getBoard } from './board';
-import { getMySchedule } from './my-schedule';
+import { getMyDayView, getMySchedule, getMyTimeline, type OwnEditing } from './my-schedule';
 import { makeSchedulingFakes, type SchedulingFakes } from './testing';
 
 // Today (fakes) is Wednesday 28 October 2026; the current week starts Monday 26 October.
@@ -163,4 +163,75 @@ describe('getMySchedule — not a resource (AC-18)', () => {
     fakes.seedResource({ userId: idOf(me) });
     expect(left(await run(getMySchedule({ weeks: 13 }), me))).toBeInstanceOf(BoardWindowOutOfRange);
   });
+});
+
+describe('own reads — editing context (own-schedule-editing AC-03, AC-12, AC-13)', () => {
+  const seedProjects = () => ({
+    zeus: fakes.seedProject({ name: 'Zeus' }),
+    atlas: fakes.seedProject({ name: 'Atlas', type: 'internal' }),
+    closed: fakes.seedProject({ name: 'Closed', closeDate: '2026-10-27' }),
+    closingLater: fakes.seedProject({ name: 'Bravo', closeDate: '2026-11-30' }),
+    sick: fakes.seedProject({ name: 'Sick leave', type: 'leave' }),
+  });
+  // Each own read, seen only through its editing context (the requirements are the same three).
+  type Read = () => Effect.Effect<
+    OwnEditing,
+    unknown,
+    Effect.Effect.Context<ReturnType<typeof getMySchedule>>
+  >;
+  const reads: ReadonlyArray<readonly [string, Read]> = [
+    ['my schedule', () => getMySchedule({ weeks: 2 })],
+    ['my day view', () => getMyDayView({ weeks: 1 })],
+    ['my timeline', () => getMyTimeline({ date: '2026-10-28' })],
+  ];
+
+  it.each(reads)(
+    '%s: a planner may edit, offered every open work project by name',
+    async (_, read) => {
+      const planner = fakes.user([EDIT_ALLOCATIONS]);
+      fakes.seedResource({ userId: idOf(planner) });
+      const { atlas, closingLater, zeus } = seedProjects();
+
+      const answer = right(await run(read(), planner));
+
+      expect(answer.canEdit).toBe(true);
+      expect(answer.projectOptions).toEqual([atlas, closingLater, zeus]);
+    },
+  );
+
+  it.each(reads)(
+    '%s: an employee may edit, offered only their open work member projects',
+    async (_, read) => {
+      const me = fakes.user([]);
+      const mine = fakes.seedResource({ userId: idOf(me) });
+      const other = fakes.seedResource({});
+      const { atlas, closed, sick, zeus } = seedProjects();
+      for (const p of [atlas, closed, sick]) fakes.seedMember(p.id, mine.employeeId);
+      fakes.seedMember(zeus.id, other.employeeId);
+
+      const answer = right(await run(read(), me));
+
+      expect(answer.canEdit).toBe(true);
+      expect(answer.projectOptions).toEqual([atlas]);
+    },
+  );
+
+  it.each(reads)(
+    '%s: an employee who is a member of nothing is offered no project',
+    async (_, read) => {
+      const me = fakes.user([]);
+      fakes.seedResource({ userId: idOf(me) });
+      seedProjects();
+
+      expect(right(await run(read(), me)).projectOptions).toEqual([]);
+    },
+  );
+
+  it.each(reads)(
+    '%s: a login linked to no employee stays «not set up» (AC-13)',
+    async (_, read) => {
+      const me = fakes.user([EDIT_ALLOCATIONS]);
+      expect(left(await run(read(), me))).toBeInstanceOf(NotSetUpAsResource);
+    },
+  );
 });

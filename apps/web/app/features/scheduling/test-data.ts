@@ -207,6 +207,12 @@ const ownBar = (
 };
 
 /**
+ * The own reads' editing context (own-schedule-editing AC-03) with nothing to edit: the own
+ * schedule stays read only on the web until T08 uses it.
+ */
+export const READ_ONLY = { canEdit: false, projectOptions: [] } as const;
+
+/**
  * Olena's own schedule for W47–W48 as the api sends it (schedule-effort-allocations AC-15, AC-16):
  * an Atlas CRM row with «CRM discovery» Mon 16 09:00 – Wed 18 17:00 (24h) and an untitled bar
  * Mon 23 – Tue 24 (16h), a Cobalt billing row with «Invoice export» Thu 19 09:00–13:00 (4h), and
@@ -223,6 +229,7 @@ export function mySchedule(): MyScheduleByPerson {
     to: '2026-11-29',
     weeks: [W47, W48],
     cells: [cell(W47, 'partly-booked', 28, 40), cell(W48, 'partly-booked', 32, 40, 2)],
+    ...READ_ONLY,
     projects: [
       {
         project: ATLAS,
@@ -1049,7 +1056,7 @@ export const dayViewAnswer = (view: DayView) =>
 
 /** `getMyDayView`'s answer for an own day-view fixture. */
 export const myDayViewAnswer = (view: MyDayView) =>
-  Schema.encodeSync(MyDayViewByPerson)({ ...view, row: dayPersonRow(view.row) });
+  Schema.encodeSync(MyDayViewByPerson)({ ...view, row: dayPersonRow(view.row), ...READ_ONLY });
 
 /** `getTimeline`'s answer for a timeline fixture. */
 export const timelineAnswer = (timeline: Timeline) =>
@@ -1063,6 +1070,7 @@ export const myTimelineAnswer = (mine: MyTimeline) =>
   Schema.encodeSync(MyTimelineByPerson)({
     date: mine.date,
     row: timelinePersonRow(mine.date, mine.row),
+    ...READ_ONLY,
   });
 
 /** An own day-view fixture as the api's person rows, decoded (T20). */
