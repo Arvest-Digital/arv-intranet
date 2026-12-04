@@ -208,7 +208,7 @@ const ownBar = (
 
 /**
  * The own reads' editing context (own-schedule-editing AC-03) with nothing to edit: the own
- * schedule stays read only on the web until T08 uses it.
+ * schedule draws read only, as before T08 (own-schedule-editing AC-13).
  */
 export const READ_ONLY = { canEdit: false, projectOptions: [] } as const;
 
