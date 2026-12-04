@@ -43,6 +43,7 @@ describe('ProjectsApi', () => {
     const atlas = fakes.seedProject('Atlas');
     const member = EmployeeId.make('01a135e4-c4d9-797e-ad76-ae23c85d58ce');
     expect(await run((api) => api.isMember(atlas.id, member))).toBe(false);
+    expect(await run((api) => api.listMemberProjects(member))).toEqual([]);
   });
 
   it('lists the projects open on a date by name, closed ones left out', async () => {

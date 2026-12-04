@@ -478,6 +478,12 @@ export const makeSchedulingFakes = () => {
       }),
     isMember: (projectId, employeeId) =>
       Effect.sync(() => members.has(`${projectId}:${employeeId}`)),
+    listMemberProjects: (employeeId) =>
+      Effect.sync(() =>
+        [...store.projects.values()]
+          .filter((p) => members.has(`${p.id}:${employeeId}`))
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      ),
   };
 
   const identity: IdentityApi['Type'] = {

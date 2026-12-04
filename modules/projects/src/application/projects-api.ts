@@ -49,6 +49,14 @@ export class ProjectsApi extends Context.Tag('projects/ProjectsApi')<
      * owners can't create yet; planners never ask.
      */
     readonly isMember: (projectId: ProjectId, employeeId: EmployeeId) => Effect.Effect<boolean>;
+    /**
+     * The projects `employeeId` is a member of, by name, closed ones included (own-schedule-editing
+     * AC-03, ADR-0002): the projects an employee's create form on their own schedule offers.
+     * Answers `[]` until T04 wires membership, as `isMember` answers `false`.
+     */
+    readonly listMemberProjects: (
+      employeeId: EmployeeId,
+    ) => Effect.Effect<ReadonlyArray<ProjectInfo>>;
   }
 >() {}
 
@@ -81,6 +89,7 @@ export const ProjectsApiLive = Layer.effect(
         ),
       // Deny by default until T04 records membership.
       isMember: () => Effect.succeed(false),
+      listMemberProjects: () => Effect.succeed([]),
     };
   }),
 );
