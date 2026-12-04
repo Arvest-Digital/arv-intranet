@@ -1,6 +1,15 @@
 import { Actor, type EmployeeId, Permission, type ProjectId } from '@arv/kernel';
 import { Data } from 'effect';
 import { EDIT_ALLOCATIONS, SEE_LEAVE_REASONS, VIEW_WHOLE_BOARD } from '../permissions';
+import type { IsoDate } from './allocation';
+import {
+  type Allocation,
+  type AllocationWrite,
+  LeaveAllocation,
+  WorkAllocation,
+} from './effort-allocation';
+import type { AllocationRulesBroken, AllocationTermsRulesBroken } from './errors';
+import type { GestureStep } from './gesture-outcomes';
 
 /**
  * Declared and owned by `org` (sad §8 Authorization); scheduling only reads it to decide who sees
@@ -123,3 +132,95 @@ export const employmentEndView = (
   canSeeEmploymentEnd(viewer)
     ? { employmentEnd, allocationsUntil: null, needingAttention: true }
     : { employmentEnd: null, allocationsUntil: employmentEnd, needingAttention: false };
+
+// ─── What a write shows to an owner who may not see their employment end ─────────────────────
+// own-schedule-editing AC-10: previews, gesture outcomes and save results follow the reads. With
+// `until` = `employmentEndView(...).allocationsUntil`, nothing after it shows, no overflow is
+// marked past the employment end, and no refusal names the last bookable day. `null` (planners,
+// and owners with manage-employee-records) passes everything through unchanged.
+
+/** An allocation cut at `until`; `null` when nothing of it is left. */
+const allocationUntil = (until: IsoDate, a: Allocation): Allocation | null => {
+  if (a.startsOn > until) return null;
+  if (a.kind === 'leave') {
+    return a.endsOn <= until ? a : new LeaveAllocation({ ...a, endsOn: until }, true);
+  }
+  const pieces = a.pieces.filter((p) => p.date <= until);
+  if (pieces.length === 0) return null;
+  return pieces.length === a.pieces.length ? a : new WorkAllocation({ ...a, pieces }, true);
+};
+
+/**
+ * A write as a viewer whose allocations stop at `until` sees it, or `null` when it moves something
+ * they can't see, or moves it out of their sight (it then simply isn't on their schedule, as reads
+ * show it). Never marked past the employment end.
+ */
+export const writeUntil =
+  (until: IsoDate | null) =>
+  (w: AllocationWrite): AllocationWrite | null => {
+    if (until === null) return w;
+    const before = w.before === null ? null : allocationUntil(until, w.before);
+    const after = w.after === null ? null : allocationUntil(until, w.after);
+    if (w.after === null ? before === null : after === null) return null;
+    return { ...w, before, after, overflow: { ...w.overflow, pastEmploymentEnd: false } };
+  };
+
+/** `writeUntil` over a list, dropping what the viewer can't see. */
+export const writesUntil = (
+  until: IsoDate | null,
+  writes: ReadonlyArray<AllocationWrite>,
+): ReadonlyArray<AllocationWrite> =>
+  until === null
+    ? writes
+    : writes.flatMap((w) => {
+        const seen = writeUntil(until)(w);
+        return seen === null ? [] : [seen];
+      });
+
+/**
+ * A rules refusal as the viewer may see it: the period rule names the employment end as the last
+ * bookable day, so that day is dropped (`null`) when the end is hidden.
+ */
+export const refusalUntil = <E extends AllocationTermsRulesBroken | AllocationRulesBroken>(
+  until: IsoDate | null,
+  error: E,
+): E => {
+  if (
+    until === null ||
+    !(error.rules as ReadonlyArray<string>).includes('outside_employment_period')
+  )
+    return error;
+  const Refusal = error.constructor as new (props: {
+    rules: E['rules'];
+    lastBookableDate: string | null;
+  }) => E;
+  return new Refusal({ rules: error.rules, lastBookableDate: null });
+};
+
+/**
+ * A gesture position, or the layout preview, as the viewer may see it (AC-10): `null` when it
+ * starts after `until` (as reads show nothing there); its end cut at the end of `until`; nothing
+ * marked past the employment end; what else moves cut the same way.
+ */
+export const stepUntil =
+  (until: IsoDate | null) =>
+  <
+    S extends Pick<GestureStep, 'start' | 'end' | 'shifted' | 'overflow'> & {
+      readonly refusal?: GestureStep['refusal'];
+    },
+  >(
+    step: S,
+  ): S | null => {
+    if (until === null) return step;
+    if (step.start.date > until) return null;
+    const refusal = step.refusal;
+    return {
+      ...step,
+      end: step.end.date > until ? { date: until, minute: 1440 } : step.end,
+      overflow: { ...step.overflow, pastEmploymentEnd: false },
+      shifted: writesUntil(until, step.shifted),
+      ...(refusal === undefined || refusal === null || refusal._tag === 'ProjectClosed'
+        ? {}
+        : { refusal: refusalUntil(until, refusal) }),
+    };
+  };

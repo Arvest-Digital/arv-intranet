@@ -2,7 +2,12 @@ import { type EmployeeId, type ProjectId, Today } from '@arv/kernel';
 import { Effect } from 'effect';
 import type { IsoDate } from '../../domain/allocation';
 import { createWorkAllocation } from '../../domain/effort-allocation';
-import { requireAllocationWriter, requireOwnCreate } from '../viewer';
+import {
+  failuresSeenBy,
+  requireAllocationWriter,
+  requireOwnCreate,
+  shiftedSeenBy,
+} from '../viewer';
 import { changedBy, loadProject } from './context';
 import {
   type AllocationSaved,
@@ -48,7 +53,8 @@ export interface AllocationCreateInput {
  */
 export const createAllocation = (input: AllocationCreateInput) =>
   Effect.gen(function* () {
-    yield* requireOwnCreate(yield* requireAllocationWriter, input);
+    const writer = yield* requireAllocationWriter;
+    yield* requireOwnCreate(writer, input);
     const actor = yield* changedBy;
     const today = yield* (yield* Today).date;
 
@@ -76,5 +82,5 @@ export const createAllocation = (input: AllocationCreateInput) =>
         const saved: AllocationSaved = { stored: yield* reread(own.allocationId), shifted };
         return saved;
       }),
-    );
+    ).pipe(failuresSeenBy(writer), Effect.map(shiftedSeenBy(writer)));
   });

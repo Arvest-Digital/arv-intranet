@@ -1,6 +1,7 @@
 import {
   Actor,
   type EmployeeId,
+  Permission,
   PermissionDenied,
   type ProjectId,
   Unauthenticated,
@@ -19,6 +20,8 @@ import {
   removeAllocation,
 } from './allocations';
 import { AllocationChangedMeanwhile, PastChangeNeedsConfirmation } from './errors';
+import { getGestureOutcomes } from './gesture-outcomes';
+import { previewLayout } from './layout-preview';
 import { bookLeave } from './leave';
 import { makeSchedulingFakes, type SchedulingFakes } from './testing';
 
@@ -424,5 +427,117 @@ describe('owner writes (own-schedule-editing ADR-0001)', () => {
     const sick = fakes.seedProject({ type: 'leave' }).id;
     right(await run(bookLeave({ employeeId: bob, projectId: sick, startsOn: FRI, endsOn: FRI })));
     right(await run(removeAllocation(a.id, 2)));
+  });
+});
+
+describe('what an owner sees of their own writes past a hidden employment end (own-schedule-editing AC-10)', () => {
+  const MANAGE_EMPLOYEE_RECORDS = Permission.make('org:manage-employee-records');
+  let bob: EmployeeId;
+  let owner: Actor;
+  let ownerWithRecords: Actor;
+
+  /** Bob's employment ends on Tuesday; `a` fills Monday, `b` runs Tuesday into Wednesday. */
+  const seed = async () => {
+    const a = await created({ employeeId: bob });
+    const b = await created({ employeeId: bob, startsOn: TUE, estimateMinutes: 16 * H });
+    return { a, b };
+  };
+
+  beforeEach(() => {
+    owner = fakes.user([]);
+    ownerWithRecords = fakes.user([MANAGE_EMPLOYEE_RECORDS]);
+    const userId = (owner as Extract<Actor, { _tag: 'User' }>).id;
+    bob = fakes.seedResource({ fullName: 'Bob', userId, employmentEnd: TUE }).employeeId;
+  });
+
+  it('hides a neighbour the save pushes wholly past the end, and its mark; a planner sees both', async () => {
+    const { a, b } = await seed();
+    const grow = changeAllocation(a.id, { version: 1, estimateMinutes: 16 * H });
+    const seen = right(await run(grow, owner));
+    expect(seen.shifted).toEqual([]);
+    expect(stored(b.id)).toMatchObject({ startsOn: WED, version: 2 });
+
+    // The planner's save of the same change, from the same start.
+    right(await run(changeAllocation(a.id, { version: 2, estimateMinutes: 8 * H })));
+    const planned = right(
+      await run(changeAllocation(a.id, { version: 3, estimateMinutes: 16 * H })),
+    );
+    expect(planned.shifted).toMatchObject([
+      { allocationId: b.id, overflow: { pastEmploymentEnd: true } },
+    ]);
+  });
+
+  it('cuts what moves at the end and marks nothing past it', async () => {
+    const { a, b } = await seed();
+    const removed = right(await run(removeAllocation(a.id, 1), owner));
+    // `b` pulled back to Monday–Tuesday: wholly visible, no longer past the end.
+    expect(removed.shifted).toMatchObject([{ allocationId: b.id }]);
+    for (const w of removed.shifted) {
+      expect(w.overflow.pastEmploymentEnd).toBe(false);
+      for (const side of [w.before, w.after]) {
+        if (side?.kind === 'work') for (const p of side.pieces) expect(p.date <= TUE).toBe(true);
+      }
+    }
+  });
+
+  it('names no last bookable day when a start falls after the end; with the records permission it does', async () => {
+    const { a } = await seed();
+    const refusal = left(await run(changeAllocation(a.id, { version: 1, startsOn: THU }), owner));
+    expect(refusal).toEqual(
+      new AllocationTermsRulesBroken({
+        rules: ['outside_employment_period'],
+        lastBookableDate: null,
+      }),
+    );
+    const userId = (ownerWithRecords as Extract<Actor, { _tag: 'User' }>).id;
+    const carl = fakes.seedResource({ fullName: 'Carl', userId, employmentEnd: TUE }).employeeId;
+    const c = await created({ employeeId: carl });
+    expect(
+      left(await run(changeAllocation(c.id, { version: 1, startsOn: THU }), ownerWithRecords)),
+    ).toEqual(
+      new AllocationTermsRulesBroken({
+        rules: ['outside_employment_period'],
+        lastBookableDate: TUE,
+      }),
+    );
+  });
+
+  it('previews and lists gesture positions only up to the end, unmarked', async () => {
+    const { a, b } = await seed();
+    const preview = right(
+      await run(
+        previewLayout({
+          allocationId: a.id,
+          startsOn: MON,
+          startsAtMinute: 9 * H,
+          estimateMinutes: 24 * H,
+        }),
+        owner,
+      ),
+    );
+    expect(preview.end).toEqual({ date: TUE, minute: 1440 });
+    expect(preview.overflow.pastEmploymentEnd).toBe(false);
+    expect(preview.shifted).toEqual([]);
+
+    const outcomes = right(
+      await run(
+        getGestureOutcomes(b.id, { kind: 'move', scale: 'day', from: MON, weeks: 1 }),
+        owner,
+      ),
+    );
+    expect(outcomes.positions.length).toBeGreaterThan(0);
+    for (const position of outcomes.positions) {
+      expect(position.start.date <= TUE, position.start.date).toBe(true);
+      expect(position.end.date <= TUE, position.end.date).toBe(true);
+      expect(position.overflow.pastEmploymentEnd).toBe(false);
+      if (position.refusal?._tag === 'AllocationTermsRulesBroken') {
+        expect(position.refusal.lastBookableDate).toBeNull();
+      }
+    }
+    // The planner's table goes on past the end.
+    const planned = right(
+      await run(getGestureOutcomes(b.id, { kind: 'move', scale: 'day', from: MON, weeks: 1 })),
+    );
+    expect(planned.positions.some((p) => p.start.date > TUE)).toBe(true);
   });
 });

@@ -18,11 +18,12 @@ import {
   workGestureOutcomes,
 } from '../domain/gesture-outcomes';
 import type { Scale } from '../domain/layout';
+import { stepUntil } from '../domain/visibility';
 import { readQueue, withLeaveReflow } from './allocations/queue';
 import { boardWindow } from './board';
 import { DAY_VIEW_MAX_WEEKS, DAY_VIEW_WEEKS, dayWindow } from './day-view';
 import { AllocationRepository } from './ports';
-import { requireAllocationWriter, requireOwnWork } from './viewer';
+import { requireAllocationWriter, requireOwnWork, writerSeesUntil } from './viewer';
 
 /** The gesture, the view's scale and its window (contract `GestureStepsQuery`). */
 export interface GestureOutcomesQuery {
@@ -96,7 +97,10 @@ const leaveWindowOf = (scale: Scale, window: GestureWindow): GestureWindow =>
  *   its lock), and each work position runs the save's command, so a position predicts the save
  *   exactly on the data it was computed from. Leave positions run the leave save and its reflow.
  * - Redaction as the board: positions name only work allocations (leave is never reflowed into
- *   `shifted`), so no leave type shows; edit-allocations sees employment ends.
+ *   `shifted`), so no leave type shows; edit-allocations sees employment ends. An owner who may not
+ *   see theirs gets no position starting after it, ends and moves cut at it, no mark past it and no
+ *   last bookable day in a refusal (own-schedule-editing AC-10, `stepUntil`); an allocation wholly
+ *   after it is `PermissionDenied`, as if missing.
  * - Leave on the `quarter` scale is served over `TIMELINE_LEAVE_REACH_DAYS` each side of the day.
  */
 export const getGestureOutcomes = (id: AllocationId, query: GestureOutcomesQuery) =>
@@ -154,6 +158,7 @@ export const getGestureOutcomes = (id: AllocationId, query: GestureOutcomesQuery
       });
     }
 
+    const seen = stepUntil(writerSeesUntil(writer));
     const table: GestureOutcomeTable = {
       allocationId: current.id,
       version: current.version,
@@ -161,7 +166,10 @@ export const getGestureOutcomes = (id: AllocationId, query: GestureOutcomesQuery
       scale: query.scale,
       from: served.from,
       to: served.to,
-      positions,
+      positions: positions.flatMap((position) => {
+        const step = seen(position);
+        return step === null ? [] : [step];
+      }),
     };
     return table;
   });

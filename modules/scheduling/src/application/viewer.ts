@@ -10,8 +10,21 @@ import {
 import { OrgApi } from '@arv/org';
 import { ProjectsApi } from '@arv/projects';
 import { Data, Effect, Option } from 'effect';
-import { canEdit, canViewBoard, type Viewer, viewerOf } from '../domain/visibility';
+import type { IsoDate } from '../domain/allocation';
+import type { AllocationWrite } from '../domain/effort-allocation';
+import type { AllocationRulesBroken, AllocationTermsRulesBroken } from '../domain/errors';
+import {
+  canEdit,
+  canViewBoard,
+  employmentEndView,
+  refusalUntil,
+  type Viewer,
+  viewerOf,
+  writesUntil,
+  writeUntil,
+} from '../domain/visibility';
 import { EDIT_ALLOCATIONS, VIEW_WHOLE_BOARD } from '../permissions';
+import { PastChangeNeedsConfirmation } from './errors';
 import type { StoredEffortAllocation } from './ports';
 
 /** A signed-in viewer of the board, before their own employee record is looked up. */
@@ -92,7 +105,15 @@ export const withOwnEmployee = ({ userId, viewer }: BoardViewer) =>
  */
 export type AllocationWriter = Data.TaggedEnum<{
   Planner: Record<never, never>;
-  Owner: { readonly employeeId: EmployeeId };
+  Owner: {
+    readonly employeeId: EmployeeId;
+    /**
+     * The last date of their own allocations they may see: their employment end when they may not
+     * see it (no manage-employee-records), else `null`, no cut-off (`employmentEndView`, AC-22).
+     * Previews, gesture outcomes and save results are cut there (own-schedule-editing AC-10).
+     */
+    readonly allocationsUntil: IsoDate | null;
+  };
 }>;
 export const AllocationWriter = Data.taggedEnum<AllocationWriter>();
 
@@ -121,11 +142,18 @@ export const requireAllocationWriter: Effect.Effect<
     User: (user) =>
       canEdit(viewerOf(user, null))
         ? Effect.succeed(AllocationWriter.Planner())
-        : ownEmployeeOf(user.id).pipe(
+        : Effect.flatMap(OrgApi, (org) => org.employeeByLogin(user.id)).pipe(
             Effect.flatMap(
               Option.match({
                 onNone: () => Effect.fail(writeDenied()),
-                onSome: (employeeId) => Effect.succeed(AllocationWriter.Owner({ employeeId })),
+                onSome: ({ employeeId, employmentEnd }) =>
+                  Effect.succeed(
+                    AllocationWriter.Owner({
+                      employeeId,
+                      allocationsUntil: employmentEndView(viewerOf(user, employeeId), employmentEnd)
+                        .allocationsUntil,
+                    }),
+                  ),
               }),
             ),
           ),
@@ -133,10 +161,21 @@ export const requireAllocationWriter: Effect.Effect<
 );
 
 /**
+ * The last date of the target's allocations this writer may see in a preview, a gesture table or a
+ * save result (own-schedule-editing AC-10): `null` for a planner, who sees employment ends.
+ */
+export const writerSeesUntil = (writer: AllocationWriter): IsoDate | null =>
+  AllocationWriter.$match(writer, {
+    Planner: () => null,
+    Owner: ({ allocationsUntil }) => allocationsUntil,
+  });
+
+/**
  * A change, removal, preview of a change or gesture table of a stored allocation (AC-07, AC-08).
  * A planner passes whatever was found, the use case answers a missing one as before. An owner
- * passes only their own work allocation; a missing, foreign or leave one → `PermissionDenied`,
- * the same answer for each, before any version, rules or past check.
+ * passes only their own work allocation; a missing, foreign or leave one, or one wholly after an
+ * employment end they may not see (as `getAllocation` answers it) → `PermissionDenied`, the same
+ * answer for each, before any version, rules or past check.
  */
 export const requireOwnWork = (
   writer: AllocationWriter,
@@ -144,10 +183,12 @@ export const requireOwnWork = (
 ): Effect.Effect<void, PermissionDenied> =>
   AllocationWriter.$match(writer, {
     Planner: () => Effect.void,
-    Owner: ({ employeeId }) =>
+    Owner: ({ employeeId, allocationsUntil }) =>
       Option.isSome(found) &&
       found.value.allocation.kind === 'work' &&
-      found.value.allocation.employeeId === employeeId
+      found.value.allocation.employeeId === employeeId &&
+      // Wholly after an employment end they may not see: as if it did not exist (AC-10, AC-22).
+      (allocationsUntil === null || found.value.allocation.startsOn <= allocationsUntil)
         ? Effect.void
         : Effect.fail(writeDenied()),
   });
@@ -170,3 +211,49 @@ export const requireOwnCreate = (
             projects.isMember(target.projectId, employeeId),
           ).pipe(Effect.flatMap((member) => (member ? Effect.void : Effect.fail(writeDenied())))),
   });
+
+/** A failure as a writer whose own allocations stop at `until` may see it (AC-10). */
+const failureUntil = <E>(until: IsoDate, error: E): E => {
+  const tagged = error as { readonly _tag?: string };
+  switch (tagged._tag) {
+    case 'AllocationTermsRulesBroken':
+    case 'AllocationRulesBroken':
+      return refusalUntil(until, error as AllocationTermsRulesBroken | AllocationRulesBroken) as E;
+    case 'PastChangeNeedsConfirmation': {
+      const [edited, ...rest] = (error as PastChangeNeedsConfirmation).affected;
+      // The edited allocation touches days before today, so part of it always shows.
+      const first: AllocationWrite = writeUntil(until)(edited) ?? {
+        ...edited,
+        overflow: { ...edited.overflow, pastEmploymentEnd: false },
+      };
+      return new PastChangeNeedsConfirmation({
+        affected: [first, ...writesUntil(until, rest)],
+      }) as E;
+    }
+    default:
+      return error;
+  }
+};
+
+/**
+ * A save's failures as the writer may see them (own-schedule-editing AC-10): for an owner who may
+ * not see their employment end, the past confirmation lists nothing after it and marks nothing past
+ * it, and a period refusal names no last bookable day. Planners' failures pass unchanged.
+ */
+export const failuresSeenBy =
+  (writer: AllocationWriter) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
+    const until = writerSeesUntil(writer);
+    return until === null ? effect : Effect.mapError(effect, (e) => failureUntil(until, e));
+  };
+
+/**
+ * A save result as the writer may see it (own-schedule-editing AC-10): what else moved, cut at an
+ * employment end they may not see. The saved allocation itself is redacted by `viewAllocation`.
+ */
+export const shiftedSeenBy =
+  (writer: AllocationWriter) =>
+  <T extends { readonly shifted: ReadonlyArray<AllocationWrite> }>(result: T): T => {
+    const until = writerSeesUntil(writer);
+    return until === null ? result : { ...result, shifted: writesUntil(until, result.shifted) };
+  };

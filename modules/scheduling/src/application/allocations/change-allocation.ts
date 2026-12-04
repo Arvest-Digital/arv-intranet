@@ -8,7 +8,7 @@ import {
   AllocationTermsRulesBroken,
 } from '../../domain/errors';
 import { AllocationRepository } from '../ports';
-import { requireAllocationWriter, requireOwnWork } from '../viewer';
+import { failuresSeenBy, requireAllocationWriter, requireOwnWork, shiftedSeenBy } from '../viewer';
 import { withCurrentValues } from './conflict';
 import { changedBy, loadProject } from './context';
 import {
@@ -138,5 +138,5 @@ export const changeAllocation = (id: AllocationId, input: AllocationChangeInput)
         const saved: AllocationSaved = { stored: yield* reread(id), shifted };
         return saved;
       }).pipe(Effect.catchTag('AllocationVersionConflict', withCurrentValues(id))),
-    );
+    ).pipe(failuresSeenBy(writer), Effect.map(shiftedSeenBy(writer)));
   });

@@ -9,10 +9,18 @@ import {
 } from '../domain/effort-allocation';
 import { AllocationNotFound } from '../domain/errors';
 import { endOf, type GestureStep, startOf, stepOf } from '../domain/gesture-outcomes';
+import { stepUntil } from '../domain/visibility';
 import { loadProject } from './allocations/context';
 import { readQueue } from './allocations/queue';
 import { AllocationRepository } from './ports';
-import { requireAllocationWriter, requireOwnCreate, requireOwnWork } from './viewer';
+import {
+  type AllocationWriter,
+  failuresSeenBy,
+  requireAllocationWriter,
+  requireOwnCreate,
+  requireOwnWork,
+  writerSeesUntil,
+} from './viewer';
 
 /** The form's terms before saving (contract `LayoutPreviewQuery`). */
 export type LayoutPreviewInput = {
@@ -42,6 +50,9 @@ export type LayoutPreview = Pick<
  *   only for themselves on a project they are a member of (own-schedule-editing AC-04, AC-07).
  * - Unknown person or project → `EmployeeRecordNotFound` / `ProjectNotFound`; an `allocationId`
  *   that is gone or is leave → `AllocationNotFound`.
+ * - An owner who may not see their employment end sees nothing after it (own-schedule-editing
+ *   AC-10): the end and what moves are cut there, nothing is marked past it, and a period refusal
+ *   names no last bookable day (`stepUntil`, `failuresSeenBy`).
  * - Broken rules and a closed project answer as the save does (`AllocationTermsRulesBroken`,
  *   `ProjectClosed`). A change is previewed at the allocation's current version, so it never
  *   conflicts; the save still checks the version the form was opened at (AC-17).
@@ -49,6 +60,15 @@ export type LayoutPreview = Pick<
 export const previewLayout = (input: LayoutPreviewInput) =>
   Effect.gen(function* () {
     const writer = yield* requireAllocationWriter;
+    const preview = yield* computePreview(writer, input).pipe(failuresSeenBy(writer));
+    const seen = stepUntil(writerSeesUntil(writer))(preview);
+    // A start after a hidden employment end is refused by the period rule before this.
+    if (seen === null) return yield* Effect.dieMessage('a preview past the employment end');
+    return seen;
+  });
+
+const computePreview = (writer: AllocationWriter, input: LayoutPreviewInput) =>
+  Effect.gen(function* () {
     const today = yield* (yield* Today).date;
 
     if ('allocationId' in input) {
