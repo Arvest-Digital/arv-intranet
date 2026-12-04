@@ -1,0 +1,448 @@
+# Hand-written for T06 from:
+#   decisions + ACs  ← ../BRIEF.md D-01–D-05, AC-01–AC-13
+#   write rule       ← ../adr/0001 (edit-allocations or owner of a work allocation)
+#   Effect Schemas   ← packages/contracts/src/scheduling/reads.ts (`ProjectOption`, the own reads)
+# Repo conventions (.claude/rules/openapi.md → "arv-intranet deviations"): module-prefixed
+# unversioned paths, camelCase keys, envelope {error: {_tag, code, message, details?}}.
+#
+# SCOPE — a DELTA contract over ../../resource-scheduling/contracts/openapi.yaml (0.2.0, the folded
+# contract). It holds only the operations this feature changes and the schemas it adds; unchanged
+# schemas are referenced from there. T06 adds the own reads' editing context and states who may
+# write; T04 adds the project-member routes to this file.
+#
+# The change is ADDITIVE on the wire: the three own reads gain two required fields; no field, code
+# or status is removed. Request bodies are unchanged. The write operations keep their shapes; only
+# who gets 2xx instead of 403 widens (ADR-0001), and what an owner sees is redacted (AC-10).
+openapi: 3.1.0
+
+info:
+  title: Own schedule editing API (delta)
+  version: 0.1.0
+  description: |
+    An employee without `scheduling:edit-allocations` writes **their own work allocations**: the
+    allocation's employee is the record linked to their login (BRIEF D-01, ADR-0001). Planners
+    (edit-allocations) write as before, everyone's work and leave (AC-12).
+
+    **Owner rule on the write paths** (`createAllocation`, `updateAllocation`, `removeAllocation`,
+    `getGestureOutcomes`, `getLayoutPreview`). For a caller without edit-allocations:
+    - a login linked to no employee record → `403 Forbidden`, `scheduling.missing_permission`;
+    - change, remove, gesture outcomes, preview of a change: the allocation must be their own
+      **work**. A foreign, missing or leave allocation, or one wholly after an employment end they
+      may not see, answers `403 scheduling.missing_permission`, the same for each and before any
+      version, rule or past check, so the answer never reveals whether it exists (AC-07, AC-08);
+    - create and its preview: only for themselves, only on a project they are a member of
+      (BRIEF D-04; membership gates creation only, AC-04). Otherwise `403`, nothing written. Until
+      T04 records membership, no project has members, so an owner's create is always `403`;
+    - `bookLeave` and the import stay planner-only (`403`).
+    Everything else is the planner's path: same bodies, past confirmation (`409
+    scheduling.past_change_needs_confirmation`, AC-06), version conflicts and rules.
+
+    **Redaction** (AC-10, resource-scheduling «Redaction»). An owner without
+    `org:manage-employee-records` sees on these paths what their own schedule shows: no date after
+    their employment end (gesture positions starting after it are left out; ends and the moves in
+    `shifted` / `affected` are cut there; a move wholly after it is left out), no
+    `overflow.pastEmploymentEnd: true`, and no `lastBookableDate` on an
+    `outside_employment_period` refusal (it would be the end itself). The saved allocation is
+    redacted as `getAllocation` answers it (`needsAttention: null`, pieces cut at the end).
+
+servers:
+  - url: https://api.internal
+    description: Private api Worker, reached only through the `API` service binding from arv-web
+  - url: http://localhost:8787
+    description: Local (wrangler dev, auxiliary worker)
+
+security:
+  - BearerAuth: []
+
+tags:
+  - name: scheduling
+    description: Own schedule reads and the owner write rule (`@arv/scheduling`)
+
+paths:
+  /scheduling/my-schedule:
+    get:
+      tags: [scheduling]
+      summary: Own schedule (weeks), with what the viewer may edit
+      description: |
+        CHANGED, additive (AC-03, AC-12, AC-13). `MySchedule` gains `canEdit` and `projectOptions`
+        (`OwnEditing`). A login linked to no employee record still answers 404
+        `scheduling.not_a_resource`, with nothing to edit (AC-13).
+      operationId: getMySchedule
+      parameters:
+        - in: query
+          name: from
+          schema: { type: string, format: date }
+        - in: query
+          name: weeks
+          schema: { type: integer, minimum: 1, maximum: 12 }
+      responses:
+        "200":
+          description: The own schedule
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MySchedule" }
+        "400": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/ValidationError" }
+        "401": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotSetUp" }
+
+  /scheduling/my-schedule/day-view:
+    get:
+      tags: [scheduling]
+      summary: Own day view, with what the viewer may edit
+      description: CHANGED, additive (AC-03, AC-12, AC-13). `MyDayView` gains `canEdit` and `projectOptions`.
+      operationId: getMyDayView
+      parameters:
+        - in: query
+          name: from
+          schema: { type: string, format: date }
+        - in: query
+          name: weeks
+          schema: { type: integer, minimum: 1, maximum: 4 }
+      responses:
+        "200":
+          description: The own day view
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyDayView" }
+        "400": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/ValidationError" }
+        "401": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotSetUp" }
+
+  /scheduling/my-schedule/timeline:
+    get:
+      tags: [scheduling]
+      summary: Own timeline (one day), with what the viewer may edit
+      description: CHANGED, additive (AC-03, AC-12, AC-13). `MyTimeline` gains `canEdit` and `projectOptions`.
+      operationId: getMyTimeline
+      parameters:
+        - in: query
+          name: date
+          required: true
+          schema: { type: string, format: date }
+      responses:
+        "200":
+          description: The own day
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyTimeline" }
+        "400": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/ValidationError" }
+        "401": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotSetUp" }
+
+  /scheduling/allocations:
+    post:
+      tags: [scheduling]
+      summary: Create a work allocation — planner, or an employee on their own member project
+      description: |
+        CHANGED access (AC-03, AC-04, ADR-0001); body and answers as in the base contract. Requires
+        edit-allocations, or `employeeId` is the caller's own record and the caller is a member of
+        `projectId`. Otherwise `403 OwnerForbidden`, nothing written. Answers to an owner are
+        redacted (info «Redaction»).
+      operationId: createAllocation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/AllocationTerms" }
+      responses:
+        "201":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/AllocationSaveResult" }
+        "400": { $ref: "#/components/responses/RulesBroken" }
+        "401": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/OwnerForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/SaveConflict" }
+
+  /scheduling/allocations/{allocationId}:
+    parameters:
+      - $ref: "#/components/parameters/AllocationId"
+    patch:
+      tags: [scheduling]
+      summary: Change a work allocation — planner, or the employee it belongs to
+      description: |
+        CHANGED access (AC-01, AC-02, AC-06–AC-08, ADR-0001); body and answers as in the base
+        contract. Requires edit-allocations, or the allocation is the caller's own work. A foreign,
+        missing or leave allocation → `403 OwnerForbidden`, before the version check.
+      operationId: updateAllocation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/AllocationChange" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/AllocationSaveResult" }
+        "400": { $ref: "#/components/responses/RulesBroken" }
+        "401": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/OwnerForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/SaveConflict" }
+    delete:
+      tags: [scheduling]
+      summary: Remove a work allocation — planner, or the employee it belongs to
+      description: |
+        CHANGED access (AC-05, AC-07, AC-08, ADR-0001); answers as in the base contract. Same owner
+        rule as `updateAllocation`.
+      operationId: removeAllocation
+      parameters:
+        - in: query
+          name: version
+          required: true
+          schema: { type: integer, minimum: 1 }
+        - in: query
+          name: confirmPast
+          schema: { type: string, enum: ["true", "false"] }
+      responses:
+        "200":
+          description: Removed
+          content:
+            application/json:
+              schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/AllocationRemovalResult" }
+        "401": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/OwnerForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/SaveConflict" }
+
+  /scheduling/allocations/{allocationId}/gesture-outcomes:
+    parameters:
+      - $ref: "#/components/parameters/AllocationId"
+    get:
+      tags: [scheduling]
+      summary: Gesture outcome table — planner, or the employee the work belongs to
+      description: |
+        CHANGED access (AC-01, AC-02, AC-07, AC-10, ADR-0001); query and answer as in the base
+        contract. Same owner rule as `updateAllocation`; positions redacted for an owner who may not
+        see their employment end (info «Redaction»).
+      operationId: getGestureOutcomes
+      parameters:
+        - in: query
+          name: kind
+          required: true
+          schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/GestureStepKind" }
+        - in: query
+          name: scale
+          required: true
+          schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/GestureScale" }
+        - in: query
+          name: from
+          schema: { type: string, format: date }
+        - in: query
+          name: weeks
+          schema: { type: integer }
+      responses:
+        "200":
+          description: The table
+          content:
+            application/json:
+              schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/GestureStepTable" }
+        "400": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/ValidationError" }
+        "401": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/OwnerForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /scheduling/layout-preview:
+    get:
+      tags: [scheduling]
+      summary: What saving the form would do — planner, or the employee on their own work
+      description: |
+        CHANGED access (AC-01–AC-04, AC-07, AC-10, ADR-0001); query and answer as in the base
+        contract. A change (`allocationId`) follows the `updateAllocation` owner rule, a create
+        (`employeeId` + `projectId`) the `createAllocation` one. Redacted for an owner who may not
+        see their employment end (info «Redaction»).
+      operationId: getLayoutPreview
+      parameters:
+        - in: query
+          name: allocationId
+          schema: { type: string, format: uuid }
+        - in: query
+          name: employeeId
+          schema: { type: string, format: uuid }
+        - in: query
+          name: projectId
+          schema: { type: string, format: uuid }
+        - in: query
+          name: startsOn
+          required: true
+          schema: { type: string, format: date }
+        - in: query
+          name: startsAtMinute
+          required: true
+          schema: { type: integer, minimum: 0, maximum: 1440 }
+        - in: query
+          name: estimateMinutes
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The preview
+          content:
+            application/json:
+              schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/LayoutPreview" }
+        "400": { $ref: "#/components/responses/RulesBroken" }
+        "401": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/OwnerForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/SaveConflict" }
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: Placeholder for the authenticated actor (repo ADR 0001); permissions resolve per request.
+
+  parameters:
+    AllocationId:
+      in: path
+      name: allocationId
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    OwnerForbidden:
+      description: |
+        `scheduling.missing_permission` (`_tag: Forbidden`): the caller lacks edit-allocations and
+        the target isn't their own work (foreign, missing, leave, wholly after an employment end they
+        may not see, or a create for someone else or on a project they aren't a member of), or their
+        login is linked to no employee record. One answer for all, naming edit-allocations, so it
+        never reveals whether an allocation exists (AC-07).
+      content:
+        application/json:
+          schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/ApiErrorBody" }
+          examples:
+            owner: { $ref: "#/components/examples/OwnerForbidden" }
+    NotFound:
+      description: "For planners only (owners get 403 instead): `scheduling.allocation_not_found`, `scheduling.employee_record_not_found` or `scheduling.project_not_found`"
+      content:
+        application/json:
+          schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/ApiErrorBody" }
+    NotSetUp:
+      description: "`scheduling.not_a_resource`: the login is linked to no employee record (AC-13)"
+      content:
+        application/json:
+          schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/ApiErrorBody" }
+    RulesBroken:
+      description: |
+        As in the base contract (`platform.validation_failed`, `scheduling.invalid_allocation`,
+        `scheduling.outside_employment_period`, `scheduling.past_project_close_date`). To an owner
+        who may not see their employment end, `outside_employment_period` carries
+        `lastBookableDate: null` (AC-10).
+      content:
+        application/json:
+          schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/ApiErrorBody" }
+    SaveConflict:
+      description: |
+        As in the base contract: `scheduling.version_conflict`, `scheduling.past_change_needs_confirmation`
+        (the same confirmation for owners as for planners, AC-06; `affected` redacted for an owner,
+        AC-10) or `scheduling.project_closed`.
+      content:
+        application/json:
+          schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/ApiErrorBody" }
+
+  schemas:
+    ProjectOption:
+      x-effect-schema: ProjectOption
+      description: |
+        A project the own schedule's create form may offer (AC-03): `ProjectRef` plus its close
+        date (`null` = none), so the form narrows the list to the projects open on the start date.
+        A project has no open date. Named apart from `ProjectRef`, which the rows use.
+      type: object
+      required: [id, name, type, closeDate]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, maxLength: 200 }
+        type: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/ProjectType" }
+        closeDate: { type: [string, "null"], format: date }
+    OwnEditing:
+      description: |
+        What the signed-in user may edit on their own schedule, carried by each own read so the web
+        needs no second call (AC-03, AC-12, AC-13). Not a schema of its own in @arv/contracts: its
+        two fields are spread into the three own reads.
+        - `canEdit`: true for every own read today (a planner, or the employee on their own work);
+          false would mean no edit affordance.
+        - `projectOptions`: by name. For a planner every non-leave project open today (what the
+          board's form offers); for an employee their member projects open today, non-leave
+          (`[]` until T04 records membership). The create is still checked on the server (AC-04).
+          Named apart from `projects`, which on `MySchedule` already holds the own project rows.
+      type: object
+      required: [canEdit, projectOptions]
+      properties:
+        canEdit: { type: boolean }
+        projectOptions:
+          type: array
+          items: { $ref: "#/components/schemas/ProjectOption" }
+    MySchedule:
+      x-effect-schema: MyScheduleByPerson
+      description: The base `MySchedule` plus `OwnEditing`.
+      type: object
+      required: [employee, from, to, weeks, cells, projects, leave, canEdit, projectOptions]
+      additionalProperties: false
+      properties:
+        employee: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/EmployeeRef" }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        weeks: { type: array, items: { type: string, format: date } }
+        cells:
+          type: array
+          items: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/BoardCell" }
+        projects:
+          type: array
+          items: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/ProjectRow" }
+        leave:
+          type: array
+          items: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/LeaveBar" }
+        canEdit: { $ref: "#/components/schemas/OwnEditing/properties/canEdit" }
+        projectOptions: { $ref: "#/components/schemas/OwnEditing/properties/projectOptions" }
+      examples:
+        - employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
+          from: "2026-11-02"
+          to: "2026-11-08"
+          weeks: ["2026-11-02"]
+          cells:
+            - { weekStart: "2026-11-02", state: free, allocatedMinutes: 0, capacityMinutes: 2400, leaveDays: 0 }
+          projects: []
+          leave: []
+          canEdit: true
+          projectOptions:
+            - { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project 1, type: client, closeDate: null }
+    MyDayView:
+      x-effect-schema: MyDayViewByPerson
+      description: The base `MyDayView` plus `OwnEditing`.
+      type: object
+      required: [from, to, days, weeks, row, canEdit, projectOptions]
+      additionalProperties: false
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        days: { type: array, minItems: 7, maxItems: 28, items: { type: string, format: date } }
+        weeks: { type: array, minItems: 1, maxItems: 4, items: { type: string, format: date } }
+        row: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/DayViewPersonRow" }
+        canEdit: { $ref: "#/components/schemas/OwnEditing/properties/canEdit" }
+        projectOptions: { $ref: "#/components/schemas/OwnEditing/properties/projectOptions" }
+    MyTimeline:
+      x-effect-schema: MyTimelineByPerson
+      description: The base `MyTimeline` plus `OwnEditing`.
+      type: object
+      required: [date, row, canEdit, projectOptions]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        row: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/TimelinePersonRow" }
+        canEdit: { $ref: "#/components/schemas/OwnEditing/properties/canEdit" }
+        projectOptions: { $ref: "#/components/schemas/OwnEditing/properties/projectOptions" }
+
+  examples:
+    OwnerForbidden:
+      value:
+        error:
+          _tag: Forbidden
+          code: scheduling.missing_permission
+          message: You lack the permission to edit allocations
+          details: { missingPermissions: ["scheduling:edit-allocations"] }
