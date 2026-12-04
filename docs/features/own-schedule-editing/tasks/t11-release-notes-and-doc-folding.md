@@ -2,7 +2,7 @@
 id: T11
 title: "Release notes (who adds members first, what employees can now do) and fold the delta into ARCHITECTURE.md and the base openapi"
 layer: "docs"
-deps: ["T10"]
+deps: ["T10", "T12"]
 acs: []
 files_hint: ["docs/features/own-schedule-editing/release.md", "docs/features/resource-scheduling/contracts/openapi.yaml", "ARCHITECTURE.md"]
 owner: "TBD lead"
@@ -13,7 +13,7 @@ status: "todo"
 
 # T11 — Release notes (who adds members first, what employees can now do) and fold the delta into ARCHITECTURE.md and the base openapi
 
-> layer `docs` · estimate S · blocked by T10 · ACs —
+> layer `docs` · estimate S · blocked by T10, T12 · ACs —
 
 ## Why
 

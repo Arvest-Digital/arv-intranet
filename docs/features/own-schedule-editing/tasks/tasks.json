@@ -180,7 +180,7 @@
       "id": "T11",
       "title": "Release notes (who adds members first, what employees can now do) and fold the delta into ARCHITECTURE.md and the base openapi",
       "layer": "docs",
-      "deps": ["T10"],
+      "deps": ["T10", "T12"],
       "acs": [],
       "dod": "Release notes reviewed by the owner. Openapi delta folded; `info.version` bumped.",
       "files_hint": [
@@ -190,6 +190,32 @@
       ],
       "estimate": "S",
       "stage": "S3",
+      "status": "todo"
+    },
+    {
+      "id": "T12",
+      "title": "Board and day view by project: list open projects with their members, members without work on empty rows, as By people lists everyone",
+      "layer": "ui",
+      "deps": ["T04"],
+      "acs": ["AC-15"],
+      "dod": "Web tests: by project with no allocations lists projects with their members on empty rows (weeks and day); member without a board row not drawn; non-member with work still listed; filters; no members and no allocations → `EmptyWindow`; By people unchanged. Projects tests: `memberIds` in the list, empty for leave projects, same permissions. e2e in `board.spec.ts`. `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean",
+      "files_hint": [
+        "packages/contracts/src/projects/projects.ts",
+        "modules/projects/src/application/projects/list-projects.ts",
+        "modules/projects/src/http/presenter.ts",
+        "apps/web/app/features/scheduling/scheduling.server.ts",
+        "apps/web/app/features/scheduling/board.ts",
+        "apps/web/app/features/scheduling/components/board-by-project.tsx",
+        "apps/web/app/features/scheduling/components/day-grid.tsx",
+        "apps/web/app/features/scheduling/routes/board.tsx",
+        "apps/web/app/features/scheduling/routes/board.test.ts",
+        "apps/web/app/features/scheduling/components/board.test.tsx",
+        "apps/web/app/features/scheduling/components/day-grid.test.tsx",
+        "e2e/tests/scheduling/board.spec.ts",
+        "docs/features/own-schedule-editing/contracts/openapi.yaml"
+      ],
+      "estimate": "M",
+      "stage": "S2",
       "status": "todo"
     }
   ]

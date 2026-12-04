@@ -9,11 +9,11 @@ Every employee moves, resizes, retitles, creates and removes their own work allo
 
 ## Scope
 
-- **In:** `modules/projects` (membership domain, table, use cases, facade, routes), `modules/scheduling` (write policy, own-schedule reads), `@arv/contracts/projects` and `@arv/contracts/scheduling`, `apps/web/app/features/projects` (members dialog), `apps/web/app/features/scheduling` (own schedule editing), one drizzle migration, e2e, release notes.
+- **In:** `modules/projects` (membership domain, table, use cases, facade, routes), `modules/scheduling` (write policy, own-schedule reads), `@arv/contracts/projects` and `@arv/contracts/scheduling`, `apps/web/app/features/projects` (members dialog), `apps/web/app/features/scheduling` (own schedule editing; board and day view by project list project members, T12), one drizzle migration, e2e, release notes.
 - **Out:** leave editing by employees, phone gestures, import by employees, dated membership, membership backfill, notifying planners of employee changes (see [open questions](./open-questions.md)).
 - **Module graph:** unchanged (`scheduling → projects` already exists; ADR-0002 adds no `projects → org`).
 
-**Build order:** S1 backend: after T01, T02 → T03 → T04 and T05 → T06 run in parallel → S2 UI (T07 can start after T04; T08 → T09 after T06) → S3 e2e and release. T04 and T07 also wait on open question 8.
+**Build order:** S1 backend: after T01, T02 → T03 → T04 and T05 → T06 run in parallel → S2 UI (T07 and T12 can start after T04; T08 → T09 after T06) → S3 e2e and release. T04 and T07 also wait on open question 8.
 
 ## Task map
 
@@ -33,6 +33,7 @@ flowchart LR
     T07["T07 ui: project members"]
     T08["T08 ui: own weeks + day"]
     T09["T09 ui: own timeline"]
+    T12["T12 ui: by project lists members"]
   end
   subgraph S3["S3 - Verify and release"]
     T10["T10 tests: e2e"]
@@ -47,6 +48,7 @@ flowchart LR
   T08 --> T10
   T09 --> T10
   T10 --> T11
+  T04 --> T12 --> T11
 ```
 
 ## Risks

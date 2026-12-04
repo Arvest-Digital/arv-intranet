@@ -62,6 +62,7 @@ Defaults taken without asking (change them here if wrong):
 | AC-12 | planners | A planner on their own My Schedule can do everything AC-01–AC-05 describe, on any project. Board, day view, timeline and projects view behave as before. |
 | AC-13 | not set up | A login linked to no employee record still gets the «not set up» state, with no edit affordance. |
 | AC-14 | copy | The read-only note is gone from the desktop own schedule. The phone views keep a note saying changes are made on a larger screen. |
+| AC-15 | by project | On the board and the day view grouped by project, every project open in the window with a member or an allocation gets a group, and each of its members the viewer may see on the board gets a row, with 0h and free cells when they have no work there. With nothing allocated, By projects lists these groups as By people lists everyone; with no group at all it shows the same «No allocations …» line, never an empty table. (Owner request 2026-12-04, T12.) |
 
 ## 4. What this supersedes
 
@@ -70,3 +71,5 @@ Defaults taken without asking (change them here if wrong):
 | schedule-effort-allocations | AC-15 «own schedule … read-only» | Superseded by D-01, AC-01–AC-05 (project rows stay; pointer added by T01) |
 | schedule-effort-allocations | T24 note «the own schedule … really read-only» | Superseded for desktop; phone unchanged (AC-14) |
 | resource-scheduling | Writes require `scheduling:edit-allocations` | Narrowed: edit-allocations **or** owner of a work allocation ([ADR-0001](./adr/0001-let-employees-write-their-own-work-allocations.md)) |
+| resource-scheduling | AC-02b «for each resource on it» (board by project) | Extended by AC-15: members without work on the project get a row too (T12) |
+| schedule-daily-view | AC-01b, the same for the day view | Extended by AC-15 (T12) |
