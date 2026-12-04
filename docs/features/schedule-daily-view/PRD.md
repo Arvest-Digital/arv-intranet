@@ -38,6 +38,7 @@ Traceability:
 
 - The people who plan see and change the plan day by day on the board itself, so the planning spreadsheet is retired rather than run alongside.
 - One overbooking rule holds on the board, the day view and every save warning: a day over its daily capacity is overbooked and warned about, just like a week over its capacity, so the day view never shows a problem that saving ignores. The free list is the one intended exception: it counts real free hours day by day, so one overbooked day does not hide the free hours on the other days of that week (AC-07).
+  > **Superseded by** [working-day-lunch](../working-day-lunch/BRIEF.md) D-01, AC-04: a day is overbooked above its working window (daily capacity + one hour), not above its daily capacity; a week above its capacity + one hour per working day or when it holds an overbooked day. Still one rule on every view; the free list stays capacity-based.
 - Small day-level changes (shift by a day, extend by two days) take one gesture instead of a form round-trip, with the same warnings and rules that planners already trust (stage 2).
 - The people who plan see when in the day each resource works on what, and are warned before booking one person twice at the same time (stage 3).
 
@@ -45,6 +46,7 @@ Traceability:
 
 - **Different hours or times on individual days within one allocation** — the allocation keeps one fixed rate per day or week (from stage 3: one fixed time interval per day); uneven plans are booked as separate allocations (idea-brief §5).
 - **Part-day leave, per-employee time zones, breaks inside the working day** — stage 3 keeps leave whole-day, one company time zone, and working hours as one continuous span (BRIEF B-01).
+  > **Superseded by** [working-day-lunch](../working-day-lunch/BRIEF.md) D-01, D-02: working hours stay one continuous span, now one hour longer than the daily capacity (a reserve hour, not a modelled break).
 - **Dragging an allocation onto another resource (reassignment), multi-select, bulk or batched moves, staging, scenarios and tentative bookings** — each adds a new consistency model (Approach B, parked); reassignment stays «remove and create again» (idea-brief §5, §14).
 - **Gesture editing on phones** — on phones the board's day view is view-only (no selecting days, no click-to-edit, no gestures); allocations are still changed through the forms reached from the weekly board; gestures need a pointer or keyboard (idea-brief §5).
 - **Undo of a gesture** — the change history already shows every change with before/after values; an undo action is an open question for the post-stage-1 checkpoint (§8).

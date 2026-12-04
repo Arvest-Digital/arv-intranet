@@ -8,12 +8,12 @@ files_hint: ["docs/features/working-day-lunch/adr/0001-widen-the-working-window-
 owner: "TBD lead"
 estimate: "S"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T01 — Accept ADR-0001 (window = start + capacity + 60, owned by org; overbooking above the window); update ARCHITECTURE.md, CONTEXT.md and supersede pointers
 
-> layer `docs` · estimate S · blocked by none; open question 1 · ACs AC-01, AC-03, AC-04
+> layer `docs` · estimate S · blocked by none (open question 1 ruled C2, 2026-12-04) · ACs AC-01, AC-03, AC-04
 
 ## Why
 
@@ -27,4 +27,4 @@ Files: `docs/features/working-day-lunch/adr/0001-widen-the-working-window-by-one
 
 ## Definition of Done
 
-- [ ] ADR-0001 Accepted with open question 1 ruled or the default confirmed. ARCHITECTURE.md describes the window and where it comes from; `pnpm check:modules` passes with the graph unchanged. CONTEXT.md «working hours» and «overbooking» amended. Supersede pointers on every item of BRIEF §4.
+- [x] ADR-0001 Accepted with open question 1 ruled or the default confirmed. ARCHITECTURE.md describes the window and where it comes from; `pnpm check:modules` passes with the graph unchanged. CONTEXT.md «working hours» and «overbooking» amended. Supersede pointers on every item of BRIEF §4.

@@ -1,6 +1,6 @@
 # Open questions — working-day-lunch
 
-> Status as of 2026-12-04: the brief follows the owner ruling of 2026-12-04; ADR-0001 is proposed. Each question needs an owner ruling. The BRIEF's default applies until then. The lunch-rule questions of the first draft are gone with the rule.
+> Status as of 2026-12-04: the brief follows the owner ruling of 2026-12-04; ADR-0001 is accepted (T01). The owner answered «ок» to every default below on 2026-12-04 (see «Owner rulings»). The lunch-rule questions of the first draft are gone with the rule.
 
 | # | Question | Default in the BRIEF | Blocks |
 |---|---|---|---|
@@ -9,3 +9,17 @@
 | 3 | What does an employee get whose start + capacity + 60 ends after 24:00 (e.g. 8h starting 15:15)? Org refuses it on new or changed hours (AC-10); stored records keep saving unchanged (F-3). | The window is cut at 24:00, so that person gets less than a full reserve hour; capacity unchanged. The release counts such records (T07) | T02, T03, T07 |
 | 4 | «New allocation» from days selected on the day view: estimate = the days' capacity (8h a day, today's rule) or their window (9h a day)? Capacity: selecting Mon–Fri gives 40h, laid out Mon–Thu 9h and Fri 09:00–13:00. Window: 45h, ending Fri 18:00. | **Capacity** (the norm; `day-view.ts:273-291` unchanged). The timeline selection stays wall-clock (D-07) | T05 |
 | 5 | A day booked to its capacity (09:00–17:00) shows 17:00–18:00 as free time on the timeline, while the free list (capacity-based) gives that day 0h. Keep, or hide free time once a day's capacity is booked? | **Keep**: the reserve hour is bookable (D-05) and the timeline shows the window minus what is booked, as today; the free list stays the planning figure | T03 |
+
+### Owner rulings (2026-12-04)
+
+The owner answered «ок» to each default as presented.
+
+| # | Ruling | Work |
+|---|---|---|
+| 1 | C2: a day with capacity is overbooked only above capacity + 1h (a 9h day reads «Fully booked · 9/8»); a week above capacity + 1h per day with capacity, or when it holds an overbooked day; work on a leave day stays overbooked. | T04, T05 |
+| 2 | No re-layout of existing queues at release; they are laid out over the new window when a save or an event next touches them. | T07 release notes only; no re-layout task |
+| 3 | Start + capacity + 60 past 24:00: the window is cut at 24:00; new or changed hours are refused; stored ones keep saving unchanged. | T02, T03, T07 |
+| 4 | «New allocation» from selected days on the day view: estimate = the selected days' capacity. | T05 (no change) |
+| 5 | The timeline keeps showing 17:00–18:00 free when the free list says 0h for the day. | T03 (no change) |
+
+The questions above are kept as asked.

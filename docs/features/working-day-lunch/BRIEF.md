@@ -55,16 +55,16 @@ This ruling replaces the draft of the same day (a lunch hour counted once per da
 | D-07 | Estimate of a timeline selection? | **Wall-clock**: 09:00–18:00 offers 9h, which lays out as exactly that day. |
 | D-08 | Anything else? | **No special conditions or logic** (owner ruling). Gestures, the 15-minute grid, reflow, needs-attention overflow and free spans change only through the longer window. |
 
-Defaults taken without asking (change them here if wrong):
+Defaults taken without asking. The five tied to open questions 1–5 were confirmed by the owner on 2026-12-04 («ок» to every default, [open-questions.md](./tasks/open-questions.md) «Owner rulings»); the rest stand unless changed here:
 
-- **Overbooking display** (open question 1). A day is overbooked above its **window** (capacity + 60), not above its capacity, and a week above its capacity + 60 per day with capacity, or when it holds an overbooked day. A 9h day reads «Fully booked · 9/8», fill 100%, no warning; a day above 9h reads «Overbooked» with the hours over the window as its note, the figure still against capacity («10/8 · +1h over»). Work on a leave day stays overbooked. Without this a fully laid-out day reads «Overbooked · 9/8 · +1h over» and every busy person is red on every view (ADR-0001 «Overbooking»).
+- **Overbooking display** (open question 1, ruled C2 by the owner, 2026-12-04). A day is overbooked above its **window** (capacity + 60), not above its capacity, and a week above its capacity + 60 per day with capacity, or when it holds an overbooked day. A 9h day reads «Fully booked · 9/8», fill 100%, no warning; a day above 9h reads «Overbooked» with the hours over the window as its note, the figure still against capacity («10/8 · +1h over»). Work on a leave day stays overbooked. Without this a fully laid-out day reads «Overbooked · 9/8 · +1h over» and every busy person is red on every view (ADR-0001 option C).
 - **One owner of the +60** (ADR-0001). Org owns it next to the working-day end; `workingDayEndMinute` means the window end; scheduling reads it through `OrgApi.ResourceTerms`. No module-graph change.
 - **The api sends each day's window** (`DayCell.workingHours`), so the day view stops computing it (F-14). The org form's live hint keeps one web helper (it shows unsaved values).
-- **Validation** on new or changed hours: start + capacity + 60 ≤ 24:00. Records already past it keep saving unchanged (F-3 skip) and get a window cut at 24:00 (open question 3).
-- **No re-layout at release** (open question 2). Existing pieces (inside 09:00–17:00) stay valid. Queues are laid out over the new window when an event or a save next touches them (schedule-effort-allocations D-07, D-08: from today on).
+- **Validation** on new or changed hours: start + capacity + 60 ≤ 24:00. Records already past it keep saving unchanged (F-3 skip) and get a window cut at 24:00 (open question 3, ruled by the owner, 2026-12-04).
+- **No re-layout at release** (open question 2, ruled by the owner, 2026-12-04; no re-layout task is planned). Existing pieces (inside 09:00–17:00) stay valid. Queues are laid out over the new window when an event or a save next touches them (schedule-effort-allocations D-07, D-08: from today on).
 - **No migration, no new column, no contract break.** Pieces stay clock minutes (F-8).
-- **Day-view selection** keeps the estimate = the selected days' capacity (open question 4).
-- **Free time on the timeline** is the window minus what is booked, as today: a day booked 09:00–17:00 shows 17:00–18:00 free while the free list shows 0h for that day (open question 5).
+- **Day-view selection** keeps the estimate = the selected days' capacity (open question 4, ruled by the owner, 2026-12-04).
+- **Free time on the timeline** is the window minus what is booked, as today: a day booked 09:00–17:00 shows 17:00–18:00 free while the free list shows 0h for that day (open question 5, ruled by the owner, 2026-12-04).
 
 ## 3. Acceptance criteria
 
@@ -73,12 +73,12 @@ Defaults taken without asking (change them here if wrong):
 | AC-01 | window | A 40h / 5 employee starting 09:00 has working hours 09:00–18:00 on the timeline band, the day view cell and the employee record (record and form hint). A 20h / 5 employee: 09:00–14:00. |
 | AC-02 | full day | «Mon 09:00 + 10h» lays out Mon 09:00–18:00 and Tue 09:00–10:00. Mon reads 9/8, Tue 1/8. The Mon block on the timeline reads «9h». |
 | AC-03 | capacity | Daily and weekly capacity, free hours and the free list are computed from the contract hours as before (8h / day, 40h / week for 40h / 5). |
-| AC-04 | overbooking | Per open question 1: by default a day of 9h / 8h is «Fully booked», not overbooked, on the day view, timeline, own schedule and board; a day above its window or any work on a leave day is overbooked; team totals and the popover follow the same rule. |
+| AC-04 | overbooking | Per open question 1 (ruled C2, 2026-12-04): a day of 9h / 8h is «Fully booked · 9/8», not overbooked, on the day view, timeline, own schedule and board; a day above its window or any work on a leave day is overbooked; team totals and the popover follow the same rule. |
 | AC-05 | leave | A leave day fills the whole window (09:00–18:00) as one block on the timeline and counts 8h. |
 | AC-06 | nothing blocked | Work may start, end or run anywhere inside the window; nothing marks a lunch slot. |
 | AC-07 | selection | Selecting 09:00–18:00 on the timeline offers a 9h estimate that lays out as that one day. |
 | AC-08 | gestures | Move and resize on the day view and the timeline snap to the 15-minute grid across the whole window; an end dragged to 18:00 on a 09:00 day gives 9h on that day. |
-| AC-09 | existing work | After release no stored piece changes. A save or an event lays work out from today on over the new window (open question 2). |
+| AC-09 | existing work | After release no stored piece changes. A save or an event lays work out from today on over the new window; there is no re-layout at release (open question 2, ruled 2026-12-04). |
 | AC-10 | org rules | Saving new or changed working hours whose start + capacity + 60 min ends after 24:00 is refused with the rule `working_day_ends_after_midnight` in `details.rules`. A record already past it and saved unchanged still saves. |
 | AC-11 | no new field | The employee record form has no lunch, break or reserve field. |
 | AC-12 | visibility | Redaction is unchanged (schedule-effort-allocations AC-21). |
@@ -88,8 +88,11 @@ Defaults taken without asking (change them here if wrong):
 | Doc | Item | Status after this feature |
 |---|---|---|
 | schedule-daily-view | PRD.md:47 non-goal «breaks inside the working day — stage 3 keeps … working hours as one continuous span (BRIEF B-01)» | Still one continuous span, one hour longer than the daily capacity; no break is modelled (pointer added by T01) |
-| schedule-daily-view | BRIEF B-01 decision 4 «The end = start + daily capacity (40h / 5 days → 09:00–17:00; 20h / 5 days → 09:00–13:00)» | Superseded: end = start + daily capacity + 60 min (09:00–18:00; 09:00–14:00) |
-| schedule-effort-allocations | BRIEF D-02 example «Mon 10:00 + 20 h with a 09:00–17:00 day → Mon 10–17 (7 h), Tue 09–17 (8 h), Wed 09–14 (5 h)» | Superseded: with a 09:00–18:00 window → Mon 10–18 (8h), Tue 09–18 (9h), Wed 09–12 (3h) |
-| schedule-effort-allocations | ADR-0001:81 «Working hours stay as defined in schedule-daily-view: working-day start … plus daily capacity» | Superseded by [ADR-0001](./adr/0001-widen-the-working-window-by-one-hour-capacity-unchanged.md) |
+| schedule-daily-view | BRIEF B-01 decision 4 «The end = start + daily capacity (40h / 5 days → 09:00–17:00; 20h / 5 days → 09:00–13:00)» | Superseded: end = start + daily capacity + 60 min (09:00–18:00; 09:00–14:00) (pointer added by T01) |
+| schedule-effort-allocations | BRIEF D-02 example «Mon 10:00 + 20 h with a 09:00–17:00 day → Mon 10–17 (7 h), Tue 09–17 (8 h), Wed 09–14 (5 h)» | Superseded: with a 09:00–18:00 window → Mon 10–18 (8h), Tue 09–18 (9h), Wed 09–12 (3h) (pointer added by T01) |
+| schedule-effort-allocations | BRIEF AC-13 «the estimate equal to the working hours of the selected days» | Superseded: the estimate is the selected days' capacity (open question 4); working hours are now one hour longer (pointer added by T01) |
+| schedule-effort-allocations | ADR-0001:81 «Working hours stay as defined in schedule-daily-view: working-day start … plus daily capacity» | Superseded by [ADR-0001](./adr/0001-widen-the-working-window-by-one-hour-capacity-unchanged.md) (pointer added by T01) |
 | CONTEXT.md | «working hours — the one continuous span … to that start plus their daily capacity» | Amended by T01: start + daily capacity + one reserve hour |
-| CONTEXT.md | «overbooking — … work laid out in a queue never books more than the working hours» | Amended by T01 to the rule open question 1 settles |
+| CONTEXT.md | «overbooking — … work laid out in a queue never books more than the working hours» | Amended by T01: a day is overbooked above its window (capacity + one hour), a week above capacity + one hour per working day or when it holds an overbooked day (open question 1, ruled C2) |
+| schedule-daily-view | PRD.md:40 goal «One overbooking rule … a day over its daily capacity is overbooked» | Superseded: a day is overbooked above its window, not above its daily capacity; still one rule for every view (pointer added by T01) |
+| CONTEXT.md | «daily capacity — … a day whose allocated hours exceed it is overbooked» | Amended by T01: the capacity itself is unchanged; the overbooking clause points to «overbooking» |

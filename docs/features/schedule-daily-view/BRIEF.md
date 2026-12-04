@@ -29,7 +29,7 @@ A zoom below the day view: one day laid out on a time-of-day axis, showing what 
 | 1 | Time on an allocation: required or optional? | **Required for every allocation.** Existing allocations get a time by migration (#6). |
 | 2 | How does the rate map to time of day? | **Time interval per day** (e.g. 09:00–13:00), the same on every working day the allocation covers; hours per day = interval length. |
 | 3 | Weekly rate («20h/week»)? | **Removed.** Only daily intervals. Existing weekly-rate allocations are converted to hours per day (weekly rate ÷ working days per full week). In weeks with a public holiday or leave the week total is now lower than before. |
-| 4 | Where are working hours stored? | **On the employee record:** the working-day start (default 09:00). The end = start + daily capacity (40h / 5 days → 09:00–17:00; 20h / 5 days → 09:00–13:00). Capacity rules unchanged. |
+| 4 | Where are working hours stored? | **On the employee record:** the working-day start (default 09:00). The end = start + daily capacity (40h / 5 days → 09:00–17:00; 20h / 5 days → 09:00–13:00). Capacity rules unchanged. **Superseded by** [working-day-lunch](../working-day-lunch/BRIEF.md) D-01: the end = start + daily capacity + 60 min (40h / 5 → 09:00–18:00; 20h / 5 → 09:00–14:00); capacity unchanged. |
 | 5 | Two allocations overlap in time, day within capacity? | **Warning**, same dialog and «only what the change makes worse» rule as overbooking; saves after confirmation. |
 | 6 | Migration of existing allocations | **All start at the resource's working-day start.** Several allocations on one day therefore overlap after migration until planners re-time them. |
 | 7 | Part-day leave? | **No.** Leave stays whole days and fills the whole working day. |

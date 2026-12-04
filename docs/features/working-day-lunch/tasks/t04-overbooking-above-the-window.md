@@ -13,11 +13,11 @@ status: "todo"
 
 # T04 — Scheduling domain: a day is overbooked above its window (capacity + reserve), a week above capacity + reserve per day with capacity (open question 1)
 
-> layer `domain` · estimate S · blocked by T02; open question 1 · ACs AC-04
+> layer `domain` · estimate S · blocked by T02 (open question 1 ruled C2, 2026-12-04) · ACs AC-04
 
 ## Why
 
-ADR-0001 C2: without it every fully laid-out day reads «Overbooked · +1h over» on every view (BRIEF F-9, F-10). Dropped if the owner rules C1 on open question 1.
+ADR-0001 C2: without it every fully laid-out day reads «Overbooked · +1h over» on every view (BRIEF F-9, F-10). The owner ruled C2 on open question 1 (2026-12-04).
 
 ## What
 

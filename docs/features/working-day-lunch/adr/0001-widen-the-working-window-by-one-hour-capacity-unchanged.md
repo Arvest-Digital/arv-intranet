@@ -1,5 +1,5 @@
 ---
-status: Proposed
+status: Accepted
 owner: "dmitro.b"
 reviewers: ["Tech Lead"]
 updated_at: "2026-12-04"
@@ -9,9 +9,9 @@ ticket: "BRIEF D-01–D-08 (docs/features/working-day-lunch/BRIEF.md), owner rul
 
 # 0001 — Widen the working window by one hour, capacity unchanged
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-04
-- **Deciders:** dmitro.b (author / owner), to accept in T01
+- **Deciders:** dmitro.b (author / owner), accepted 2026-12-04
 
 ## Context
 
@@ -49,7 +49,7 @@ A one-hour lunch counted once per day, inside the piece in which the day's work 
 ### C. How a day above capacity reads
 
 - **C1. Unchanged rule: overbooked above capacity.** A 9h day reads «Overbooked · 9/8 · +1h over» with the overload tint on the day view, timeline, own schedule and own timeline; a 40h allocation from Monday reads «Overbooked · 40/40 · Over on 4 days» on the board; a continuous queue reads «+5h over» every week, the popover «… is 5h over capacity», and team totals count everyone with a full queue as over. The free list gives a 40/40 week 4h free (Friday). No code change.
-- **C2. Overbooked above the window (default, open question 1).** A day is overbooked when allocated > capacity + reserve (on a day with capacity), or, on a leave day, when it carries any work (unchanged). A week when allocated > capacity + reserve × days with capacity, or it holds an overbooked day. Figures, fill and free hours stay against capacity: a 9h day reads «Fully booked · 9/8», fill 100%. One rule in `overbooking.ts`, `daily-figures.ts` and `weekly-figures.ts` (`cellState` takes the week's window), which every view already reads; the web needs no new state. Restores the invariant the code and glossary assume, «the queue never overbooks» (F-13).
+- **C2. Overbooked above the window (chosen; open question 1 ruled by the owner, 2026-12-04).** A day is overbooked when allocated > capacity + reserve (on a day with capacity), or, on a leave day, when it carries any work (unchanged). A week when allocated > capacity + reserve × days with capacity, or it holds an overbooked day. Figures, fill and free hours stay against capacity: a 9h day reads «Fully booked · 9/8», fill 100%. One rule in `overbooking.ts`, `daily-figures.ts` and `weekly-figures.ts` (`cellState` takes the week's window), which every view already reads; the web needs no new state. Restores the invariant the code and glossary assume, «the queue never overbooks» (F-13).
 - **C3. Overbooked above capacity, but drawn as a softer «over norm» state.** A new state across contracts, board, day view, legend and timeline marks. More surface than C2 for the same information.
 
 ### D. What the web computes
@@ -59,10 +59,10 @@ A one-hour lunch counted once per day, inside the piece in which the day's work 
 
 ## Decision outcome
 
-**Chosen: B1 + C2 (pending open question 1) + D1.**
+**Chosen: B1 + C2 + D1** (accepted by the owner, 2026-12-04, with open questions 1–5 ruled as their defaults).
 
 - **B1** keeps one owner. Working hours already live on the employee record (schedule-daily-view B-01 decision 4), org already validates the end, and the record row shows the window with no web change. `reserveMinutes` on the terms makes a later per-person value a data change, which the owner does not ask for now. Scheduling → org exists, so the module graph is unchanged.
-- **C2** is the reading of the ruling «if we schedule 9 hours a day, so be it»: a 9h day is a normal full day, not a warning. If the owner prefers C1, T04 is dropped and nothing else changes.
+- **C2** is the reading of the ruling «if we schedule 9 hours a day, so be it»: a 9h day is a normal full day, not a warning. The owner confirmed it on 2026-12-04 (open question 1); T04 builds it.
 - **D1** removes the formula from the web's scheduling code.
 
 ### What changes in scheduling
@@ -82,9 +82,9 @@ None. The +60 is a constant; pieces stay clock minutes; the start column has no 
 - The timeline selection (wall-clock, D-07) and the layout now agree: selecting 09:00–18:00 lays out as exactly that day.
 
 **Negative**
-- A day booked to capacity (09:00–17:00) shows 17:00–18:00 as free time on the timeline while the free list shows 0h for it (capacity-based). Open question 5.
-- Existing queues keep ending at 17:00 until a save or an event lays them out again (no re-layout, open question 2). Meanwhile manual pulls judge contiguity on the new window (F-16), so the free hour 17:00–18:00 on a stored day is a gap: shrinking or removing an allocation stops pulling the queue at the first stored day boundary. A holiday, leave or terms event lays that person's queue out again from today on.
-- A record whose start + capacity ends between 23:00 and 24:00 keeps saving unchanged but gets a window cut at 24:00 (less than 60 min of reserve). Open question 3; the release counts such records.
+- A day booked to capacity (09:00–17:00) shows 17:00–18:00 as free time on the timeline while the free list shows 0h for it (capacity-based). Kept by ruling (open question 5).
+- Existing queues keep ending at 17:00 until a save or an event lays them out again (no re-layout, ruled by open question 2). Meanwhile manual pulls judge contiguity on the new window (F-16), so the free hour 17:00–18:00 on a stored day is a gap: shrinking or removing an allocation stops pulling the queue at the first stored day boundary. A holiday, leave or terms event lays that person's queue out again from today on.
+- A record whose start + capacity ends between 23:00 and 24:00 keeps saving unchanged but gets a window cut at 24:00 (less than 60 min of reserve). Ruled so (open question 3); the release counts such records.
 - Under C2 the overbooking threshold and the free figures use different numbers (window vs capacity); the glossary must say so (T01).
 
 **Neutral**

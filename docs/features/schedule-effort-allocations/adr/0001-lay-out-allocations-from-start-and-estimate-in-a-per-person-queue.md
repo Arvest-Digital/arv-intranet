@@ -79,6 +79,7 @@ This ADR fixes the model every later task of the epic builds on: what an allocat
 **Neutral**
 - Capacity and availability are still computed on read ([resource-scheduling ADR-0005](../../resource-scheduling/adr/0005-compute-capacity-and-availability-on-read.md)). Only the allocated side is stored as a layout.
 - Working hours stay as defined in schedule-daily-view: working-day start on the employee record plus daily capacity. They now drive the layout instead of only being marked on the timeline.
+  > **Superseded by** [working-day-lunch](../../working-day-lunch/BRIEF.md) [ADR-0001](../../working-day-lunch/adr/0001-widen-the-working-window-by-one-hour-capacity-unchanged.md): working hours = working-day start + daily capacity + 60 min, owned by org; capacity unchanged.
 - Load figures, needs-attention marks and the free list stay (D-16), but work saves never ask to confirm overbooking or a time overlap (AC-18).
 - Leave keeps its shape: a whole-day date range, dragged by whole days (D-11, AC-20).
 
