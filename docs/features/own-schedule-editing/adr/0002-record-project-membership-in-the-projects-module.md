@@ -1,5 +1,5 @@
 ---
-status: Proposed
+status: Accepted
 owner: "dmitro.b"
 reviewers: ["Tech Lead"]
 updated_at: "2026-12-04"
@@ -9,9 +9,9 @@ ticket: "BRIEF D-04, D-05 (docs/features/own-schedule-editing/BRIEF.md)"
 
 # 0002 — Record project membership in the projects module, as a plain set of employee ids
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-04
-- **Deciders:** dmitro.b (author / owner)
+- **Deciders:** dmitro.b (author / owner), accepted when commissioning T01 on 2026-12-04
 
 ## Context
 
@@ -28,7 +28,7 @@ The module graph is `projects → (none)` and `scheduling → identity, org, pro
 
 ## Considered options
 
-1. **`projects.project_members (project_id, employee_id, added_at, added_by)`, primary key `(project_id, employee_id)`, no edge to org.** `ProjectsApi` gains `isMember(projectId, employeeId)` and `listMemberProjects(employeeId)`. The manage-projects use cases add and remove members by `EmployeeId`. The web picks employees from the org list it already loads. `projects` doesn't check that the id exists: an unknown id never matches an actor, so it grants nothing.
+1. **`projects.project_members (project_id, employee_id, added_at, added_by)`, primary key `(project_id, employee_id)`, no edge to org.** `ProjectsApi` gains `isMember(projectId, employeeId)` and `listMemberProjects(employeeId)`. The manage-projects use cases add and remove members by `EmployeeId`. Where the web gets the employees to pick from, and the names to show, is open (open question 8). `projects` doesn't check that the id exists: an unknown id never matches an actor, so it grants nothing.
 2. **Same table, plus `projects → org`** to refuse unknown or ended employees when adding them.
 3. **Membership in scheduling** (`scheduling.project_members`), managed from the board.
 4. **Infer membership** from "has a work allocation on the project" (no new table).
@@ -48,7 +48,8 @@ No dates on membership: a member is a member until removed (BRIEF defaults). A d
 - Scheduling gets its answer through the facade it already depends on.
 
 **Negative**
-- Ids of employees who were deleted or never existed can stay as members until someone removes them. They grant nothing, but the members list must show «Unknown employee» for an id the org list doesn't contain.
+- Ids of employees who were deleted or never existed can stay as members until someone removes them. They grant nothing, but the members list must show «Unknown employee» for an id it finds no name for.
+- No employee list is in reach of the members UI today. The projects web feature loads no employees, and the only list of them (`modules/org/src/application/employee-records/list-employee-records.ts`) needs `org:manage-employee-records`, which manage-projects holders usually lack. `projects` stores only `EmployeeId`, so the members list has no names either. This ADR doesn't choose a source (open question 8, blocks T04 and T07).
 - Membership starts empty, so employees can't create until a manager adds them (BRIEF open question 2).
 
 **Neutral**

@@ -1,5 +1,5 @@
 ---
-status: Proposed
+status: Accepted
 owner: "dmitro.b"
 reviewers: ["Tech Lead"]
 updated_at: "2026-12-04"
@@ -9,9 +9,9 @@ ticket: "BRIEF D-01–D-04 (docs/features/own-schedule-editing/BRIEF.md)"
 
 # 0001 — Let employees write their own work allocations: edit-allocations or owner, checked in the scheduling use cases
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-04
-- **Deciders:** dmitro.b (author / owner)
+- **Deciders:** dmitro.b (author / owner), accepted when commissioning T01 on 2026-12-04
 
 ## Context
 

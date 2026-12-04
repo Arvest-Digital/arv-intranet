@@ -1,6 +1,6 @@
 # Open questions — own-schedule-editing
 
-> Status as of 2026-12-04: brief and ADRs are drafts. Each question needs an owner ruling. The BRIEF's default applies until then.
+> Status as of 2026-12-04: the brief is a draft; ADR-0001 and ADR-0002 are accepted (T01). Each question needs an owner ruling. The BRIEF's default applies until then; question 8 has none.
 
 | # | Question | Default in the BRIEF | Blocks |
 |---|---|---|---|
@@ -11,3 +11,4 @@
 | 5 | Should an employee's change to a past allocation need more than the normal confirmation (for example a reason)? | No: same confirmation as a planner (D-03) | T05 |
 | 6 | May a former member keep changing or removing their own allocations on that project? | Yes: membership gates creation only | T05 |
 | 7 | Approve leaving out `projects → org` (no check that a member id is a real employee)? | Yes, per ADR-0002 option 1 | T01 |
+| 8 | Where do the employee picker and member names come from for a manage-projects holder without manage-employee-records? Options: (a) a light org read of ids + names open to manage-projects / edit-allocations (touches org); (b) the members route returns names through a new `projects → org` edge (ADR-0002 option 2); (c) require manage-employee-records to manage members. Found in T01: the projects web feature loads no employees, and the org employee list needs manage-employee-records (ADR-0002, Negative). | None | T04, T07 |

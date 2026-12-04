@@ -86,7 +86,7 @@ Short form. Detailed Given/When/Then goes into each task's tests.
 | AC-12 | create on timeline | Selecting a time range in a person's row on the timeline opens the allocation form with that person, the start and the estimate filled in. |
 | AC-13 | create on day view | Selecting days in a person's row opens the form with the start at the first day's working-day start and the estimate equal to the working hours of the selected days. |
 | AC-14 | rows | On weeks, week and day, each person has a summary row, one row per project with allocations in the window, and a leave row. Two projects never share a row, even on different days. |
-| AC-15 | own schedule | The own schedule (week and day) shows the same project rows, read-only. |
+| AC-15 | own schedule | The own schedule (week and day) shows the same project rows, read-only. **Superseded by** [own-schedule-editing](../own-schedule-editing/BRIEF.md) D-01, AC-01–AC-05: employees edit their own work on the desktop own schedule; the project rows stay. |
 | AC-16 | title | The optional title (≤ 200 chars) shows on the bar, in the popover and in history. Split parts keep it. |
 | AC-17 | concurrency | A drop or form save with a stale version is refused with the current values (Conflict). Two saves for the same person never interleave, and no update is lost. |
 | AC-18 | no overbooking prompts | Saving work never asks to confirm overbooking or a time overlap. Per-day and per-week load figures, needs-attention marks and the free list still show. |

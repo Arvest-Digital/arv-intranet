@@ -4,7 +4,7 @@
 
 | # | Task | Stage | Layer | Owner | Estimate | Blocked by | Status |
 |---|---|---|---|---|---|---|---|
-| [T01](./t01-adr-owner-writes-and-membership.md) | Accept ADR-0001 (owner-or-planner writes) and ADR-0002 (project membership in projects); record the ports in ARCHITECTURE.md | S1 | docs | TBD lead | S | — | todo |
+| [T01](./t01-adr-owner-writes-and-membership.md) | Accept ADR-0001 (owner-or-planner writes) and ADR-0002 (project membership in projects); record the ports in ARCHITECTURE.md | S1 | docs | TBD lead | S | — | done |
 | [T02](./t02-membership-domain.md) | Project membership in projects/domain: member set per project, add/remove rules, repository port | S1 | domain | TBD lead | S | T01 | todo |
 | [T03](./t03-migration-project-members.md) | Add projects.project_members (project_id, employee_id, added_at, added_by) through a drizzle-generated migration and its Drizzle adapter | S1 | migration | TBD lead | S | T02 | todo |
 | [T04](./t04-membership-use-cases-and-routes.md) | Membership use cases, routes and contracts: list / add / remove members (manage-projects), ProjectsApi.isMember and listMemberProjects | S1 | app | TBD lead | M | T03 | todo |

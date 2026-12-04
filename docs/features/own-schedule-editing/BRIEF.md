@@ -67,6 +67,6 @@ Defaults taken without asking (change them here if wrong):
 
 | Doc | Item | Status after this feature |
 |---|---|---|
-| schedule-effort-allocations | AC-15 «own schedule … read-only» | Superseded by D-01, AC-01–AC-05 (project rows stay) |
+| schedule-effort-allocations | AC-15 «own schedule … read-only» | Superseded by D-01, AC-01–AC-05 (project rows stay; pointer added by T01) |
 | schedule-effort-allocations | T24 note «the own schedule … really read-only» | Superseded for desktop; phone unchanged (AC-14) |
 | resource-scheduling | Writes require `scheduling:edit-allocations` | Narrowed: edit-allocations **or** owner of a work allocation ([ADR-0001](./adr/0001-let-employees-write-their-own-work-allocations.md)) |

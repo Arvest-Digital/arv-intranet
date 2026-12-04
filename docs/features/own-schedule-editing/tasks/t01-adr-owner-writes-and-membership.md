@@ -8,7 +8,7 @@ files_hint: ["docs/features/own-schedule-editing/adr/0001-let-employees-write-th
 owner: "TBD lead"
 estimate: "S"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T01 — Accept ADR-0001 (owner-or-planner writes) and ADR-0002 (project membership in projects); record the ports in ARCHITECTURE.md
@@ -27,6 +27,6 @@ Files: `docs/features/own-schedule-editing/adr/0001-let-employees-write-their-ow
 
 ## Definition of Done
 
-- [ ] Both ADRs are Accepted, with the rejected options as written or amended by the owner.
-- [ ] ARCHITECTURE.md describes the write rule and the two facade methods; `pnpm check:modules` passes with the graph unchanged.
-- [ ] schedule-effort-allocations AC-15 points here.
+- [x] Both ADRs are Accepted, with the rejected options as written or amended by the owner.
+- [x] ARCHITECTURE.md describes the write rule and the two facade methods; `pnpm check:modules` passes with the graph unchanged.
+- [x] schedule-effort-allocations AC-15 points here.
