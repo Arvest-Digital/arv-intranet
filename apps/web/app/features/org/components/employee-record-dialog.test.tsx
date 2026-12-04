@@ -182,7 +182,8 @@ describe('EmployeeRecordDialog', () => {
   });
 
   it('shows the values someone saved meanwhile and edits on top of them', async () => {
-    const current = { ...olena, version: 4, contractMinutes: 1920 };
+    // 32h / 5 from 09:00: the api's window end is 09:00 + 6 h 24 min + the reserve hour.
+    const current = { ...olena, version: 4, contractMinutes: 1920, workingDayEndMinute: 984 };
     const forms = renderWithAction(
       <EmployeeRecordDialog {...dialogProps} record={olena} />,
       { ok: false, kind: 'conflict', error: 'Marko Ivanov changed this record meanwhile', current },
@@ -196,6 +197,8 @@ describe('EmployeeRecordDialog', () => {
       await within(dialog).findByText('Marko Ivanov changed this record meanwhile. Their values:'),
     ).toBeTruthy();
     expect(within(dialog).getByText('32h per week')).toBeTruthy();
+    // The record row reads the window end as the api gives it (working-day-lunch AC-01).
+    expect(within(dialog).getByText('09:00–16:24')).toBeTruthy();
     await user.click(within(dialog).getByRole('button', { name: 'Edit their version' }));
 
     const hours = within(dialog).getByLabelText('Contract hours per week') as HTMLInputElement;
@@ -205,17 +208,24 @@ describe('EmployeeRecordDialog', () => {
     expect(forms[1]!.get('version')).toBe('4');
   });
 
-  it('starts a new record at 09:00 and shows working hours as start plus daily capacity (AC-27, AC-27b)', async () => {
+  it('starts a new record at 09:00 and shows working hours as start plus daily capacity plus the reserve hour (AC-27, AC-27b; working-day-lunch AC-01)', async () => {
     const forms = renderWithAction(<EmployeeRecordDialog {...dialogProps} />, saved);
     const user = userEvent.setup();
     const dialog = await screen.findByRole('dialog', { name: 'New employee record' });
     await user.type(within(dialog).getByLabelText('Full name'), 'Nadiia Moroz');
+    // 20h over Mon–Fri: 4h a day and the reserve hour, 09:00–14:00.
+    const hours = within(dialog).getByLabelText('Contract hours per week');
+    await user.type(hours, '20');
+    expect(within(dialog).getByText('09:00–14:00')).toBeTruthy();
     // 32h over Mon–Fri: 6 h 24 min a day, so the working day ends off a 15-minute step.
-    await user.type(within(dialog).getByLabelText('Contract hours per week'), '32');
+    await user.clear(hours);
+    await user.type(hours, '32');
 
     const start = within(dialog).getByLabelText('Working day starts');
     expect(start.textContent).toContain('09:00');
-    expect(within(dialog).getByText('09:00–15:24')).toBeTruthy();
+    expect(within(dialog).getByText('09:00–16:24')).toBeTruthy();
+    // No lunch, break or reserve field (working-day-lunch AC-11).
+    expect(within(dialog).queryByLabelText(/lunch|break|reserve/i)).toBeNull();
 
     // The choices are the day's 15-minute steps.
     await user.click(start);
@@ -235,7 +245,8 @@ describe('EmployeeRecordDialog', () => {
     const forms = renderWithAction(<EmployeeRecordDialog {...dialogProps} record={olena} />, saved);
     const user = userEvent.setup();
     const dialog = await screen.findByRole('dialog', { name: 'Edit employee record' });
-    expect(within(dialog).getByText('09:00–17:00')).toBeTruthy();
+    // 40h / 5 from 09:00: 09:00–18:00 (working-day-lunch AC-01).
+    expect(within(dialog).getByText('09:00–18:00')).toBeTruthy();
     expect(
       within(dialog).queryByText(
         'Work from today on is laid out again over the new hours. Start times stay.',
@@ -245,7 +256,7 @@ describe('EmployeeRecordDialog', () => {
     await user.click(within(dialog).getByLabelText('Working day starts'));
     await user.click(await screen.findByRole('option', { name: '08:00' }));
 
-    expect(within(dialog).getByText('08:00–16:00')).toBeTruthy();
+    expect(within(dialog).getByText('08:00–17:00')).toBeTruthy();
     expect(within(dialog).getByText('8h')).toBeTruthy();
     expect(within(dialog).getByText('40h')).toBeTruthy();
     expect(

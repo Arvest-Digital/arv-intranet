@@ -17,6 +17,7 @@ import {
 import { Input } from '~/shared/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~/shared/ui/select';
 import {
+  clockSpanText,
   clockText,
   DEFAULT_WORKING_DAY_START,
   type EmployeeRecordActionResult,
@@ -639,10 +640,7 @@ function ConflictNotice({
       'Working hours',
       current.workingDayEndMinute === null
         ? `From ${clockText(current.workingDayStartMinute)}`
-        : workingHoursText(
-            current.workingDayStartMinute,
-            current.workingDayEndMinute - current.workingDayStartMinute,
-          ),
+        : clockSpanText(current.workingDayStartMinute, current.workingDayEndMinute),
     ],
     ['Employment', `${current.employmentStart ?? '—'} – ${current.employmentEnd ?? 'present'}`],
   ];

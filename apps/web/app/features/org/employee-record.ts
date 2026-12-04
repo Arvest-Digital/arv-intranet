@@ -118,9 +118,27 @@ export function parseClock(raw: string): number | null {
   return minutes < 60 && minute <= 24 * 60 ? minute : null;
 }
 
-/** Working hours: the start plus the daily capacity, exact — «09:00–15:24» for 6 h 24 min (AC-27, AC-27b). */
+/**
+ * The reserve hour every working day gets on top of the daily capacity (working-day-lunch
+ * ADR-0001 B1). Org owns it; the web needs it only for the live hint of unsaved hours.
+ */
+export const WORKING_DAY_RESERVE_MINUTES = 60;
+
+/** A span of the day as clocks, exact: «09:00–18:00», «09:00–16:24» (AC-27b). */
+export const clockSpanText = (startMinute: number, endMinute: number) =>
+  `${clockText(startMinute)}–${clockText(endMinute)}`;
+
+/**
+ * Working hours of hours not yet saved (the form's live hint): the start plus the daily capacity
+ * plus the reserve hour, exact, cut at 24:00 — «09:00–18:00» for 40h / 5, «09:00–14:00» for
+ * 20h / 5, «09:00–16:24» for 6 h 24 min (AC-27, AC-27b; working-day-lunch AC-01). A saved record
+ * reads its end from the api (`workingDayEndMinute`) through `clockSpanText`.
+ */
 export const workingHoursText = (startMinute: number, dailyMinutes: number) =>
-  `${clockText(startMinute)}–${clockText(startMinute + dailyMinutes)}`;
+  clockSpanText(
+    startMinute,
+    Math.min(24 * 60, startMinute + dailyMinutes + WORKING_DAY_RESERVE_MINUTES),
+  );
 
 /** Hours with at most two decimals and no trailing zeros: 2400 min → «40», 450 → «7.5». */
 export const hoursOf = (minutes: number) => String(Math.round((minutes / 60) * 100) / 100);

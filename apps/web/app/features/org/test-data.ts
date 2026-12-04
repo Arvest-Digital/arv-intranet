@@ -38,7 +38,7 @@ export const olena: EmployeeRecord = {
   contractMinutes: 2400,
   workingDays: [1, 2, 3, 4, 5],
   workingDayStartMinute: 540,
-  workingDayEndMinute: 1020,
+  workingDayEndMinute: 1080,
   employmentStart: '2023-02-01',
   employmentEnd: null,
   incomplete: false,

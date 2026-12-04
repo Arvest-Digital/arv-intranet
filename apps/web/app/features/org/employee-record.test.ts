@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  clockSpanText,
   clockText,
   DEFAULT_WORKING_DAY_START,
   reflowText,
@@ -24,12 +25,21 @@ describe('working-day start (schedule-daily-view AC-27, AC-27b)', () => {
     expect(clockText(DEFAULT_WORKING_DAY_START)).toBe('09:00');
   });
 
-  it('reads working hours as start plus daily capacity, exactly', () => {
-    expect(workingHoursText(480, 480)).toBe('08:00–16:00');
-    // 09:00 + 6 h 24 min ends off a 15-minute step and is shown as it is (AC-27b).
-    expect(workingHoursText(540, 384)).toBe('09:00–15:24');
+  it('reads working hours as start plus daily capacity plus the reserve hour, exactly (working-day-lunch AC-01)', () => {
+    // 40h / 5 and 20h / 5 from 09:00.
+    expect(workingHoursText(540, 480)).toBe('09:00–18:00');
+    expect(workingHoursText(540, 240)).toBe('09:00–14:00');
+    expect(workingHoursText(480, 480)).toBe('08:00–17:00');
+    // 09:00 + 6 h 24 min + 1 h ends off a 15-minute step and is shown as it is (AC-27b).
+    expect(workingHoursText(540, 384)).toBe('09:00–16:24');
+    expect(workingHoursText(900, 480)).toBe('15:00–24:00');
+    // Past midnight the window is cut at 24:00 (open question 3).
     expect(workingHoursText(960, 480)).toBe('16:00–24:00');
     // A capacity off a whole minute (e.g. 25h over 7 days) keeps its seconds.
-    expect(workingHoursText(540, 1500 / 7)).toBe('09:00–12:34:17');
+    expect(workingHoursText(540, 1500 / 7)).toBe('09:00–13:34:17');
+  });
+
+  it('reads a saved record’s window as the api gives it', () => {
+    expect(clockSpanText(540, 1080)).toBe('09:00–18:00');
   });
 });
