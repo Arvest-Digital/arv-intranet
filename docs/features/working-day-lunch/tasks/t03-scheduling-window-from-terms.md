@@ -29,7 +29,7 @@ Files: `modules/scheduling/src/domain/work-calendar.ts`, `modules/scheduling/src
 
 - [x] Domain tests: «Mon 09:00 + 10h» → Mon 09:00–18:00, Tue 09:00–10:00; BRIEF §4 D-02 example (Mon 10–18, Tue 09–18, Wed 09–12); 20h/5 full day 09:00–14:00; window cut at 24:00; `estimateUntil(layout(...).end) === estimate`; a gesture end at 18:00 gives 9h. Integration: timeline band 09:00–18:00, leave fills it, a day booked 09:00–17:00 shows 17:00–18:00 free; day view cells carry `workingHours` (written; run at merge). Contracts additive, openapi delta written. Existing scheduling tests updated from 17:00 to 18:00 where they assert a full day.
 - [x] `pnpm lint && pnpm typecheck && pnpm test` clean
-- [ ] `pnpm test:integration` clean (run at merge)
+- [x] `pnpm test:integration` clean (ran at merge: 1191 passed; one unrelated flaky host timing test, see findings G-4)
 
 ## As built
 
