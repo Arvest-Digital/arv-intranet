@@ -1,16 +1,9 @@
-import {
-  Actor,
-  CurrentActor,
-  type ProjectId,
-  requirePermission,
-  Today,
-  Unauthenticated,
-  UnitOfWork,
-} from '@arv/kernel';
+import { type ProjectId, requirePermission, Today, UnitOfWork } from '@arv/kernel';
 import { Effect, Option } from 'effect';
 import { ClosingConfirmationRequired, ProjectNotFound } from '../../domain/errors';
 import { closeProject as closeOn } from '../../domain/project';
 import { MANAGE_PROJECTS } from '../../permissions';
+import { signedInUser } from '../access';
 import { ProjectClosingHook, ProjectRepository } from '../ports';
 
 export interface ProjectClose {
@@ -19,15 +12,6 @@ export interface ProjectClose {
   /** The user saw the trims and removals and confirms them (AC-25, ADR-0010). */
   readonly confirm?: boolean;
 }
-
-/** The signed-in user the trims and removals are attributed to (AC-16). */
-const closedBy = Effect.flatMap(
-  CurrentActor,
-  Actor.$match({
-    Anonymous: () => Effect.fail(new Unauthenticated({})),
-    User: ({ id }) => Effect.succeed(id),
-  }),
-);
 
 /**
  * Critical flow 2, AC-25: sets the project's close date and trims its allocations to it.
@@ -45,7 +29,8 @@ const closedBy = Effect.flatMap(
 export const closeProject = (id: ProjectId, input: ProjectClose) =>
   Effect.gen(function* () {
     yield* requirePermission(MANAGE_PROJECTS);
-    const actor = yield* closedBy;
+    // The trims and removals are attributed to the signed-in user (AC-16).
+    const actor = yield* signedInUser;
     const projects = yield* ProjectRepository;
     const hook = yield* ProjectClosingHook;
     const today = yield* Today;

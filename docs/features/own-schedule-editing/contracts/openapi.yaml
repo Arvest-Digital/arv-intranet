@@ -8,7 +8,8 @@
 # SCOPE — a DELTA contract over ../../resource-scheduling/contracts/openapi.yaml (0.2.0, the folded
 # contract). It holds only the operations this feature changes and the schemas it adds; unchanged
 # schemas are referenced from there. T06 adds the own reads' editing context and states who may
-# write; T04 adds the project-member routes to this file.
+# write; T04 adds the project-member routes (`/projects/{projectId}/members*`, NEW) and their
+# schemas, from packages/contracts/src/projects/members.ts.
 #
 # The change is ADDITIVE on the wire: the three own reads gain two required fields; no field, code
 # or status is removed. Request bodies are unchanged. The write operations keep their shapes; only
@@ -31,8 +32,8 @@ info:
       may not see, answers `403 scheduling.missing_permission`, the same for each and before any
       version, rule or past check, so the answer never reveals whether it exists (AC-07, AC-08);
     - create and its preview: only for themselves, only on a project they are a member of
-      (BRIEF D-04; membership gates creation only, AC-04). Otherwise `403`, nothing written. Until
-      T04 records membership, no project has members, so an owner's create is always `403`;
+      (BRIEF D-04; membership gates creation only, AC-04). Otherwise `403`, nothing written.
+      Managers record membership on the project-member routes (T04);
     - `bookLeave` and the import stay planner-only (`403`).
     Everything else is the planner's path: same bodies, past confirmation (`409
     scheduling.past_change_needs_confirmation`, AC-06), version conflicts and rules.
@@ -57,8 +58,88 @@ security:
 tags:
   - name: scheduling
     description: Own schedule reads and the owner write rule (`@arv/scheduling`)
+  - name: projects
+    description: Project membership (`@arv/projects`, ADR-0002)
 
 paths:
+  /projects/{projectId}/members:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [projects]
+      summary: The project's members
+      description: |
+        NEW (AC-11). Every member of the project, ordered by when they were added. Ids only: where
+        the names come from is open question 8 (adding them is additive). Not paged: a project's
+        team is a bounded sub-collection. Requires `projects:manage-projects` or
+        `scheduling:edit-allocations` (read-only, open question 1 default).
+      operationId: listProjectMembers
+      responses:
+        "200":
+          description: The members
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectMemberList" }
+        "400": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/ValidationError" }
+        "401": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/ProjectsForbidden" }
+        "404": { $ref: "#/components/responses/ProjectNotFound" }
+    post:
+      tags: [projects]
+      summary: Add a member to the project
+      description: |
+        NEW (AC-11, ADR-0002). Requires `projects:manage-projects`. The employee id isn't checked
+        against org: an unknown id never matches an actor, so it grants nothing. A closed project
+        still takes members. Adding someone who already is a member writes nothing and answers
+        `201` with the stored member (its original `addedAt` and `addedBy`).
+      operationId: addProjectMember
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AddProjectMember" }
+      responses:
+        "201":
+          description: The member (new, or the stored one)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectMember" }
+        "400": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/ValidationError" }
+        "401": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/ProjectsForbidden" }
+        "404": { $ref: "#/components/responses/ProjectNotFound" }
+
+  /projects/{projectId}/members/{employeeId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - in: path
+        name: employeeId
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [projects]
+      summary: Remove a member from the project
+      description: |
+        NEW (AC-11). Requires `projects:manage-projects`. Answers the removed member. Their
+        allocations stay as they are: membership gates creation only (BRIEF D-04).
+      operationId: removeProjectMember
+      responses:
+        "200":
+          description: The removed member
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectMember" }
+        "400": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/ValidationError" }
+        "401": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/ProjectsForbidden" }
+        "404":
+          description: "`projects.project_not_found`, or `projects.member_not_found`: the employee isn't a member of the project"
+          content:
+            application/json:
+              schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/ApiErrorBody" }
+              examples:
+                notAMember: { $ref: "#/components/examples/MemberNotFound" }
+
   /scheduling/my-schedule:
     get:
       tags: [scheduling]
@@ -298,6 +379,11 @@ components:
       description: Placeholder for the authenticated actor (repo ADR 0001); permissions resolve per request.
 
   parameters:
+    ProjectId:
+      in: path
+      name: projectId
+      required: true
+      schema: { type: string, format: uuid }
     AllocationId:
       in: path
       name: allocationId
@@ -305,6 +391,18 @@ components:
       schema: { type: string, format: uuid }
 
   responses:
+    ProjectsForbidden:
+      description: "`projects.missing_permission` (`_tag: Forbidden`), naming `projects:manage-projects`"
+      content:
+        application/json:
+          schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/ApiErrorBody" }
+          examples:
+            manager: { $ref: "#/components/examples/ProjectsForbidden" }
+    ProjectNotFound:
+      description: "`projects.project_not_found`"
+      content:
+        application/json:
+          schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/ApiErrorBody" }
     OwnerForbidden:
       description: |
         `scheduling.missing_permission` (`_tag: Forbidden`): the caller lacks edit-allocations and
@@ -346,6 +444,39 @@ components:
           schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/ApiErrorBody" }
 
   schemas:
+    ProjectMember:
+      x-effect-schema: ProjectMember
+      description: |
+        A member of a project (AC-11, ADR-0002): an employee id, never checked against org, with when
+        and by whom (a user id) it was added. No name yet (open question 8).
+      type: object
+      required: [employeeId, addedAt, addedBy]
+      additionalProperties: false
+      properties:
+        employeeId: { type: string, format: uuid }
+        addedAt: { type: string, format: date-time }
+        addedBy: { type: string, format: uuid }
+      examples:
+        - employeeId: 01933b8e-0000-7000-8000-000000000301
+          addedAt: "2026-12-04T09:00:00.000Z"
+          addedBy: 01933b8e-0000-7000-8000-000000000101
+    ProjectMemberList:
+      x-effect-schema: ProjectMemberList
+      description: The project's members, ordered by `addedAt` then employee id. Not paged.
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ProjectMember" }
+    AddProjectMember:
+      x-effect-schema: AddProjectMember
+      type: object
+      required: [employeeId]
+      additionalProperties: false
+      properties:
+        employeeId: { type: string, format: uuid }
     ProjectOption:
       x-effect-schema: ProjectOption
       description: |
@@ -369,7 +500,7 @@ components:
           false would mean no edit affordance.
         - `projectOptions`: by name. For a planner every non-leave project open today (what the
           board's form offers); for an employee their member projects open today, non-leave
-          (`[]` until T04 records membership). The create is still checked on the server (AC-04).
+          (`ProjectsApi.listMemberProjects`). The create is still checked on the server (AC-04).
           Named apart from `projects`, which on `MySchedule` already holds the own project rows.
       type: object
       required: [canEdit, projectOptions]
@@ -446,3 +577,16 @@ components:
           code: scheduling.missing_permission
           message: You lack the permission to edit allocations
           details: { missingPermissions: ["scheduling:edit-allocations"] }
+    ProjectsForbidden:
+      value:
+        error:
+          _tag: Forbidden
+          code: projects.missing_permission
+          message: You lack the permission to manage projects
+          details: { missingPermissions: ["projects:manage-projects"] }
+    MemberNotFound:
+      value:
+        error:
+          _tag: NotFound
+          code: projects.member_not_found
+          message: Project member 01933b8e-0000-7000-8000-000000000301 not found

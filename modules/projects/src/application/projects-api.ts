@@ -2,7 +2,7 @@ import { type EmployeeId, type ProjectId, Today } from '@arv/kernel';
 import { Context, Effect, Layer, Option } from 'effect';
 import { isOpenOn, type Project, type ProjectType } from '../domain/project';
 import { type ImportedProject, importProjects } from './import';
-import { ProjectRepository } from './ports';
+import { ProjectMemberRepository, ProjectRepository } from './ports';
 
 /**
  * A project as other modules see it. `closeDate` null = no close date; whether it is open on a
@@ -45,14 +45,13 @@ export class ProjectsApi extends Context.Tag('projects/ProjectsApi')<
     ) => Effect.Effect<ReadonlyArray<ImportedProjectInfo>>;
     /**
      * Whether `employeeId` is a member of `projectId` (own-schedule-editing D-04, ADR-0002): gates
-     * an employee's create on their own schedule. Answers `false` until T04 wires membership, so
-     * owners can't create yet; planners never ask.
+     * an employee's create on their own schedule; planners never ask. An unknown project or id is
+     * simply not a member.
      */
     readonly isMember: (projectId: ProjectId, employeeId: EmployeeId) => Effect.Effect<boolean>;
     /**
      * The projects `employeeId` is a member of, by name, closed ones included (own-schedule-editing
      * AC-03, ADR-0002): the projects an employee's create form on their own schedule offers.
-     * Answers `[]` until T04 wires membership, as `isMember` answers `false`.
      */
     readonly listMemberProjects: (
       employeeId: EmployeeId,
@@ -71,6 +70,7 @@ export const ProjectsApiLive = Layer.effect(
   ProjectsApi,
   Effect.gen(function* () {
     const projects = yield* ProjectRepository;
+    const members = yield* ProjectMemberRepository;
     const today = yield* Today;
     return {
       get: (id) => projects.findById(id).pipe(Effect.map(Option.map(toInfo))),
@@ -87,9 +87,14 @@ export const ProjectsApiLive = Layer.effect(
             results.map(({ project, created }) => ({ ...toInfo(project), created })),
           ),
         ),
-      // Deny by default until T04 records membership.
-      isMember: () => Effect.succeed(false),
-      listMemberProjects: () => Effect.succeed([]),
+      isMember: (projectId, employeeId) => members.isMember(projectId, employeeId),
+      listMemberProjects: (employeeId) =>
+        members.listProjectsOf(employeeId).pipe(
+          Effect.flatMap((ids) =>
+            ids.length === 0 ? Effect.succeed([]) : projects.listByIds(ids),
+          ),
+          Effect.map((rows) => rows.map(toInfo)),
+        ),
     };
   }),
 );
