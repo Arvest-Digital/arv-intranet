@@ -1,4 +1,4 @@
-import { ProjectId } from '@arv/kernel';
+import { EmployeeId, ProjectId } from '@arv/kernel';
 import { Effect, Layer, Option } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { isOpenOn } from '../domain/project';
@@ -36,6 +36,13 @@ describe('ProjectsApi', () => {
       api.listByIds([zeus.id, atlas.id, ProjectId.make('01a135e4-c4d9-797e-ad76-ae23c85d58cd')]),
     );
     expect(listed.map((p) => p.name)).toEqual(['atlas', 'Zeus']);
+  });
+
+  it('answers no membership until T04 records it (deny by default)', async () => {
+    const { fakes, run } = setup();
+    const atlas = fakes.seedProject('Atlas');
+    const member = EmployeeId.make('01a135e4-c4d9-797e-ad76-ae23c85d58ce');
+    expect(await run((api) => api.isMember(atlas.id, member))).toBe(false);
   });
 
   it('lists the projects open on a date by name, closed ones left out', async () => {

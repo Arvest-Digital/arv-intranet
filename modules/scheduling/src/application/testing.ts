@@ -130,6 +130,8 @@ export const makeSchedulingFakes = () => {
   let sequence = 0;
   const nextUuid = () => `00000000-0000-7000-8000-${String(++sequence).padStart(12, '0')}`;
   const clock = { today: TODAY };
+  /** Project memberships as `projectId:employeeId` (own-schedule-editing D-04). */
+  const members = new Set<string>();
   /** Every person a save locked, in order (BRIEF §3 «Concurrency»). */
   const locks: EmployeeId[] = [];
   /** Runs just before a guarded write: simulate another user's save in between (AC-07b). */
@@ -474,6 +476,8 @@ export const makeSchedulingFakes = () => {
         }
         return [...results.values()];
       }),
+    isMember: (projectId, employeeId) =>
+      Effect.sync(() => members.has(`${projectId}:${employeeId}`)),
   };
 
   const identity: IdentityApi['Type'] = {
@@ -549,6 +553,10 @@ export const makeSchedulingFakes = () => {
       };
       store.projects.set(project.id, project);
       return project;
+    },
+    /** `employeeId` becomes a member of `projectId` (own-schedule-editing D-04). */
+    seedMember: (projectId: ProjectId, employeeId: EmployeeId) => {
+      members.add(`${projectId}:${employeeId}`);
     },
     seedTeam: (name: string): TeamRef => {
       const team: TeamRef = { id: TeamId.make(nextUuid()), name };

@@ -1,4 +1,4 @@
-import { type ProjectId, Today } from '@arv/kernel';
+import { type EmployeeId, type ProjectId, Today } from '@arv/kernel';
 import { Context, Effect, Layer, Option } from 'effect';
 import { isOpenOn, type Project, type ProjectType } from '../domain/project';
 import { type ImportedProject, importProjects } from './import';
@@ -43,6 +43,12 @@ export class ProjectsApi extends Context.Tag('projects/ProjectsApi')<
     readonly importProjects: (
       projects: ReadonlyArray<ImportedProject>,
     ) => Effect.Effect<ReadonlyArray<ImportedProjectInfo>>;
+    /**
+     * Whether `employeeId` is a member of `projectId` (own-schedule-editing D-04, ADR-0002): gates
+     * an employee's create on their own schedule. Answers `false` until T04 wires membership, so
+     * owners can't create yet; planners never ask.
+     */
+    readonly isMember: (projectId: ProjectId, employeeId: EmployeeId) => Effect.Effect<boolean>;
   }
 >() {}
 
@@ -73,6 +79,8 @@ export const ProjectsApiLive = Layer.effect(
             results.map(({ project, created }) => ({ ...toInfo(project), created })),
           ),
         ),
+      // Deny by default until T04 records membership.
+      isMember: () => Effect.succeed(false),
     };
   }),
 );
