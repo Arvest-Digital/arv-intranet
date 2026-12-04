@@ -280,7 +280,8 @@ describe('board loader, zoom=day (schedule-daily-view ADR-0001)', () => {
     expect(
       screen.getByRole('table', { name: 'Schedule by project, one column per day' }),
     ).toBeTruthy();
-    expect(screen.getByText('Work on a leave day')).toBeTruthy();
+    // The day legend: daily figures (the weeks board shows «48/40»).
+    expect(within(screen.getByRole('contentinfo')).getByText('16/8')).toBeTruthy();
     expect(screen.getByText('W47–W48 · 16–29 Nov 2026')).toBeTruthy();
   });
 

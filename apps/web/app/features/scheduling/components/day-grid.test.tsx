@@ -240,15 +240,11 @@ describe('legend', () => {
     expect(within(legend).queryByText('Past, view only')).toBeNull();
   });
 
-  it('explains the time-overlap mark in the day zoom only (schedule-daily-view AC-25)', () => {
+  it('lists no «Booked twice» or «Work on a leave day»: saves no longer produce them (owner ruling 2026-12-04)', () => {
     renderAt(<BoardLegend showAttention={false} zoom="day" />);
-    const [item] = within(screen.getByRole('contentinfo')).getAllByText('Booked twice', {
-      selector: 'span',
-    });
-    expect(item?.querySelector('svg.lucide')).not.toBeNull();
-    cleanup();
-    renderAt(<BoardLegend showAttention={false} />);
-    expect(screen.queryByText('Booked twice')).toBeNull();
+    const legend = screen.getByRole('contentinfo');
+    expect(within(legend).queryByText('Booked twice')).toBeNull();
+    expect(within(legend).queryByText('Work on a leave day')).toBeNull();
   });
 });
 

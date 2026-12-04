@@ -291,11 +291,15 @@ function LeaveBody({
           htmlFor={fid('startsOn')}
           messageId={`${fid('startsOn')}-message`}
           errors={errors.startsOn}
+          hint={
+            values.startsOn && values.startsOn < today
+              ? 'Before today · you’ll confirm what moves'
+              : undefined
+          }
         >
           <DateInput
             id={fid('startsOn')}
             value={values.startsOn}
-            min={today}
             onChange={(startsOn) => set({ startsOn })}
             {...describe('startsOn')}
           />
@@ -309,7 +313,7 @@ function LeaveBody({
           <DateInput
             id={fid('endsOn')}
             value={values.endsOn}
-            min={values.startsOn || today}
+            min={values.startsOn || undefined}
             onChange={(endsOn) => set({ endsOn })}
             {...describe('endsOn')}
           />
