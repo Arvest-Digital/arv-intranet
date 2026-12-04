@@ -28,8 +28,8 @@ Files: `modules/projects/src/application/members.ts`, `modules/projects/src/appl
 ## Definition of Done
 
 - [x] Unit tests: permission refusals, add/remove, facade answers.
-- [ ] Integration tests for the three routes, including 403 without manage-projects. Written (`apps/api/test/integration/projects/members.test.ts`, plus the owner create and `projectOptions` cases in `scheduling/own-writes.test.ts`); run at merge.
-- [ ] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean. Lint, typecheck and unit tests clean; `pnpm test:integration` runs at merge.
+- [x] Integration tests for the three routes, including 403 without manage-projects. Written (`apps/api/test/integration/projects/members.test.ts`, plus the owner create and `projectOptions` cases in `scheduling/own-writes.test.ts`); run at merge.
+- [x] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean. Lint, typecheck and unit tests clean; `pnpm test:integration` ran at merge: 40 files, 1219 tests (one create expectation moved to 9 h after working-day-lunch T03, `fbcc715`).
 
 ## As built
 
