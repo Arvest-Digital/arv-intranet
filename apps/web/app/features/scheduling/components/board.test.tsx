@@ -315,7 +315,7 @@ describe('board editing (US-03)', () => {
     );
   });
 
-  it('offers Edit on an ended allocation in a past week (owner ruling 2026-12-03, D-09, AC-06)', async () => {
+  it('offers Edit and Remove on an ended allocation in a past week (owner rulings 2026-12-03 and 2026-12-04, D-09, AC-06)', async () => {
     const open = vi.fn();
     renderAt(
       <AllocationEditingContext.Provider value={{ ...editing(open), today: '2027-06-01' }}>
@@ -333,6 +333,7 @@ describe('board editing (US-03)', () => {
       ),
     ).toBeTruthy();
     expect(within(details).queryByText(/view only/)).toBeNull();
+    expect(within(details).getByRole('button', { name: 'Remove' })).toBeTruthy();
     await user.click(within(details).getByRole('button', { name: 'Edit' }));
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ mode: 'edit' }));
   });

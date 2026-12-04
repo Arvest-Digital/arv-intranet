@@ -43,7 +43,6 @@ import {
   allocationTerms,
   changedAtText,
   clockText,
-  dayBefore,
   effortOf,
   estimateHours,
   estimateText,
@@ -1061,8 +1060,8 @@ function ConflictView({
 }
 
 /**
- * AC-07a, AC-09b: remove an allocation. One that has started ends yesterday and keeps its past
- * hours; one that has not is deleted. Either way it stays in the history.
+ * Remove an allocation whole, past days included (schedule-effort-allocations AC-05, AC-06). One
+ * that ran before today asks to confirm what moves (D-09). Either way it stays in the history.
  */
 function RemoveBody({
   target,
@@ -1181,7 +1180,7 @@ function RemoveBody({
       <div className="flex flex-col gap-1">
         <p id={`remove-${target.allocation.id}`}>
           {terms.started
-            ? `The allocation will end yesterday (${dayMonth(dayBefore(today))}). Hours before today stay booked.`
+            ? 'The allocation will be deleted, days before today included. You’ll confirm what moves.'
             : 'The allocation will be deleted.'}
         </p>
         <p className="text-xs text-muted-foreground">It stays in the allocation history.</p>

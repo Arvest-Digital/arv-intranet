@@ -157,8 +157,8 @@ export function AllocationPopover({
   const terms = allocationTerms(allocation, editing.today);
   const name = allocationName(allocation);
   const pastWeek = week < mondayOf(editing.today);
-  const mayEdit = editing.canEdit && !terms.ended;
-  // An ended allocation is still editable: a save before today asks to confirm (D-09, AC-06).
+  // An ended allocation is still editable and removable: a change before today asks to confirm
+  // (D-09, AC-06; owner rulings 2026-12-03 and 2026-12-04).
   const mayChange = editing.canEdit;
   const target = { allocation, employeeName, employmentEnd };
   // Work is a start plus an estimate laid out to a computed end (D-01); leave stays whole days.
@@ -283,7 +283,7 @@ export function AllocationPopover({
             History
           </PopoverClose>
           <span className="grow" />
-          {mayEdit ? (
+          {mayChange ? (
             <PopoverClose
               render={
                 <Button

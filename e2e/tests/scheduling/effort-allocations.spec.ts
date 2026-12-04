@@ -586,7 +586,7 @@ test('a change touching days before today lists every allocation that moves; can
     name: `${ALPHA} 120h estimate, ${spanName(addDays(lastMonday, 1), 9 * H, afterNext, 17 * H)}. Open details`,
   });
 
-  // An ended allocation offers History and Edit (owner ruling 2026-12-03, D-09).
+  // An ended allocation offers History, Edit and Remove (owner rulings 2026-12-03, 2026-12-04, D-09).
   const gammaDetails = page.getByRole('dialog', { name: GAMMA });
   await clickToOpen(
     page.getByRole('button', { name: new RegExp(`^${GAMMA} 8h estimate`) }),
@@ -594,6 +594,7 @@ test('a change touching days before today lists every allocation that moves; can
   );
   await expect(gammaDetails.getByRole('button', { name: 'History' })).toBeVisible();
   await expect(gammaDetails.getByRole('button', { name: 'Edit' })).toBeVisible();
+  await expect(gammaDetails.getByRole('button', { name: 'Remove' })).toBeVisible();
   await page.keyboard.press('Escape');
 
   // Alpha started last week: its details say a change there asks to confirm, and it can be

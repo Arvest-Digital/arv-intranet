@@ -530,6 +530,25 @@
       "estimate": "S",
       "stage": "S4",
       "status": "done"
+    },
+    {
+      "id": "T29",
+      "title": "After the rulings of 2026-12-04: Remove on ended allocations, a past start from a selection, no stale day-view legend items",
+      "layer": "ui",
+      "deps": ["T28"],
+      "acs": ["AC-05", "AC-06"],
+      "dod": "Unit tests: Remove on an ended allocation; a past start kept by prefilledDates and the leave form; the day legend without the two items; e2e asserts Remove on the ended allocation; `pnpm lint && pnpm typecheck && pnpm test && pnpm test:e2e` clean",
+      "files_hint": [
+        "apps/web/app/features/scheduling/components/allocation-popover.tsx",
+        "apps/web/app/features/scheduling/components/allocation-dialog.tsx",
+        "apps/web/app/features/scheduling/allocation.ts",
+        "apps/web/app/features/scheduling/components/leave-dialog.tsx",
+        "apps/web/app/features/scheduling/components/board-legend.tsx",
+        "e2e/tests/scheduling/effort-allocations.spec.ts"
+      ],
+      "estimate": "S",
+      "stage": "S4",
+      "status": "done"
     }
   ]
 }

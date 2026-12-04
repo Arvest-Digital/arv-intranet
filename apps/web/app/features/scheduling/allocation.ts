@@ -486,15 +486,16 @@ export type AllocationTarget = {
 };
 
 /**
- * Dates a form opens with (a selection, a week cell): the start no earlier than `today`, as past
- * days are view only, and an end before that start dropped.
+ * Dates a form opens with (a selection, a week cell): the selected start, before today too (a
+ * save there asks to confirm, D-09; owner ruling 2026-12-04), `today` without one, and an end
+ * before that start dropped.
  */
 export const prefilledDates = (
   startsOn: string | null | undefined,
   endsOn: string | null | undefined,
   today: string,
 ): { readonly startsOn: string; readonly endsOn: string } => {
-  const start = startsOn && startsOn > today ? startsOn : today;
+  const start = startsOn || today;
   return { startsOn: start, endsOn: endsOn && endsOn >= start ? endsOn : '' };
 };
 

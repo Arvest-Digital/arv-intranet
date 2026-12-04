@@ -235,17 +235,19 @@ describe('LeaveDialog (AC-15)', () => {
 });
 
 describe('prefilled dates', () => {
-  it('opens with a past start moved to today and an end before it dropped', async () => {
+  it('keeps a past start from the selection and says the save asks to confirm (D-09, owner ruling 2026-12-04)', async () => {
     renderDialog({ employeeId: SOFIA.id, startsOn: '2026-11-16', endsOn: '2026-11-17' }, []);
     const dialog = await screen.findByRole('dialog');
-    expect((within(dialog).getByLabelText('Start') as HTMLInputElement).value).toBe(TODAY);
-    expect((within(dialog).getByLabelText('End') as HTMLInputElement).value).toBe('');
+    expect((within(dialog).getByLabelText('Start') as HTMLInputElement).value).toBe('2026-11-16');
+    expect((within(dialog).getByLabelText('End') as HTMLInputElement).value).toBe('2026-11-17');
+    expect(within(dialog).getByText('Before today · you’ll confirm what moves')).toBeTruthy();
   });
 
-  it('keeps a prefilled end from today on', async () => {
-    renderDialog({ employeeId: SOFIA.id, startsOn: '2026-11-16', endsOn: '2026-11-20' }, []);
+  it('drops a prefilled end before the start', async () => {
+    renderDialog({ employeeId: SOFIA.id, startsOn: '2026-11-20', endsOn: '2026-11-16' }, []);
     const dialog = await screen.findByRole('dialog');
-    expect((within(dialog).getByLabelText('Start') as HTMLInputElement).value).toBe(TODAY);
-    expect((within(dialog).getByLabelText('End') as HTMLInputElement).value).toBe('2026-11-20');
+    expect((within(dialog).getByLabelText('Start') as HTMLInputElement).value).toBe('2026-11-20');
+    expect((within(dialog).getByLabelText('End') as HTMLInputElement).value).toBe('');
+    expect(within(dialog).queryByText(/Before today/)).toBeNull();
   });
 });

@@ -27,15 +27,15 @@ describe('prefilledDates', () => {
       endsOn: '2026-11-20',
     });
   });
-  it('moves a past start to today and keeps an end from today on', () => {
-    expect(prefilledDates('2026-11-16', '2026-11-18', today)).toEqual({
-      startsOn: today,
-      endsOn: '2026-11-18',
+  it('keeps a start before today: the save asks to confirm (D-09, owner ruling 2026-12-04)', () => {
+    expect(prefilledDates('2026-11-16', '2026-11-17', today)).toEqual({
+      startsOn: '2026-11-16',
+      endsOn: '2026-11-17',
     });
   });
   it('drops an end before the start', () => {
-    expect(prefilledDates('2026-11-16', '2026-11-17', today)).toEqual({
-      startsOn: today,
+    expect(prefilledDates('2026-11-19', '2026-11-17', today)).toEqual({
+      startsOn: '2026-11-19',
       endsOn: '',
     });
   });

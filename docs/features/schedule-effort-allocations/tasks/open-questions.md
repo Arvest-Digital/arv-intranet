@@ -33,6 +33,16 @@ Small questions the release fixes left open. None blocks the release.
 4. **A form opened from a selection in the past** (T24 notes). `prefilledDates` still clamps the start to today. Keep or allow the past start (it would ask to confirm)?
 5. **Day-view legend** (T28). It still lists «Booked twice» and «Work on a leave day», which saves no longer produce (old data still can). Keep or drop?
 
+### Owner rulings (2026-12-04)
+
+| # | Ruling | Work before release |
+|---|---|---|
+| 1 | Show Remove on an ended allocation; a past remove goes through the normal past-change confirmation. | popover + e2e |
+| 2 | Backlog: the timeline-only notes stay out of the shared popover for now. | — |
+| 3 | Accept: the timeline pointer drag stays within its one-day window; the keyboard reaches earlier starts (ADR-0003). | — |
+| 4 | Allow a past start from a selection: the form keeps the selected start and the save asks for the past-change confirmation (D-09). | `prefilledDates` + test |
+| 5 | Drop «Booked twice» and «Work on a leave day» from the day-view legend. After the T23 release no data carries these states. | legend, and the bar markup for these states if nothing else uses it |
+
 The questions below are kept as asked.
 
 ## Before release
@@ -60,11 +70,12 @@ The questions below are kept as asked.
 - **Visual check not done:** T17–T19 had no manual check in light and dark themes at 1280 and 1920 px (`apps/web/CLAUDE.md`). Only the e2e axe audit ran, in both themes.
 - **Pointer drag stops at the window's first day** (T17). Earlier positions are reachable only from the keyboard (ADR-0003).
 - **Lint warning predating this work:** an unused import in `apps/web/app/features/org/routes/holidays.test.ts`.
-- **Backlog, after release:** a cause column on history (see the tracker, 2026-11-29).
+- **Backlog, after release:** a cause column on history (see the tracker, 2026-11-29); the timeline-only notes in the shared popover (ruling 2, 2026-12-04).
 
 ## Next steps
 
-1. Get owner rulings on 1–13 and fix what is accepted for release.
-2. Run `pnpm test:integration` and `pnpm test:e2e` on `feature/schedule-daily-view`. After the merges, the integration tests were run only on the T17 branch.
-3. Open a PR from `feature/schedule-daily-view` to `main`.
-4. Release with the T23 runbook (guard, drop test allocations, migrate, re-seed with estimates).
+1. ~~Get owner rulings on 1–13 and fix what is accepted for release.~~ Done in T24–T28.
+2. ~~Run `pnpm test:integration` and `pnpm test:e2e` on `feature/schedule-daily-view`.~~ Done in T28 (integration 1140, e2e 48).
+3. ~~Fix rulings 1, 4 and 5 of 2026-12-04, then rerun lint, typecheck, unit and e2e.~~ Done in T29.
+4. Open a PR from `feature/schedule-daily-view` to `main`.
+5. Release with the T23 runbook (guard, drop test allocations, migrate, re-seed with estimates).

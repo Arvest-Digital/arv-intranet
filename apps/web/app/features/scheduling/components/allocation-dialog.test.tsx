@@ -558,21 +558,21 @@ describe('AllocationDialog: edit', () => {
 });
 
 describe('AllocationDialog: remove', () => {
-  it('ends a started allocation yesterday, at the opened version (AC-07a, AC-09b)', async () => {
+  it('removes a started allocation whole, at the opened version (AC-05, AC-06)', async () => {
     const { forms, onDone } = renderDialog({ mode: 'remove', target: atlasForOlena() }, [
-      { ok: true, intent: 'remove', outcome: 'ended', endsOn: '2026-11-17' },
+      { ok: true, intent: 'remove', outcome: 'deleted', endsOn: null },
     ]);
     const user = userEvent.setup();
     const confirm = await screen.findByRole('alertdialog', { name: 'Remove allocation?' });
     expect(
       within(confirm).getByText(
-        'The allocation will end yesterday (17 Nov). Hours before today stay booked.',
+        'The allocation will be deleted, days before today included. You’ll confirm what moves.',
       ),
     ).toBeTruthy();
     expect(within(confirm).getByText('It stays in the allocation history.')).toBeTruthy();
     await user.click(within(confirm).getByRole('button', { name: 'Remove' }));
     await waitFor(() =>
-      expect(onDone).toHaveBeenCalledWith('Atlas CRM for Olena Kovalenko ends on 17 Nov 2026.'),
+      expect(onDone).toHaveBeenCalledWith('Atlas CRM for Olena Kovalenko removed.'),
     );
     expect(Object.fromEntries(forms[0]!)).toMatchObject({ intent: 'remove', version: '3' });
   });
