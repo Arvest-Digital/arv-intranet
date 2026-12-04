@@ -205,9 +205,9 @@ describe('a pre-existing daily overload on the weekly reads (schedule-daily-view
       capacityMinutes: 40 * H,
       leaveDays: 0,
       overbookedDays: [WEDNESDAY],
-      // design V3 «Wed +8h» (T34).
+      // design V3 «Wed +8h» (T34); over the window, 8 h + the 1 h reserve (working-day-lunch C2).
       daysOver: [
-        { date: WEDNESDAY, capacityMinutes: 8 * H, allocatedMinutes: 16 * H, overMinutes: 8 * H },
+        { date: WEDNESDAY, capacityMinutes: 8 * H, allocatedMinutes: 16 * H, overMinutes: 7 * H },
       ],
     };
 

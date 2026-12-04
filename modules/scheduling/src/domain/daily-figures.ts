@@ -7,6 +7,7 @@ import {
   dailyFigures,
   type EndVisibility,
   FULL_VISIBILITY,
+  overbookingThreshold,
   type ResourceSchedule,
   type ScheduledAllocation,
 } from './weekly-figures';
@@ -23,19 +24,23 @@ export interface DayCell extends DayFigures {
   /** The same states as a board cell, judged on this one day's figures. */
   readonly state: CellState;
   /**
-   * Allocated above the day's capacity, on exact ticks (AC-07). A leave day that also carries work
-   * is overbooked and still `away` (AC-01). Not set on a day needing attention (AC-21b) or with
-   * unknown capacity (AC-06).
+   * Allocated above the day's capacity plus its reserve, on exact ticks (AC-07, working-day-lunch
+   * ADR-0001 C2): a 9-hour day against 8 of capacity is not overbooked. A leave day that also
+   * carries work is overbooked and still `away` (AC-01). Not set on a day needing attention
+   * (AC-21b) or with unknown capacity (AC-06).
    */
   readonly overbooked: boolean;
 }
 
 /**
- * Whether one day is overbooked: allocated above daily capacity. Kept local to the day view until
- * `overbooking.ts` exposes the per-day rule; both must judge the same way.
+ * Whether one day is overbooked: allocated above daily capacity plus the day's reserve
+ * (`overbookingThreshold`). Kept local to the day view until `overbooking.ts` exposes the per-day
+ * rule; both must judge the same way.
  */
-export const isDayOverbooked = (day: DayFigures): boolean =>
-  Option.isSome(day.capacity) && !day.needsAttention && day.allocated > day.capacity.value;
+export const isDayOverbooked = (day: DayFigures): boolean => {
+  const threshold = overbookingThreshold(day);
+  return Option.isSome(threshold) && !day.needsAttention && day.allocated > threshold.value;
+};
 
 export const dayCell = (day: DayFigures): DayCell => ({
   ...day,

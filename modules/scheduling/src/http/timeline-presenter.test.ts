@@ -41,6 +41,7 @@ const row: TimelineRow = {
     date: TUE,
     capacity: Option.some(minutesToTicks(384)),
     allocated: minutesToTicks(240),
+    reserve: minutesToTicks(60),
     away: false,
     needsAttention: false,
     state: 'partly-booked',

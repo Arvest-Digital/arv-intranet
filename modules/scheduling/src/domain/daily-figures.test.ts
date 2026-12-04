@@ -1,7 +1,7 @@
 import { Option } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { EDIT_ALLOCATIONS } from '../permissions';
-import type { BookedSegment, EmploymentTerms, Holidays } from './capacity';
+import type { BookedSegment, Holidays, ScheduleTerms } from './capacity';
 import { allocationBars, dayCells, dayRow } from './daily-figures';
 import { hoursToTicks } from './ticks';
 import { employmentEndView, type Viewer } from './visibility';
@@ -26,11 +26,12 @@ const SUN2 = '2026-11-29';
 const NO_HOLIDAYS: Holidays = new Set();
 const h = hoursToTicks;
 
-const terms = (overrides: Partial<EmploymentTerms> = {}): EmploymentTerms => ({
+const terms = (overrides: Partial<ScheduleTerms> = {}): ScheduleTerms => ({
   contractMinutes: 40 * 60,
   workingDays: [1, 2, 3, 4, 5],
   employmentStart: '2020-01-01',
   employmentEnd: null,
+  reserveMinutes: 60,
   ...overrides,
 });
 
@@ -224,5 +225,49 @@ describe('bars outside the window', () => {
     expect(allocationBars([across, work('day', 2, '2026-12-01', '2026-12-02')], MON, SUN)).toEqual([
       { allocation: across, from: MON, to: SUN, away: false },
     ]);
+  });
+});
+
+describe('working-day-lunch AC-04: a day is overbooked above its window (ADR-0001 C2)', () => {
+  it('a 9-hour day against 8 of capacity reads 9/8, partly booked, not overbooked', () => {
+    const cells = dayCells(
+      { terms: terms(), allocations: [work('day', 9, MON, MON)] },
+      NO_HOLIDAYS,
+      MON,
+      MON,
+    );
+    expect(shape(cells)).toEqual([row(MON, 8, 9, 'partly-booked')]);
+    expect(cells[0]?.reserve).toBe(h(1));
+  });
+
+  it('9 h 15 against 8 of capacity is overbooked', () => {
+    const cells = dayCells(
+      { terms: terms(), allocations: [work('day', 9.25, MON, MON)] },
+      NO_HOLIDAYS,
+      MON,
+      MON,
+    );
+    expect(shape(cells)).toEqual([row(MON, 8, 9.25, 'overbooked', { overbooked: true })]);
+  });
+
+  it('a leave day carries no reserve: one hour of work on it overbooks', () => {
+    const cells = dayCells(
+      { terms: terms(), allocations: [work('day', 1, TUE, TUE), leave(TUE, TUE)] },
+      NO_HOLIDAYS,
+      TUE,
+      TUE,
+    );
+    expect(shape(cells)).toEqual([row(TUE, 8, 9, 'overbooked', { away: true, overbooked: true })]);
+    expect(cells[0]?.reserve).toBe(h(0));
+  });
+
+  it('takes the reserve from the terms', () => {
+    const cells = dayCells(
+      { terms: terms({ reserveMinutes: 0 }), allocations: [work('day', 9, MON, MON)] },
+      NO_HOLIDAYS,
+      MON,
+      MON,
+    );
+    expect(shape(cells)).toEqual([row(MON, 8, 9, 'overbooked', { overbooked: true })]);
   });
 });

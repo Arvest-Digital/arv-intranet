@@ -3,7 +3,13 @@ import { OrgApi, type ResourceTerms } from '@arv/org';
 import { type ProjectInfo, ProjectsApi } from '@arv/projects';
 import { Effect, Option } from 'effect';
 import type { BookingContext, IsoDate } from '../../domain/allocation';
-import { addDays, type EmploymentTerms, type Holidays, isoWeekStart } from '../../domain/capacity';
+import {
+  addDays,
+  type EmploymentTerms,
+  type Holidays,
+  isoWeekStart,
+  type ScheduleTerms,
+} from '../../domain/capacity';
 import { EmployeeRecordNotFound, ProjectNotFound } from '../../domain/errors';
 
 /** The signed-in user a write is stamped with («last changed by», AC-07). */
@@ -34,12 +40,16 @@ export const weeksAround = (dates: ReadonlyArray<IsoDate>) => {
   return { from: isoWeekStart(first), to: addDays(isoWeekStart(last), 6) };
 };
 
-/** The terms capacity is computed from, out of a resource the org facade handed over. */
-export const termsOf = (resource: ResourceTerms): EmploymentTerms => ({
+/**
+ * The terms capacity is computed from, out of a resource the org facade handed over, with the
+ * reserve overbooking is judged with (working-day-lunch ADR-0001 C2).
+ */
+export const termsOf = (resource: ResourceTerms): ScheduleTerms => ({
   contractMinutes: resource.contractMinutes,
   workingDays: resource.workingDays,
   employmentStart: resource.employmentStart,
   employmentEnd: resource.employmentEnd,
+  reserveMinutes: resource.reserveMinutes,
 });
 
 /** A resource as an allocation command checks it: its terms and the holidays of the window. */

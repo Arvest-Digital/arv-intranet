@@ -201,8 +201,9 @@ export interface BoardCell extends WeekFigures {
 
 /**
  * The week columns of one row under the per-day rule (schedule-daily-view AC-07, amending AC-01):
- * a week is overbooked when its hours exceed its capacity or it has an overbooked day, so «40/40»
- * with a 16-hour Wednesday is overbooked and names Wednesday. A week needing attention or of an
+ * a week is overbooked when its hours exceed its capacity plus the reserve of its days
+ * (working-day-lunch ADR-0001 C2) or it has an overbooked day, so «40/40» with a 16-hour Wednesday
+ * is overbooked and names Wednesday. A week needing attention or of an
  * incomplete record keeps that state and names no day (AC-06, AC-21b). Pass whole ISO weeks.
  */
 export const boardCells = (
@@ -491,8 +492,9 @@ export const buildRow = (
  *   included and marked, AC-06), narrowed to a team and / or to resources with an allocation to
  *   a project in the window (AC-02). A leave project the viewer may not filter by, or an unknown
  *   project, narrows to nothing (AC-29).
- * - A week is overbooked when its hours exceed its capacity or it has an overbooked day, and its
- *   cell names those days (schedule-daily-view AC-07).
+ * - A week is overbooked when its hours exceed its capacity plus the reserve of its days, or it
+ *   has an overbooked day, and its cell names those days (schedule-daily-view AC-07,
+ *   working-day-lunch ADR-0001 C2).
  * - Leave shows as «away» without its project unless the viewer may see its type (AC-29);
  *   employment ends, allocations after them and needing-attention marks are hidden from viewers
  *   who may not see them, who see only zero capacity there (AC-22).

@@ -24,6 +24,7 @@ const cell = (overrides: Partial<BoardCell>): BoardCell => ({
   to: '2026-12-06',
   capacity: Option.some(h(40)),
   allocated: h(40),
+  reserve: h(5),
   leaveDays: 0,
   needsAttention: false,
   state: 'overbooked',

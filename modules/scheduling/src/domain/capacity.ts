@@ -78,6 +78,16 @@ export type EmploymentTerms = {
   readonly employmentEnd: IsoDate | null;
 };
 
+/**
+ * Employment terms plus the reserve on top of the daily capacity (`OrgApi.ResourceTerms.reserveMinutes`,
+ * working-day-lunch ADR-0001 B1): what the figures judge overbooking with (ADR-0001 C2). Capacity
+ * itself stays contract hours ÷ working days.
+ */
+export type ScheduleTerms = EmploymentTerms & {
+  /** Minutes a day with capacity may carry above it before it is overbooked (60 for everyone). */
+  readonly reserveMinutes: number;
+};
+
 /** The company-wide public holidays (US-09), as a set of dates. */
 export type Holidays = ReadonlySet<IsoDate>;
 

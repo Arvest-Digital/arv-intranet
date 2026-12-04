@@ -1,7 +1,7 @@
 import { Option } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { EDIT_ALLOCATIONS } from '../permissions';
-import type { BookedSegment, EmploymentTerms, Holidays } from './capacity';
+import type { BookedSegment, Holidays, ScheduleTerms } from './capacity';
 import { hoursToTicks } from './ticks';
 import { employmentEndView, type Viewer } from './visibility';
 import {
@@ -23,11 +23,12 @@ const SUN2 = '2026-11-29';
 
 const NO_HOLIDAYS: Holidays = new Set();
 
-const terms = (overrides: Partial<EmploymentTerms> = {}): EmploymentTerms => ({
+const terms = (overrides: Partial<ScheduleTerms> = {}): ScheduleTerms => ({
   contractMinutes: 40 * 60,
   workingDays: [1, 2, 3, 4, 5],
   employmentStart: '2020-01-01',
   employmentEnd: null,
+  reserveMinutes: 60,
   ...overrides,
 });
 
@@ -52,7 +53,7 @@ const h = hoursToTicks;
 describe('AC-01 / AC-06: exactly one state per board cell', () => {
   it.each<{
     name: string;
-    terms?: Partial<EmploymentTerms>;
+    terms?: Partial<ScheduleTerms>;
     allocations: ScheduledAllocation[];
     holidays?: string[];
     capacity: number | null;
@@ -83,6 +84,22 @@ describe('AC-01 / AC-06: exactly one state per board cell', () => {
       allocated: 40,
       leaveDays: 0,
       state: 'partly-booked',
+    },
+    {
+      name: '«45/40» over five 9-hour days is partly booked: within the reserve (working-day-lunch C2)',
+      allocations: [weekly(45)],
+      capacity: 40,
+      allocated: 45,
+      leaveDays: 0,
+      state: 'partly-booked',
+    },
+    {
+      name: '«46/40» is overbooked: above capacity plus the 5 h reserve',
+      allocations: [weekly(46)],
+      capacity: 40,
+      allocated: 46,
+      leaveDays: 0,
+      state: 'overbooked',
     },
     {
       name: '48/40',

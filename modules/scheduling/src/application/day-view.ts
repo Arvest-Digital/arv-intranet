@@ -106,7 +106,8 @@ export interface DayView extends DayWindow {
 }
 
 /**
- * A week is overbooked when its hours exceed its capacity or it has an overbooked day (AC-07). A
+ * A week is overbooked when its hours exceed its capacity plus the reserve of its days or it has
+ * an overbooked day (AC-07, working-day-lunch ADR-0001 C2). A
  * week needing attention or of an incomplete record keeps that state (AC-06, AC-21b).
  */
 const dayViewWeek = (week: WeekFigures, days: ReadonlyArray<DayCell>): DayViewWeek => {
