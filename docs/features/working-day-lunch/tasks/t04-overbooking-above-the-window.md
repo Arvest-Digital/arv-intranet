@@ -8,7 +8,7 @@ files_hint: ["modules/scheduling/src/domain/overbooking.ts", "modules/scheduling
 owner: "TBD lead"
 estimate: "S"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T04 — Scheduling domain: a day is overbooked above its window (capacity + reserve), a week above capacity + reserve per day with capacity (open question 1, ruled C2)
@@ -27,5 +27,14 @@ Files: `modules/scheduling/src/domain/overbooking.ts`, `modules/scheduling/src/d
 
 ## Definition of Done
 
-- [ ] Domain tests: 9/8 day partly booked (not overbooked); 9h15/8 overbooked by 15 min; leave day + 1h work overbooked; holiday + work overbooked; 45/40 week of five 9h days not overbooked; a week with one 10h day overbooked naming it; free list unchanged (a 40h allocation from Monday leaves 4h free on Friday).
-- [ ] `pnpm lint && pnpm typecheck && pnpm test` clean
+- [x] Domain tests: 9/8 day partly booked (not overbooked); 9h15/8 overbooked by 15 min; leave day + 1h work overbooked; holiday + work overbooked; 45/40 week of five 9h days not overbooked; a week with one 10h day overbooked naming it; free list unchanged (a 40h allocation from Monday leaves 4h free on Friday). («holiday + work»: see As built.)
+- [x] `pnpm lint && pnpm typecheck && pnpm test` clean
+- [ ] `pnpm test:integration` clean: one expectation changed (`apps/api/test/integration/composition/ports.test.ts`, Wednesday 16/8 is now `overMinutes: 7 * H`); run at merge
+
+## As built
+
+- The reserve comes from the terms: `ScheduleTerms = EmploymentTerms & { reserveMinutes }` (`capacity.ts`); `termsOf(resource)` copies `ResourceTerms.reserveMinutes`, and `ResourceSchedule.terms` is a `ScheduleTerms`. `EmploymentTerms` itself is unchanged, so the layout calendars, the reflow hook and the import preview (which has no org reserve for records not yet created) need no value.
+- `DayFigures.reserve`: the terms' reserve on a day with capacity above zero that is not a leave day, else zero. `WeekFigures.reserve`: the sum of its days' reserves, so a leave day adds none to the week's threshold (the ADR says «reserve × days with capacity»; counting leave days would only change `WeekOver.over`, never whether a week is overbooked, since any work on a leave day already overbooks the day).
+- `overbookingThreshold` (`weekly-figures.ts`) = capacity + reserve; `cellState`, `isDayOverbooked`, `overbookedDays` and `overbookedWeeks` judge against it. `DayOver.over` / `WeekOver.over` are the hours over the threshold; `capacity` and `allocated` stay as they were. Free hours (`free-list.ts`) unchanged.
+- «Holiday + work»: `allocatedOn` gives a public holiday nothing (AC-08), so work on a holiday never reaches the figures and cannot overbook; that is unchanged. The test pins it, and the «day without capacity overbooked by any work» rule is tested on a day after a hidden employment end (zero capacity, work counted, no mark).
+- «The queue never overbooks» (`import-preview.ts`, `errors.ts`) holds again once T03 lays queues out over capacity + reserve; the comments needed no change.
