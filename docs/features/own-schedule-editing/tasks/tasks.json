@@ -74,7 +74,7 @@
       "id": "T05",
       "title": "requireAllocationWriter: planner or owner of a work allocation on create, change, remove, layout preview and gesture outcomes; owner reads its allocation and history",
       "layer": "app",
-      "deps": ["T01", "T04"],
+      "deps": ["T01"],
       "acs": ["AC-01", "AC-02", "AC-04", "AC-05", "AC-06", "AC-07", "AC-08", "AC-09", "AC-12"],
       "dod": "Use-case tests per AC: owner moves/resizes/retitles/creates/removes own work; foreign, missing, leave and non-member targets are `PermissionDenied` with nothing written; planner behavior unchanged; past change by owner needs `confirmPast`. `pnpm lint && pnpm typecheck && pnpm test` clean",
       "files_hint": [

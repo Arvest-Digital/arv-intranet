@@ -13,7 +13,7 @@ status: "todo"
 
 # T07 — Projects page: members list per project with add (employee picker) and remove for manage-projects holders
 
-> layer `ui` · estimate M · blocked by T04 · ACs AC-11
+> layer `ui` · estimate M · blocked by T04, open question 8 · ACs AC-11
 
 ## Why
 

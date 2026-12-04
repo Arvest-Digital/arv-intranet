@@ -13,7 +13,7 @@ Every employee moves, resizes, retitles, creates and removes their own work allo
 - **Out:** leave editing by employees, phone gestures, import by employees, dated membership, membership backfill, notifying planners of employee changes (see [open questions](./open-questions.md)).
 - **Module graph:** unchanged (`scheduling → projects` already exists; ADR-0002 adds no `projects → org`).
 
-**Build order:** S1 backend (T01 → T02 → T03 → T04 → T05 → T06) → S2 UI (T07 can start after T04; T08 → T09 after T06) → S3 e2e and release.
+**Build order:** S1 backend: after T01, T02 → T03 → T04 and T05 → T06 run in parallel → S2 UI (T07 can start after T04; T08 → T09 after T06) → S3 e2e and release. T04 and T07 also wait on open question 8.
 
 ## Task map
 
@@ -40,7 +40,7 @@ flowchart LR
   end
   T01 --> T02 --> T03 --> T04
   T01 --> T05
-  T04 --> T05 --> T06
+  T05 --> T06
   T04 --> T07
   T06 --> T08 --> T09
   T07 --> T10

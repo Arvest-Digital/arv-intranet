@@ -13,7 +13,7 @@ status: "todo"
 
 # T04 — Membership use cases, routes and contracts: list / add / remove members (manage-projects), ProjectsApi.isMember and listMemberProjects
 
-> layer `app` · estimate M · blocked by T03 · ACs AC-11, AC-03
+> layer `app` · estimate M · blocked by T03, open question 8 · ACs AC-11, AC-03
 
 ## Why
 
