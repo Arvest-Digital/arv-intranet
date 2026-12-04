@@ -129,7 +129,17 @@ export function everyStateBoard(): Board {
     row(
       2,
       'Taras Melnyk',
-      [cell(W47, 'overbooked', 48, 40), cell(W48, 'partly-booked', 40, 40)],
+      [
+        {
+          // 48/40 with a 13h Wednesday: 4h above its 09:00–18:00 window (working-day-lunch C2).
+          ...cell(W47, 'overbooked', 48, 40),
+          overbookedDays: ['2026-11-18'],
+          daysOver: [
+            { date: '2026-11-18', capacityMinutes: 480, allocatedMinutes: 780, overMinutes: 240 },
+          ],
+        },
+        cell(W48, 'partly-booked', 40, 40),
+      ],
       [
         allocation(ATLAS, [
           [W47, 24],
@@ -622,7 +632,8 @@ export function dayViewFixture({ leaveReasons = true } = {}): DayView {
         ...cell(W47, 'overbooked', 40, 40),
         overbookedDays: ['2026-11-18'],
         daysOver: [
-          { date: '2026-11-18', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 480 },
+          // 16h of a 09:00–18:00 window: 7h over it (working-day-lunch C2).
+          { date: '2026-11-18', capacityMinutes: 480, allocatedMinutes: 960, overMinutes: 420 },
         ],
       },
       cell(W48, 'free', 0, 32),

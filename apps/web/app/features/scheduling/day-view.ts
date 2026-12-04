@@ -56,7 +56,7 @@ export type DayCellView = {
   readonly label: string;
   /** «4/8», «0/8», «Away», «Away · 4h», «—» (non-working) or «?» (capacity unknown). */
   readonly figure: string;
-  /** «+8h over», «Capacity unknown», «Past end date». */
+  /** «+1h over» (above the day's window), «Capacity unknown», «Past end date». */
   readonly note: string | null;
   /** A leave day (also when overbooked by work on it). */
   readonly away: boolean;
@@ -69,9 +69,26 @@ export type DayCellView = {
 };
 
 /**
+ * The minutes a day lies above the line it is judged overbooked against (working-day-lunch
+ * ADR-0001 C2, as the api judges it): its window (capacity + the reserve hour, `workingHours`) on a
+ * day with capacity, its capacity on a leave day (the reserve is not added there), nothing on a
+ * day without capacity.
+ */
+const minutesOver = (cell: DayCell): number => {
+  if (cell.capacityMinutes === null) return 0;
+  const window = cell.workingHours
+    ? cell.workingHours.endMinute - cell.workingHours.startMinute
+    : cell.capacityMinutes;
+  const threshold = cell.away ? cell.capacityMinutes : Math.max(cell.capacityMinutes, window);
+  return Math.max(0, cell.allocatedMinutes - threshold);
+};
+
+/**
  * One day's display. Leave fills the day's capacity (it counts as the day's share of the contract
  * hours), so the work on a leave day is what lies above that capacity. Leave on an incomplete
- * record has no size, so there all allocated minutes are work.
+ * record has no size, so there all allocated minutes are work. The figure and fill stay against
+ * capacity, so a 9h day of 8h capacity reads «Fully booked · 9/8»; the api calls a day overbooked
+ * only above its window (C2), and the note gives the hours above that.
  */
 export function dayCellView(cell: DayCell): DayCellView {
   const allocated = halfHours(cell.allocatedMinutes);
@@ -100,7 +117,8 @@ export function dayCellView(cell: DayCell): DayCellView {
     note = 'Capacity unknown';
   }
   if (kind === 'overbooked' && cell.capacityMinutes !== null) {
-    note = `+${halfHours(cell.allocatedMinutes - cell.capacityMinutes)}h over`;
+    // Rounded up to the half hour, so a sliver over never reads «+0h over».
+    note = `+${halfHours(Math.ceil(minutesOver(cell) / 30) * 30)}h over`;
   }
   if (kind === 'needs-attention') note = 'Past end date';
   if (cell.away) figure = work > 0 ? `Away · ${halfHours(work)}h` : 'Away';
@@ -137,9 +155,17 @@ export function dayCellView(cell: DayCell): DayCellView {
 /** What placing time in a person's day cells reads of their row. */
 export type WorkingRow = Pick<DayViewPersonRow, 'workingDayStartMinute' | 'days'>;
 
-/** A day's working hours, or null when it has none to draw (non-working, unknown, no start). */
-const workingHoursOf = (start: number | null, capacity: number | null | undefined) =>
-  start !== null && capacity != null && capacity > 0 ? { start, length: capacity } : null;
+/**
+ * A day's working window as the api sends it (`DayCell.workingHours`, working-day-lunch ADR-0001
+ * D1: start + capacity + the reserve hour), or null when it has none to draw (non-working,
+ * unknown, after a hidden employment end).
+ */
+const workingHoursOf = (cell: DayCell | undefined) => {
+  const hours = cell?.workingHours;
+  return hours && hours.endMinute > hours.startMinute
+    ? { start: hours.startMinute, length: hours.endMinute - hours.startMinute }
+    : null;
+};
 
 /**
  * The day column under `clientX` and how far into it, on a grid of equal day columns from
@@ -162,20 +188,20 @@ export function dayColumnAt(
 /**
  * Where an instant lies on a person's day columns, in days from the window's first day (0 = its
  * left edge, `days.length` = its right edge), clipped to the window. A day cell is the person's
- * working hours that day — from the working-day start for the day's capacity — so 14:00 on an
- * 09:00–17:00 day lies 5/8 into its cell. A day without working hours (weekend, holiday, an
+ * working hours that day as the api sends them (`DayCell.workingHours`), so 14:00 on an
+ * 09:00–18:00 day lies 5/9 into its cell. A day without working hours (weekend, holiday, an
  * incomplete record) spreads the whole day over its cell.
  */
 export function dayPosition(days: ReadonlyArray<string>, row: WorkingRow): (at: Instant) => number {
   const index = new Map(days.map((date, i) => [date, i]));
-  const capacity = new Map(row.days.map((cell) => [cell.date, cell.capacityMinutes]));
+  const cells = new Map(row.days.map((cell) => [cell.date, cell]));
   const first = days[0] ?? '';
   const last = days[days.length - 1] ?? '';
   return (at) => {
     if (at.date < first) return 0;
     if (at.date > last) return days.length;
     const i = index.get(at.date) ?? 0;
-    const hours = workingHoursOf(row.workingDayStartMinute, capacity.get(at.date));
+    const hours = workingHoursOf(cells.get(at.date));
     const share = hours ? (at.minute - hours.start) / hours.length : at.minute / 1440;
     return i + Math.min(1, Math.max(0, share));
   };
@@ -198,9 +224,9 @@ export function workingHoursScale({
   readonly columns: () => { readonly left: number; readonly width: number } | null;
 }): TimeScale {
   const position = dayPosition(days, row);
-  const capacity = new Map(row.days.map((cell) => [cell.date, cell.capacityMinutes]));
+  const cells = new Map(row.days.map((cell) => [cell.date, cell]));
   const first = days[0] ?? '';
-  const usual = row.days.find((cell) => (cell.capacityMinutes ?? 0) > 0)?.capacityMinutes;
+  const usual = row.days.find((cell) => workingHoursOf(cell) !== null);
   return {
     scale: 'day',
     from: first,
@@ -208,13 +234,10 @@ export function workingHoursScale({
     at: (clientX) => {
       const c = columns();
       if (!c || c.width <= 0 || days.length === 0) return null;
-      // Left of the window it counts days before it (`dayColumnAt`); their capacity is not read,
+      // Left of the window it counts days before it (`dayColumnAt`); their cells are not read,
       // so they take the window's usual working hours.
       const { date, share } = dayColumnAt(days, c, clientX);
-      const hours = workingHoursOf(
-        row.workingDayStartMinute,
-        capacity.get(date) ?? (date < first ? usual : undefined),
-      );
+      const hours = workingHoursOf(cells.get(date) ?? (date < first ? usual : undefined));
       const minute = hours ? hours.start + share * hours.length : share * 1440;
       return { date, minute: Math.min(1439, Math.round(minute)) };
     },
@@ -272,20 +295,21 @@ export const workingDaysIn = (days: ReadonlyArray<DayCell>, from: string, to: st
 
 /**
  * What «New allocation» opens with for days selected in a person's row (BRIEF «Create from the day
- * view», AC-13): the start at the first day's working-day start, the estimate the working hours of
- * the selected days (their capacity). Each is null when the read has none (an incomplete record).
+ * view», AC-13): the start at the first selected working day's window start (else the row's
+ * working-day start), the estimate the selected days' capacity — not their window, which is an
+ * hour longer (working-day-lunch open question 4). Each is null when the read has none (an
+ * incomplete record).
  */
 export function selectionTerms(
   row: WorkingRow,
   from: string,
   to: string,
 ): { readonly startsAtMinute: number | null; readonly estimateMinutes: number | null } {
-  const minutes = workingDaysIn(row.days, from, to).reduce(
-    (sum, d) => sum + (d.capacityMinutes ?? 0),
-    0,
-  );
+  const working = workingDaysIn(row.days, from, to);
+  const minutes = working.reduce((sum, d) => sum + (d.capacityMinutes ?? 0), 0);
+  const window = working.map(workingHoursOf).find((hours) => hours !== null);
   return {
-    startsAtMinute: row.workingDayStartMinute,
+    startsAtMinute: window?.start ?? row.workingDayStartMinute,
     estimateMinutes: minutes > 0 ? minutes : null,
   };
 }

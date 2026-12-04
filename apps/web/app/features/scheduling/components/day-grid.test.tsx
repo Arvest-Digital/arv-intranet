@@ -72,7 +72,8 @@ describe('day view by people (AC-01)', () => {
 
     const overbooked = day('Iryna Bondar, Wed 18 Nov');
     expect(overbooked.textContent).toContain('16/8');
-    expect(overbooked.textContent).toContain('+8h over');
+    // Over its 09:00–18:00 window, not its capacity (working-day-lunch C2).
+    expect(overbooked.textContent).toContain('+7h over');
     expect(within(overbooked).getByText('Overbooked')).toBeTruthy();
   });
 
@@ -179,11 +180,11 @@ describe('day view by project (AC-01b; schedule-effort-allocations T19)', () => 
     expect(totalsOf(/^Annual leave/)).toEqual(['', '', '', '', '1 away', '', '']);
     const atlasRow = document.querySelector('[data-row="Atlas CRM · Olena Kovalenko"]');
     expect(atlasRow?.querySelectorAll('[data-bar]')).toHaveLength(1);
-    // Placed as on the day view by people: Mon 09:00 to 5/8 into Tuesday.
+    // Placed as on the day view by people: Mon 09:00 to 5/9 into Tuesday's 09:00–18:00.
     const bar = screen.getByTitle(
       'CRM discovery 13h estimate, Atlas CRM, Mon 16 Nov 09:00 – Tue 17 Nov 14:00',
     );
-    expect(bar.closest<HTMLElement>('[data-place]')?.dataset.place).toBe('0.000+1.625');
+    expect(bar.closest<HTMLElement>('[data-place]')?.dataset.place).toBe('0.000+1.556');
     expect(bar.closest('[data-row]')?.getAttribute('data-row')).toBe('Atlas CRM · Olena Kovalenko');
   });
 
@@ -307,15 +308,17 @@ describe('week view project rows (D-15, AC-14)', () => {
       'CRM discovery 13h estimate, Atlas CRM, Mon 16 Nov 09:00 – Tue 17 Nov 14:00',
     );
     const place = bar.closest<HTMLElement>('[data-place]');
-    // Mon 09:00 is the left edge of day 0; Tue 14:00 is 5/8 into day 1 of 7.
-    expect(place?.dataset.place).toBe('0.000+1.625');
+    // A cell is the day's window from the api, 09:00–18:00 (working-day-lunch ADR-0001 D1): Mon
+    // 09:00 is the left edge of day 0; Tue 14:00 is 5/9 into day 1 of 7.
+    expect(place?.dataset.place).toBe('0.000+1.556');
     expect(place?.style.left).toBe('0%');
-    expect(place?.style.width).toBe(`${(1.625 / 7) * 100}%`);
-    // A whole 8 h day fills its cell: Thu 19 09:00–17:00 is day 3.
+    expect(place?.style.width).toBe(`${((1 + 5 / 9) / 7) * 100}%`);
+    // An 8 h piece laid out before the reserve hour leaves the last ninth free: Thu 19
+    // 09:00–17:00 is 8/9 of day 3.
     const cobalt = screen.getByTitle(
       'Cobalt billing 8h estimate, Thu 19 Nov 09:00 – Thu 19 Nov 17:00',
     );
-    expect(cobalt.closest<HTMLElement>('[data-place]')?.dataset.place).toBe('3.000+1.000');
+    expect(cobalt.closest<HTMLElement>('[data-place]')?.dataset.place).toBe('3.000+0.889');
   });
 });
 
@@ -327,7 +330,8 @@ describe.each([
   'week view gestures %s at the hour step (AC-09, AC-10; ADR-0003)',
   (_grouping, Grid) => {
     // jsdom has no layout: the first day header is 100 px wide from x = 0, so a day is 100 px and
-    // each 8 h cell is 12.5 px an hour; bar roots are 100 px wide.
+    // each 09:00–18:00 cell (the api's window, working-day-lunch D1) is 100/9 px an hour; bar
+    // roots are 100 px wide.
     const realRect = HTMLElement.prototype.getBoundingClientRect;
     beforeEach(() => {
       stubLayout();
@@ -342,8 +346,8 @@ describe.each([
       vi.unstubAllGlobals();
     });
 
-    /** The pointer at `minute` of day `day` (counted from Mon 16 Nov) of an 09:00–17:00 cell. */
-    const xAt = (day: number, minute: number) => day * 100 + ((minute - 540) / 480) * 100;
+    /** The pointer at `minute` of day `day` (counted from Mon 16 Nov) of an 09:00–18:00 cell. */
+    const xAt = (day: number, minute: number) => day * 100 + ((minute - 540) / 540) * 100;
     const pointer = { pointerId: 1, button: 0, isPrimary: true };
 
     const table = (

@@ -28,7 +28,7 @@ import {
   timeText,
   weekdayDate,
 } from '../allocation';
-import { allocationName, hours, mondayOf, TYPE_LABEL, weekName } from '../board';
+import { allocationName, daysOverText, hours, mondayOf, TYPE_LABEL, weekName } from '../board';
 import type { Notice } from '../gesture';
 import type { AllocationDialogState } from './allocation-dialog';
 import { TypeChip } from './board-cell';
@@ -169,9 +169,12 @@ export function AllocationPopover({
   const target = { allocation, employeeName, employmentEnd };
   // Work is a start plus an estimate laid out to a computed end (D-01); leave stays whole days.
   const effort = allocation.away ? null : effortOf(allocation);
+  // Names the days over their window (working-day-lunch C2), never allocated − capacity: a week
+  // over only by its days would read «0h over capacity».
+  const overDays = cell ? daysOverText(cell) : null;
   const over =
     cell?.state === 'overbooked' && cell.capacityMinutes !== null
-      ? `${firstName(employeeName)} is ${hours(cell.allocatedMinutes - cell.capacityMinutes)}h over capacity in ${weekName(week)} (${hours(cell.allocatedMinutes)}/${hours(cell.capacityMinutes)}).`
+      ? `${firstName(employeeName)} is overbooked in ${weekName(week)} (${hours(cell.allocatedMinutes)}/${hours(cell.capacityMinutes)})${overDays ? `: ${overDays}` : ''}.`
       : null;
   return (
     <Popover>

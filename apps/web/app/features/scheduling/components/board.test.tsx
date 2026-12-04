@@ -66,7 +66,7 @@ describe('board by people', () => {
       expect(c.textContent).toContain(labels[c.getAttribute('data-state') ?? '']);
     }
     expect(cells[4]?.textContent).toContain('48/40');
-    expect(cells[4]?.textContent).toContain('+8h over');
+    expect(cells[4]?.textContent).toContain('Wed +4h');
     expect(cells[1]?.textContent).toContain('Away · 2d');
     expect(cells[7]?.textContent).toContain('Capacity unknown');
   });
@@ -304,7 +304,7 @@ describe('board editing (US-03)', () => {
     // AC-07: who changed it last; the week's overbooking from the cell.
     expect(within(details).getByText('Marko Ivanov · 10 Nov 2026, 09:00')).toBeTruthy();
     expect(
-      within(details).getByText('Taras is 8h over capacity in W47 2026 (48/40).'),
+      within(details).getByText('Taras is overbooked in W47 2026 (48/40): Wed +4h.'),
     ).toBeTruthy();
     await user.click(within(details).getByRole('button', { name: 'Edit' }));
     expect(open).toHaveBeenCalledWith(
@@ -313,6 +313,40 @@ describe('board editing (US-03)', () => {
         target: expect.objectContaining({ employeeName: 'Taras Melnyk' }),
       }),
     );
+  });
+
+  it('names the days over their window in the details, never «0h over capacity» (working-day-lunch C2)', async () => {
+    // 40/40 with a 10h Wednesday: over by its day only, 1h above its 09:00–18:00 window.
+    const b = board([
+      row(
+        2,
+        'Taras Melnyk',
+        [
+          {
+            ...cell(W47, 'overbooked', 40, 40),
+            overbookedDays: ['2026-11-18'],
+            daysOver: [
+              { date: '2026-11-18', capacityMinutes: 480, allocatedMinutes: 600, overMinutes: 60 },
+            ],
+          },
+        ],
+        [allocation(COBALT, [[W47, 40]])],
+      ),
+    ]);
+    renderAt(
+      <AllocationEditingContext.Provider value={editing(vi.fn())}>
+        <PeopleGrid board={boardByPerson(b)} currentMonday={W47} />
+      </AllocationEditingContext.Provider>,
+    );
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole('button', { name: /^Cobalt billing 40h estimate, .*\. Open details$/ }),
+    );
+    const details = await screen.findByRole('dialog', { name: 'Cobalt billing' });
+    expect(
+      within(details).getByText('Taras is overbooked in W47 2026 (40/40): Wed +1h.'),
+    ).toBeTruthy();
+    expect(within(details).queryByText(/0h over/)).toBeNull();
   });
 
   it('offers Edit and Remove on an ended allocation in a past week (owner rulings 2026-12-03 and 2026-12-04, D-09, AC-06)', async () => {

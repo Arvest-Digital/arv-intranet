@@ -29,6 +29,24 @@ describe('dayCellView', () => {
     expect(view.description).toBe('Overbooked · away · 4h of work · +4h over');
   });
 
+  it('reads a 9h day of 8h capacity as fully booked, not overbooked (working-day-lunch C2)', () => {
+    // The api judges a day against its window (capacity + the reserve hour): 9/8 is not over.
+    const view = dayCellView(dayCell('2026-11-17', 'partly-booked', 9, 8));
+    expect(view).toMatchObject({ kind: 'fully-booked', figure: '9/8', note: null, fill: 100 });
+    expect(view.description).toBe('Fully booked · 9h of 8h');
+  });
+
+  it('gives the hours over the window, not over capacity, on a day above it (C2)', () => {
+    const view = dayCellView(dayCell('2026-11-17', 'overbooked', 10, 8));
+    expect(view).toMatchObject({ kind: 'overbooked', figure: '10/8', note: '+1h over' });
+    // A sliver over the window never reads «+0h over».
+    const sliver = dayCellView({
+      ...dayCell('2026-11-17', 'overbooked', 9, 8),
+      allocatedMinutes: 555,
+    });
+    expect(sliver.note).toBe('+0.5h over');
+  });
+
   it('reads leave alone as away, with no figures', () => {
     const view = dayCellView(dayCell('2026-11-26', 'partly-booked', 8, 8, true));
     expect(view).toMatchObject({ kind: 'away', figure: 'Away', note: null });
@@ -64,27 +82,35 @@ describe('projectDayTotals (AC-01b; schedule-effort-allocations T19)', () => {
 
 // schedule-effort-allocations T17: bars at hour precision in day cells of working hours.
 
-/** Mon 16 – Sun 22 Nov: Mon–Fri 8 h from 09:00, the weekend off. */
+/**
+ * Mon 16 – Sun 22 Nov: Mon–Fri 8 h from 09:00, the weekend off. The api sends each day's window,
+ * capacity + the reserve hour (working-day-lunch ADR-0001 D1): 09:00–18:00.
+ */
 const WEEK = DAYS.slice(0, 7);
 const row = (start: number | null = 540) => ({
   workingDayStartMinute: start,
-  days: WEEK.map((date, i) => dayCell(date, i < 5 ? 'free' : 'non-working', 0, i < 5 ? 8 : 0)),
+  days: WEEK.map((date, i) => ({
+    ...dayCell(date, i < 5 ? 'free' : 'non-working', 0, i < 5 ? 8 : 0),
+    workingHours: i < 5 && start !== null ? { startMinute: start, endMinute: start + 540 } : null,
+  })),
 });
 const at = (date: string, minute: number) => ({ date, minute });
 
 describe('dayPosition', () => {
-  it('draws a day cell as the working hours: 14:00 of an 09:00–17:00 day is 5/8 in (AC-09)', () => {
+  it('draws a day cell as the working window: 14:00 of an 09:00–18:00 day is 5/9 in (AC-09)', () => {
     const position = dayPosition(WEEK, row());
     expect(position(at('2026-11-16', 540))).toBe(0);
-    expect(position(at('2026-11-17', 840))).toBe(1 + 5 / 8);
-    expect(position(at('2026-11-17', 1020))).toBe(2);
+    expect(position(at('2026-11-17', 840))).toBe(1 + 5 / 9);
+    // The reserve hour is inside the cell: 17:00 is 8/9 in, 18:00 its right edge.
+    expect(position(at('2026-11-17', 1020))).toBe(1 + 8 / 9);
+    expect(position(at('2026-11-17', 1080))).toBe(2);
     // Before and after the working hours: the cell's edges.
     expect(position(at('2026-11-18', 0))).toBe(2);
     expect(position(at('2026-11-18', 1440))).toBe(3);
   });
 
   it('follows the person’s own start, and spreads a day without working hours over its cell', () => {
-    expect(dayPosition(WEEK, row(480))(at('2026-11-16', 720))).toBe(0.5);
+    expect(dayPosition(WEEK, row(480))(at('2026-11-16', 750))).toBe(0.5);
     // Saturday has no working hours: the whole day.
     expect(dayPosition(WEEK, row())(at('2026-11-21', 720))).toBe(5.5);
     // An incomplete record has no start: whole days too.
@@ -98,7 +124,7 @@ describe('dayPosition', () => {
     const after = { startsAt: at('2026-11-30', 540), endsAt: at('2026-12-01', 600) };
     expect(hourPlace(position, after)).toBeNull();
     const inside = { startsAt: at('2026-11-16', 540), endsAt: at('2026-11-17', 840) };
-    expect(hourPlace(position, inside)).toEqual({ start: 0, span: 1 + 5 / 8 });
+    expect(hourPlace(position, inside)).toEqual({ start: 0, span: 1 + 5 / 9 });
   });
 
   it('outlines the part from the first marked piece (AC-08)', () => {
@@ -106,12 +132,12 @@ describe('dayPosition', () => {
     const piece = (date: string, needsAttention: boolean | null) => ({
       date,
       startMinute: 540,
-      endMinute: 1020,
+      endMinute: 1080,
       needsAttention,
     });
     const bar = {
       startsAt: at('2026-11-16', 540),
-      endsAt: at('2026-11-17', 1020),
+      endsAt: at('2026-11-17', 1080),
       pieces: [piece('2026-11-16', false), piece('2026-11-17', true)],
     };
     expect(hourOverflowShare(position, bar)).toEqual({ left: 0.5 });
@@ -132,27 +158,29 @@ describe('workingHoursScale', () => {
   it('steps by the hour and reads the pointer against the working hours (D-13)', () => {
     expect(scale.scale).toBe('day');
     expect([scale.from, scale.weeks]).toEqual(['2026-11-16', 1]);
-    // Half-way through Tuesday is 13:00 of an 09:00–17:00 day.
-    expect(scale.at(150)).toEqual(at('2026-11-17', 780));
+    // Half-way through Tuesday is 13:30 of an 09:00–18:00 day.
+    expect(scale.at(150)).toEqual(at('2026-11-17', 810));
+    // The right edge of Monday's cell reads 18:00, the window's end (AC-08).
+    expect(scale.at(99.99)).toEqual(at('2026-11-16', 1080));
     // Saturday: the whole day.
     expect(scale.at(550)).toEqual(at('2026-11-21', 720));
   });
 
   it('reads the pointer left of the window as days before it, at the usual working hours', () => {
-    // Half a column before Monday: the Sunday before, read as 09:00–17:00 → 13:00.
-    expect(scale.at(-50)).toEqual(at('2026-11-15', 780));
-    // A column and a quarter before Monday: three quarters into Saturday, 15:00.
-    expect(scale.at(-125)).toEqual(at('2026-11-14', 900));
+    // Half a column before Monday: the Sunday before, read as 09:00–18:00 → 13:30.
+    expect(scale.at(-50)).toEqual(at('2026-11-15', 810));
+    // A column and a quarter before Monday: three quarters into Saturday, 15:45.
+    expect(scale.at(-125)).toEqual(at('2026-11-14', 945));
   });
 
   it('draws a span where the grid places it', () => {
-    const span = { startsAt: at('2026-11-16', 540), endsAt: at('2026-11-17', 840) };
-    expect(scale.extent(span)).toEqual({ left: 0, right: 162.5 });
+    const span = { startsAt: at('2026-11-16', 540), endsAt: at('2026-11-17', 810) };
+    expect(scale.extent(span)).toEqual({ left: 0, right: 150 });
   });
 });
 
 describe('selectionTerms (AC-13)', () => {
-  it('starts at the first day’s working-day start with the selected days’ working hours', () => {
+  it('starts at the first day’s window start with the selected days’ capacity, not their window (open question 4)', () => {
     expect(selectionTerms(row(), '2026-11-17', '2026-11-19')).toEqual({
       startsAtMinute: 540,
       estimateMinutes: 24 * 60,

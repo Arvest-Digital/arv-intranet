@@ -185,7 +185,8 @@ describe('cell view', () => {
       ['Free', '0/40', null],
       ['Partly booked', '24/40', null],
       ['Fully booked', '40/40', null],
-      ['Overbooked', '48/40', '+8h over'],
+      // No day named: the note never reads allocated − capacity (working-day-lunch C2).
+      ['Overbooked', '48/40', null],
       ['Non-working', '—', null],
       ['Incomplete record', '?', 'Capacity unknown'],
       ['Needs attention', '16/0', 'Past end date'],
@@ -214,8 +215,20 @@ describe('cell view', () => {
     ]);
     expect(wed.description).toBe('Overbooked · 40h of 40h · Over on Wed');
     expect(fri.description).toBe('Overbooked · 28h of 40h · Over on Fri');
-    // A week over its own capacity keeps its hours over, whatever its days.
-    expect(over(48, ['2026-11-18']).note).toBe('+8h over');
+    // Above capacity, the note still names the days (working-day-lunch C2: allocated − capacity
+    // is not the hours over the threshold).
+    expect(over(48, ['2026-11-18']).note).toBe('Over on Wed');
+  });
+
+  it('reads a full week of five 9h days as fully booked, not overbooked (working-day-lunch C2)', () => {
+    // The api judges a week against capacity + the reserve hour per working day: 45/40 is not over.
+    const view = cellView(cell(W47, 'partly-booked', 45, 40));
+    expect([view.label, view.figure, view.note, view.fill]).toEqual([
+      'Fully booked',
+      '45/40',
+      null,
+      100,
+    ]);
   });
 
   it('names each overbooked day with its hours over, as design V3 «Wed +8h» (T34)', () => {
@@ -240,8 +253,9 @@ describe('cell view', () => {
     expect(
       over(36, [dayOver('2026-11-16', 1), dayOver('2026-11-18', 1), dayOver('2026-11-20', 1)]).note,
     ).toBe('Over on 3 days');
-    // A week over by its total still reads its own hours over.
-    expect(over(48, [dayOver('2026-11-18', 8)]).note).toBe('+8h over');
+    // A week above its total reads its days' hours over their windows, not allocated − capacity
+    // (working-day-lunch C2): a 46/40 week with a 10h Wednesday is «Wed +1h», never «+6h over».
+    expect(over(46, [dayOver('2026-11-18', 1)]).note).toBe('Wed +1h');
     // A sliver over rounds up, never «+0h»; an exact tenth stays as it is.
     expect(over(40, [dayOver('2026-11-18', 2 / 60)]).note).toBe('Wed +0.1h');
     expect(over(40, [dayOver('2026-11-18', 0.5)]).note).toBe('Wed +0.5h');

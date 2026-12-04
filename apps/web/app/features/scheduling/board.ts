@@ -309,7 +309,7 @@ export type CellView = {
   readonly label: string;
   /** «24/40», «0/40», «—» (non-working) or «?» (capacity unknown). */
   readonly figure: string;
-  /** «+8h over», «Wed +8h», «Over on 3 days», «Capacity unknown», «Past end date». */
+  /** «Wed +1h», «Wed +1h, Fri +2h», «Over on 3 days», «Capacity unknown», «Past end date». */
   readonly note: string | null;
   /** «Away · 3d». */
   readonly away: string | null;
@@ -323,22 +323,36 @@ export type CellView = {
 const hoursOverText = (minutes: number) => hours(Math.ceil(minutes / 6) * 6);
 
 /**
- * The note of a week overbooked only by its days (schedule-daily-view AC-06): its own hours are
- * within capacity, so it names the days and their hours over instead (design V3): «Wed +8h»,
- * «Wed +8h, Fri +2h», «Over on 3 days». Without the days' hours (an older read) it names the days
- * alone: «Over on Wed».
+ * A week's overbooked days and the hours each lies above its window, as the api judges them
+ * (`daysOver[].overMinutes`, working-day-lunch ADR-0001 C2): «Wed +1h, Fri +2h». Without the days'
+ * hours (an older read) the days alone: «Wed, Fri». Null when the read names no day.
  */
-const overOnDays = (cell: BoardCell): string | null => {
+export const daysOverText = (cell: BoardCell): string | null => {
   const days = cell.overbookedDays ?? [];
   if (days.length === 0) return null;
-  if (days.length > 2) return `Over on ${days.length} days`;
   const over = new Map((cell.daysOver ?? []).map((day) => [day.date, day.overMinutes]));
   if (days.every((day) => over.has(day))) {
     return days
       .map((day) => `${weekdayShort(day)} +${hoursOverText(over.get(day) ?? 0)}h`)
       .join(', ');
   }
-  return `Over on ${days.map(weekdayShort).join(', ')}`;
+  return days.map(weekdayShort).join(', ');
+};
+
+/**
+ * The note of an overbooked week (schedule-daily-view AC-06, design V3; working-day-lunch C2):
+ * the days over their window and by how much, «Wed +1h», «Wed +1h, Fri +2h», or «Over on 3 days»
+ * past two. Under C2 a week is above its threshold (capacity + the reserve hour per day with
+ * capacity) only when one of its days is above its window, so the days carry the whole story;
+ * allocated − capacity is not the hours over (a full 45/40 week is not overbooked at all). Without
+ * the days' hours (an older read): «Over on Wed».
+ */
+const overOnDays = (cell: BoardCell): string | null => {
+  const days = cell.overbookedDays ?? [];
+  if (days.length === 0) return null;
+  if (days.length > 2) return `Over on ${days.length} days`;
+  const text = daysOverText(cell) ?? '';
+  return text.includes('+') ? text : `Over on ${text}`;
 };
 
 export function cellView(cell: BoardCell): CellView {
@@ -359,12 +373,7 @@ export function cellView(cell: BoardCell): CellView {
     figure = '?';
     note = 'Capacity unknown';
   }
-  if (kind === 'overbooked' && cell.capacityMinutes !== null) {
-    note =
-      cell.allocatedMinutes > cell.capacityMinutes
-        ? `+${hours(cell.allocatedMinutes - cell.capacityMinutes)}h over`
-        : overOnDays(cell);
-  }
+  if (kind === 'overbooked' && cell.capacityMinutes !== null) note = overOnDays(cell);
   if (kind === 'needs-attention') note = 'Past end date';
   const fill =
     cell.capacityMinutes && cell.capacityMinutes > 0
