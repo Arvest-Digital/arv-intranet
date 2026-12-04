@@ -528,7 +528,7 @@ export function BarRows<T>({
  * with its state in text and icon, QS-7), then one row per project with allocations in the window
  * and its bars across the weeks, then the leave row. Always expanded.
  */
-function PersonRows({
+export function PersonRows({
   row,
   board,
   currentMonday,

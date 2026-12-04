@@ -416,7 +416,9 @@ export function GestureBar({
   children: (keys: GestureKeyProps) => React.ReactNode;
 }) {
   const controls = useGestureControls();
-  if (!controls) return <>{children({})}</>;
+  const editing = useAllocationEditing();
+  // Where leave stays as it is (own-schedule-editing AC-08), a leave bar is a plain bar.
+  if (!controls || (target.leave && editing?.leaveStatic)) return <>{children({})}</>;
   return (
     <GestureBarIsland controls={controls} target={target} rowScale={scale}>
       {children}

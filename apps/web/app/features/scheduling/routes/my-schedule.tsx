@@ -30,6 +30,7 @@ import {
   READ_ONLY_NOTE,
 } from '../components/my-schedule';
 import { MyTimelineList } from '../components/my-timeline-list';
+import { NewOwnAllocationButton, OwnScheduleEditing } from '../components/own-schedule-editing';
 import { nothingOn, TimelineGrid, TimelineLegend } from '../components/timeline-grid';
 import { getMyDayView, getMyTimeline, schedulingGateway } from '../scheduling.server';
 import { dayNav, myTimelineHref, timelineDayName } from '../timeline';
@@ -293,60 +294,75 @@ export default function MyScheduleRoute({ loaderData }: Route.ComponentProps) {
     const nav = windowNav(today, view.from, weeks);
     const team = view.row.employee.team?.name ?? 'No team';
     return (
-      <main className="flex flex-col gap-4">
-        <Heading>
-          {view.row.employee.fullName} · {team}
-          <span className="sm:hidden"> · read-only</span>
-        </Heading>
-        <div className="flex flex-wrap items-center gap-1">
-          <ZoomSwitch
-            zoom="day"
-            from={view.from}
-            today={today}
-            day={timelineDayOf(today, view.from, view.weeks.length)}
-          />
-          <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />
-          <WindowSteps
-            nav={nav}
-            href={(from) => myDayHref({ from, weeks: params.weeks })}
-            label={windowLabel(view.weeks)}
-          />
-          <Segmented
-            label="Zoom: number of week columns"
-            className="ml-2 max-sm:hidden"
-            options={Array.from({ length: MAX_DAY_WEEKS }, (_, i) => i + 1).map((n) => ({
-              key: String(n),
-              label: n === 1 ? '1 week' : `${n} weeks`,
-              href: myDayHref({
-                from: params.from === null ? null : clampFrom(today, params.from, n),
-                weeks: n,
-              }),
-              active: weeks === n,
-            }))}
-          />
-        </div>
-        <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:hidden">
-          {/* Read only, so nothing inside takes the focus: the region itself is the tab stop
-              that lets the keyboard scroll it (WCAG 2.1.1). */}
-          <section
-            aria-label="My days"
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region needs a tab stop
-            tabIndex={0}
-            className="overflow-x-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
-          >
-            <MyDayGrid view={view} today={today} />
-          </section>
-          <BoardLegend showAttention={false} zoom="day" />
-        </div>
-        <div className="sm:hidden">
-          <MyDayCards view={view} today={today} />
-        </div>
-        <div className="max-sm:hidden">
-          <MyAllocations
-            schedule={{ projects: view.row.projects, leave: view.row.leave, weeks: view.weeks }}
-          />
-        </div>
-      </main>
+      <OwnScheduleEditing
+        canEdit={view.canEdit}
+        employee={view.row.employee}
+        projectOptions={view.projectOptions}
+        today={today}
+      >
+        {(notice) => (
+          <main className="flex flex-col gap-4">
+            <Heading>
+              {view.row.employee.fullName} · {team}
+              <span className="sm:hidden"> · read-only</span>
+            </Heading>
+            {notice}
+            <div className="flex flex-wrap items-center gap-1">
+              <ZoomSwitch
+                zoom="day"
+                from={view.from}
+                today={today}
+                day={timelineDayOf(today, view.from, view.weeks.length)}
+              />
+              <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />
+              <WindowSteps
+                nav={nav}
+                href={(from) => myDayHref({ from, weeks: params.weeks })}
+                label={windowLabel(view.weeks)}
+              />
+              <Segmented
+                label="Zoom: number of week columns"
+                className="ml-2 max-sm:hidden"
+                options={Array.from({ length: MAX_DAY_WEEKS }, (_, i) => i + 1).map((n) => ({
+                  key: String(n),
+                  label: n === 1 ? '1 week' : `${n} weeks`,
+                  href: myDayHref({
+                    from: params.from === null ? null : clampFrom(today, params.from, n),
+                    weeks: n,
+                  }),
+                  active: weeks === n,
+                }))}
+              />
+              <NewOwnAllocationButton className="ml-auto max-sm:hidden" />
+            </div>
+            <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:hidden">
+              {/* Read only, nothing inside takes the focus: the region itself is the tab stop that
+              lets the keyboard scroll it (WCAG 2.1.1). Editable, its days and bars do. */}
+              <section
+                aria-label="My days"
+                tabIndex={view.canEdit ? undefined : 0}
+                className="overflow-x-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
+              >
+                <MyDayGrid view={view} today={today} />
+              </section>
+              <BoardLegend showAttention={false} zoom="day" />
+            </div>
+            <div className="sm:hidden">
+              <MyDayCards view={view} today={today} />
+            </div>
+            <div className="max-sm:hidden">
+              <MyAllocations
+                schedule={{
+                  projects: view.row.projects,
+                  leave: view.row.leave,
+                  weeks: view.weeks,
+                  canEdit: view.canEdit,
+                }}
+              />
+            </div>
+          </main>
+        )}
+      </OwnScheduleEditing>
     );
   }
 
@@ -356,38 +372,49 @@ export default function MyScheduleRoute({ loaderData }: Route.ComponentProps) {
   const team = schedule.employee.team?.name ?? 'No team';
 
   return (
-    <main className="flex flex-col gap-4">
-      <Heading>
-        {schedule.employee.fullName} · {team}
-        <span className="sm:hidden"> · read-only</span>
-      </Heading>
-      <div className="flex flex-wrap items-center gap-1">
-        <ZoomSwitch
-          zoom="week"
-          from={schedule.from}
-          today={today}
-          day={timelineDayOf(today, schedule.from, schedule.weeks.length)}
-        />
-        <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />
-        <WindowSteps
-          nav={nav}
-          href={(from) => myScheduleHref({ from, weeks })}
-          label={windowLabel(schedule.weeks)}
-        />
-      </div>
-      <div className="flex flex-col gap-2 max-sm:hidden">
-        <MyWeekStrip schedule={schedule} currentMonday={currentMonday} />
-        <div className="overflow-hidden rounded-lg border border-border [&>footer]:border-t-0">
-          <BoardLegend showAttention={false} />
-        </div>
-      </div>
-      <div className="sm:hidden">
-        <MyWeekCards schedule={schedule} currentMonday={currentMonday} />
-      </div>
-      <div className="max-sm:hidden">
-        <MyAllocations schedule={schedule} />
-      </div>
-    </main>
+    <OwnScheduleEditing
+      canEdit={schedule.canEdit}
+      employee={schedule.employee}
+      projectOptions={schedule.projectOptions}
+      today={today}
+    >
+      {(notice) => (
+        <main className="flex flex-col gap-4">
+          <Heading>
+            {schedule.employee.fullName} · {team}
+            <span className="sm:hidden"> · read-only</span>
+          </Heading>
+          {notice}
+          <div className="flex flex-wrap items-center gap-1">
+            <ZoomSwitch
+              zoom="week"
+              from={schedule.from}
+              today={today}
+              day={timelineDayOf(today, schedule.from, schedule.weeks.length)}
+            />
+            <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />
+            <WindowSteps
+              nav={nav}
+              href={(from) => myScheduleHref({ from, weeks })}
+              label={windowLabel(schedule.weeks)}
+            />
+            <NewOwnAllocationButton className="ml-auto max-sm:hidden" />
+          </div>
+          <div className="flex flex-col gap-2 max-sm:hidden">
+            <MyWeekStrip schedule={schedule} currentMonday={currentMonday} />
+            <div className="overflow-hidden rounded-lg border border-border [&>footer]:border-t-0">
+              <BoardLegend showAttention={false} />
+            </div>
+          </div>
+          <div className="sm:hidden">
+            <MyWeekCards schedule={schedule} currentMonday={currentMonday} />
+          </div>
+          <div className="max-sm:hidden">
+            <MyAllocations schedule={schedule} />
+          </div>
+        </main>
+      )}
+    </OwnScheduleEditing>
   );
 }
 

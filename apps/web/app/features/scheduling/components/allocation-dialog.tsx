@@ -108,6 +108,7 @@ const PROJECT_GROUPS = ['client', 'internal', 'bench', 'training'] as const;
 export function AllocationDialog({
   state,
   resources,
+  person,
   projects,
   today,
   onOpenChange,
@@ -117,7 +118,15 @@ export function AllocationDialog({
 }: {
   state: AllocationDialogState | null;
   resources: ReadonlyArray<Resource>;
-  /** Every project the viewer may see; only open work projects are offered. */
+  /**
+   * The one person «New allocation» books, shown instead of the person picker (the own schedule,
+   * own-schedule-editing AC-03). Absent on the board, where `resources` are offered.
+   */
+  person?: Resource;
+  /**
+   * Every project the viewer may see; only open work projects are offered, and only those not
+   * closed before the start date when the option carries its close date.
+   */
   projects: ReadonlyArray<FilterOption>;
   today: string;
   onOpenChange: (open: boolean) => void;
@@ -144,6 +153,7 @@ export function AllocationDialog({
           <FormBody
             state={state}
             resources={resources}
+            person={person}
             projects={projects}
             today={today}
             onDone={done}
@@ -188,10 +198,11 @@ type FormValues = {
 function initialValues(
   state: Exclude<AllocationDialogState, { mode: 'remove' }>,
   today: string,
+  person: Resource | undefined,
 ): FormValues {
   if (state.mode === 'create') {
     return {
-      employeeId: state.employeeId ?? '',
+      employeeId: person?.id ?? state.employeeId ?? '',
       projectId: state.projectId ?? '',
       startsOn: state.startsOn ?? today,
       startsAt: state.startsAtMinute == null ? '' : clockText(state.startsAtMinute),
@@ -217,6 +228,7 @@ function initialValues(
 function FormBody({
   state,
   resources,
+  person,
   projects,
   today,
   onDone,
@@ -225,6 +237,7 @@ function FormBody({
 }: {
   state: Exclude<AllocationDialogState, { mode: 'remove' }>;
   resources: ReadonlyArray<Resource>;
+  person?: Resource | undefined;
   projects: ReadonlyArray<FilterOption>;
   today: string;
   onDone: (message: string) => void;
@@ -234,7 +247,7 @@ function FormBody({
   const fetcher = useFetcher<AllocationActionResult>();
   const editing = state.mode === 'edit' ? state.target : null;
   const effort = editing ? effortOf(editing.allocation) : null;
-  const [values, setValues] = useState<FormValues>(() => initialValues(state, today));
+  const [values, setValues] = useState<FormValues>(() => initialValues(state, today, person));
   const [version, setVersion] = useState(editing?.allocation.version ?? 0);
   const [view, setView] = useState<'form' | 'confirm' | 'conflict' | 'saved'>('form');
   const [checked, setChecked] = useState<FieldErrors | null>(null);
@@ -244,6 +257,16 @@ function FormBody({
     setValues((v) => ({ ...v, ...patch }));
     setChecked(null);
   };
+
+  // Open work projects; one closing before the start date is not offered (own-schedule-editing
+  // AC-03). A chosen project the start date rules out counts as none chosen.
+  const workProjects = projects.filter(
+    (p) =>
+      p.status !== 'closed' &&
+      p.type !== 'leave' &&
+      (p.closeDate == null || !isIsoDate(values.startsOn) || p.closeDate >= values.startsOn),
+  );
+  const offered = workProjects.some((p) => p.id === values.projectId);
 
   // The computed end before saving (AC-01; open question 13): asked once the terms check out.
   const typed = workTerms(values);
@@ -256,7 +279,7 @@ function FormBody({
           startsAtMinute: typed.terms.startsAtMinute,
           estimateMinutes: typed.terms.estimateMinutes,
         }
-      : values.employeeId && values.projectId
+      : values.employeeId && offered
         ? {
             employeeId: values.employeeId,
             projectId: values.projectId,
@@ -277,7 +300,7 @@ function FormBody({
 
   const resource = editing
     ? { fullName: editing.employeeName }
-    : resources.find((r) => r.id === values.employeeId);
+    : (person ?? resources.find((r) => r.id === values.employeeId));
   const personName = resource?.fullName ?? 'the person';
   const project = editing
     ? editing.allocation.project
@@ -333,7 +356,7 @@ function FormBody({
     const terms = workTerms(values);
     const errors: FieldErrors = {
       ...(editing || values.employeeId ? {} : { employeeId: [ALLOCATION_MESSAGE.employee] }),
-      ...(editing || values.projectId ? {} : { projectId: [ALLOCATION_MESSAGE.project] }),
+      ...(editing || offered ? {} : { projectId: [ALLOCATION_MESSAGE.project] }),
       ...(terms.ok ? {} : terms.errors),
     };
     if (Object.keys(errors).length > 0) {
@@ -422,7 +445,6 @@ function FormBody({
     'aria-describedby': `${fid(field)}-message`,
     ...(errors[field]?.length ? { 'aria-invalid': true } : {}),
   });
-  const workProjects = projects.filter((p) => p.status !== 'closed' && p.type !== 'leave');
   const banners: ReadonlyArray<{ kind: 'info' | 'error'; text: string }> = [
     ...(closed ? [{ kind: 'error' as const, text: ALLOCATION_MESSAGE.closed(closed.name) }] : []),
     ...(editing?.allocation.needsAttention && editing.employmentEnd
@@ -493,41 +515,59 @@ function FormBody({
         </>
       ) : (
         <>
-          <FieldShell
-            label="Resource"
-            htmlFor={fid('employeeId')}
-            messageId={`${fid('employeeId')}-message`}
-            errors={errors.employeeId}
-          >
-            <Select
-              items={resources.map((r) => ({ value: r.id, label: r.fullName }))}
-              value={values.employeeId || null}
-              onValueChange={(value) => set({ employeeId: String(value ?? '') })}
+          {person ? (
+            <ReadOnlyField label="Resource">
+              <Avatar name={person.fullName} />
+              <span className="truncate">{person.fullName}</span>
+              <span className="ml-auto text-xs text-muted-foreground">{person.team}</span>
+            </ReadOnlyField>
+          ) : (
+            <FieldShell
+              label="Resource"
+              htmlFor={fid('employeeId')}
+              messageId={`${fid('employeeId')}-message`}
+              errors={errors.employeeId}
             >
-              <SelectTrigger id={fid('employeeId')} {...describe('employeeId')} className="w-full">
-                <SelectValue placeholder="Choose a person" />
-              </SelectTrigger>
-              <SelectContent>
-                {resources.map((r) => (
-                  <SelectItem key={r.id} value={r.id}>
-                    <Avatar name={r.fullName} />
-                    <span className="truncate">{r.fullName}</span>
-                    <span className="ml-auto text-xs text-muted-foreground">{r.team}</span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </FieldShell>
+              <Select
+                items={resources.map((r) => ({ value: r.id, label: r.fullName }))}
+                value={values.employeeId || null}
+                onValueChange={(value) => set({ employeeId: String(value ?? '') })}
+              >
+                <SelectTrigger
+                  id={fid('employeeId')}
+                  {...describe('employeeId')}
+                  className="w-full"
+                >
+                  <SelectValue placeholder="Choose a person" />
+                </SelectTrigger>
+                <SelectContent>
+                  {resources.map((r) => (
+                    <SelectItem key={r.id} value={r.id}>
+                      <Avatar name={r.fullName} />
+                      <span className="truncate">{r.fullName}</span>
+                      <span className="ml-auto text-xs text-muted-foreground">{r.team}</span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </FieldShell>
+          )}
           <FieldShell
             label="Project"
             htmlFor={fid('projectId')}
             messageId={`${fid('projectId')}-message`}
             errors={errors.projectId}
-            hint="Only open projects are listed. Leave is booked with «Book leave»."
+            hint={
+              person === undefined
+                ? 'Only open projects are listed. Leave is booked with «Book leave».'
+                : workProjects.length === 0
+                  ? 'No project you can book is open on this date. Whoever manages projects can add you to one.'
+                  : 'Only projects you can book that are open on the start date are listed.'
+            }
           >
             <Select
               items={workProjects.map((p) => ({ value: p.id, label: p.name }))}
-              value={values.projectId || null}
+              value={offered ? values.projectId : null}
               onValueChange={(value) => set({ projectId: String(value ?? '') })}
             >
               <SelectTrigger id={fid('projectId')} {...describe('projectId')} className="w-full">

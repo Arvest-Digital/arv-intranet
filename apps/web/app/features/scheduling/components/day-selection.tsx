@@ -76,6 +76,8 @@ type DaySelection = {
   readonly focus: (row: string, date: string) => void;
   readonly clear: () => void;
   readonly start: (kind: 'allocation' | 'leave') => void;
+  /** «Book leave» is offered too (not where leave stays as it is, own-schedule-editing AC-08). */
+  readonly leave: boolean;
   /** The open menu (rendered in a portal, outside the row). */
   readonly menu: React.RefObject<HTMLDivElement | null>;
 };
@@ -153,7 +155,17 @@ export function DaySelectionScope({ children }: { children: React.ReactNode }) {
   const value = useMemo<DaySelection | null>(
     () =>
       enabled && editing
-        ? { today: editing.today, selection, focused, select, focus, clear, start, menu }
+        ? {
+            today: editing.today,
+            selection,
+            focused,
+            select,
+            focus,
+            clear,
+            start,
+            leave: !editing.leaveStatic,
+            menu,
+          }
         : null,
     [enabled, editing, selection, focused, select, focus, clear, start],
   );
@@ -291,6 +303,7 @@ export function DaySelectCell({
           menuRef={ctx.menu}
           anchor={buttonRef}
           onStart={ctx.start}
+          leave={ctx.leave}
           onCancel={() => {
             const row = buttonRef.current?.closest('tr');
             ctx.clear();
@@ -318,12 +331,15 @@ function DaySelectionMenu({
   anchor,
   heading,
   onStart,
+  leave,
   onCancel,
 }: {
   menuRef: React.RefObject<HTMLDivElement | null>;
   anchor: React.RefObject<HTMLButtonElement | null>;
   heading: string;
   onStart: (kind: 'allocation' | 'leave') => void;
+  /** Offer «Book leave» next to «New allocation». */
+  leave: boolean;
   /** Cancels the selection and returns the focus to its last day. */
   onCancel: () => void;
 }) {
@@ -353,14 +369,16 @@ function DaySelectionMenu({
             <PlusIcon aria-hidden="true" />
             New allocation
           </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            aria-haspopup="dialog"
-            onClick={() => onStart('leave')}
-          >
-            Book leave
-          </Button>
+          {leave ? (
+            <Button
+              size="sm"
+              variant="outline"
+              aria-haspopup="dialog"
+              onClick={() => onStart('leave')}
+            >
+              Book leave
+            </Button>
+          ) : null}
         </div>
         <p className="text-xs text-muted-foreground">
           <kbd className="rounded border border-border px-1 font-mono text-[11px] text-foreground">

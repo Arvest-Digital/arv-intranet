@@ -12,7 +12,7 @@ import { cn } from '~/shared/lib/utils';
 import { dayCellView, halfHours } from '../day-view';
 import { timelineDayName, timeSpanText } from '../timeline';
 import { StateIcon } from './board-cell';
-import { leaveName, projectDay, READ_ONLY_NOTE } from './my-schedule';
+import { leaveName, phoneNote, projectDay } from './my-schedule';
 import { MarkIcon, TIMELINE_MARK_LABEL, type TimelineMark } from './timeline-grid';
 
 /** A mark with its icon and its words, never colour alone (sad §8). */
@@ -235,7 +235,7 @@ export function MyTimelineList({ data }: { data: MyTimelineByPerson }) {
           })}
         </ul>
       ) : null}
-      <p className="text-xs text-muted-foreground">{READ_ONLY_NOTE}</p>
+      <p className="text-xs text-muted-foreground">{phoneNote(data.canEdit)}</p>
     </section>
   );
 }

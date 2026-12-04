@@ -2,6 +2,7 @@ import type {
   AllocationBar,
   AllocationInstant,
   BarPiece,
+  BoardByPerson,
   DayViewPersonRow,
   LeaveBar,
   MyDayViewByPerson,
@@ -29,18 +30,29 @@ import { dayCellView, dayName, halfHours } from '../day-view';
 import { clockOf, myTimelineHref, timeSpanText } from '../timeline';
 import { cellTone, StateIcon, TypeChip, WeekCell } from './board-cell';
 import {
+  BoardTable,
   currentTint,
   nameCellClass,
   PersonName,
+  PersonRows,
   rowClass,
   weekCellClass,
   weekWhen,
 } from './board-grid';
 import { DayCellContent } from './day-cell';
-import { DayTable } from './day-grid';
+import { DayPersonRows, DayTable } from './day-grid';
 
-/** Shown under the own schedule: it cannot be changed from here (AC-17, AC-12). */
+/** Shown under the own schedule when the viewer may not change it (AC-17, AC-12). */
 export const READ_ONLY_NOTE = 'Your schedule is read-only. Ask a planner to change an allocation.';
+
+/**
+ * Shown under the phone views of an own schedule the viewer may change (own-schedule-editing
+ * AC-14): phones have no gestures, on the board either.
+ */
+export const PHONE_NOTE = 'Change your schedule on a larger screen.';
+
+/** The note under a phone view: where to change it, or that it can't be changed. */
+export const phoneNote = (canEdit: boolean) => (canEdit ? PHONE_NOTE : READ_ONLY_NOTE);
 
 // ---------- bars (schedule-effort-allocations AC-15, AC-16) ----------
 
@@ -306,6 +318,7 @@ export function MyWeekStrip({
   schedule: MyScheduleByPerson;
   currentMonday: string;
 }) {
+  if (schedule.canEdit) return <MyWeekBoard schedule={schedule} currentMonday={currentMonday} />;
   const { weeks } = schedule;
   const weekOf = (date: string) => weeks.indexOf(mondayOf(date));
   const gapClass = (i: number) => {
@@ -444,6 +457,62 @@ export function MyWeekStrip({
   );
 }
 
+/**
+ * The own weeks as the board draws one person (own-schedule-editing AC-01–AC-03, AC-05): the week
+ * cells (a free part of a week not in the past opens «New allocation»), the project rows with their
+ * bars in the shared gesture layer (schedule-effort-allocations ADR-0003), and the leave row, whose
+ * bars stay as they are (AC-08, the route's editing context). The own schedule shows no employment
+ * end, as the read-only strip.
+ */
+function MyWeekBoard({
+  schedule,
+  currentMonday,
+}: {
+  schedule: MyScheduleByPerson;
+  currentMonday: string;
+}) {
+  const board: BoardByPerson = {
+    from: schedule.from,
+    to: schedule.to,
+    weeks: schedule.weeks,
+    rows: [
+      {
+        employee: schedule.employee,
+        employmentEnd: null,
+        incomplete: false,
+        cells: schedule.cells,
+        projects: schedule.projects,
+        leave: schedule.leave,
+      },
+    ],
+  };
+  return (
+    <section
+      aria-label="My weeks"
+      className="overflow-x-auto rounded-lg border border-border bg-background [--namew:248px]"
+    >
+      <BoardTable
+        board={board}
+        currentMonday={currentMonday}
+        label="My schedule, one column per week"
+        title="Weeks"
+        count={schedule.weeks.length}
+      >
+        <TableBody className="[&_tr:last-child]:border-b-0">
+          {board.rows.map((row) => (
+            <PersonRows
+              key={row.employee.id}
+              row={row}
+              board={board}
+              currentMonday={currentMonday}
+            />
+          ))}
+        </TableBody>
+      </BoardTable>
+    </section>
+  );
+}
+
 /** A project's work in one week or on one day of the phone cards: the project, then its bars. */
 function ProjectGroup({
   project,
@@ -492,7 +561,7 @@ export function MyWeekCards({
   schedule: MyScheduleByPerson;
   currentMonday: string;
 }) {
-  return (
+  const cards = (
     <ol aria-label="My weeks, current week first" className="flex flex-col gap-2">
       {schedule.weeks.map((week, i) => {
         const cell = schedule.cells[i];
@@ -583,6 +652,14 @@ export function MyWeekCards({
       })}
     </ol>
   );
+  // The phone stays read only (own-schedule-editing AC-14): say where changes are made.
+  if (!schedule.canEdit) return cards;
+  return (
+    <div className="flex flex-col gap-2">
+      {cards}
+      <p className="text-xs text-muted-foreground">{PHONE_NOTE}</p>
+    </div>
+  );
 }
 
 /**
@@ -592,7 +669,7 @@ export function MyWeekCards({
 export function MyAllocations({
   schedule,
 }: {
-  schedule: Pick<MyScheduleByPerson, 'projects' | 'leave' | 'weeks'>;
+  schedule: Pick<MyScheduleByPerson, 'projects' | 'leave' | 'weeks' | 'canEdit'>;
 }) {
   const empty = schedule.projects.length === 0 && schedule.leave.length === 0;
   return (
@@ -681,7 +758,8 @@ export function MyAllocations({
           </Table>
         </div>
       )}
-      <p className="text-xs text-muted-foreground">{READ_ONLY_NOTE}</p>
+      {/* The desktop own schedule is changed on its grid when the viewer may (AC-14). */}
+      {schedule.canEdit ? null : <p className="text-xs text-muted-foreground">{READ_ONLY_NOTE}</p>}
     </section>
   );
 }
@@ -698,6 +776,7 @@ const dayClass = (date: string, today: string) => cn(weekCellClass, date === tod
  * the own timeline (AC-30).
  */
 export function MyDayGrid({ view, today }: { view: MyDayViewByPerson; today: string }) {
+  if (view.canEdit) return <MyDayBoard view={view} today={today} />;
   const { row, days } = view;
   const dayOf = (date: string) => days.indexOf(date);
   const gapClass = (i: number) => dayClass(days[i] ?? '', today);
@@ -749,6 +828,29 @@ export function MyDayGrid({ view, today }: { view: MyDayViewByPerson; today: str
           itemKey={(l) => l.id}
           renderBar={(l) => <LeaveBlock leave={l} />}
         />
+      </TableBody>
+    </DayTable>
+  );
+}
+
+/**
+ * The own days as the day view draws one person (own-schedule-editing AC-01–AC-03, AC-05): the day
+ * cells, where days from today on are selected to create, then the project rows at hour precision
+ * with their bars in the shared gesture layer (ADR-0003), and the leave row, whose bars stay as
+ * they are (AC-08, the route's editing context).
+ */
+function MyDayBoard({ view, today }: { view: MyDayViewByPerson; today: string }) {
+  return (
+    <DayTable
+      data={{ from: view.from, to: view.to, days: view.days, rows: [view.row] }}
+      today={today}
+      label="My schedule, one column per day"
+      title="Days"
+      count={view.days.length}
+      dayHref={myTimelineHref}
+    >
+      <TableBody className="[&_tr:last-child]:border-b-0">
+        <DayPersonRows row={view.row} data={view} today={today} />
       </TableBody>
     </DayTable>
   );
@@ -898,7 +1000,7 @@ export function MyDayCards({ view, today }: { view: MyDayViewByPerson; today: st
           );
         })}
       </ol>
-      <p className="text-xs text-muted-foreground">{READ_ONLY_NOTE}</p>
+      <p className="text-xs text-muted-foreground">{phoneNote(view.canEdit)}</p>
     </section>
   );
 }

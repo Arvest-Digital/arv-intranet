@@ -78,6 +78,11 @@ export type FilterOption = {
   readonly name: string;
   readonly type?: ProjectType;
   readonly status?: ProjectStatus;
+  /**
+   * The last day the project takes work, when known (own-schedule-editing `ProjectOption`): the
+   * form offers it only for a start on or before it. Undefined or null: no close date to check.
+   */
+  readonly closeDate?: string | null;
 };
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
