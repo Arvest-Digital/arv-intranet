@@ -28,6 +28,6 @@ Files: `modules/org/src/domain/employee-record.ts`, `modules/org/src/domain/empl
 ## Definition of Done
 
 - [x] Domain tests: 40h/5 from 09:00 ends 18:00, 20h/5 ends 14:00, start 15:15 + 8h refused (ends 24:15), start 15:00 + 8h accepted (ends 24:00), unchanged stored hours past the new limit still save. OrgApi terms carry `reserveMinutes: 60`.
-- [ ] Integration: the record read gives `workingDayEndMinute: 1080` (written in `apps/api/test/integration/org/employee-records.test.ts`; run at merge)
+- [x] Integration: the record read gives `workingDayEndMinute: 1080` (written in `apps/api/test/integration/org/employee-records.test.ts`; ran at merge, 1183 passed)
 - [x] `pnpm lint && pnpm typecheck && pnpm test` clean
-- [ ] `pnpm test:integration` clean (run at merge)
+- [x] `pnpm test:integration` clean (ran at merge: 38 files, 1183 tests)
