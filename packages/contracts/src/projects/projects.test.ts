@@ -7,6 +7,7 @@ import {
   ProjectClose,
   ProjectCreate,
   ProjectIdPath,
+  ProjectListItem,
   ProjectListQuery,
   ProjectPage,
 } from './projects';
@@ -90,6 +91,11 @@ describe('projects contracts accept the OpenAPI examples', () => {
     ['Project', Project, project],
     ['Project with a close date', Project, projectWithCloseDate],
     ['ProjectPage', ProjectPage, projectPage],
+    [
+      'ProjectListItem with members',
+      ProjectListItem,
+      { ...project, memberIds: ['01933b8e-0000-7000-8000-000000000301'] },
+    ],
     ['ProjectCreate', ProjectCreate, { name: 'Test Project', type: 'client' }],
     ['ProjectClose', ProjectClose, { closeDate: '2026-11-30', confirm: false }],
     ['ProjectClosingImpact', ProjectClosingImpact, closingImpact],
@@ -100,6 +106,18 @@ describe('projects contracts accept the OpenAPI examples', () => {
 
   it.each(errorExamples)('error $code', (error) => {
     expect(decodes(ApiErrorBody, { error })).toBe(true);
+  });
+});
+
+describe('project list members (own-schedule-editing T12)', () => {
+  it('decodes a list item without memberIds as no members', () => {
+    expect(Schema.decodeUnknownSync(ProjectListItem)(project).memberIds).toEqual([]);
+  });
+
+  it('encodes the members it carries', () => {
+    const member = '01933b8e-0000-7000-8000-000000000301';
+    const item = Schema.decodeUnknownSync(ProjectListItem)({ ...project, memberIds: [member] });
+    expect(Schema.encodeSync(ProjectListItem)(item).memberIds).toEqual([member]);
   });
 });
 
