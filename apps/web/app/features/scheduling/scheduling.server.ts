@@ -329,7 +329,9 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
 
     /**
      * Every project, for the project filter (AC-02). The api leaves leave projects out for viewers
-     * without see-leave-reasons (AC-29).
+     * without see-leave-reasons (AC-29). Each comes with its close date and its members' ids, so
+     * the board by project lists the projects open in the window with their members
+     * (own-schedule-editing T12, AC-15).
      */
     listProjects(): Promise<ApiResult<ReadonlyArray<FilterOption>>> {
       return everyPage(async (after) => {
@@ -340,7 +342,14 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
           ok: true,
           value: {
             ...page,
-            items: page.items.map(({ id, name, type, status }) => ({ id, name, type, status })),
+            items: page.items.map(({ id, name, type, status, closeDate, memberIds }) => ({
+              id,
+              name,
+              type,
+              status,
+              closeDate,
+              memberIds,
+            })),
           },
         };
       });

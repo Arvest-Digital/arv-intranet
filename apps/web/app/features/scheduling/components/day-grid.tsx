@@ -1,11 +1,17 @@
 import type { DayViewByPerson, DayViewPersonRow, LeaveBar } from '@arv/contracts/scheduling';
 import { ClockIcon, PlaneIcon } from 'lucide-react';
-import { createContext, useContext, useMemo, useRef, useState } from 'react';
+import { createContext, type ReactNode, useContext, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
-import { dayLanes, groupByProject, type ProjectGroup, type ProjectGroupRow } from '../board';
+import {
+  dayLanes,
+  groupByProject,
+  type Membership,
+  type ProjectGroup,
+  type ProjectGroupRow,
+} from '../board';
 import {
   type DayGridData,
   type DayTeamGroup,
@@ -678,18 +684,28 @@ function DayProjectPersonRow({
  * regrouped — each project with its daily total (leave excluded), and per person their bars on it
  * at hour precision. Editors drag a bar to move its start, or its right edge to change its
  * estimate, by one working hour, as on the day view by people (ADR-0003). Rows come redacted, so
- * leave a viewer may not name sits in one «Away» group (AC-05, AC-21).
+ * leave a viewer may not name sits in one «Away» group (AC-05, AC-21). With `membership`, each open
+ * project also lists its members who are rows of the view, on empty rows when they have no work
+ * there (own-schedule-editing T12, AC-15). No group at all shows `empty` instead of a bare table.
  */
 export function ProjectDayGrid({
   data,
   today,
   dayHref,
+  membership,
+  empty = null,
 }: {
   data: DayViewByPerson;
   today: string;
   dayHref?: (date: string) => string;
+  membership?: Omit<Membership, 'from'>;
+  empty?: ReactNode;
 }) {
-  const groups = groupByProject(data.rows);
+  const groups = groupByProject(
+    data.rows,
+    membership ? { ...membership, from: data.from } : undefined,
+  );
+  if (groups.length === 0) return empty;
   return (
     <DayTable
       data={data}

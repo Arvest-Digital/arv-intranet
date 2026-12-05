@@ -1,11 +1,12 @@
 import type { BoardByPerson, BoardPersonRow } from '@arv/contracts/scheduling';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
 import { TableBody, TableCell, TableHead, TableRow } from '~/shared/ui/table';
 import {
   groupByProject,
   leavePlace,
+  type Membership,
   type ProjectGroup,
   projectWeekTotals,
   TYPE_LABEL,
@@ -166,16 +167,26 @@ function ProjectRows({
  * regrouped — each project with its weekly total (leave excluded), and per person their bars on it
  * across the weeks. Editors drag a bar to move its start, or its right edge to change its estimate,
  * by one working day, as on the board by people (ADR-0003). Redacted leave all goes into one «Away»
- * group (AC-21, AC-29).
+ * group (AC-21, AC-29). With `membership`, each open project also lists its members who are rows
+ * of the board, on empty rows when they have no work there (own-schedule-editing T12, AC-15). No
+ * group at all shows `empty` instead of a bare table.
  */
 export function ProjectGrid({
   board,
   currentMonday,
+  membership,
+  empty = null,
 }: {
   board: BoardByPerson;
   currentMonday: string;
+  membership?: Omit<Membership, 'from'>;
+  empty?: ReactNode;
 }) {
-  const groups = groupByProject(board.rows);
+  const groups = groupByProject(
+    board.rows,
+    membership ? { ...membership, from: board.from } : undefined,
+  );
+  if (groups.length === 0) return empty;
   return (
     <BoardTable
       board={board}

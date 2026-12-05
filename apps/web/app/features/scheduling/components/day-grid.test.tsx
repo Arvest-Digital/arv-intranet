@@ -188,6 +188,35 @@ describe('day view by project (AC-01b; schedule-effort-allocations T19)', () => 
     expect(bar.closest('[data-row]')?.getAttribute('data-row')).toBe('Atlas CRM · Olena Kovalenko');
   });
 
+  it('lists members without work on the project on empty rows (own-schedule-editing T12)', () => {
+    const view = weekDayView();
+    const quiet = { ...view, rows: view.rows.map((r) => ({ ...r, projects: [], leave: [] })) };
+    const [first] = quiet.rows;
+    renderAt(
+      <ProjectDayGrid
+        data={quiet}
+        today={TODAY}
+        membership={{
+          projects: [{ ...ATLAS, closeDate: null, memberIds: [first?.employee.id ?? ''] }],
+        }}
+      />,
+    );
+    expect(groups()).toEqual(['Atlas CRMClient1 person']);
+    expect(totalsOf(/^Atlas CRM/)).toEqual(['', '', '', '', '', '', '']);
+    const memberRow = document.querySelector(
+      `[data-row="Atlas CRM · ${first?.employee.fullName}"]`,
+    );
+    expect(memberRow?.querySelectorAll('[data-bar]')).toHaveLength(0);
+  });
+
+  it('shows what it is given instead of a bare table when there is no group (own-schedule-editing T12)', () => {
+    const view = weekDayView();
+    const quiet = { ...view, rows: view.rows.map((r) => ({ ...r, projects: [], leave: [] })) };
+    renderAt(<ProjectDayGrid data={quiet} today={TODAY} empty={<p>nothing here</p>} />);
+    expect(screen.getByText('nothing here')).toBeTruthy();
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
   it('puts leave under one redacted «Away» group for a viewer who may not see its type (AC-05, AC-21)', () => {
     renderAt(<ProjectDayGrid data={redacted()} today={TODAY} />);
     expect(groups()).toEqual([

@@ -207,6 +207,56 @@ describe('board by project (AC-02b; schedule-effort-allocations T19)', () => {
     );
   });
 
+  it('lists members without work on the project on empty rows, next to those with work (own-schedule-editing T12)', () => {
+    const b = board([
+      row(
+        1,
+        'Olena Kovalenko',
+        [cell(W47, 'partly-booked', 16, 40), cell(W48, 'free', 0, 40)],
+        [allocation(COBALT, [[W47, 16]])],
+      ),
+      row(2, 'Taras Melnyk', [cell(W47, 'free', 0, 40), cell(W48, 'free', 0, 40)]),
+    ]);
+    const taras = '01933b8e-0000-7000-8000-000000000302';
+    renderAt(
+      asViewer(
+        <ProjectGrid
+          board={boardByPerson(b)}
+          currentMonday={W47}
+          membership={{ projects: [{ ...COBALT, closeDate: null, memberIds: [taras] }] }}
+        />,
+      ),
+    );
+    expect(groupHeaders()).toEqual(['Cobalt billingClient2 people']);
+    expect(rowHeaders()).toEqual([
+      'Cobalt billing · Olena Kovalenko',
+      'Cobalt billing · Taras Melnyk',
+    ]);
+    const tarasRow = document.querySelector('[data-row="Cobalt billing · Taras Melnyk"]');
+    expect(tarasRow?.querySelectorAll('[data-bar]')).toHaveLength(0);
+    // One free lane across the weeks; the total counts work only.
+    expect(tarasRow?.querySelectorAll('td')).toHaveLength(1);
+    expect(screen.getByTitle('Cobalt billing, W47 2026: 16h booked')).toBeTruthy();
+  });
+
+  it('shows what it is given instead of a bare table when no project has a group (own-schedule-editing T12)', () => {
+    const b = board([
+      row(1, 'Olena Kovalenko', [cell(W47, 'free', 0, 40), cell(W48, 'free', 0, 40)]),
+    ]);
+    renderAt(
+      asViewer(
+        <ProjectGrid
+          board={boardByPerson(b)}
+          currentMonday={W47}
+          membership={{ projects: [{ ...ATLAS, closeDate: null, memberIds: [] }] }}
+          empty={<p>nothing here</p>}
+        />,
+      ),
+    );
+    expect(screen.getByText('nothing here')).toBeTruthy();
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
   it('puts leave under the redacted «Away» group for a viewer who may not see its type (AC-21)', () => {
     renderAt(
       asViewer(<ProjectGrid board={weeksBoard({ leaveReasons: false })} currentMonday={W47} />),

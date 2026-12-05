@@ -10,11 +10,15 @@ import { fakeApi, json } from '../../../test/fake-api';
 import {
   ATLAS,
   boardAnswer,
+  board as boardOf,
+  COBALT,
+  cell,
   dayViewAnswer,
   dayViewFixture,
   everyStateBoard,
   mySchedule,
   myScheduleAnswer,
+  row,
   TEAM_DELIVERY,
   W47,
   W48,
@@ -554,5 +558,133 @@ describe('day view, starting a change (AC-09, AC-10, AC-11)', () => {
     const details = await screen.findByRole('dialog', { name: 'Atlas CRM' });
     expect(within(details).queryByRole('button', { name: 'Edit' })).toBeNull();
     expect(within(details).queryByRole('button', { name: 'Remove' })).toBeNull();
+  });
+});
+
+// ---------- by project lists members (own-schedule-editing T12, AC-15) ----------
+
+describe('by project with nothing allocated (own-schedule-editing T12, AC-15)', () => {
+  const OLENA = '01933b8e-0000-7000-8000-000000000301';
+  const TARAS = '01933b8e-0000-7000-8000-000000000302';
+  const NOT_ON_BOARD = '01933b8e-0000-7000-8000-000000000399';
+  const free = [cell(W47, 'free', 0, 40), cell(W48, 'free', 0, 40)];
+  const quietBoard = boardAnswer(
+    boardOf([row(1, 'Olena Kovalenko', free), row(2, 'Taras Melnyk', free)]),
+  );
+  const fixture = dayViewFixture();
+  const quietDay = dayViewAnswer({
+    ...fixture,
+    rows: fixture.rows.map((r) => ({ ...r, allocations: [] })),
+  });
+  const listed = (p: { id: string; name: string; type: string }, memberIds: string[]) => ({
+    ...p,
+    closeDate: null,
+    status: 'open',
+    createdAt: '2026-10-31T09:00:00Z',
+    memberIds,
+  });
+
+  /** A quiet board and day view, with `projects` as the project list. */
+  const quietApi = (projects: unknown[]) =>
+    fakeApi((request) => {
+      const path = new URL(request.url).pathname;
+      if (path === '/scheduling/board') return json(quietBoard);
+      if (path === '/scheduling/day-view') return json(quietDay);
+      if (path === '/org/teams') return page([]);
+      if (path === '/projects') return page(projects);
+      return json({}, 404);
+    });
+
+  const groupHeaders = () =>
+    screen
+      .getAllByRole('rowheader')
+      .filter((h) => h.getAttribute('scope') === 'rowgroup')
+      .map((h) => h.textContent);
+  const rowLabels = () =>
+    screen
+      .getAllByRole('rowheader')
+      .filter((h) => h.getAttribute('scope') === 'row')
+      .map((h) => h.getAttribute('aria-label'));
+
+  it("reads each project's members from the project list", async () => {
+    const result = await load(quietApi([listed(ATLAS, [TARAS, OLENA])]), '?view=project');
+    expect(body(result)).toMatchObject({
+      projects: [{ id: ATLAS.id, closeDate: null, memberIds: [TARAS, OLENA] }],
+    });
+  });
+
+  it('lists the open projects with their members on empty rows on the weeks board', async () => {
+    setToday(W47);
+    await renderRoute(
+      quietApi([listed(ATLAS, [TARAS, OLENA, NOT_ON_BOARD]), listed(COBALT, [])]),
+      '?view=project',
+    );
+    await screen.findByRole('table', { name: 'Schedule by project, one column per week' });
+    // A member without a board row is not drawn; Cobalt has neither members nor work.
+    expect(groupHeaders()).toEqual(['Atlas CRMClient2 people']);
+    expect(rowLabels()).toEqual(['Atlas CRM · Olena Kovalenko', 'Atlas CRM · Taras Melnyk']);
+    expect(document.querySelectorAll('[data-bar]')).toHaveLength(0);
+    // As By people: everyone listed, and the «No allocations» line below.
+    expect(screen.getByText('No allocations in these 2 weeks.')).toBeTruthy();
+  });
+
+  it('lists them on the day view too', async () => {
+    setToday(W47);
+    const [first] = fixture.rows;
+    await renderRoute(
+      quietApi([listed(ATLAS, [first?.employee.id ?? ''])]),
+      '?zoom=day&view=project',
+    );
+    await screen.findByRole('table', { name: 'Schedule by project, one column per day' });
+    expect(groupHeaders()).toEqual(['Atlas CRMClient1 person']);
+    expect(rowLabels()).toEqual([`Atlas CRM · ${first?.employee.fullName}`]);
+  });
+
+  it('shows «No allocations» instead of an empty table when no project has members', async () => {
+    setToday(W47);
+    await renderRoute(quietApi([listed(ATLAS, [])]), '?view=project');
+    expect(await screen.findByText('No allocations in these 2 weeks.')).toBeTruthy();
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('shows «No projects match these filters» when the filters leave no group', async () => {
+    setToday(W47);
+    await renderRoute(quietApi([listed(ATLAS, [OLENA])]), `?view=project&project=${COBALT.id}`);
+    expect(await screen.findByText('No projects match these filters.')).toBeTruthy();
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('applies the team filter to members: only those the filtered board has a row for', async () => {
+    setToday(W47);
+    // The api answers the team's rows only: Taras is in another team.
+    const teamBoard = boardAnswer(boardOf([row(1, 'Olena Kovalenko', free)]));
+    const fake = fakeApi((request) => {
+      const path = new URL(request.url).pathname;
+      if (path === '/scheduling/board') return json(teamBoard);
+      if (path === '/org/teams') return page([]);
+      if (path === '/projects') return page([listed(ATLAS, [OLENA, TARAS])]);
+      return json({}, 404);
+    });
+    await renderRoute(fake, `?view=project&team=${TEAM_DELIVERY.id}`);
+    await screen.findByRole('table');
+    expect(rowLabels()).toEqual(['Atlas CRM · Olena Kovalenko']);
+  });
+
+  it('keeps only the filtered project’s members under a project filter', async () => {
+    setToday(W47);
+    await renderRoute(
+      quietApi([listed(ATLAS, [OLENA]), listed(COBALT, [TARAS])]),
+      `?view=project&project=${ATLAS.id}`,
+    );
+    await screen.findByRole('table');
+    expect(groupHeaders()).toEqual(['Atlas CRMClient1 person']);
+  });
+
+  it('leaves By people as it was', async () => {
+    setToday(W47);
+    await renderRoute(quietApi([listed(ATLAS, [OLENA])]), '');
+    await screen.findByRole('table');
+    expect(screen.queryByText('Atlas CRM')).toBeNull();
+    expect(screen.getByText('No allocations in these 2 weeks.')).toBeTruthy();
   });
 });

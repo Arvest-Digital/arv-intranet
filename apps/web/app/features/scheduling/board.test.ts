@@ -347,3 +347,90 @@ describe('group by project (AC-02b; schedule-effort-allocations T19)', () => {
     ]);
   });
 });
+
+describe('group by project with members (own-schedule-editing T12, AC-15)', () => {
+  const OLENA = '01933b8e-0000-7000-8000-000000000301';
+  const TARAS = '01933b8e-0000-7000-8000-000000000302';
+  const NOT_ON_BOARD = '01933b8e-0000-7000-8000-000000000399';
+  const free = [cell(W47, 'free', 0, 40), cell(W48, 'free', 0, 40)];
+  const quiet = () =>
+    boardByPerson(board([row(1, 'Olena Kovalenko', free), row(2, 'Taras Melnyk', free)]));
+  const project = (
+    p: { id: string; name: string; type: 'client' | 'leave' },
+    memberIds: string[],
+    closeDate: string | null = null,
+  ) => ({ ...p, closeDate, memberIds });
+  const shape = (groups: ReturnType<typeof groupByProject>) =>
+    groups.map((g) => [g.name, g.rows.map((r) => [r.row.employee.fullName, r.bars.length])]);
+
+  it('lists open projects with their members on empty rows when nothing is allocated', () => {
+    const b = quiet();
+    const groups = groupByProject(b.rows, {
+      from: b.from,
+      projects: [project(ATLAS, [TARAS, OLENA]), project(COBALT, [])],
+    });
+    // Cobalt has no member and no work: no group.
+    expect(shape(groups)).toEqual([
+      [
+        'Atlas CRM',
+        [
+          ['Olena Kovalenko', 0],
+          ['Taras Melnyk', 0],
+        ],
+      ],
+    ]);
+    expect(projectWeekTotals(groups[0] as never, b.weeks)).toEqual(['', '']);
+  });
+
+  it('draws a member only when they are a row of the board', () => {
+    const b = quiet();
+    const groups = groupByProject(b.rows, {
+      from: b.from,
+      projects: [project(ATLAS, [NOT_ON_BOARD]), project(COBALT, [NOT_ON_BOARD, TARAS])],
+    });
+    expect(shape(groups)).toEqual([['Cobalt billing', [['Taras Melnyk', 0]]]]);
+  });
+
+  it('keeps non-members with work, adds members without, and leaves totals as they were', () => {
+    const b = boardByPerson(
+      board([
+        row(1, 'Olena Kovalenko', free, [allocation(ATLAS, [[W47, 8]])]),
+        row(2, 'Taras Melnyk', free),
+      ]),
+    );
+    const groups = groupByProject(b.rows, { from: b.from, projects: [project(ATLAS, [TARAS])] });
+    expect(shape(groups)).toEqual([
+      [
+        'Atlas CRM',
+        [
+          ['Olena Kovalenko', 1],
+          ['Taras Melnyk', 0],
+        ],
+      ],
+    ]);
+    expect(projectWeekTotals(groups[0] as never, b.weeks)).toEqual(['8h', '']);
+  });
+
+  it('leaves out projects closed before the window, leave projects and, under a project filter, the others', () => {
+    const b = quiet();
+    const projects = [
+      project(ATLAS, [OLENA], '2026-11-15'),
+      project(COBALT, [OLENA]),
+      project(SICK, [TARAS]),
+    ];
+    expect(shape(groupByProject(b.rows, { from: b.from, projects }))).toEqual([
+      ['Cobalt billing', [['Olena Kovalenko', 0]]],
+    ]);
+    // Closing inside the window still counts as open in it.
+    const closingLater = [project(ATLAS, [OLENA], W48), project(COBALT, [TARAS])];
+    expect(
+      shape(groupByProject(b.rows, { from: b.from, projects: closingLater, project: ATLAS.id })),
+    ).toEqual([['Atlas CRM', [['Olena Kovalenko', 0]]]]);
+  });
+
+  it('has no group when there are neither members nor allocations', () => {
+    const b = quiet();
+    expect(groupByProject(b.rows, { from: b.from, projects: [project(ATLAS, [])] })).toEqual([]);
+    expect(groupByProject(b.rows)).toEqual([]);
+  });
+});

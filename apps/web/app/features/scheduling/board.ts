@@ -83,6 +83,11 @@ export type FilterOption = {
    * form offers it only for a start on or before it. Undefined or null: no close date to check.
    */
   readonly closeDate?: string | null;
+  /**
+   * The project's members' employee ids (own-schedule-editing T12, AC-15), from the project list;
+   * none for leave projects. The board by project lists them, on empty rows when they have no work.
+   */
+  readonly memberIds?: ReadonlyArray<string>;
 };
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -502,14 +507,32 @@ export type ProjectGroup<R extends ProjectsRow = BoardPersonRow> = {
 
 const AWAY_KEY = 'away';
 
+/** A project with its members, as the board by project reads it from the project list (T12). */
+export type ProjectMembers = Pick<FilterOption, 'id' | 'name' | 'type' | 'closeDate' | 'memberIds'>;
+
+/** Who is on which project, for the board by project (own-schedule-editing T12, AC-15). */
+export type Membership = {
+  readonly projects: ReadonlyArray<ProjectMembers>;
+  /** The window's first day: a project closed before it is not open in the window. */
+  readonly from: string;
+  /** The project filter: when set, only that project's members are added. */
+  readonly project?: string | null;
+};
+
 /**
  * The person rows regrouped by project (AC-02b; schedule-effort-allocations D-12, T19): work
  * projects by type then name, leave after them, each with one row per person holding their bars on
  * it. Leave the viewer may not name (`project: null`) all goes into one «Away» group with no type
  * (AC-21, AC-29). A view of the read's data, not another query; the same on weeks and week zoom.
+ *
+ * With `membership` (own-schedule-editing T12, AC-15), every work project open in the window also
+ * lists its members, on a row without bars when they have no work on it. A member is drawn only
+ * when they are a row of the read, so its redaction, employment window and team filter apply; a
+ * project none of whose members is a row and with no work gets no group. Totals are unchanged.
  */
 export function groupByProject<R extends ProjectsRow>(
   rows: ReadonlyArray<R>,
+  membership?: Membership,
 ): ReadonlyArray<ProjectGroup<R>> {
   type Acc = {
     key: string;
@@ -544,6 +567,18 @@ export function groupByProject<R extends ProjectsRow>(
       entry(row, projectRow.project, false).bars.push(...projectRow.allocations);
     }
     for (const l of row.leave) entry(row, l.project, true).leave.push(l);
+  }
+  if (membership) {
+    const byEmployee = new Map(rows.map((row) => [row.employee.id, row]));
+    for (const project of membership.projects) {
+      if (project.type === undefined || project.type === 'leave') continue;
+      if (project.closeDate != null && project.closeDate < membership.from) continue;
+      if (membership.project != null && membership.project !== project.id) continue;
+      for (const id of project.memberIds ?? []) {
+        const row = byEmployee.get(id);
+        if (row) entry(row, { id: project.id, name: project.name, type: project.type }, false);
+      }
+    }
   }
   const rank = (g: Acc) => (g.type === null ? TYPE_ORDER.length : TYPE_ORDER.indexOf(g.type));
   return [...groups.values()]

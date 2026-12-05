@@ -283,6 +283,16 @@ function BoardScreen({
   const firstWeek = shown.weeks[0] ?? currentMonday;
   const filtered = params.team !== null || params.project !== null;
   const empty = rows.length === 0;
+  const noResults = (
+    <NoResults
+      clearHref={boardHref(params, { team: null, project: null })}
+      what={params.view === 'project' ? 'projects' : 'people'}
+    />
+  );
+  // By project lists every open project's members on the board's rows (own-schedule-editing T12,
+  // AC-15). No group at all: the filters' message, or nothing above the «No allocations» line.
+  const membership = { projects, project: params.project };
+  const noGroup = filtered ? noResults : null;
   // A day header opens that day's timeline with the same filters (schedule-daily-view AC-21).
   const timelineOf = (date: string) =>
     timelineHref({ date, team: params.team, project: params.project });
@@ -446,18 +456,26 @@ function BoardScreen({
               column and header instead of hiding under them (WCAG 2.4.11; AC-20 keyboard-only). */}
           <div className="relative max-h-[calc(100dvh-16rem)] min-h-64 scroll-pt-14 scroll-pl-[var(--namew)] overflow-auto overscroll-contain">
             {empty && filtered ? (
-              <NoResults
-                clearHref={boardHref(params, { team: null, project: null })}
-                what={params.view === 'project' ? 'projects' : 'people'}
-              />
+              noResults
             ) : loaderData.kind === 'day' ? (
               params.view === 'project' ? (
-                <ProjectDayGrid data={loaderData.view} today={today} dayHref={timelineOf} />
+                <ProjectDayGrid
+                  data={loaderData.view}
+                  today={today}
+                  dayHref={timelineOf}
+                  membership={membership}
+                  empty={noGroup}
+                />
               ) : (
                 <PeopleDayGrid data={loaderData.view} today={today} dayHref={timelineOf} />
               )
             ) : params.view === 'project' ? (
-              <ProjectGrid board={loaderData.board} currentMonday={currentMonday} />
+              <ProjectGrid
+                board={loaderData.board}
+                currentMonday={currentMonday}
+                membership={membership}
+                empty={noGroup}
+              />
             ) : (
               <PeopleGrid board={loaderData.board} currentMonday={currentMonday} />
             )}
