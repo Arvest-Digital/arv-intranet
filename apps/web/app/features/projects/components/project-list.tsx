@@ -186,12 +186,17 @@ function ProjectGroup({
                     variant="ghost"
                     size="sm"
                     aria-haspopup="dialog"
-                    aria-label={`Members of ${project.name}`}
                     onClick={() => onMembers(project)}
                   >
                     <UsersIcon aria-hidden="true" />
-                    Members
-                    <span className="num text-muted-foreground">{project.memberIds.length}</span>
+                    {/* The name starts with the visible label (WCAG 2.5.3): «Members of …, 2 members». */}
+                    Members{' '}
+                    <span className="sr-only">
+                      {`of ${project.name}, ${members(project.memberIds.length)}`}
+                    </span>
+                    <span aria-hidden="true" className="num text-muted-foreground">
+                      {project.memberIds.length}
+                    </span>
                   </Button>
                 ) : null}
                 {!canManage || closed ? null : (
@@ -199,11 +204,10 @@ function ProjectGroup({
                     variant="ghost"
                     size="sm"
                     aria-haspopup="dialog"
-                    aria-label={`Close ${project.name}`}
                     onClick={() => onClose(project)}
                   >
                     <ArchiveIcon aria-hidden="true" />
-                    Close project
+                    Close project <span className="sr-only">{project.name}</span>
                   </Button>
                 )}
               </TableCell>
@@ -214,6 +218,9 @@ function ProjectGroup({
     </>
   );
 }
+
+/** «1 member» / «3 members». */
+const members = (n: number) => `${n} ${n === 1 ? 'member' : 'members'}`;
 
 /** «Open», «Open · until 15 Dec 2026» or «Closed · 17 Nov 2026». */
 function statusText(project: Project): string {

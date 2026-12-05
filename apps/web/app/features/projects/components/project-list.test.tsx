@@ -60,8 +60,8 @@ describe('ProjectList', () => {
   it('offers «Close project» on open projects only', async () => {
     const onClose = renderList(true);
     await screen.findByRole('table', { name: 'Projects' });
-    expect(screen.queryByRole('button', { name: 'Close Cobalt billing' })).toBeNull();
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Close Atlas CRM' }));
+    expect(screen.queryByRole('button', { name: 'Close project Cobalt billing' })).toBeNull();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Close project Atlas CRM' }));
     expect(onClose).toHaveBeenCalledWith(projects[0]);
   });
 
@@ -96,11 +96,10 @@ describe('members action (own-schedule-editing AC-11)', () => {
     const onMembers = vi.fn();
     renderList(false, vi.fn(), onMembers);
     await screen.findByRole('table', { name: 'Projects' });
-    const atlas = screen.getByRole('button', { name: 'Members of Atlas CRM' });
-    expect(atlas.textContent).toContain('1');
+    const atlas = screen.getByRole('button', { name: 'Members of Atlas CRM, 1 member' });
     // Closed projects keep their members; leave projects have none.
-    expect(screen.getByRole('button', { name: 'Members of Cobalt billing' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Members of Annual leave' })).toBeNull();
+    expect(screen.getByRole('button', { name: /^Members of Cobalt billing,/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Members of Annual leave/ })).toBeNull();
     await userEvent.setup().click(atlas);
     expect(onMembers).toHaveBeenCalledWith(projects[0]);
   });
