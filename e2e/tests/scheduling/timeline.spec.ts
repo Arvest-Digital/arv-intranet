@@ -443,7 +443,7 @@ test('moving the working-day start to 08:00 says what will move and moves the wo
   ).toBeVisible();
 });
 
-test('a resource opens a day of their own schedule on the timeline, read only (AC-30)', async ({
+test('a resource opens a day of their own schedule on the timeline and may edit their own work (AC-30; own-schedule-editing AC-01, AC-14)', async ({
   page,
   baseURL,
 }) => {
@@ -465,15 +465,18 @@ test('a resource opens a day of their own schedule on the timeline, read only (A
   await expect(block(timeline, 'Test Project Beta, 2h, 13:00–15:00')).toBeVisible();
   await expect(figureCell(timeline, me, nextTuesday)).toContainText('6/8');
 
-  // Nothing to change: the details are read only, and there is no edit control on the page.
+  // Their own work is editable on a desktop (own-schedule-editing T09): the details offer Edit,
+  // History and Remove, and «New allocation» is on the page; leave can't be booked here.
   const details = page.getByRole('dialog', { name: 'Test Project Beta' });
   await clickToOpen(block(timeline, 'Test Project Beta, 2h, 13:00–15:00'), details);
-  await expect(details).toContainText('The timeline is view only.');
+  for (const action of ['Edit', 'History', 'Remove']) {
+    await expect(details.getByRole('button', { name: action, exact: true })).toBeVisible();
+  }
+  await expect(details).not.toContainText('The timeline is view only.');
   await page.keyboard.press('Escape');
   await expect(details).toBeHidden();
-  await expect(
-    page.getByRole('button', { name: /Edit|Remove|New allocation|Book leave/ }),
-  ).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'New allocation', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Book leave/ })).toHaveCount(0);
 
   // Their own leave, with its type.
   await page.getByRole('link', { name: 'Next day' }).click();

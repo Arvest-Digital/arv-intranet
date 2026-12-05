@@ -438,7 +438,7 @@ test('a viewer without edit-allocations gets the day view read only (AC-11)', as
   await expect(stateOf(dayCell(days, a, addDays(thisMonday, 2)))).toContainText('2/8');
 });
 
-test('a resource sees their own day view, read only, in project rows with titles and their leave type (AC-12; schedule-effort-allocations AC-15, AC-16)', async ({
+test('a resource sees their own day view in project rows with titles and their leave type, and may edit their own work (AC-12; schedule-effort-allocations AC-15, AC-16; own-schedule-editing AC-01, AC-14)', async ({
   page,
   baseURL,
 }) => {
@@ -459,47 +459,52 @@ test('a resource sees their own day view, read only, in project rows with titles
   }
   await expect(stateOf(dayCell(days, me, nextThursday))).toHaveAttribute('data-state', 'away');
   await expect(days.locator('[data-bar="leave"]')).toContainText('Annual leave');
-  const api = days.getByRole('img', {
-    name: `API work, Test Project Alpha, ${dayName(nextMonday)} 09:00 – ${dayName(nextTuesday)} 18:00, 18h estimate`,
+  // Own work bars open their details (own-schedule-editing T08), so they are buttons.
+  const api = days.getByRole('button', {
+    name: `API work 18h estimate, Test Project Alpha, ${dayName(nextMonday)} 09:00 – ${dayName(nextTuesday)} 18:00. Open details`,
   });
   await expect(api).toContainText('API work');
   await expect(api).toContainText('18h');
   await expect(
-    days.getByRole('img', {
-      name: `Test Project Beta, ${dayName(nextWednesday)} 09:00 – ${dayName(nextWednesday)} 18:00, 9h estimate`,
+    days.getByRole('button', {
+      name: `Test Project Beta 9h estimate, ${dayName(nextWednesday)} 09:00 – ${dayName(nextWednesday)} 18:00. Open details`,
     }),
   ).toBeVisible();
+  // The editable rows are the board's person rows (own-schedule-editing T08): headers read
+  // «<person> · <project>».
   for (const row of ['Test Project Alpha', 'Test Project Beta', 'Leave']) {
-    await expect(days.getByRole('rowheader', { name: row, exact: true })).toHaveCount(1);
+    await expect(days.getByRole('rowheader', { name: `${me} · ${row}`, exact: true })).toHaveCount(
+      1,
+    );
   }
   await expectTextStates(page, MY_DAY_TABLE, 14);
 
-  // Nothing to change: no selectable days, no edit controls, and the bars are not buttons.
-  await expect(days.locator('[data-day-select]')).toHaveCount(0);
-  await expect(days.getByRole('button')).toHaveCount(0);
-  await expect(
-    page.getByRole('button', { name: /Edit allocation|New allocation|Book leave/ }),
-  ).toHaveCount(0);
-  await expect(
-    page.getByRole('region', { name: 'My allocations' }).getByText('Your schedule is read-only.'),
-  ).toBeVisible();
-  await days.locator('[data-bar="work"]').first().click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // Their own work is editable on a desktop (own-schedule-editing AC-01, AC-03, AC-08, AC-14):
+  // days can be selected, «New allocation» is offered, leave can't be booked here, and the
+  // read-only note is gone.
+  await expect(selectDay(page, me, nextMonday)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'New allocation', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Book leave/ })).toHaveCount(0);
+  await expect(page.getByText('Your schedule is read-only.')).toHaveCount(0);
 
   // The window: one to four weeks.
   await page.getByRole('link', { name: '4 weeks' }).click();
   await expect(days.getByRole('columnheader')).toHaveCount(1 + 28);
   await expectNoAxeViolations(page);
 
-  // The own weeks show the same project rows, read only (AC-15).
+  // The own weeks show the same project rows, editable as well (AC-15; own-schedule-editing AC-01).
   await zoomTo(page, 'Weeks');
   const weeks = page.getByRole('table', { name: 'My schedule, one column per week' });
   await expect(weeks).toBeVisible();
-  await expect(weeks.getByRole('img', { name: /^API work, Test Project Alpha, / })).toBeVisible();
   await expect(
-    weeks.getByRole('img', { name: /^Test Project Beta, .*, 9h estimate$/ }),
+    weeks.getByRole('button', { name: /^API work 18h estimate, Test Project Alpha, / }),
   ).toBeVisible();
-  await expect(weeks.getByRole('button')).toHaveCount(0);
+  await expect(
+    weeks.getByRole('button', { name: /^Test Project Beta 9h estimate, .*\. Open details$/ }),
+  ).toBeVisible();
+  await expect(
+    weeks.getByRole('button', { name: /^New allocation for Test Resource Own from W/ }).first(),
+  ).toBeVisible();
   await expectNoAxeViolations(page);
 });
 
