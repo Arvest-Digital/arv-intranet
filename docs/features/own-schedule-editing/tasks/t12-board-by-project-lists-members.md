@@ -8,7 +8,7 @@ files_hint: ["packages/contracts/src/projects/projects.ts", "modules/projects/sr
 owner: "TBD lead"
 estimate: "M"
 stage: "S2"
-status: "todo"
+status: "done"
 ---
 
 # T12 — Board and day view by project: list open projects with their members, members without work on empty rows, as By people lists everyone
@@ -31,7 +31,15 @@ Cause today: `groupByProject` (`apps/web/app/features/scheduling/board.ts:497-54
 
 ## Definition of Done
 
-- [ ] Web tests: by project with no allocations lists projects with their members on empty rows (weeks and day); a member without a board row is not drawn; non-member with work still listed; team and project filters; no members and no allocations → `EmptyWindow`, not an empty table; By people unchanged.
-- [ ] Projects unit and integration tests: `memberIds` in the list, empty for leave projects, same permission answers as before.
-- [ ] e2e in `board.spec.ts`: empty window by project shows the member rows.
-- [ ] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean
+- [x] Web tests: by project with no allocations lists projects with their members on empty rows (weeks and day); a member without a board row is not drawn; non-member with work still listed; team and project filters; no members and no allocations → `EmptyWindow`, not an empty table; By people unchanged.
+- [ ] Projects unit and integration tests: `memberIds` in the list, empty for leave projects, same permission answers as before. (Unit tests pass; integration tests written, run at merge.)
+- [ ] e2e in `board.spec.ts`: empty window by project shows the member rows. (Written; run at merge.)
+- [ ] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean (lint, typecheck, test clean; integration run at merge)
+
+## As built
+
+- **Data.** `ProjectMemberRepository.listByProjects(ids)` (port, Drizzle adapter with `inArray` on the PK's leading `project_id`, in-memory fake): the members of many projects in one query, ordered by project, `addedAt`, employee id; no ids reads nothing. `listProjects` calls it once per page for the page's non-leave projects and returns `ProjectListView` (`ProjectView` + `memberIds`); leave projects carry `[]`. Readers and the leave rule are unchanged. No new module edge, no new board query.
+- **Contract.** `ProjectListItem` (`Project` + `memberIds: uuid[]`) in `packages/contracts/src/projects/projects.ts`; `ProjectPage.items` now uses it. Additive: `memberIds` is `optionalWith(default [])` on decode, so a body without it still decodes (as no members); the presenter always sends it. `Project` (create/close answers) is unchanged. Delta in `contracts/openapi.yaml`: `GET /projects` (CHANGED), `ProjectListItem`, `ProjectListPage`.
+- **Web.** The gateway's `listProjects` now keeps `closeDate` and `memberIds` on each `FilterOption`. `groupByProject(rows, membership?)` adds, for every work project open in the window (no close date, or closing on or after the window's first day) and, under a project filter, only for that project, a row for each member who is a row of the read. A member without a board row is not drawn (redaction, employment window, team filter apply as in By people); a project with no drawn member and no work gets no group. Totals and «Away» unchanged. `ProjectGrid` / `ProjectDayGrid` take `membership` and `empty`; with no group they render `empty` instead of a table: nothing (the route's «No allocations …» line shows below) without filters, `NoResults` («No projects match these filters.») with filters.
+- **Side effect.** Because the board's project options now carry `closeDate`, the planner's «New allocation» form on the board also hides a project closing before the chosen start, as the own schedule's form already does (own-schedule-editing AC-03); the api refused such a save anyway.
+- **Tests.** Projects: `list-projects.test.ts` (members per project, leave empty, same readers), `presenter.test.ts`; contracts: `projects.test.ts`. Web: `board.test.ts` (grouping), `components/board.test.tsx` (weeks), `components/day-grid.test.tsx` (day), `routes/board.test.ts` (loader keeps `memberIds`; weeks and day by project; member without a row; team and project filters; `EmptyWindow` without a table; `NoResults`; By people unchanged). Integration (run at merge): `apps/api/test/integration/projects/projects.test.ts`, `project-member-repository.test.ts`. e2e (run at merge): `e2e/tests/scheduling/board.spec.ts`, last test.

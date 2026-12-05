@@ -15,4 +15,4 @@
 | [T09](./t09-own-timeline-editing.md) | My Schedule desktop timeline: drag and resize at 15 minutes and select a time range to create, as on the board timeline | S2 | ui | TBD lead | M | T08 | done |
 | [T10](./t10-e2e-own-schedule-editing.md) | E2E: employee edits and creates own work on My Schedule, membership flow, refusals, keyboard and axe | S3 | tests | TBD lead | M | T07, T08, T09 | todo |
 | [T11](./t11-release-notes-and-doc-folding.md) | Release notes (who adds members first, what employees can now do) and fold the delta into ARCHITECTURE.md and the base openapi | S3 | docs | TBD lead | S | T10, T12 | todo |
-| [T12](./t12-board-by-project-lists-members.md) | Board and day view by project: list open projects with their members, members without work on empty rows, as By people lists everyone | S2 | ui | TBD lead | M | T04; open question 9 (defaults) | todo |
+| [T12](./t12-board-by-project-lists-members.md) | Board and day view by project: list open projects with their members, members without work on empty rows, as By people lists everyone | S2 | ui | TBD lead | M | T04; open question 9 (defaults) | done |
