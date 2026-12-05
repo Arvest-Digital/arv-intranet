@@ -73,6 +73,8 @@ type ProjectBody = {
   status: 'open' | 'closed';
   createdAt: string;
 };
+/** A `listProjects` item: the project with its members' ids (own-schedule-editing T12). */
+type ProjectListBody = ProjectBody & { memberIds: string[] };
 type PageBody<A> = { items: A[]; hasNext: boolean; hasPrev: boolean; nextCursor: string | null };
 type ErrorBody = {
   _tag: string;
@@ -163,7 +165,40 @@ describe('listProjects (AC-25, AC-29)', () => {
       closeDate: null,
       status: 'open',
       createdAt: expect.any(String),
+      memberIds: [],
     });
+  });
+
+  it("carries each project's members' ids, none on leave projects, for every reader (own-schedule-editing T12)", async () => {
+    const { manager, viewer, planner, plain, atlas, borealis, sickLeave } = await setup();
+    const ANNA = '0190a0b0-0000-7000-8000-000000000001';
+    const BORIS = '0190a0b0-0000-7000-8000-000000000002';
+    const ADDED_BY = '0190a0b0-0000-7000-8000-0000000000a1';
+    await withDb((db) =>
+      db.execute(`
+        INSERT INTO projects.project_members (project_id, employee_id, added_at, added_by) VALUES
+          ('${atlas.id}', '${BORIS}', timestamptz '2026-12-01 09:00:00+00', '${ADDED_BY}'),
+          ('${atlas.id}', '${ANNA}', timestamptz '2026-12-02 09:00:00+00', '${ADDED_BY}'),
+          ('${borealis.id}', '${ANNA}', timestamptz '2026-12-01 09:00:00+00', '${ADDED_BY}'),
+          ('${sickLeave.id}', '${ANNA}', timestamptz '2026-12-01 09:00:00+00', '${ADDED_BY}')
+      `),
+    );
+    const members = async (token: string) => {
+      const res = await call('/projects', { token });
+      expect(res.status).toBe(200);
+      const page = await json<PageBody<ProjectListBody>>(res);
+      return Object.fromEntries(page.items.map((p) => [p.name, p.memberIds]));
+    };
+
+    // In the order they were added; a leave project carries none.
+    expect(await members(manager)).toEqual({
+      Atlas: [BORIS, ANNA],
+      Borealis: [ANNA],
+      'Sick leave': [],
+    });
+    expect(await members(viewer)).toEqual({ Atlas: [BORIS, ANNA], Borealis: [ANNA] });
+    expect((await members(planner)).Atlas).toEqual([BORIS, ANNA]);
+    expect((await call('/projects', { token: plain })).status).toBe(403);
   });
 
   it('leaves leave projects out for a viewer without see-leave-reasons (AC-29)', async () => {

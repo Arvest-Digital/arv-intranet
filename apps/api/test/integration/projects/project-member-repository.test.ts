@@ -102,6 +102,40 @@ describe('DrizzleProjectMemberRepository: listByProject', () => {
   });
 });
 
+describe('DrizzleProjectMemberRepository: listByProjects (own-schedule-editing T12)', () => {
+  it("lists the members of every project asked for in one read, each project's by addedAt", async () => {
+    const [atlas, borealis, comet] = await seedProjectIds(3);
+    await add(atlas!, BORIS);
+    await add(atlas!, ANNA);
+    await add(borealis!, CLARA);
+    await add(comet!, ANNA);
+    await withDb((db) =>
+      db.execute(`
+        UPDATE projects.project_members
+        SET added_at = CASE employee_id
+          WHEN '${BORIS}' THEN timestamptz '2026-12-01 09:00:00+00'
+          ELSE timestamptz '2026-12-02 09:00:00+00'
+        END
+      `),
+    );
+
+    const members = await run((repo) => repo.listByProjects([atlas!, borealis!, UNKNOWN_PROJECT]));
+
+    const of = (projectId: ProjectId) =>
+      members.filter((m) => m.projectId === projectId).map((m) => m.employeeId);
+    expect(of(atlas!)).toEqual([BORIS, ANNA]);
+    expect(of(borealis!)).toEqual([CLARA]);
+    // Comet was not asked for.
+    expect(members).toHaveLength(3);
+    expect(members.every((m) => m instanceof ProjectMember)).toBe(true);
+  });
+
+  it('reads nothing for no ids', async () => {
+    await seedProjectIds(1);
+    expect(await run((repo) => repo.listByProjects([]))).toEqual([]);
+  });
+});
+
 describe('DrizzleProjectMemberRepository: listProjectsOf', () => {
   it('lists the projects an employee is a member of', async () => {
     const [atlas, borealis, comet] = await seedProjectIds(3);
