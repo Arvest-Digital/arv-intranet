@@ -1,5 +1,6 @@
 import {
   type CapacityImpact,
+  EmployeeDirectory,
   EmployeeRecord,
   EmployeeRecordConflictDetails,
   EmployeeRecordPage,
@@ -64,6 +65,10 @@ const toEmployeeRecordDto = ({ record, team, lastChangedBy }: EmployeeRecordView
 /** OpenAPI `EmployeeRecord`. */
 export const presentEmployeeRecord = (view: EmployeeRecordView) =>
   Schema.encodeSync(EmployeeRecord)(toEmployeeRecordDto(view));
+
+/** OpenAPI `EmployeeDirectory` (own-schedule-editing open question 8). */
+export const presentEmployeeDirectory = (refs: ReadonlyArray<EmployeeRef>) =>
+  Schema.encodeSync(EmployeeDirectory)({ items: refs });
 
 /** OpenAPI `EmployeeRecordPage`. */
 export const presentEmployeeRecordPage = (page: Page<EmployeeRecordView>) =>

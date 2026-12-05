@@ -1,6 +1,7 @@
 import { Schema } from 'effect';
 import {
   ComputedMinutes,
+  EmployeeRef,
   FullName,
   IsoDate,
   NullableContractMinutes,
@@ -55,6 +56,15 @@ export const EmployeeRecordPage = Schema.Struct({
 });
 export type EmployeeRecordPage = typeof EmployeeRecordPage.Type;
 export type EmployeeRecordPageEncoded = typeof EmployeeRecordPage.Encoded;
+
+/**
+ * `listEmployeeDirectory` 200 (own-schedule-editing open question 8, ruling (a)): every employee
+ * record as id, full name and team, by name. Not paged: records number in the hundreds. Open to
+ * manage-employee-records, manage-projects and edit-allocations; carries nothing to redact.
+ */
+export const EmployeeDirectory = Schema.Struct({ items: Schema.Array(EmployeeRef) });
+export type EmployeeDirectory = typeof EmployeeDirectory.Type;
+export type EmployeeDirectoryEncoded = typeof EmployeeDirectory.Encoded;
 
 /** A field the body may leave out. JSON has no `undefined`, so only absence counts. */
 const optional = <S extends Schema.Schema.Any>(schema: S) =>

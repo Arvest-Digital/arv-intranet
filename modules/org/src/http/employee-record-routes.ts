@@ -14,12 +14,17 @@ import {
   describeEmployeeRecord,
   describeEmployeeRecords,
   getEmployeeRecord,
+  listEmployeeDirectory,
   listEmployeeRecords,
 } from '../application/employee-records';
 import { EmployeeName } from '../domain/employee-record';
 import { TeamId } from '../domain/team';
 import { mapOrgErrors } from './map-errors';
-import { presentEmployeeRecord, presentEmployeeRecordPage } from './presenter';
+import {
+  presentEmployeeDirectory,
+  presentEmployeeRecord,
+  presentEmployeeRecordPage,
+} from './presenter';
 
 /** The contract's name is already trimmed and within the domain's limit, so this never fails. */
 const toEmployeeName = (name: string) => Schema.decode(EmployeeName)(name).pipe(Effect.orDie);
@@ -32,9 +37,13 @@ const toTeamId = (id: string | null | undefined) =>
 
 /**
  * Employee records (openapi.yaml `/org/employee-records*`, flow 9). Every route requires
- * `org:manage-employee-records`, checked first in each use case (AC-22).
+ * `org:manage-employee-records`, checked first in each use case (AC-22), except the directory: ids,
+ * names and teams for the project members dialog (own-schedule-editing open question 8).
  */
 export const employeeRecordRoutes = new Hono<HttpEnv>()
+  .get('/org/employee-directory', (c) =>
+    runEffect(c, listEmployeeDirectory.pipe(Effect.map(presentEmployeeDirectory), mapOrgErrors)),
+  )
   .get('/org/employee-records', validate('query', PageQuery), (c) =>
     runEffect(
       c,
