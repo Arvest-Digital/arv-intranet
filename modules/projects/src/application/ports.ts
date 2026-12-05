@@ -65,6 +65,14 @@ export class ProjectMemberRepository extends Context.Tag('projects/ProjectMember
     ) => Effect.Effect<Option.Option<ProjectMember>>;
     /** The project's members, ordered by `addedAt` then employee id; empty for an unknown project. */
     readonly listByProject: (projectId: ProjectId) => Effect.Effect<ReadonlyArray<ProjectMember>>;
+    /**
+     * The members of every project among `projectIds` in one read (own-schedule-editing T12, the
+     * project list's `memberIds`), ordered by project id, then `addedAt`, then employee id. Unknown
+     * ids have none; no ids reads nothing.
+     */
+    readonly listByProjects: (
+      projectIds: ReadonlyArray<ProjectId>,
+    ) => Effect.Effect<ReadonlyArray<ProjectMember>>;
     readonly isMember: (projectId: ProjectId, employeeId: EmployeeId) => Effect.Effect<boolean>;
     /**
      * The ids of the projects `employeeId` is a member of, in no particular order; callers order

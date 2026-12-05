@@ -62,14 +62,17 @@ describe('projects presenter', () => {
   });
 
   it('presents a page', () => {
+    const member = EmployeeId.make('01933b8e-0000-7000-8000-000000000301');
     const page = presentProjectPage({
-      items: [{ project, status: 'open' }],
+      items: [{ project, status: 'open', memberIds: [member] }],
       hasNext: true,
       hasPrev: false,
       nextCursor: ID,
     });
     expect(page).toMatchObject({ hasNext: true, hasPrev: false, nextCursor: ID });
     expect(page.items).toHaveLength(1);
+    // own-schedule-editing T12: the members' ids go with the project.
+    expect(page.items[0]?.memberIds).toEqual([member]);
   });
 
   it('404 projects.project_not_found', () => {

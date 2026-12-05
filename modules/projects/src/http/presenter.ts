@@ -10,7 +10,7 @@ import {
 import { ConfirmationRequired, Conflict, Invalid, NotFound } from '@arv/contracts/shared';
 import { Effect, Schema } from 'effect';
 import type { Page } from '../application/page';
-import type { ProjectView } from '../application/projects';
+import type { ProjectListView, ProjectView } from '../application/projects';
 import type {
   CloseDateInPast,
   ClosingConfirmationRequired,
@@ -37,9 +37,12 @@ const toProjectDto = ({ project, status }: ProjectView) => ({
 export const presentProject = (view: ProjectView) =>
   Schema.encodeSync(ProjectDto)(toProjectDto(view));
 
-/** OpenAPI `ProjectPage`. */
-export const presentProjectPage = (page: Page<ProjectView>) =>
-  Schema.encodeSync(ProjectPage)({ ...page, items: page.items.map(toProjectDto) });
+/** OpenAPI `ProjectPage`: each project with its members' ids (own-schedule-editing T12). */
+export const presentProjectPage = (page: Page<ProjectListView>) =>
+  Schema.encodeSync(ProjectPage)({
+    ...page,
+    items: page.items.map((view) => ({ ...toProjectDto(view), memberIds: view.memberIds })),
+  });
 
 const toMemberDto = ({ employeeId, addedAt, addedBy }: ProjectMember) => ({
   employeeId,

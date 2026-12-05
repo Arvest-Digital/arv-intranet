@@ -6,4 +6,10 @@ export {
   PROJECT_LIST_READERS,
   type ProjectListRequest,
 } from './list-projects';
-export { describeProject, type ProjectStatus, type ProjectView, statusOn } from './views';
+export {
+  describeProject,
+  type ProjectListView,
+  type ProjectStatus,
+  type ProjectView,
+  statusOn,
+} from './views';

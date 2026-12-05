@@ -105,6 +105,12 @@ export const makeProjectsFakes = () => {
       ),
     listByProject: (projectId) =>
       Effect.sync(() => memberStore.filter((m) => m.projectId === projectId).sort(byAddedAt)),
+    listByProjects: (projectIds) =>
+      Effect.sync(() =>
+        memberStore
+          .filter((m) => projectIds.includes(m.projectId))
+          .sort((a, b) => a.projectId.localeCompare(b.projectId) || byAddedAt(a, b)),
+      ),
     isMember: (projectId, employeeId) =>
       Effect.sync(() => isMember(memberStore, projectId, employeeId)),
     listProjectsOf: (employeeId) =>

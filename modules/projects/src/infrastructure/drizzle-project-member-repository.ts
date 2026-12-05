@@ -1,6 +1,6 @@
 import { Database, type DbError, query } from '@arv/db';
 import { EmployeeId, ProjectId, UserId } from '@arv/kernel';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { Effect, Layer, Option } from 'effect';
 import { ProjectMemberRepository } from '../application/ports';
 import { type MemberAdded, ProjectMember } from '../domain/membership';
@@ -81,6 +81,23 @@ export const DrizzleProjectMemberRepositoryLive = Layer.effect(
               .orderBy(asc(projectMembers.addedAt), asc(projectMembers.employeeId)),
           ),
         ).pipe(Effect.map((rows) => rows.map(toMember))),
+      listByProjects: (projectIds) =>
+        projectIds.length === 0
+          ? Effect.succeed([])
+          : run(
+              query((db) =>
+                db
+                  .select()
+                  .from(projectMembers)
+                  // The PK leads with project_id, so this reads the index.
+                  .where(inArray(projectMembers.projectId, [...projectIds]))
+                  .orderBy(
+                    asc(projectMembers.projectId),
+                    asc(projectMembers.addedAt),
+                    asc(projectMembers.employeeId),
+                  ),
+              ),
+            ).pipe(Effect.map((rows) => rows.map(toMember))),
       isMember: (projectId, employeeId) =>
         find(projectId, employeeId).pipe(Effect.map(Option.isSome)),
       listProjectsOf: (employeeId) =>

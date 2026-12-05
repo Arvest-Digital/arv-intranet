@@ -9,7 +9,9 @@
 # contract). It holds only the operations this feature changes and the schemas it adds; unchanged
 # schemas are referenced from there. T06 adds the own reads' editing context and states who may
 # write; T04 adds the project-member routes (`/projects/{projectId}/members*`, NEW) and their
-# schemas, from packages/contracts/src/projects/members.ts.
+# schemas, from packages/contracts/src/projects/members.ts. T12 adds `memberIds` to each item of
+# `listProjects` (`ProjectListItem`, `ProjectListPage`, from packages/contracts/src/projects/projects.ts)
+# so the board and day view by project can list members without work (AC-15).
 #
 # The change is ADDITIVE on the wire: the three own reads gain two required fields; no field, code
 # or status is removed. Request bodies are unchanged. The write operations keep their shapes; only
@@ -62,6 +64,37 @@ tags:
     description: Project membership (`@arv/projects`, ADR-0002)
 
 paths:
+  /projects:
+    get:
+      tags: [projects]
+      summary: List projects, each with its members' ids
+      description: |
+        CHANGED by T12 (AC-15), additive: each item gains `memberIds`, the ids of the project's
+        members (ADR-0002) in the order they were added; leave projects carry none. Read for the
+        whole page in one query; no new module edge. Readers, leave rule (AC-29), filters, paging
+        and errors are unchanged from resource-scheduling `listProjects`. The board and day view by
+        project draw a member only when their id is a row of the board read, so the board's
+        redaction, employment window and team filter apply to them.
+      operationId: listProjects
+      parameters:
+        - in: query
+          name: status
+          schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/ProjectStatus" }
+        - in: query
+          name: type
+          schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/ProjectType" }
+        - $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/parameters/After"
+        - $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/parameters/Before"
+        - $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of projects with their members' ids
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectListPage" }
+        "400": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/ValidationError" }
+        "401": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Unauthenticated" }
+        "403": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Forbidden" }
   /projects/{projectId}/members:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -444,6 +477,41 @@ components:
           schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/ApiErrorBody" }
 
   schemas:
+    ProjectListItem:
+      x-effect-schema: ProjectListItem
+      description: |
+        A project as `listProjects` answers it (T12, AC-15): resource-scheduling `Project` plus
+        `memberIds`, its members' employee ids in the order they were added (empty for leave
+        projects). The Effect Schema decodes a body without `memberIds` as no members.
+      allOf:
+        - $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/Project"
+        - type: object
+          required: [memberIds]
+          properties:
+            memberIds:
+              type: array
+              items: { type: string, format: uuid }
+      examples:
+        - id: 01933b8e-0000-7000-8000-000000000501
+          name: Test Project
+          type: client
+          closeDate: null
+          status: open
+          createdAt: "2026-10-31T09:00:00Z"
+          memberIds: [01933b8e-0000-7000-8000-000000000301]
+    ProjectListPage:
+      x-effect-schema: ProjectPage
+      description: resource-scheduling `ProjectPage` with `ProjectListItem` items (T12).
+      type: object
+      required: [items, hasNext, hasPrev, nextCursor]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ProjectListItem" }
+        hasNext: { type: boolean }
+        hasPrev: { type: boolean }
+        nextCursor: { type: [string, "null"], format: uuid }
     ProjectMember:
       x-effect-schema: ProjectMember
       description: |

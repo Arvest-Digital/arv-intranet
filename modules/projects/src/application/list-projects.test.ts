@@ -1,4 +1,4 @@
-import { Actor, CurrentActor, Permission, PermissionDenied, UserId } from '@arv/kernel';
+import { Actor, CurrentActor, EmployeeId, Permission, PermissionDenied, UserId } from '@arv/kernel';
 import { Effect, Either, type Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { MANAGE_PROJECTS } from '../permissions';
@@ -81,6 +81,57 @@ describe('listProjects (openapi listProjects, AC-25, AC-29)', () => {
       'Atlas:open',
       'Zenith:open',
     ]);
+  });
+
+  describe('members (own-schedule-editing T12, AC-15)', () => {
+    const ANNA = EmployeeId.make('01933b8e-0000-7000-8000-000000000301');
+    const BOHDAN = EmployeeId.make('01933b8e-0000-7000-8000-000000000302');
+    const ADDED_BY = UserId.make('01933b8e-0000-7000-8000-000000000101');
+
+    const memberIds = async (fakes: ProjectsFakes, actor: Actor) => {
+      const result = await list(fakes, actor);
+      if (Either.isLeft(result)) throw new Error(`expected a page, got ${String(result.left)}`);
+      const page = result.right as {
+        items: Array<{ project: { name: string }; memberIds: ReadonlyArray<string> }>;
+      };
+      return Object.fromEntries(page.items.map((v) => [v.project.name, v.memberIds]));
+    };
+
+    const withMembers = () => {
+      const fakes = makeProjectsFakes();
+      const atlas = fakes.seedProject('Atlas');
+      const borealis = fakes.seedProject('Borealis', 'internal', '2026-11-15');
+      const sick = fakes.seedProject('Sick leave', 'leave');
+      fakes.seedProject('Zenith');
+      fakes.seedMember(atlas.id, BOHDAN, ADDED_BY);
+      fakes.seedMember(atlas.id, ANNA, ADDED_BY);
+      fakes.seedMember(borealis.id, ANNA, ADDED_BY);
+      // A leave project never carries members, even if a row were there.
+      fakes.seedMember(sick.id, ANNA, ADDED_BY);
+      return fakes;
+    };
+
+    it('lists each project with its members (added together: by id)', async () => {
+      expect(await memberIds(withMembers(), user(MANAGE_PROJECTS))).toEqual({
+        Atlas: [ANNA, BOHDAN],
+        Borealis: [ANNA],
+        'Sick leave': [],
+        Zenith: [],
+      });
+    });
+
+    it.each([
+      ['view-whole-board', [VIEW]],
+      ['edit-allocations', [EDIT]],
+    ] as const)('answers a reader with %s the same members', async (_, permissions) => {
+      const answer = await memberIds(withMembers(), user(...permissions));
+      expect(answer.Atlas).toEqual([ANNA, BOHDAN]);
+      expect(answer.Borealis).toEqual([ANNA]);
+    });
+
+    it('still refuses a user with none of the reader permissions', async () => {
+      expect(Either.isLeft(await list(withMembers(), user(LEAVE)))).toBe(true);
+    });
   });
 
   it('refuses a user with none of the reader permissions, naming manage-projects', async () => {

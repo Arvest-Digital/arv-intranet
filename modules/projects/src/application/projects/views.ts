@@ -1,4 +1,4 @@
-import { Today } from '@arv/kernel';
+import { type EmployeeId, Today } from '@arv/kernel';
 import { Effect } from 'effect';
 import { isOpenOn, type Project } from '../../domain/project';
 
@@ -9,6 +9,14 @@ export type ProjectStatus = 'open' | 'closed';
 export interface ProjectView {
   readonly project: Project;
   readonly status: ProjectStatus;
+}
+
+/**
+ * A project in the project list (openapi `ProjectListItem`, own-schedule-editing T12): with the
+ * ids of its members, so the board by project can list them. Leave projects carry none.
+ */
+export interface ProjectListView extends ProjectView {
+  readonly memberIds: ReadonlyArray<EmployeeId>;
 }
 
 export const statusOn = (project: Project, date: string): ProjectStatus =>
