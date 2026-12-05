@@ -32,9 +32,9 @@ Cause today: `groupByProject` (`apps/web/app/features/scheduling/board.ts:497-54
 ## Definition of Done
 
 - [x] Web tests: by project with no allocations lists projects with their members on empty rows (weeks and day); a member without a board row is not drawn; non-member with work still listed; team and project filters; no members and no allocations → `EmptyWindow`, not an empty table; By people unchanged.
-- [ ] Projects unit and integration tests: `memberIds` in the list, empty for leave projects, same permission answers as before. (Unit tests pass; integration tests written, run at merge.)
-- [ ] e2e in `board.spec.ts`: empty window by project shows the member rows. (Written; run at merge.)
-- [ ] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean (lint, typecheck, test clean; integration run at merge)
+- [x] Projects unit and integration tests: `memberIds` in the list, empty for leave projects, same permission answers as before. (Integration ran at merge: 40 files, 1222 tests.)
+- [x] e2e in `board.spec.ts`: empty window by project shows the member rows. (Passed at merge.)
+- [x] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean (integration at merge: 1222 tests)
 
 ## As built
 
