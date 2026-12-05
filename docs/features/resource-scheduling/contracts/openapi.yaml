@@ -29,7 +29,21 @@
 # (additive); overbooking judged above the window (its open question 1, ruled C2). That delta is now
 # history; this file is the contract.
 #
+# Folded in by own-schedule-editing T11 from ../../own-schedule-editing/contracts/openapi.yaml (a
+# delta over 0.2.0, rebased on 0.3.0): employees write their own work allocations (its ADR-0001,
+# owner-or-planner on the write paths); project membership in projects (its ADR-0002, the member
+# routes); the own reads carry what the viewer may edit (`canEdit`, `projectOptions`); `memberIds`
+# on each `listProjects` item (its T12); org's employee directory for the members dialog (its open
+# question 8, ruled (a), T07). That delta is now history; this file is the contract.
+#
 # Changelog (`info.version`):
+#   0.4.0 (2026-12-05) — the own-schedule-editing fold above (T11, additive): `MySchedule`,
+#     `MyDayView` and `MyTimeline` gain the required `canEdit` and `projectOptions` (`ProjectOption`);
+#     `createAllocation`, `updateAllocation`, `removeAllocation`, `getGestureOutcomes` and
+#     `getLayoutPreview` also accept the employee on their own work (`403 scheduling.missing_permission`
+#     otherwise, one answer for foreign, missing and leave); new `listProjectMembers`,
+#     `addProjectMember`, `removeProjectMember` (`projects.member_not_found`); `listProjects` items
+#     are `ProjectListItem` (+ `memberIds`); new `listEmployeeDirectory` (`EmployeeDirectory`).
 #   0.3.0 (2026-12-05) — the working-day-lunch fold above (T07, additive): `DayCell.workingHours`,
 #     required, on the day view, own day view, timeline and own timeline. Same shape, new meaning:
 #     `TimelinePersonRow.workingHours` / `freeTime`, `EmployeeRecord.workingDayEndMinute` and the
@@ -46,7 +60,7 @@ openapi: 3.1.0
 
 info:
   title: Resource scheduling API
-  version: 0.3.0
+  version: 0.4.0
   description: |
     Planning who works on what lives in a spreadsheet and in tracker tickets, with no combined view
     per person, so the people who plan cannot answer «who is free in the next 2 weeks?» without a
@@ -95,11 +109,33 @@ info:
     any work; a week above its capacity + the reserve hour per day with capacity (leave days add
     none), or when it holds an overbooked day (working-day-lunch, open question 1 ruled C2).
 
+    **Who writes (own-schedule-editing ADR-0001, ADR-0002).** Planners (`scheduling:edit-allocations`)
+    write everyone's work and leave. An employee without it writes **their own work allocations**:
+    the allocation's employee is the record linked to their login. On `createAllocation`,
+    `updateAllocation`, `removeAllocation`, `getGestureOutcomes` and `getLayoutPreview`, for such a
+    caller:
+    - a login linked to no employee record → `403 scheduling.missing_permission`;
+    - change, remove, gesture outcomes and the preview of a change: the allocation must be their own
+      **work**. A foreign, missing or leave allocation, or one wholly after an employment end they
+      may not see, answers `403 scheduling.missing_permission`, the same for each and before any
+      version, rule or past check, so the answer never reveals whether it exists;
+    - create and its preview: only for themselves, only on a project they are a **member** of
+      (membership gates creation only). Otherwise `403`, nothing written. Holders of
+      `projects:manage-projects` record membership on `/projects/{projectId}/members`; it starts
+      empty;
+    - `bookLeave` and the import stay planner-only.
+    Everything else is the planner's path: same bodies, past confirmation, version conflicts and
+    rules. The own reads say what the viewer may edit (`canEdit`, `projectOptions`).
+
     **Redaction (SAD §8).** Leave type becomes «away» (`project: null`) unless the viewer holds
     `scheduling:see-leave-reasons` or is the resource. The employment end date, allocations after
     it and needing-attention marks are visible only to holders of `org:manage-employee-records` or
     `scheduling:edit-allocations`; for other viewers a bar's span, estimate and pieces stop at the
-    hidden end. Hidden fields are never sent.
+    hidden end. Hidden fields are never sent. An owner without those permissions sees on the write
+    paths what their own schedule shows: no date after their employment end (gesture positions
+    starting after it are left out; ends and the moves in `shifted` / `affected` are cut there), no
+    `overflow.pastEmploymentEnd: true`, no `lastBookableDate` on an `outside_employment_period`
+    refusal, and the saved allocation as `getAllocation` would redact it.
 
     **Views (schedule-daily-view ADR-0005; schedule-effort-allocations D-15).** The weekly board, the
     day view (1–4 weeks by day) and the one-day timeline (with working hours and free time) are
@@ -302,6 +338,36 @@ paths:
                 linked: { $ref: "#/components/examples/LoginAlreadyLinked" }
                 versionConflict: { $ref: "#/components/examples/EmployeeRecordVersionConflict" }
                 confirm: { $ref: "#/components/examples/CapacityConfirmationRequired" }
+
+  # ───────────── org: employee directory (own-schedule-editing open question 8; folded by its T11) ─────────────
+  /org/employee-directory:
+    get:
+      tags: [org]
+      summary: Every employee as id, name and team
+      description: |
+        own-schedule-editing T07 (its open question 8, ruled (a) on 2026-12-05). The employee picker
+        and the member names of the project members dialog. Every employee record, former ones
+        included (a member keeps a name), ordered by full name ignoring case. Carries no employment
+        dates, contract or login, so nothing is redacted. Not paged: records number in the hundreds.
+        Requires `org:manage-employee-records`, `projects:manage-projects` or
+        `scheduling:edit-allocations`; a refusal names `org:manage-employee-records`.
+      operationId: listEmployeeDirectory
+      responses:
+        "200":
+          description: The directory
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EmployeeDirectory" }
+              examples:
+                directory: { $ref: "#/components/examples/EmployeeDirectory" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: None of the three reader permissions
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                forbidden: { $ref: "#/components/examples/ForbiddenManageEmployeeRecords" }
 
   # ───────────────────────────── org: teams (US-07, AC-19d) ─────────────────────────────
   /org/teams:
@@ -542,7 +608,10 @@ paths:
         Requires `scheduling:view-whole-board`, `scheduling:edit-allocations` or
         `projects:manage-projects`. Leave-type projects are left out unless the viewer holds
         `scheduling:see-leave-reasons`, `scheduling:edit-allocations` (chooses the leave type when
-        booking) or `projects:manage-projects` (AC-29).
+        booking) or `projects:manage-projects` (AC-29). Each item carries `memberIds`, its members'
+        employee ids in the order they were added (own-schedule-editing T12, AC-15); leave projects
+        carry none. The board and day view by project draw a member only when their id is a row of
+        the board read, so the board's redaction, employment window and team filter apply to them.
       operationId: listProjects
       parameters:
         - in: query
@@ -662,6 +731,91 @@ paths:
                 closed: { $ref: "#/components/examples/ProjectAlreadyClosed" }
                 confirm: { $ref: "#/components/examples/ClosingConfirmationRequired" }
 
+  # ───────────── projects: members (own-schedule-editing AC-11, ADR-0002; folded by its T11) ─────────────
+  /projects/{projectId}/members:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [projects]
+      summary: The project's members
+      description: |
+        own-schedule-editing AC-11. Every member of the project, ordered by when they were added.
+        Ids only: the names come from `listEmployeeDirectory` (its open question 8, ruling (a)). Not
+        paged: a project's team is a bounded sub-collection. Requires `projects:manage-projects` or
+        `scheduling:edit-allocations` (read-only, its open question 1).
+      operationId: listProjectMembers
+      responses:
+        "200":
+          description: The members
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectMemberList" }
+              examples:
+                members: { $ref: "#/components/examples/ProjectMemberList" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/ProjectsForbidden" }
+        "404": { $ref: "#/components/responses/ProjectNotFound" }
+    post:
+      tags: [projects]
+      summary: Add a member to the project
+      description: |
+        own-schedule-editing AC-11, ADR-0002. Requires `projects:manage-projects`. The employee id
+        isn't checked against org: an unknown id never matches an actor, so it grants nothing. A
+        closed project still takes members. Adding someone who already is a member writes nothing
+        and answers `201` with the stored member (its original `addedAt` and `addedBy`).
+      operationId: addProjectMember
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AddProjectMember" }
+      responses:
+        "201":
+          description: The member (new, or the stored one)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectMember" }
+              examples:
+                member: { $ref: "#/components/examples/ProjectMember" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/ProjectsForbidden" }
+        "404": { $ref: "#/components/responses/ProjectNotFound" }
+
+  /projects/{projectId}/members/{employeeId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - in: path
+        name: employeeId
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [projects]
+      summary: Remove a member from the project
+      description: |
+        own-schedule-editing AC-11. Requires `projects:manage-projects`. Answers the removed member.
+        Their allocations stay as they are: membership gates creation only (its D-04).
+      operationId: removeProjectMember
+      responses:
+        "200":
+          description: The removed member
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectMember" }
+              examples:
+                member: { $ref: "#/components/examples/ProjectMember" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/ProjectsForbidden" }
+        "404":
+          description: "`projects.project_not_found`, or `projects.member_not_found`: the employee isn't a member of the project"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                notAMember: { $ref: "#/components/examples/MemberNotFound" }
+
   # ───────────────────────────── scheduling: read views (US-01, US-02, US-06) ─────────────────────────────
   /scheduling/board:
     get:
@@ -763,12 +917,14 @@ paths:
   /scheduling/my-schedule:
     get:
       tags: [scheduling]
-      x-stage: effort-allocations (project rows + leave)
-      summary: The signed-in resource's own schedule
+      x-stage: effort-allocations (project rows + leave) · own-schedule-editing (editing context)
+      summary: The signed-in resource's own schedule, with what they may edit
       description: |
-        AC-17, AC-18, AC-29 (flow 8); schedule-effort-allocations AC-15. Any signed-in user whose
-        login is linked to an employee record. The own week cells, then the own project rows and
-        leave. Read only; the resource always sees their own leave type.
+        AC-17, AC-18, AC-29 (flow 8); schedule-effort-allocations AC-15; own-schedule-editing AC-03,
+        AC-12, AC-13. Any signed-in user whose login is linked to an employee record. The own week
+        cells, then the own project rows and leave; the resource always sees their own leave type.
+        `canEdit` and `projectOptions` say what they may edit (info «Who writes»). A login linked to
+        no employee record answers 404, with nothing to edit (own-schedule-editing AC-13).
       operationId: getMySchedule
       parameters:
         - $ref: "#/components/parameters/WindowFrom"
@@ -854,8 +1010,9 @@ paths:
       description: |
         schedule-daily-view US-04; AC-04, AC-07, AC-12; schedule-effort-allocations AC-15. Any
         signed-in user whose login is linked to an employee record. The own person row
-        (`DayViewPersonRow`). Read only; the resource always sees their own leave type and
-        overbooked days. Same window limits as the day view.
+        (`DayViewPersonRow`), with `canEdit` and `projectOptions` (own-schedule-editing AC-03,
+        AC-12, AC-13); the resource always sees their own leave type and overbooked days. Same
+        window limits as the day view.
       operationId: getMyDayView
       parameters:
         - $ref: "#/components/parameters/WindowFrom"
@@ -944,7 +1101,8 @@ paths:
       description: |
         schedule-daily-view US-08; AC-29, AC-30 (flow 10, branch «the user lacks view-whole-board»);
         schedule-effort-allocations AC-15. Any signed-in user whose login is linked to an employee
-        record. The own `TimelinePersonRow`. Read only; own leave type and overbooking are shown.
+        record. The own `TimelinePersonRow`, with `canEdit` and `projectOptions` (own-schedule-editing
+        AC-03, AC-12, AC-13); own leave type and overbooking are shown.
         The phone's vertical list is a rendering of the same row.
         Same date limits as the timeline.
       operationId: getMyTimeline
@@ -982,8 +1140,9 @@ paths:
       summary: Create a work allocation from a start and an estimate
       description: |
         AC-08, AC-11, AC-12, AC-13, AC-14 (critical flow 1); schedule-effort-allocations AC-01,
-        AC-03–AC-06, AC-16, AC-18. Requires `scheduling:edit-allocations`, checked on this request
-        (AC-14). The body is a start (date + minute of day) and an estimate in minutes, both on a
+        AC-03–AC-06, AC-16, AC-18; own-schedule-editing AC-03, AC-04. Requires
+        `scheduling:edit-allocations`, checked on this request (AC-14), or `employeeId` is the
+        caller's own record and the caller is a member of `projectId` (info «Who writes»). The body is a start (date + minute of day) and an estimate in minutes, both on a
         15-minute step, with an optional title (D-01, D-18); the end is computed by laying the
         estimate out over the person's working time (D-02). The person's queue never overlaps: a
         start inside another allocation splits it (D-06) and the contiguous chain behind moves
@@ -1021,13 +1180,7 @@ paths:
               examples:
                 offStep: { $ref: "#/components/examples/EstimateOffQuarterHour" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403":
-          description: Missing `scheduling:edit-allocations` (AC-12, AC-14)
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ApiErrorBody" }
-              examples:
-                forbidden: { $ref: "#/components/examples/ForbiddenEditAllocations" }
+        "403": { $ref: "#/components/responses/OwnerForbidden" }
         "404":
           description: "`scheduling.employee_record_not_found` or `scheduling.project_not_found`"
           content:
@@ -1053,7 +1206,12 @@ paths:
       summary: Get an allocation — work by start + estimate, leave by whole days
       description: |
         US-05, AC-07, AC-07b, AC-12b. Requires `scheduling:view-whole-board` or
-        `scheduling:edit-allocations`. Answers `AllocationDetail`, told apart by `away`: work by its
+        `scheduling:edit-allocations`, or being the allocation's owner: the employee linked to the
+        caller's login (own-schedule-editing AC-09, ADR-0001), work or leave, redacted as on their
+        own schedule. For anyone else a foreign, unknown or removed id answers `403
+        scheduling.missing_permission`, never 404, so the answer doesn't reveal it exists; an owner
+        without board permissions gets the same for one wholly after an employment end they may not
+        see. Answers `AllocationDetail`, told apart by `away`: work by its
         start, computed end, estimate, title and laid-out days; leave by its first and last day.
         Carries the `version` the edit form must send back, and who last changed it and when.
         Redaction as on the board (AC-22, AC-29; schedule-effort-allocations AC-21).
@@ -1068,7 +1226,7 @@ paths:
                 work: { $ref: "#/components/examples/WorkAllocationDetail" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403":
-          description: Neither view-whole-board nor edit-allocations
+          description: Neither view-whole-board nor edit-allocations, and not the owner (or a foreign, unknown or hidden id for an owner)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
@@ -1087,7 +1245,9 @@ paths:
       summary: Change a work allocation's start, estimate or title, or a leave's days
       description: |
         AC-07b, AC-11, AC-12, AC-13 (flow 5); schedule-effort-allocations AC-05, AC-06, AC-09, AC-10,
-        AC-16, AC-17, AC-18, AC-20. Requires `scheduling:edit-allocations`. Sends the `version` it
+        AC-16, AC-17, AC-18, AC-20; own-schedule-editing AC-01, AC-02, AC-06–AC-08. Requires
+        `scheduling:edit-allocations`, or the allocation is the caller's own work (info «Who
+        writes»; a foreign, missing or leave allocation → 403 before the version check). Sends the `version` it
         was opened at; a gesture drop sends the version the bar showed (AC-17). Fields left out keep
         their value; `title: null` clears the title. Work takes `startsOn`, `startsAtMinute`,
         `estimateMinutes` and `title`, and the queue ripples and splits as on create (D-04–D-06);
@@ -1126,13 +1286,7 @@ paths:
                 offStep: { $ref: "#/components/examples/EstimateOffQuarterHour" }
                 outside: { $ref: "#/components/examples/OutsideEmploymentPeriod" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403":
-          description: Missing `scheduling:edit-allocations` (AC-12, AC-14)
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ApiErrorBody" }
-              examples:
-                forbidden: { $ref: "#/components/examples/ForbiddenEditAllocations" }
+        "403": { $ref: "#/components/responses/OwnerForbidden" }
         "404":
           description: "`scheduling.allocation_not_found`"
           content:
@@ -1157,8 +1311,9 @@ paths:
       x-stage: effort-allocations
       summary: Remove an allocation; the chain behind it is pulled back
       description: |
-        AC-07a, AC-11, AC-12, AC-21b (flow 5); schedule-effort-allocations AC-05, AC-06. Requires
-        `scheduling:edit-allocations`. The allocation is removed whole; for work the contiguous
+        AC-07a, AC-11, AC-12, AC-21b (flow 5); schedule-effort-allocations AC-05, AC-06;
+        own-schedule-editing AC-05, AC-07, AC-08. Requires `scheduling:edit-allocations`, or the
+        allocation is the caller's own work (same owner rule as `updateAllocation`). The allocation is removed whole; for work the contiguous
         chain behind it is pulled back (D-05), for leave the person's work reflows into the freed
         days (D-07, D-11). The answer lists what moved. A removal that touches days before today
         answers `scheduling.past_change_needs_confirmation` until re-sent with `confirmPast=true`
@@ -1185,13 +1340,7 @@ paths:
                 removed: { $ref: "#/components/examples/AllocationRemovalResult" }
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403":
-          description: Missing `scheduling:edit-allocations` (AC-12, AC-14)
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ApiErrorBody" }
-              examples:
-                forbidden: { $ref: "#/components/examples/ForbiddenEditAllocations" }
+        "403": { $ref: "#/components/responses/OwnerForbidden" }
         "404":
           description: "`scheduling.allocation_not_found`"
           content:
@@ -1218,7 +1367,9 @@ paths:
       summary: Outcome table for one gesture at one view scale, with the ripple per step
       description: |
         schedule-effort-allocations ADR-0003; AC-06, AC-08, AC-09, AC-10 (critical flow «gesture»).
-        Requires `scheduling:edit-allocations`. Fetched once when a drag starts: every position the
+        Requires `scheduling:edit-allocations`, or the allocation is the caller's own work
+        (own-schedule-editing AC-01, AC-02, AC-07, AC-10; positions redacted for an owner, info
+        «Redaction»). Fetched once when a drag starts: every position the
         gesture can reach in the view's window at its scale, each with the allocation after letting
         go there, every other allocation that would move (`shifted`), whether the change touches
         days before today (`touchesPast`: the drop will ask to confirm), whether it runs past a
@@ -1264,13 +1415,7 @@ paths:
               examples:
                 outOfRange: { $ref: "#/components/examples/DayWindowOutOfRange" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403":
-          description: Missing `scheduling:edit-allocations`
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ApiErrorBody" }
-              examples:
-                forbidden: { $ref: "#/components/examples/ForbiddenEditAllocations" }
+        "403": { $ref: "#/components/responses/OwnerForbidden" }
         "404":
           description: "`scheduling.allocation_not_found`"
           content:
@@ -1286,7 +1431,9 @@ paths:
       summary: What saving the allocation form would do, before saving
       description: |
         schedule-effort-allocations AC-01 (owner ruling 2026-12-03 on open question 13). Requires
-        `scheduling:edit-allocations`. The form's start and estimate laid out through the save's
+        `scheduling:edit-allocations`, or the caller's own work (own-schedule-editing AC-01–AC-04,
+        AC-07, AC-10): a change follows the `updateAllocation` owner rule, a create the
+        `createAllocation` one; redacted for an owner. The form's start and estimate laid out through the save's
         own command on the person's queue as read (no lock, nothing written): the start, the
         computed end, every other allocation that would move (`shifted`; a part a split would
         create has `allocationId: null`), whether the save touches days before today (it will ask
@@ -1336,13 +1483,7 @@ paths:
               examples:
                 offStep: { $ref: "#/components/examples/EstimateOffQuarterHour" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403":
-          description: Missing `scheduling:edit-allocations`
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ApiErrorBody" }
-              examples:
-                forbidden: { $ref: "#/components/examples/ForbiddenEditAllocations" }
+        "403": { $ref: "#/components/responses/OwnerForbidden" }
         "404":
           description: "`scheduling.allocation_not_found` (gone, or leave), `scheduling.employee_record_not_found` or `scheduling.project_not_found`"
           content:
@@ -1364,7 +1505,9 @@ paths:
       summary: An allocation's change history (last 12 months)
       description: |
         AC-07a, AC-12b, AC-16, AC-29 (flow 7). Requires `scheduling:view-whole-board` or
-        `scheduling:edit-allocations`. Oldest first. Works after the allocation was deleted: the
+        `scheduling:edit-allocations`, or being the allocation's owner (own-schedule-editing AC-09):
+        the employee linked to the caller's login, judged by the person the entries name. For anyone
+        else an unknown or foreign id answers `403 scheduling.missing_permission`. Oldest first. Works after the allocation was deleted: the
         `removed` entry outlives it. An unknown id returns an empty page. Snapshots carry
         `AllocationSegment`s: from schedule-effort-allocations a work snapshot is its laid-out days,
         one segment per day with that day's working time; a leave snapshot is one segment over its
@@ -1386,7 +1529,7 @@ paths:
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403":
-          description: Neither view-whole-board nor edit-allocations
+          description: Neither view-whole-board nor edit-allocations, and not the owner (or an unknown or foreign id for an owner)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
@@ -1437,7 +1580,7 @@ paths:
                 invalid: { $ref: "#/components/examples/InvalidAllocation" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403":
-          description: Missing `scheduling:edit-allocations`
+          description: Missing `scheduling:edit-allocations` (leave stays planner-only, own-schedule-editing AC-08)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
@@ -1635,6 +1778,32 @@ components:
           schema: { $ref: "#/components/schemas/ApiErrorBody" }
           examples:
             forbidden: { $ref: "#/components/examples/ForbiddenViewWholeBoard" }
+    OwnerForbidden:
+      description: |
+        `scheduling.missing_permission` (`_tag: Forbidden`): the caller lacks edit-allocations and
+        the target isn't their own work (foreign, missing, leave, wholly after an employment end they
+        may not see, or a create for someone else or on a project they aren't a member of), or their
+        login is linked to no employee record (own-schedule-editing ADR-0001). One answer for all,
+        naming edit-allocations, so it never reveals whether an allocation exists (its AC-07).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiErrorBody" }
+          examples:
+            forbidden: { $ref: "#/components/examples/ForbiddenEditAllocations" }
+    ProjectsForbidden:
+      description: "`projects.missing_permission` (`_tag: Forbidden`), naming `projects:manage-projects`"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiErrorBody" }
+          examples:
+            forbidden: { $ref: "#/components/examples/ForbiddenManageProjects" }
+    ProjectNotFound:
+      description: "`projects.project_not_found`"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiErrorBody" }
+          examples:
+            notFound: { $ref: "#/components/examples/ProjectNotFound" }
 
   schemas:
     # ── Error envelope (repo ApiErrorBody + ADR-0010 details + code) ──
@@ -1684,6 +1853,7 @@ components:
             - projects.close_date_in_past
             - projects.project_closed
             - projects.closing_confirmation_required
+            - projects.member_not_found
             - scheduling.missing_permission
             - scheduling.invalid_allocation
             - scheduling.outside_employment_period
@@ -2161,6 +2331,18 @@ components:
         hasPrev: { type: boolean }
         nextCursor: { type: [string, "null"], format: uuid }
 
+    EmployeeDirectory:
+      x-effect-schema: EmployeeDirectory
+      description: |
+        `listEmployeeDirectory` 200 (own-schedule-editing open question 8): every employee record as
+        an `EmployeeRef`, by full name ignoring case. Not paged.
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/EmployeeRef" }
     Team:
       type: object
       required: [id, name, teamLead, createdAt]
@@ -2261,17 +2443,62 @@ components:
       properties:
         closeDate: { type: string, format: date, description: Last bookable day; today or later (AC-25) }
         confirm: { type: boolean, default: false }
+    ProjectListItem:
+      x-effect-schema: ProjectListItem
+      description: |
+        A project as `listProjects` answers it (own-schedule-editing T12, AC-15): `Project` plus
+        `memberIds`, its members' employee ids in the order they were added (empty for leave
+        projects). The Effect Schema decodes a body without `memberIds` as no members.
+      allOf:
+        - $ref: "#/components/schemas/Project"
+        - type: object
+          required: [memberIds]
+          properties:
+            memberIds:
+              type: array
+              items: { type: string, format: uuid }
     ProjectPage:
+      description: "`listProjects` 200: a cursor page of `ProjectListItem`, ordered by name."
       type: object
       required: [items, hasNext, hasPrev, nextCursor]
       additionalProperties: false
       properties:
         items:
           type: array
-          items: { $ref: "#/components/schemas/Project" }
+          items: { $ref: "#/components/schemas/ProjectListItem" }
         hasNext: { type: boolean }
         hasPrev: { type: boolean }
         nextCursor: { type: [string, "null"], format: uuid }
+    ProjectMember:
+      x-effect-schema: ProjectMember
+      description: |
+        A member of a project (own-schedule-editing AC-11, ADR-0002): an employee id, never checked
+        against org, with when and by whom (a user id) it was added. Names come from
+        `EmployeeDirectory`.
+      type: object
+      required: [employeeId, addedAt, addedBy]
+      additionalProperties: false
+      properties:
+        employeeId: { type: string, format: uuid }
+        addedAt: { type: string, format: date-time }
+        addedBy: { type: string, format: uuid }
+    ProjectMemberList:
+      x-effect-schema: ProjectMemberList
+      description: The project's members, ordered by `addedAt` then employee id. Not paged.
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ProjectMember" }
+    AddProjectMember:
+      x-effect-schema: AddProjectMember
+      type: object
+      required: [employeeId]
+      additionalProperties: false
+      properties:
+        employeeId: { type: string, format: uuid }
 
     # ── scheduling ──
     AllocationSegment:
@@ -2861,11 +3088,11 @@ components:
           type: array
           items: { $ref: "#/components/schemas/BoardPersonRow" }
     MySchedule:
-      x-stage: effort-allocations
+      x-stage: effort-allocations · own-schedule-editing (editing context)
       x-effect-schema: MyScheduleByPerson
-      description: "`getMySchedule` answer (AC-17; schedule-effort-allocations AC-15): the own week cells, then the own project rows and leave; own leave type always shown (AC-29)."
+      description: "`getMySchedule` answer (AC-17; schedule-effort-allocations AC-15; own-schedule-editing AC-03): the own week cells, then the own project rows and leave; own leave type always shown (AC-29); what the viewer may edit."
       type: object
-      required: [employee, from, to, weeks, cells, projects, leave]
+      required: [employee, from, to, weeks, cells, projects, leave, canEdit, projectOptions]
       additionalProperties: false
       properties:
         employee: { $ref: "#/components/schemas/EmployeeRef" }
@@ -2883,6 +3110,13 @@ components:
         leave:
           type: array
           items: { $ref: "#/components/schemas/LeaveBar" }
+        canEdit:
+          type: boolean
+          description: The viewer may write here (a planner, or the employee on their own work); see `OwnEditing`
+        projectOptions:
+          type: array
+          description: What the create form offers; see `OwnEditing`
+          items: { $ref: "#/components/schemas/ProjectOption" }
     DayView:
       x-stage: S1 (schedule-daily-view) · effort-allocations (person rows)
       x-effect-schema: DayViewByPerson
@@ -2908,9 +3142,9 @@ components:
     MyDayView:
       x-stage: S1 (schedule-daily-view) · effort-allocations (person rows)
       x-effect-schema: MyDayViewByPerson
-      description: Own day view; the row's own leave type is always shown
+      description: Own day view; the row's own leave type is always shown; what the viewer may edit (own-schedule-editing AC-03)
       type: object
-      required: [from, to, days, weeks, row]
+      required: [from, to, days, weeks, row, canEdit, projectOptions]
       additionalProperties: false
       properties:
         from: { type: string, format: date }
@@ -2926,6 +3160,13 @@ components:
           maxItems: 4
           items: { type: string, format: date }
         row: { $ref: "#/components/schemas/DayViewPersonRow" }
+        canEdit:
+          type: boolean
+          description: The viewer may write here (a planner, or the employee on their own work); see `OwnEditing`
+        projectOptions:
+          type: array
+          description: What the create form offers; see `OwnEditing`
+          items: { $ref: "#/components/schemas/ProjectOption" }
     Timeline:
       x-stage: S3 (schedule-daily-view) · effort-allocations (person rows)
       x-effect-schema: TimelineByPerson
@@ -2940,13 +3181,52 @@ components:
     MyTimeline:
       x-stage: S3 (schedule-daily-view) · effort-allocations (person rows)
       x-effect-schema: MyTimelineByPerson
-      description: Own day; the row's own leave type is always shown
+      description: Own day; the row's own leave type is always shown; what the viewer may edit (own-schedule-editing AC-03)
       type: object
-      required: [date, row]
+      required: [date, row, canEdit, projectOptions]
       additionalProperties: false
       properties:
         date: { type: string, format: date }
         row: { $ref: "#/components/schemas/TimelinePersonRow" }
+        canEdit:
+          type: boolean
+          description: The viewer may write here (a planner, or the employee on their own work); see `OwnEditing`
+        projectOptions:
+          type: array
+          description: What the create form offers; see `OwnEditing`
+          items: { $ref: "#/components/schemas/ProjectOption" }
+    ProjectOption:
+      x-effect-schema: ProjectOption
+      description: |
+        A project the own schedule's create form may offer (own-schedule-editing AC-03): `ProjectRef`
+        plus its close date (`null` = none), so the form narrows the list to the projects open on the
+        start date. A project has no open date. Named apart from `ProjectRef`, which the rows use.
+      type: object
+      required: [id, name, type, closeDate]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, maxLength: 200 }
+        type: { $ref: "#/components/schemas/ProjectType" }
+        closeDate: { type: [string, "null"], format: date }
+    OwnEditing:
+      description: |
+        What the signed-in user may edit on their own schedule, carried by each own read so the web
+        needs no second call (own-schedule-editing AC-03, AC-12, AC-13). Not a schema of its own in
+        @arv/contracts: its two fields are spread into `MySchedule`, `MyDayView` and `MyTimeline`.
+        - `canEdit`: true for every own read today (a planner, or the employee on their own work);
+          false would mean no edit affordance.
+        - `projectOptions`: by name. For a planner every non-leave project open today (what the
+          board's form offers); for an employee their member projects open today, non-leave. The
+          create is still checked on the server (own-schedule-editing AC-04). Named apart from
+          `projects`, which on `MySchedule` already holds the own project rows.
+      type: object
+      required: [canEdit, projectOptions]
+      properties:
+        canEdit: { type: boolean }
+        projectOptions:
+          type: array
+          items: { $ref: "#/components/schemas/ProjectOption" }
 
     # ── Gesture outcome table (schedule-effort-allocations ADR-0003, T10; folded by T23) ──
     GestureStepKind:
@@ -3327,7 +3607,7 @@ components:
     ProjectPage:
       value:
         items:
-          - { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client, closeDate: null, status: open, createdAt: "2026-10-31T09:00:00Z" }
+          - { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client, closeDate: null, status: open, createdAt: "2026-10-31T09:00:00Z", memberIds: [01933b8e-0000-7000-8000-000000000301] }
         hasNext: true
         hasPrev: false
         nextCursor: 01933b8e-0000-7000-8000-000000000501
@@ -3346,6 +3626,20 @@ components:
     ProjectNotFound:
       value:
         error: { _tag: NotFound, code: projects.project_not_found, message: Project 01933b8e-0000-7000-8000-000000000501 not found }
+    ProjectMember:
+      value: { employeeId: 01933b8e-0000-7000-8000-000000000301, addedAt: "2026-12-04T09:00:00.000Z", addedBy: 01933b8e-0000-7000-8000-000000000101 }
+    ProjectMemberList:
+      value:
+        items:
+          - { employeeId: 01933b8e-0000-7000-8000-000000000301, addedAt: "2026-12-04T09:00:00.000Z", addedBy: 01933b8e-0000-7000-8000-000000000101 }
+    MemberNotFound:
+      value:
+        error: { _tag: NotFound, code: projects.member_not_found, message: Project member 01933b8e-0000-7000-8000-000000000301 not found }
+    EmployeeDirectory:
+      value:
+        items:
+          - { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: { id: 01933b8e-0000-7000-8000-000000000201, name: Test Team } }
+          - { id: 01933b8e-0000-7000-8000-000000000302, fullName: Test User 2, team: null }
     ProjectAlreadyClosed:
       value:
         error: { _tag: Conflict, code: projects.project_closed, message: The project is closed and cannot be reopened }
@@ -3509,6 +3803,9 @@ components:
             - { weekStart: "2026-11-30", state: free, allocatedMinutes: 0, capacityMinutes: 2400, leaveDays: 0, overbookedDays: [] }
           projects: []
           leave: []
+        canEdit: true
+        projectOptions:
+          - { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client, closeDate: null }
     Timeline:
       summary: schedule-daily-view AC-21 — 09:00–13:00 and 14:00–16:00 within the working window 09:00–18:00
       value:
@@ -3576,6 +3873,8 @@ components:
               version: 1
               lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
               lastChangedAt: "2026-11-28T09:00:00.000Z"
+        canEdit: true
+        projectOptions: []
     FreeList:
       value:
         from: "2026-11-02"
@@ -3614,6 +3913,9 @@ components:
             version: 1
             lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
             lastChangedAt: "2026-10-31T09:00:00Z"
+        canEdit: true
+        projectOptions:
+          - { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client, closeDate: null }
     NotAResource:
       value:
         error:
