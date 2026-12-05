@@ -23,7 +23,19 @@
 # is the contract. `x-stage` marks where a shape came from (`effort-allocations` = this fold);
 # `x-effect-schema` names the @arv/contracts schema where its name differs during the rollout.
 #
+# Folded in by working-day-lunch T07 from ../../working-day-lunch/contracts/openapi.yaml (a delta over
+# 0.2.0): every working day is one hour longer than the daily capacity (the working window = start +
+# capacity + the reserve hour, owned by org, cut at 24:00 in scheduling); `DayCell.workingHours`
+# (additive); overbooking judged above the window (its open question 1, ruled C2). That delta is now
+# history; this file is the contract.
+#
 # Changelog (`info.version`):
+#   0.3.0 (2026-12-05) — the working-day-lunch fold above (T07, additive): `DayCell.workingHours`,
+#     required, on the day view, own day view, timeline and own timeline. Same shape, new meaning:
+#     `TimelinePersonRow.workingHours` / `freeTime`, `EmployeeRecord.workingDayEndMinute` and the
+#     org rule `working_day_ends_after_midnight` count the reserve hour; `CellState` `overbooked`,
+#     `BoardCell.overbookedDays` / `daysOver` and `DayOver.overMinutes` are judged against the window
+#     (capacity + reserve), not the capacity. Examples moved to 09:00–18:00.
 #   0.2.0 (2026-12-03) — the schedule-effort-allocations fold above (T23, not additive: no production
 #     data, its ADR-0002); `DayViewPersonRow.workingDayStartMinute` (its T17); `getGestureOutcomes`
 #     serves leave on the `quarter` scale over 7 days each side of the day (its ADR-0003 «Leave on
@@ -34,7 +46,7 @@ openapi: 3.1.0
 
 info:
   title: Resource scheduling API
-  version: 0.2.0
+  version: 0.3.0
   description: |
     Planning who works on what lives in a spreadsheet and in tracker tickets, with no combined view
     per person, so the people who plan cannot answer «who is free in the next 2 weeks?» without a
@@ -53,7 +65,10 @@ info:
     allocation is booked by a **start** (date + minute of day, 15-minute step) and an **estimate**
     (minutes, 15-minute step), with an optional **title**; there is no end date and no daily
     interval. The estimate is laid out back-to-back over the person's working time — skipping
-    non-working time and days, public holidays and leave — and stored as per-day pieces. A person's
+    non-working time and days, public holidays and leave — and stored as per-day pieces.
+    Working time is the **working window**: working-day start + daily capacity + a reserve hour
+    (working-day-lunch ADR-0001; 09:00–18:00 for 40 h over 5 days), so a full day holds 9 h of work
+    against 8 h of capacity. Capacity, load figures and free hours stay the contract hours. A person's
     work allocations form a **queue** that never overlaps: a new start inside another allocation
     splits it, and the contiguous chain behind a change moves (growth uses up a gap first;
     shrinking or removing pulls the chain back). Every save answers with the saved allocation and
@@ -75,7 +90,10 @@ info:
     until re-sent with `confirm: true`; closing a project answers
     `projects.closing_confirmation_required`. In every case the client re-sends the **same**
     request with the flag set, and the server recomputes everything on fresh data. Load figures,
-    overbooked cells and needs-attention marks stay on the reads.
+    overbooked cells and needs-attention marks stay on the reads. A day with capacity is overbooked
+    only above its window (capacity + the reserve hour), a leave day or a day without capacity with
+    any work; a week above its capacity + the reserve hour per day with capacity (leave days add
+    none), or when it holds an overbooked day (working-day-lunch, open question 1 ruled C2).
 
     **Redaction (SAD §8).** Leave type becomes «away» (`project: null`) unless the viewer holds
     `scheduling:see-leave-reasons` or is the resource. The employment end date, allocations after
@@ -139,7 +157,8 @@ paths:
         start date is saved as an incomplete record (AC-06). Working days default to Monday–Friday.
         A new record has no allocations, so there is no capacity check and no `confirm`.
         `workingDayStartMinute` (schedule-daily-view S3, AC-27) defaults to 540 (09:00) in the org
-        domain; the column has no DB default. Working hours ending after 24:00 answer
+        domain; the column has no DB default. A working window (start + daily capacity + the
+        reserve hour, working-day-lunch AC-10) ending after 24:00 answers
         `org.invalid_employee_record` with `working_day_ends_after_midnight` (AC-27b).
       operationId: createEmployeeRecord
       requestBody:
@@ -161,7 +180,8 @@ paths:
           description: |
             `platform.validation_failed` (contract hours 0 or above 60 h, no working day — AC-20; a
             working-day start off its 15-minute step) or `org.invalid_employee_record` (end date
-            before start date — AC-20; working hours ending after 24:00 — schedule-daily-view AC-27b).
+            before start date — AC-20; the working window ending after 24:00 — schedule-daily-view AC-27b,
+            working-day-lunch AC-10).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
@@ -228,9 +248,10 @@ paths:
         people will move») until re-sent with `confirm: true`; the save
         then recalculates the person's work from today on (history `reflowed`), and a new
         employment end trims work running past it (history `trimmed`). Nothing in the past moves.
-        The working hours (start + daily capacity) must end by 24:00; this
-        is checked only when the start, contract hours or working days change, so a record already
-        ending after 24:00 still takes unrelated edits (AC-27b).
+        The working window (start + daily capacity + the reserve hour, working-day-lunch AC-10)
+        must end by 24:00; this is checked only when the start, contract hours or working days
+        change, so a record already ending after 24:00 — including one saved before the reserve
+        hour — still takes unrelated edits (AC-27b; working-day-lunch open question 3).
       operationId: updateEmployeeRecord
       requestBody:
         required: true
@@ -780,7 +801,7 @@ paths:
   /scheduling/day-view:
     get:
       tags: [scheduling]
-      x-stage: S1 (schedule-daily-view) · effort-allocations (person rows)
+      x-stage: S1 (schedule-daily-view) · effort-allocations (person rows) · working-day-lunch (`DayCell.workingHours`)
       summary: Day view of the board for one to four weeks — person rows with project rows and leave
       description: |
         schedule-daily-view US-01; AC-01 to AC-05; schedule-effort-allocations D-15, AC-14. Requires
@@ -828,7 +849,7 @@ paths:
   /scheduling/my-schedule/day-view:
     get:
       tags: [scheduling]
-      x-stage: S1 (schedule-daily-view) · effort-allocations (person row)
+      x-stage: S1 (schedule-daily-view) · effort-allocations (person row) · working-day-lunch (`DayCell.workingHours`)
       summary: The signed-in resource's own schedule by day
       description: |
         schedule-daily-view US-04; AC-04, AC-07, AC-12; schedule-effort-allocations AC-15. Any
@@ -867,13 +888,14 @@ paths:
   /scheduling/timeline:
     get:
       tags: [scheduling]
-      x-stage: S3 (schedule-daily-view) · effort-allocations (person rows; no blocks or overlaps)
+      x-stage: S3 (schedule-daily-view) · effort-allocations (person rows; no blocks or overlaps) · working-day-lunch (window)
       summary: One day of the board on a time-of-day axis — person rows with project rows and leave
       description: |
         schedule-daily-view US-08; AC-21, AC-22, AC-29 (flow 10; ADR-0005); schedule-effort-allocations
         D-15, AC-14. Requires `scheduling:view-whole-board` or `scheduling:edit-allocations`. Always
         grouped by resource; the same rows and filters as the day view. Each person row carries the
-        day's figure, working hours and free time, then the project rows (work at its times, as the
+        day's figure, working hours (the window: start + capacity + the reserve hour) and free
+        time, then the project rows (work at its times, as the
         bars' pieces of that day) and the leave row. Work never overlaps under the queue (D-04), so
         the former `blocks` and `overlaps` are gone. `date` must lie within 12 months back and 52
         weeks ahead, else `scheduling.window_out_of_range`. The axis is drawn by the web from the
@@ -917,7 +939,7 @@ paths:
   /scheduling/my-schedule/timeline:
     get:
       tags: [scheduling]
-      x-stage: S3 (schedule-daily-view) · effort-allocations (person row)
+      x-stage: S3 (schedule-daily-view) · effort-allocations (person row) · working-day-lunch (window)
       summary: One day of the signed-in resource's own schedule on a time-of-day axis
       description: |
         schedule-daily-view US-08; AC-29, AC-30 (flow 10, branch «the user lacks view-whole-board»);
@@ -1966,8 +1988,9 @@ components:
       x-stage: schedule-daily-view S3
       description: |
         When the working day starts, minutes from midnight (540 = 09:00, schedule-daily-view AC-27).
-        Off the 15-minute step is a schema failure (`platform.validation_failed`). Working hours
-        ending after 24:00 are the org domain's rule `working_day_ends_after_midnight`; 1440 itself
+        Off the 15-minute step is a schema failure (`platform.validation_failed`). A working window
+        (start + daily capacity + the reserve hour) ending after 24:00 is the org domain's rule
+        `working_day_ends_after_midnight`; 1440 itself
         is refused as `working_day_start_off_quarter_hour` (AC-27b).
       type: integer
       minimum: 0
@@ -2027,8 +2050,12 @@ components:
         weekStart: { type: string, format: date, description: Monday of the ISO week }
         minutes: { $ref: "#/components/schemas/Minutes" }
     DayOver:
-      x-stage: S1 (schedule-daily-view)
-      description: A day over its daily capacity, exact minutes (schedule-daily-view AC-06)
+      x-stage: S1 (schedule-daily-view) · working-day-lunch (`overMinutes` above the window)
+      description: |
+        An overbooked day, exact minutes (schedule-daily-view AC-06). `capacityMinutes` and
+        `allocatedMinutes` are the day's figures; `overMinutes` is what lies above the day's window
+        (capacity + the reserve hour; on a leave day the capacity, no reserve), so a 10 h day of 8 h
+        capacity has `overMinutes: 60` (working-day-lunch, open question 1 ruled C2).
       type: object
       required: [date, capacityMinutes, allocatedMinutes, overMinutes]
       additionalProperties: false
@@ -2072,7 +2099,11 @@ components:
         workingDays: { $ref: "#/components/schemas/WorkingDays" }
         workingDayStartMinute: { $ref: "#/components/schemas/WorkingDayStartMinute" }
         workingDayEndMinute:
-          description: Computed, never stored — start + daily capacity, exact even off a 15-minute step (schedule-daily-view AC-27b); null for an incomplete record
+          description: |
+            Computed, never stored — the end of the working window: start + daily capacity + the
+            reserve hour (60, working-day-lunch ADR-0001), exact even off a 15-minute step
+            (schedule-daily-view AC-27b); null for an incomplete record. Not cut at 24:00: a record
+            stored past the midnight rule reads past 1440, and scheduling cuts its window at 24:00.
           oneOf:
             - $ref: "#/components/schemas/Minutes"
             - type: "null"
@@ -2559,14 +2590,20 @@ components:
         nextCursor: { type: [string, "null"], format: uuid }
 
     CellState:
-      description: Exactly one per cell (AC-01, AC-06, AC-21b)
+      description: |
+        Exactly one per cell (AC-01, AC-06, AC-21b). `overbooked`: a day with capacity above its
+        window (capacity + the reserve hour), a leave day or a day without capacity with any work; a
+        week above capacity + the reserve hour per day with capacity, or holding an overbooked day
+        (working-day-lunch). A 9 h day of 8 h capacity is `partly-booked`.
       type: string
       enum: [free, partly-booked, overbooked, non-working, incomplete-record, needs-attention]
     BoardCell:
       x-stage: S1 (schedule-daily-view `overbookedDays`, `daysOver`)
       description: |
-        One resource-week. From schedule-daily-view S1 a week is overbooked when its hours exceed
-        capacity or it contains an overbooked day; `overbookedDays` names those days (AC-06, AC-07).
+        One resource-week. A week is overbooked when its hours exceed its capacity + the reserve
+        hour per day with capacity (working-day-lunch; before it, its capacity) or it contains an
+        overbooked day; `overbookedDays` names those days (AC-06, AC-07). Under the queue a week is
+        above its threshold only when one of its days is.
         Load figures and states stay on the reads under schedule-effort-allocations (D-16); only the
         save-time warning is gone.
       type: object
@@ -2591,13 +2628,13 @@ components:
           items: { $ref: "#/components/schemas/DayOver" }
     # ── Day cells (schedule-daily-view S1) ──
     DayCell:
-      x-stage: S1 (schedule-daily-view) · S3 (`timeOverlap`)
+      x-stage: S1 (schedule-daily-view) · S3 (`timeOverlap`) · working-day-lunch (`workingHours`)
       description: |
         One resource-day. «away» and overbooked can hold together: a leave day that also carries work
         shows away, the work hours and the overbooked state. After an employment end hidden from the
-        viewer: capacity 0, nothing allocated, `non-working`, no mark.
+        viewer: capacity 0, nothing allocated, `non-working`, no mark, no window.
       type: object
-      required: [date, state, allocatedMinutes, capacityMinutes, away, timeOverlap]
+      required: [date, state, allocatedMinutes, capacityMinutes, away, timeOverlap, workingHours]
       additionalProperties: false
       properties:
         date: { type: string, format: date }
@@ -2615,6 +2652,21 @@ components:
             The day has a time overlap between two allocations the viewer may see (schedule-daily-view
             AC-25). Under the queue work never overlaps (schedule-effort-allocations D-04), so this is
             false in practice; always false on the timeline.
+        workingHours:
+          description: |
+            The day's working window (working-day-lunch ADR-0001 D1): working-day start + capacity +
+            the reserve hour, cut at 24:00, exact (it may end off a 15-minute step for part-timers).
+            Null on a day without one: a weekend, public holiday or non-working weekday, an
+            incomplete record, a day outside the employment period, and after an employment end
+            hidden from the viewer. A leave day keeps it. On the timeline it equals the row's
+            `workingHours`. The web places day-view bars and reads gestures against it.
+          oneOf:
+            - $ref: "#/components/schemas/TimeSpan"
+            - type: "null"
+          examples:
+            - { startMinute: 540, endMinute: 1080 }
+            - { startMinute: 540, endMinute: 840 }
+            - null
     TimeSpan:
       x-stage: S3 (schedule-daily-view)
       description: |
@@ -2757,8 +2809,9 @@ components:
         A person on the one-day timeline — the day's figure, working hours and free time as the
         summary, then the rows. Work sits on its project row (pieces of that day), leave on the leave
         row; work never overlaps under the queue (D-04), so there are no overlaps to list.
-        `workingHours` is null on a non-working day or public holiday, for an incomplete record, and
-        after an employment end hidden from the viewer (AC-29).
+        `workingHours` is the working window — start + daily capacity + the reserve hour, cut at
+        24:00 (working-day-lunch) — and null on a non-working day or public holiday, for an
+        incomplete record, and after an employment end hidden from the viewer (AC-29).
       type: object
       required: [employee, employmentEnd, incomplete, day, workingHours, freeTime, projects, leave]
       additionalProperties: false
@@ -2777,7 +2830,10 @@ components:
             - $ref: "#/components/schemas/TimeSpan"
             - type: "null"
         freeTime:
-          description: Parts of the working hours with nothing booked (AC-21)
+          description: |
+            Parts of the working window with nothing booked (AC-21). A day booked to its capacity
+            (09:00–17:00) shows 17:00–18:00 free, while the free list gives it 0 h
+            (working-day-lunch open question 5).
           type: array
           items: { $ref: "#/components/schemas/TimeSpan" }
         projects:
@@ -3116,7 +3172,7 @@ components:
         contractMinutes: 2400
         workingDays: [1, 2, 3, 4, 5]
         workingDayStartMinute: 480
-        workingDayEndMinute: 960
+        workingDayEndMinute: 1020
         employmentStart: "2026-11-02"
         employmentEnd: null
         incomplete: false
@@ -3153,7 +3209,7 @@ components:
           message: The end date is before the start date
           details: { rules: [end_before_start] }
     InvalidWorkingDayStart:
-      summary: schedule-daily-view AC-27b — 17:00 with 8 h a day would end after 24:00
+      summary: schedule-daily-view AC-27b, working-day-lunch AC-10 — 15:15 with 8 h a day and the reserve hour would end after 24:00
       value:
         error:
           _tag: ValidationError
@@ -3189,7 +3245,7 @@ components:
               contractMinutes: 1920
               workingDays: [1, 2, 3, 4]
               workingDayStartMinute: 540
-              workingDayEndMinute: 1020
+              workingDayEndMinute: 1080
               employmentStart: "2026-11-02"
               employmentEnd: null
               incomplete: false
@@ -3394,13 +3450,13 @@ components:
             employmentEnd: null
             incomplete: false
             days:
-              - { date: "2026-11-30", state: partly-booked, allocatedMinutes: 240, capacityMinutes: 480, away: false, timeOverlap: false }
-              - { date: "2026-12-01", state: partly-booked, allocatedMinutes: 240, capacityMinutes: 480, away: false, timeOverlap: false }
-              - { date: "2026-12-02", state: partly-booked, allocatedMinutes: 240, capacityMinutes: 480, away: false, timeOverlap: false }
-              - { date: "2026-12-03", state: partly-booked, allocatedMinutes: 480, capacityMinutes: 480, away: true, timeOverlap: false }
-              - { date: "2026-12-04", state: non-working, allocatedMinutes: 0, capacityMinutes: 0, away: false, timeOverlap: false }
-              - { date: "2026-12-05", state: non-working, allocatedMinutes: 0, capacityMinutes: 0, away: false, timeOverlap: false }
-              - { date: "2026-12-06", state: non-working, allocatedMinutes: 0, capacityMinutes: 0, away: false, timeOverlap: false }
+              - { date: "2026-11-30", state: partly-booked, allocatedMinutes: 240, capacityMinutes: 480, away: false, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+              - { date: "2026-12-01", state: partly-booked, allocatedMinutes: 240, capacityMinutes: 480, away: false, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+              - { date: "2026-12-02", state: partly-booked, allocatedMinutes: 240, capacityMinutes: 480, away: false, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+              - { date: "2026-12-03", state: partly-booked, allocatedMinutes: 480, capacityMinutes: 480, away: true, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+              - { date: "2026-12-04", state: non-working, allocatedMinutes: 0, capacityMinutes: 0, away: false, timeOverlap: false, workingHours: null }
+              - { date: "2026-12-05", state: non-working, allocatedMinutes: 0, capacityMinutes: 0, away: false, timeOverlap: false, workingHours: null }
+              - { date: "2026-12-06", state: non-working, allocatedMinutes: 0, capacityMinutes: 0, away: false, timeOverlap: false, workingHours: null }
             weeks:
               - { weekStart: "2026-11-30", state: partly-booked, allocatedMinutes: 1200, capacityMinutes: 1920, leaveDays: 1, overbookedDays: [] }
             projects:
@@ -3442,30 +3498,30 @@ components:
           employmentEnd: null
           incomplete: false
           days:
-            - { date: "2026-11-30", state: free, allocatedMinutes: 0, capacityMinutes: 480, away: false, timeOverlap: false }
-            - { date: "2026-12-01", state: free, allocatedMinutes: 0, capacityMinutes: 480, away: false, timeOverlap: false }
-            - { date: "2026-12-02", state: free, allocatedMinutes: 0, capacityMinutes: 480, away: false, timeOverlap: false }
-            - { date: "2026-12-03", state: free, allocatedMinutes: 0, capacityMinutes: 480, away: false, timeOverlap: false }
-            - { date: "2026-12-04", state: free, allocatedMinutes: 0, capacityMinutes: 480, away: false, timeOverlap: false }
-            - { date: "2026-12-05", state: non-working, allocatedMinutes: 0, capacityMinutes: 0, away: false, timeOverlap: false }
-            - { date: "2026-12-06", state: non-working, allocatedMinutes: 0, capacityMinutes: 0, away: false, timeOverlap: false }
+            - { date: "2026-11-30", state: free, allocatedMinutes: 0, capacityMinutes: 480, away: false, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+            - { date: "2026-12-01", state: free, allocatedMinutes: 0, capacityMinutes: 480, away: false, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+            - { date: "2026-12-02", state: free, allocatedMinutes: 0, capacityMinutes: 480, away: false, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+            - { date: "2026-12-03", state: free, allocatedMinutes: 0, capacityMinutes: 480, away: false, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+            - { date: "2026-12-04", state: free, allocatedMinutes: 0, capacityMinutes: 480, away: false, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+            - { date: "2026-12-05", state: non-working, allocatedMinutes: 0, capacityMinutes: 0, away: false, timeOverlap: false, workingHours: null }
+            - { date: "2026-12-06", state: non-working, allocatedMinutes: 0, capacityMinutes: 0, away: false, timeOverlap: false, workingHours: null }
           weeks:
             - { weekStart: "2026-11-30", state: free, allocatedMinutes: 0, capacityMinutes: 2400, leaveDays: 0, overbookedDays: [] }
           projects: []
           leave: []
     Timeline:
-      summary: schedule-daily-view AC-21 — 09:00–13:00 and 14:00–16:00 within working hours 09:00–17:00
+      summary: schedule-daily-view AC-21 — 09:00–13:00 and 14:00–16:00 within the working window 09:00–18:00
       value:
         date: "2026-12-01"
         rows:
           - employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
             employmentEnd: null
             incomplete: false
-            day: { date: "2026-12-01", state: partly-booked, allocatedMinutes: 360, capacityMinutes: 480, away: false, timeOverlap: false }
-            workingHours: { startMinute: 540, endMinute: 1020 }
+            day: { date: "2026-12-01", state: partly-booked, allocatedMinutes: 360, capacityMinutes: 480, away: false, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+            workingHours: { startMinute: 540, endMinute: 1080 }
             freeTime:
               - { startMinute: 780, endMinute: 840 }
-              - { startMinute: 960, endMinute: 1020 }
+              - { startMinute: 960, endMinute: 1080 }
             projects:
               - project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project 1, type: client }
                 allocations:
@@ -3506,8 +3562,8 @@ components:
           employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
           employmentEnd: null
           incomplete: false
-          day: { date: "2026-12-03", state: partly-booked, allocatedMinutes: 480, capacityMinutes: 480, away: true, timeOverlap: false }
-          workingHours: { startMinute: 540, endMinute: 1020 }
+          day: { date: "2026-12-03", state: partly-booked, allocatedMinutes: 480, capacityMinutes: 480, away: true, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+          workingHours: { startMinute: 540, endMinute: 1080 }
           freeTime: []
           projects: []
           leave:

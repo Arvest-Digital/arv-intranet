@@ -5,6 +5,9 @@
 # Repo conventions (.claude/rules/openapi.md → "arv-intranet deviations"): module-prefixed
 # unversioned paths, camelCase keys, envelope {error: {_tag, code, message, details?}}.
 #
+# FOLDED by T07 into ../../resource-scheduling/contracts/openapi.yaml (0.3.0); kept as history.
+# The base contract is the source of truth.
+#
 # SCOPE — a DELTA contract over ../../resource-scheduling/contracts/openapi.yaml (0.2.0, the folded
 # contract). It holds only the operations this feature changes and the schema it changes; unchanged
 # schemas are referenced from there.
