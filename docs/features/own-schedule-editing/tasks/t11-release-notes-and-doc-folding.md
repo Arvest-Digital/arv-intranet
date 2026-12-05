@@ -28,4 +28,4 @@ Files: `docs/features/own-schedule-editing/release.md`, `docs/features/resource-
 ## Definition of Done
 
 - [ ] Release notes reviewed by the owner.
-- [ ] Openapi delta folded; `info.version` bumped.
+- [ ] Openapi delta folded; `info.version` bumped. Note: working-day-lunch T07 already folded into the base contract as 0.3.0; this delta still says «over 0.2.0», so rebase it on 0.3.0 and bump from there.
