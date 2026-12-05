@@ -127,25 +127,34 @@ export const fullDay = (date: string): SegmentSeed => ({
   endsAtMinute: null,
 });
 
+/** The seeded employee's working window ends at 18:00 (from 09:00: 40 h over five days, plus an hour). */
+const WINDOW_END = 18 * 60;
+
 /**
  * Start + estimate work (schedule-effort-allocations ADR-0001) as the api stores it: the estimate
- * laid out from `startsOn` at `startsAt` over a 40 h Monday-to-Friday week of 09:00–17:00 (the
- * seeded employee's defaults), one segment per working day. `skip` lists days that are not working
- * time (a seeded holiday or leave day); `title` is the bar's optional title (AC-16).
+ * laid out from `startsOn` at `startsAt` over a 40 h Monday-to-Friday week whose working window is
+ * 09:00–18:00 (the seeded employee's defaults: 8 h of capacity plus the reserve hour,
+ * working-day-lunch ADR-0001), one segment per working day. `skip` lists days that are not working
+ * time (a seeded holiday or leave day); `title` is the bar's optional title (AC-16); `dayEnd` lays
+ * it out up to another end, e.g. 17:00 for work stored before working-day-lunch (open question 2).
  */
 export function effortSeed(
   startsOn: string,
   estimateHours: number,
   startsAt = 9 * 60,
-  { skip = [], title = null }: { skip?: ReadonlyArray<string>; title?: string | null } = {},
+  {
+    skip = [],
+    title = null,
+    dayEnd = WINDOW_END,
+  }: { skip?: ReadonlyArray<string>; title?: string | null; dayEnd?: number } = {},
 ) {
   const segments: SegmentSeed[] = [];
   let day = startsOn;
   let minute = startsAt;
   let left = estimateHours * 60;
   while (left > 0) {
-    if (weekdayIndex(day) < 5 && !skip.includes(day) && minute < 17 * 60) {
-      const take = Math.min(17 * 60 - minute, left);
+    if (weekdayIndex(day) < 5 && !skip.includes(day) && minute < dayEnd) {
+      const take = Math.min(dayEnd - minute, left);
       segments.push({
         startsOn: day,
         endsOn: day,
@@ -170,7 +179,7 @@ export function effortSeed(
 export const instantName = (date: string, minute: number) =>
   `${dayName(date)} ${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 
-/** «Mon 7 Dec 09:00 – Tue 8 Dec 17:00»: a work bar's span, as bars and the finer steps name it. */
+/** «Mon 7 Dec 09:00 – Tue 8 Dec 18:00»: a work bar's span, as bars and the finer steps name it. */
 export const spanName = (from: string, startsAt: number, to: string, endsAt: number) =>
   `${instantName(from, startsAt)} – ${instantName(to, endsAt)}`;
 

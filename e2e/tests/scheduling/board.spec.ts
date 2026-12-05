@@ -33,7 +33,7 @@ import {
 
 /**
  * A planner (view-whole-board + edit-allocations) signed in, and three resources: one with 30 h on
- * «Test Project Alpha» from next Monday 09:00 (Monday to Thursday 15:00), one with an incomplete
+ * «Test Project Alpha» from next Monday 09:00 (over 09:00–18:00 days, Monday to Thursday 12:00), one with an incomplete
  * record, one free. «Test Project Beta» is open to plan on.
  */
 function seedBoard() {
@@ -101,11 +101,12 @@ test('a planner books 16 h for someone booked 30 h that week: no overbooking que
   await dialog.getByLabel('Estimate (hours)', { exact: true }).fill('16');
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
 
-  // Saved straight away: Beta Monday–Tuesday, and Alpha moved behind it to make room.
+  // Saved straight away: Beta Monday 09:00–18:00 and Tuesday to 16:00 (the 09:00–18:00 window,
+  // working-day-lunch AC-02), and Alpha moved behind it to make room.
   const saved = page.getByRole('dialog', { name: 'Allocation created' });
   await expect(saved).toBeVisible();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
-  await expect(saved).toContainText('Tue 17:00');
+  await expect(saved).toContainText('Tue 16:00');
   await expect(saved).toContainText('1 other allocation moved to make room');
   await expect(saved.getByRole('table', { name: 'Moved allocations' })).toContainText(
     'Test Project Alpha',
@@ -116,11 +117,12 @@ test('a planner books 16 h for someone booked 30 h that week: no overbooking que
   ).toHaveText('Allocated Test Resource A to Test Project Beta.');
   await expect(dialog).toBeHidden();
 
-  // 46 h laid out over working time: next week full, 6 h the week after; never overbooked.
+  // 46 h laid out over working time: next week's five 9 h days full (45/40, within its window, so
+  // not overbooked: working-day-lunch AC-04), 1 h the week after; never overbooked.
   await expect(nextWeek).toContainText('Fully booked');
-  await expect(nextWeek).toContainText('40/40');
+  await expect(nextWeek).toContainText('45/40');
   await expect(weekAfter).toContainText('Partly booked');
-  await expect(weekAfter).toContainText('6/40');
+  await expect(weekAfter).toContainText('1/40');
   await expect(board).not.toContainText('Overbooked');
   await expect(weekCell(board, 'Test Resource A', thisMonday)).toContainText('Free');
   await expectTextStates(page, BOARD_TABLE, 3);

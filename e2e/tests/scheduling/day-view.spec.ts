@@ -41,6 +41,8 @@ import {
 // Since schedule-effort-allocations work is start + estimate in a queue (`effortSeed`): the
 // overbooked-day warning (AC-06) is retired — a save asks no overbooking question and the queue
 // makes room (D-16, AC-18, AC-03) — and bars show their estimate and span, not «4h/day» (T22).
+// Since working-day-lunch the working window is 09:00–18:00 against 8 h of capacity: a full day
+// holds 9 h and reads «Fully booked · 9/8», not overbooked (AC-02, AC-04).
 // Dates follow today (UTC, as the web counts them).
 
 const thisWednesday = addDays(thisMonday, 2);
@@ -51,8 +53,8 @@ const nextFriday = addDays(nextMonday, 4);
 
 /**
  * A signed-in user holding `permissions`, and the plan of AC-01: «Test Resource A» (team «Test Team
- * Core», 40h Monday to Friday) on «Test Project Alpha» for 20 h from this Monday 09:00 (Monday,
- * Tuesday and Wednesday 09:00–13:00), on annual leave next Thursday, with a public holiday next
+ * Core», 40h Monday to Friday, 09:00–18:00) on «Test Project Alpha» for 20 h from this Monday 09:00
+ * (Monday and Tuesday 09:00–18:00, Wednesday 09:00–11:00), on annual leave next Thursday, with a public holiday next
  * Monday; «Test Resource B» (team «Test Team Other») free. «Test Project Beta» is open to plan on.
  */
 function seedDayView(permissions: ReadonlyArray<string>) {
@@ -94,7 +96,7 @@ function seedDayView(permissions: ReadonlyArray<string>) {
 
 /**
  * A planner and «Test Resource A» with 24 h on «Test Project Alpha» from next Monday 09:00 (Monday
- * to Wednesday); «Test Resource C» free; «Test Project Beta» open to plan on.
+ * and Tuesday 9 h each, Wednesday to 15:00); «Test Resource C» free; «Test Project Beta» open to plan on.
  */
 function seedPlanner() {
   return withDb(async (db) => {
@@ -125,9 +127,9 @@ function seedPlanner() {
 }
 
 /**
- * A resource with no access roles, signed in as themselves: 16 h titled «API work» on «Test Project
- * Alpha» from next Monday 09:00 (Monday–Tuesday), 8 h on «Test Project Beta» right behind it on
- * Wednesday, and annual leave next Thursday.
+ * A resource with no access roles, signed in as themselves: 18 h titled «API work» on «Test Project
+ * Alpha» from next Monday 09:00 (Monday–Tuesday, 09:00–18:00), 9 h on «Test Project Beta» right
+ * behind it on Wednesday, and annual leave next Thursday.
  */
 function seedResource() {
   return withDb(async (db) => {
@@ -144,8 +146,8 @@ function seedResource() {
     const allocate = (projectId: string, terms: Partial<AllocationSeed>) =>
       makeAllocation({ employeeId: me.id, projectId, segments: [], ...terms, lastChangedBy: by });
     await seedAllocations(db, [
-      allocate(alpha.id, effortSeed(nextMonday, 16, 9 * 60, { title: 'API work' })),
-      allocate(beta.id, effortSeed(nextWednesday, 8)),
+      allocate(alpha.id, effortSeed(nextMonday, 18, 9 * 60, { title: 'API work' })),
+      allocate(beta.id, effortSeed(nextWednesday, 9)),
       allocate(leave.id, { segments: [fullDay(nextThursday)] }),
     ]);
     return token;
@@ -204,11 +206,18 @@ test('a viewer switches the board to the day view and back, keeping the filters 
   await expect(days).toContainText('Test Resource A');
   await expect(days).not.toContainText('Test Resource B');
 
-  // Allocated against daily capacity: the 20 h end Wednesday 13:00, 4h of 8h that day.
+  // Allocated against daily capacity: Monday holds its whole 09:00–18:00 window, 9h of 8h, fully
+  // booked and not overbooked (working-day-lunch AC-02, AC-04); the 20 h end Wednesday 11:00, 2h of
+  // 8h that day.
   const a = 'Test Resource A';
+  const monday = stateOf(dayCell(days, a, thisMonday));
+  await expect(monday).toHaveAttribute('data-state', 'fully-booked');
+  await expect(monday).toContainText('Fully booked');
+  await expect(monday).toContainText('9/8');
+  await expect(monday).not.toContainText('over');
   const wednesday = stateOf(dayCell(days, a, addDays(thisMonday, 2)));
   await expect(wednesday).toHaveAttribute('data-state', 'partly-booked');
-  await expect(wednesday).toContainText('4/8');
+  await expect(wednesday).toContainText('2/8');
   // The public holiday and the weekend are non-working; the leave day is «away».
   await expect(stateOf(dayCell(days, a, nextMonday))).toHaveAttribute('data-state', 'non-working');
   await expect(stateOf(dayCell(days, a, addDays(thisMonday, 5)))).toHaveAttribute(
@@ -224,7 +233,7 @@ test('a viewer switches the board to the day view and back, keeping the filters 
   await expect(
     days.getByRole('button', {
       name: new RegExp(
-        `^Test Project Alpha 20h estimate, ${dayName(thisMonday)} 09:00 – ${dayName(thisWednesday)} 13:00\\. Open details$`,
+        `^Test Project Alpha 20h estimate, ${dayName(thisMonday)} 09:00 – ${dayName(thisWednesday)} 11:00\\. Open details$`,
       ),
     }),
   ).toBeVisible();
@@ -273,7 +282,8 @@ test('a planner books selected days over booked time: no overbooking question, t
   await menu.getByRole('button', { name: 'New allocation' }).click();
   await expect(dialog).toBeVisible();
   await expect(dialog.getByLabel('Resource')).toContainText(a);
-  // Wednesday 09:00 and the two days' working hours, though Wednesday is booked (AC-13).
+  // Wednesday 09:00 and the two days' capacity (16 h, working-day-lunch open question 4), though
+  // Wednesday is booked (AC-13).
   await expect(dialog.getByLabel('Start date', { exact: true })).toHaveValue(nextWednesday);
   await expect(dialog.getByLabel('Start time', { exact: true })).toHaveValue('09:00');
   await expect(dialog.getByLabel('Estimate (hours)', { exact: true })).toHaveValue('16');
@@ -281,7 +291,8 @@ test('a planner books selected days over booked time: no overbooking question, t
   await page.getByRole('option', { name: 'Test Project Beta' }).click();
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
 
-  // Saved with no overbooking question (AC-18): Alpha's Wednesday part moved behind Beta.
+  // Saved with no overbooking question (AC-18): Alpha's Wednesday part moved behind Beta, which
+  // runs Wednesday 09:00–18:00 and Thursday to 16:00 over the 09:00–18:00 window.
   const saved = page.getByRole('dialog', { name: 'Allocation created' });
   await expect(saved).toBeVisible();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
@@ -294,18 +305,28 @@ test('a planner books selected days over booked time: no overbooking question, t
   );
   await expect(dialog).toBeHidden();
 
-  // Alpha Monday–Tuesday, Beta Wednesday–Thursday, Alpha's rest on Friday: every day full, none
-  // over (AC-03).
+  // Alpha Monday–Tuesday, Beta Wednesday to Thursday 16:00, Alpha's rest (6 h) from Thursday 16:00
+  // to Friday 13:00: Monday to Thursday hold their 9 h window, none over (AC-03; working-day-lunch
+  // AC-04).
+  const at = (date: string, time: string) => `${dayName(date)} ${time}`;
   const bar = (project: string, hours: number, from: string, to: string) =>
     days.getByRole('button', {
-      name: `${project} ${hours}h estimate, ${dayName(from)} 09:00 – ${dayName(to)} 17:00. Open details`,
+      name: `${project} ${hours}h estimate, ${from} – ${to}. Open details`,
     });
-  await expect(bar('Test Project Alpha', 16, nextMonday, nextTuesday)).toBeVisible();
-  await expect(bar('Test Project Beta', 16, nextWednesday, nextThursday)).toBeVisible();
-  await expect(bar('Test Project Alpha', 8, nextFriday, nextFriday)).toBeVisible();
-  for (const date of [nextMonday, nextWednesday, nextThursday, nextFriday]) {
-    await expect(stateOf(dayCell(days, a, date))).toContainText('8/8');
+  await expect(
+    bar('Test Project Alpha', 18, at(nextMonday, '09:00'), at(nextTuesday, '18:00')),
+  ).toBeVisible();
+  await expect(
+    bar('Test Project Beta', 16, at(nextWednesday, '09:00'), at(nextThursday, '16:00')),
+  ).toBeVisible();
+  await expect(
+    bar('Test Project Alpha', 6, at(nextThursday, '16:00'), at(nextFriday, '13:00')),
+  ).toBeVisible();
+  for (const date of [nextMonday, nextTuesday, nextWednesday, nextThursday]) {
+    await expect(stateOf(dayCell(days, a, date))).toContainText('Fully booked');
+    await expect(stateOf(dayCell(days, a, date))).toContainText('9/8');
   }
+  await expect(stateOf(dayCell(days, a, nextFriday))).toContainText('4/8');
   await expect(days.locator('[data-state="overbooked"]')).toHaveCount(0);
   await expectTextStates(page, DAY_TABLE, 14);
 
@@ -339,7 +360,8 @@ test('a planner selects days to open the allocation form filled in, and saves it
   );
 
   // The form opens with that resource, the start at Tuesday's working-day start and the three
-  // days' working hours as the estimate (schedule-effort-allocations AC-13).
+  // days' capacity as the estimate (schedule-effort-allocations AC-13; working-day-lunch open
+  // question 4: 24 h, not their 27 h window).
   const dialog = page.getByRole('dialog', { name: 'New allocation' });
   await menu.getByRole('button', { name: 'New allocation' }).click();
   await expect(dialog).toBeVisible();
@@ -352,7 +374,8 @@ test('a planner selects days to open the allocation form filled in, and saves it
   await page.getByRole('option', { name: 'Test Project Beta' }).click();
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
 
-  // Saved: the form shows where it runs, and the bar sits on C's Beta row on those days.
+  // Saved: the form shows where it runs, and the bar sits on C's Beta row: 24 h over 09:00–18:00
+  // days end Thursday 15:00.
   await expect(page.getByRole('dialog', { name: 'Allocation created' })).toBeVisible();
   await page.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByRole('status').filter({ hasText: `Allocated ${c}` })).toHaveText(
@@ -360,13 +383,14 @@ test('a planner selects days to open the allocation form filled in, and saves it
   );
   await expect(
     days.getByRole('button', {
-      name: `Test Project Beta 24h estimate, ${dayName(nextTuesday)} 09:00 – ${dayName(nextThursday)} 17:00. Open details`,
+      name: `Test Project Beta 24h estimate, ${dayName(nextTuesday)} 09:00 – ${dayName(nextThursday)} 15:00. Open details`,
     }),
   ).toBeVisible();
   await expect(days.getByRole('rowheader', { name: `${c} · Test Project Beta` })).toBeVisible();
-  for (const date of [nextTuesday, nextWednesday, nextThursday]) {
-    await expect(stateOf(dayCell(days, c, date))).toContainText('8/8');
+  for (const date of [nextTuesday, nextWednesday]) {
+    await expect(stateOf(dayCell(days, c, date))).toContainText('9/8');
   }
+  await expect(stateOf(dayCell(days, c, nextThursday))).toContainText('6/8');
   await expect(stateOf(dayCell(days, c, nextMonday))).toContainText('0/8');
   await expect(stateOf(dayCell(days, c, addDays(nextMonday, 4)))).toContainText('0/8');
 });
@@ -394,12 +418,12 @@ test('a viewer without edit-allocations gets the day view read only (AC-11)', as
 
   // Clicking the bar shows its details read only: start, end, estimate — no edit, no remove.
   const bar = days.getByRole('button', {
-    name: `Test Project Alpha 20h estimate, ${dayName(thisMonday)} 09:00 – ${dayName(thisWednesday)} 13:00. Open details`,
+    name: `Test Project Alpha 20h estimate, ${dayName(thisMonday)} 09:00 – ${dayName(thisWednesday)} 11:00. Open details`,
   });
   const details = page.getByRole('dialog', { name: 'Test Project Alpha' });
   await clickToOpen(bar, details);
   await expect(details).toContainText(`Start${dayName(thisMonday)}, 09:00`);
-  await expect(details).toContainText(`End${dayName(thisWednesday)}, 13:00`);
+  await expect(details).toContainText(`End${dayName(thisWednesday)}, 11:00`);
   await expect(details).toContainText('Estimate20h');
   await expect(details.getByRole('button', { name: 'Edit' })).toHaveCount(0);
   await expect(details.getByRole('button', { name: 'Remove' })).toHaveCount(0);
@@ -411,7 +435,7 @@ test('a viewer without edit-allocations gets the day view read only (AC-11)', as
   await expect(page.getByRole('dialog', { name: /allocation/i })).toHaveCount(0);
   await open(page, `/schedule?zoom=day&from=${thisMonday}`);
   await expect(bar).toBeVisible();
-  await expect(stateOf(dayCell(days, a, addDays(thisMonday, 2)))).toContainText('4/8');
+  await expect(stateOf(dayCell(days, a, addDays(thisMonday, 2)))).toContainText('2/8');
 });
 
 test('a resource sees their own day view, read only, in project rows with titles and their leave type (AC-12; schedule-effort-allocations AC-15, AC-16)', async ({
@@ -431,18 +455,18 @@ test('a resource sees their own day view, read only, in project rows with titles
   // Their days full, their own leave type, and one row per project with the bars' titles and
   // estimates (AC-15, AC-16).
   for (const date of [nextMonday, nextTuesday, nextWednesday]) {
-    await expect(stateOf(dayCell(days, me, date))).toContainText('8/8');
+    await expect(stateOf(dayCell(days, me, date))).toContainText('9/8');
   }
   await expect(stateOf(dayCell(days, me, nextThursday))).toHaveAttribute('data-state', 'away');
   await expect(days.locator('[data-bar="leave"]')).toContainText('Annual leave');
   const api = days.getByRole('img', {
-    name: `API work, Test Project Alpha, ${dayName(nextMonday)} 09:00 – ${dayName(nextTuesday)} 17:00, 16h estimate`,
+    name: `API work, Test Project Alpha, ${dayName(nextMonday)} 09:00 – ${dayName(nextTuesday)} 18:00, 18h estimate`,
   });
   await expect(api).toContainText('API work');
-  await expect(api).toContainText('16h');
+  await expect(api).toContainText('18h');
   await expect(
     days.getByRole('img', {
-      name: `Test Project Beta, ${dayName(nextWednesday)} 09:00 – ${dayName(nextWednesday)} 17:00, 8h estimate`,
+      name: `Test Project Beta, ${dayName(nextWednesday)} 09:00 – ${dayName(nextWednesday)} 18:00, 9h estimate`,
     }),
   ).toBeVisible();
   for (const row of ['Test Project Alpha', 'Test Project Beta', 'Leave']) {
@@ -473,7 +497,7 @@ test('a resource sees their own day view, read only, in project rows with titles
   await expect(weeks).toBeVisible();
   await expect(weeks.getByRole('img', { name: /^API work, Test Project Alpha, / })).toBeVisible();
   await expect(
-    weeks.getByRole('img', { name: /^Test Project Beta, .*, 8h estimate$/ }),
+    weeks.getByRole('img', { name: /^Test Project Beta, .*, 9h estimate$/ }),
   ).toBeVisible();
   await expect(weeks.getByRole('button')).toHaveCount(0);
   await expectNoAxeViolations(page);

@@ -38,8 +38,8 @@ import {
 // every view (weeks, week, day, both project zooms) are `effort-allocations.spec.ts` (T22); the
 // 300 ms preview budget (QG-3) is `gestures-perf.spec.ts`.
 // Dates follow today (UTC, as the web counts them); every allocation starts next week, so none has
-// started. Work is start + estimate laid out 09:00–17:00 (`effortSeed`): Alpha's 16 h from next
-// Monday run Monday and Tuesday.
+// started. Work is start + estimate laid out 09:00–18:00 (`effortSeed`; working-day-lunch: 8 h of
+// capacity plus the reserve hour): Alpha's 18 h from next Monday run Monday and Tuesday.
 
 const nextTuesday = addDays(nextMonday, 1);
 const nextWednesday = addDays(nextMonday, 2);
@@ -52,10 +52,10 @@ const BETA = 'Test Project Beta';
 const DAY_VIEW = `/schedule?zoom=day&from=${nextMonday}`;
 
 /**
- * «Mon 7 Dec 09:00 – Wed 9 Dec 17:00», as the bar, the preview and the result name a span at the
- * hour step (T17); work days run 09:00–17:00.
+ * «Mon 7 Dec 09:00 – Wed 9 Dec 18:00», as the bar, the preview and the result name a span at the
+ * hour step (T17); work days run 09:00–18:00.
  */
-const range = (from: string, to: string, startsAt = '09:00', endsAt = '17:00') =>
+const range = (from: string, to: string, startsAt = '09:00', endsAt = '18:00') =>
   `${dayName(from)} ${startsAt} – ${dayName(to)} ${endsAt}`;
 const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -63,7 +63,7 @@ const MON_TUE = range(nextMonday, nextTuesday);
 const TUE_WED = range(nextTuesday, nextWednesday);
 const WED_THU = range(nextWednesday, nextThursday);
 
-/** A planner's work bar on the day view, by its accessible name «Project 16h estimate, span. Open details». */
+/** A planner's work bar on the day view, by its accessible name «Project 18h estimate, span. Open details». */
 const workBar = (page: Page, project: string, span?: string) =>
   page.getByRole('table', { name: DAY_TABLE }).getByRole('button', {
     name: new RegExp(`^${escapeRe(project)} .*${span ? escapeRe(span) : ''}\\. Open details$`),
@@ -116,8 +116,8 @@ async function tabTo(page: Page, target: Locator) {
 }
 
 /**
- * A planner and «Test Resource A» (40h, Monday to Friday) with Alpha's 16 h from next Monday 09:00;
- * `beta` adds Beta's 8 h right behind it in the queue, next Wednesday.
+ * A planner and «Test Resource A» (40h, Monday to Friday) with Alpha's 18 h from next Monday 09:00;
+ * `beta` adds Beta's 9 h right behind it in the queue, next Wednesday.
  */
 function seedPlanner({ beta = false }: { beta?: boolean } = {}) {
   return withDb(async (db) => {
@@ -144,7 +144,7 @@ async function seedPlan(db: TestDb, by: string, beta = false) {
     makeAllocation({
       employeeId: a.id,
       projectId: alpha.id,
-      ...effortSeed(nextMonday, 16),
+      ...effortSeed(nextMonday, 18),
       lastChangedBy: by,
     }),
     ...(beta
@@ -152,7 +152,7 @@ async function seedPlan(db: TestDb, by: string, beta = false) {
           makeAllocation({
             employeeId: a.id,
             projectId: betaProject.id,
-            ...effortSeed(nextWednesday, 8),
+            ...effortSeed(nextWednesday, 9),
             lastChangedBy: by,
           }),
         ]
@@ -201,7 +201,7 @@ test('a planner drags an allocation two days later and it saves without a dialog
   // would land.
   await dragBar(page, bar, { grab: nextMonday, to: nextWednesday, expected: WED_THU });
   await expect(preview(page)).toContainText(`Moving ${ALPHA} · ${A}`);
-  await expect(preview(page)).toContainText('Estimate 16h');
+  await expect(preview(page)).toContainText('Estimate 18h');
   await expect(preview(page)).toContainText('Nothing else moves.');
   const dragged = page.locator('[data-gesture-bar][data-shown-from]');
   await expect(dragged).toHaveAttribute('data-shown-from', nextWednesday);
@@ -270,7 +270,7 @@ test('the pointer reaches starts before the window: dragged past its first day, 
   page,
   baseURL,
 }) => {
-  // Alpha's 24 h from next Friday run Friday, and Monday and Tuesday the week after. The view shows
+  // Alpha's 27 h from next Friday run Friday, and Monday and Tuesday the week after. The view shows
   // that later week, so the bar enters it from the left; the move's table lists starts before it.
   const nextFriday = addDays(nextMonday, 4);
   const laterMonday = addDays(nextMonday, 7);
@@ -290,7 +290,7 @@ test('the pointer reaches starts before the window: dragged past its first day, 
       makeAllocation({
         employeeId: a.id,
         projectId: alpha.id,
-        ...effortSeed(nextFriday, 24),
+        ...effortSeed(nextFriday, 27),
         lastChangedBy: by,
       }),
     ]);
@@ -469,7 +469,7 @@ test('a planner moves an allocation and changes its estimate with the keyboard o
   await expect(bar).toBeFocused();
   await expect(bar).toHaveAttribute('aria-keyshortcuts', 'M E');
 
-  // M: the mode is announced, the preview steps one working hour per arrow key (T17): 16 h from
+  // M: the mode is announced, the preview steps one working hour per arrow key (T17): 18 h from
   // Monday 10:00 run to Wednesday 10:00.
   await page.keyboard.press('m');
   await expect(announcement(page)).toHaveText(
@@ -501,11 +501,11 @@ test('a planner moves an allocation and changes its estimate with the keyboard o
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowRight');
   await expect(preview(page)).toContainText(range(nextMonday, nextWednesday, '09:00', '11:00'));
-  await expect(preview(page)).toContainText('Estimate 16h → 18h');
+  await expect(preview(page)).toContainText('Estimate 18h → 20h');
   await page.keyboard.press('ArrowLeft');
   const stretched = range(nextMonday, nextWednesday, '09:00', '10:00');
   await expect(preview(page)).toContainText(stretched);
-  await expect(preview(page)).toContainText('Estimate 16h → 17h');
+  await expect(preview(page)).toContainText('Estimate 18h → 19h');
   await expect(preview(page)).toContainText(`Changing the end of ${ALPHA} · ${A}`);
   await page.keyboard.press('Enter');
   await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${stretched}.`);

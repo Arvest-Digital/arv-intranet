@@ -42,7 +42,7 @@ const STEPS = 12;
 const BUDGET_MS = 300;
 
 const TARGET_PROJECT = 'Test Project Target';
-/** Monday to Wednesday of the second week on the target project (24 h), for «Test Resource 000». */
+/** Monday to Wednesday of the second week on the target project (27 h), for «Test Resource 000». */
 const ORIGIN = { startsOn: addDays(nextMonday, 7), endsOn: addDays(nextMonday, 9) };
 
 /** «Mon 14 Dec 10:00»: a date and a minute as the hour-step preview names them. */
@@ -50,15 +50,16 @@ const at = (date: string, minute: number) =>
   `${dayName(date)} ${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 
 /**
- * The 24 h allocation's span after `steps` working hours (09:00–17:00, Monday to Friday): it starts
- * `steps` working hours after Monday 09:00 and ends 24 working hours later — at 17:00 two working
- * days on when it starts at 09:00, else at the same time three working days on.
+ * The 27 h allocation's span after `steps` working hours (09:00–18:00, Monday to Friday: 8 h of
+ * capacity plus the reserve hour, working-day-lunch): it starts `steps` working hours after Monday
+ * 09:00 and ends 27 working hours later — at 18:00 two working days on when it starts at 09:00,
+ * else at the same time three working days on.
  */
 function spanAfter(steps: number) {
-  const startsOn = addWorkingDays(ORIGIN.startsOn, Math.floor(steps / 8));
-  const minute = 540 + (steps % 8) * 60;
+  const startsOn = addWorkingDays(ORIGIN.startsOn, Math.floor(steps / 9));
+  const minute = 540 + (steps % 9) * 60;
   return minute === 540
-    ? `${at(startsOn, 540)} – ${at(addWorkingDays(startsOn, 2), 1020)}`
+    ? `${at(startsOn, 540)} – ${at(addWorkingDays(startsOn, 2), 1080)}`
     : `${at(startsOn, minute)} – ${at(addWorkingDays(startsOn, 3), minute)}`;
 }
 
@@ -74,9 +75,9 @@ function addWorkingDays(date: string, n: number) {
 }
 
 /**
- * A planner and 100 resources (40h, Monday to Friday, 09:00–17:00), each with two 40 h allocations
+ * A planner and 100 resources (40h, Monday to Friday, 09:00–18:00), each with two 45 h allocations
  * (start + estimate) filling weeks 1 and 3 of the 4-week window, spread over eight projects;
- * «Test Resource 000» also has the 24 h allocation that is moved, in week 2, so each step ripples
+ * «Test Resource 000» also has the 27 h allocation that is moved, in week 2, so each step ripples
  * through a real queue.
  */
 function seedBoard() {
@@ -108,20 +109,20 @@ function seedBoard() {
       makeAllocation({
         employeeId: first.id,
         projectId: target.id,
-        ...effortSeed(ORIGIN.startsOn, 24),
+        ...effortSeed(ORIGIN.startsOn, 27),
         lastChangedBy: by,
       }),
       ...resources.flatMap((r, i) => [
         makeAllocation({
           employeeId: r.id,
           projectId: projectOf(i),
-          ...effortSeed(nextMonday, 40),
+          ...effortSeed(nextMonday, 45),
           lastChangedBy: by,
         }),
         makeAllocation({
           employeeId: r.id,
           projectId: projectOf(i + 1),
-          ...effortSeed(weekThree, 40),
+          ...effortSeed(weekThree, 45),
           lastChangedBy: by,
         }),
       ]),
