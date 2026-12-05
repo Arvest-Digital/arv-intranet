@@ -11,7 +11,9 @@
 # write; T04 adds the project-member routes (`/projects/{projectId}/members*`, NEW) and their
 # schemas, from packages/contracts/src/projects/members.ts. T12 adds `memberIds` to each item of
 # `listProjects` (`ProjectListItem`, `ProjectListPage`, from packages/contracts/src/projects/projects.ts)
-# so the board and day view by project can list members without work (AC-15).
+# so the board and day view by project can list members without work (AC-15). T07 adds
+# `GET /org/employee-directory` (NEW, open question 8 ruled (a) on 2026-12-05) and its
+# `EmployeeDirectory` schema, from packages/contracts/src/org/employee-records.ts.
 #
 # The change is ADDITIVE on the wire: the three own reads gain two required fields; no field, code
 # or status is removed. Request bodies are unchanged. The write operations keep their shapes; only
@@ -62,6 +64,8 @@ tags:
     description: Own schedule reads and the owner write rule (`@arv/scheduling`)
   - name: projects
     description: Project membership (`@arv/projects`, ADR-0002)
+  - name: org
+    description: The employee directory for the members dialog (`@arv/org`, open question 8)
 
 paths:
   /projects:
@@ -102,8 +106,8 @@ paths:
       tags: [projects]
       summary: The project's members
       description: |
-        NEW (AC-11). Every member of the project, ordered by when they were added. Ids only: where
-        the names come from is open question 8 (adding them is additive). Not paged: a project's
+        NEW (AC-11). Every member of the project, ordered by when they were added. Ids only: the
+        names come from `listEmployeeDirectory` (open question 8, ruling (a)). Not paged: a project's
         team is a bounded sub-collection. Requires `projects:manage-projects` or
         `scheduling:edit-allocations` (read-only, open question 1 default).
       operationId: listProjectMembers
@@ -172,6 +176,27 @@ paths:
               schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/ApiErrorBody" }
               examples:
                 notAMember: { $ref: "#/components/examples/MemberNotFound" }
+
+  /org/employee-directory:
+    get:
+      tags: [org]
+      summary: Every employee as id, name and team
+      description: |
+        NEW (T07, open question 8 ruled (a) on 2026-12-05). The employee picker and the member
+        names of the project members dialog. Every employee record, former ones included (a member
+        keeps a name), ordered by full name ignoring case. Carries no employment dates, contract or
+        login, so nothing is redacted. Not paged: records number in the hundreds. Requires
+        `org:manage-employee-records`, `projects:manage-projects` or `scheduling:edit-allocations`;
+        a refusal names `org:manage-employee-records`.
+      operationId: listEmployeeDirectory
+      responses:
+        "200":
+          description: The directory
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EmployeeDirectory" }
+        "401": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Unauthenticated" }
+        "403": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Forbidden" }
 
   /scheduling/my-schedule:
     get:
@@ -528,6 +553,16 @@ components:
         - employeeId: 01933b8e-0000-7000-8000-000000000301
           addedAt: "2026-12-04T09:00:00.000Z"
           addedBy: 01933b8e-0000-7000-8000-000000000101
+    EmployeeDirectory:
+      x-effect-schema: EmployeeDirectory
+      description: Every employee record as a ref, by full name. Not paged.
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/EmployeeRef" }
     ProjectMemberList:
       x-effect-schema: ProjectMemberList
       description: The project's members, ordered by `addedAt` then employee id. Not paged.

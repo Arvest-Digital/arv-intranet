@@ -3,7 +3,7 @@
 How to release working-day-lunch in one environment: every working day becomes one hour longer than the daily capacity (09:00–18:00 for 40h over 5 days), capacity stays the contract hours, and a 9h day against 8h of capacity reads «Fully booked», not «Overbooked». Run it in **every** environment, previews included.
 
 - Owner: Tech Lead
-- Sources: [BRIEF](./BRIEF.md) (governing decision, D-01–D-08, AC-01–AC-12), [ADR-0001](./adr/0001-widen-the-working-window-by-one-hour-capacity-unchanged.md), [open questions and owner rulings of 2026-12-04](./tasks/open-questions.md), «As built» of [T02](./tasks/t02-org-window-end.md)–[T06](./tasks/t06-e2e-working-window.md), [blockers B-2](../../blockers.md)
+- Sources: [BRIEF](./BRIEF.md) (governing decision, D-01–D-08, AC-01–AC-12), [ADR-0001](./adr/0001-widen-the-working-window-by-one-hour-capacity-unchanged.md), [open questions and owner rulings of 2026-12-04](./tasks/open-questions.md), «As built» of [T02](./tasks/t02-org-window-end.md)–[T06](./tasks/t06-e2e-working-window.md), [blocker B-2 ruling](./tasks/open-questions.md#blocker-b-2-ruling-2026-12-05)
 - Status: draft, waiting for owner review of the [release notes](#release-notes)
 
 ## Contents
@@ -116,7 +116,7 @@ No one-off re-layout is planned. If the owner wants one, it is a separate task r
 
 ## Known limitation: import preview (B-2)
 
-The one-time import's **preview** still lays queues out without the reserve hour (`PREVIEW_RESERVE_MINUTES = 0` in `modules/scheduling/src/application/import-preview.ts`): the records it would create have no org terms yet, so it has no source for the reserve. The **confirmed** import lays out over org's terms with it. For the same file the preview therefore shows end times earlier than what the import stores (a 10h row from Mon 09:00 previews Tue 11:00, stores Tue 10:00). The stored result is right; only the preview is off. Open in [blockers B-2](../../blockers.md) with two options, waiting for a ruling.
+The one-time import's **preview** still lays queues out without the reserve hour (`PREVIEW_RESERVE_MINUTES = 0` in `modules/scheduling/src/application/import-preview.ts`): the records it would create have no org terms yet, so it has no source for the reserve. The **confirmed** import lays out over org's terms with it. For the same file the preview therefore shows end times earlier than what the import stores (a 10h row from Mon 09:00 previews Tue 11:00, stores Tue 10:00). The stored result is right; only the preview is off. Blocker B-2 was ruled «skip» on 2026-12-05 ([open questions](./tasks/open-questions.md#blocker-b-2-ruling-2026-12-05)): the preview stays as it is and no fix is planned.
 
 ## If something goes wrong
 

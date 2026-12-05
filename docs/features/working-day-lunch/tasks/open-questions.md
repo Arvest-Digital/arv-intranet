@@ -22,4 +22,8 @@ The owner answered «ок» to each default as presented.
 | 4 | «New allocation» from selected days on the day view: estimate = the selected days' capacity. | T05 (no change) |
 | 5 | The timeline keeps showing 17:00–18:00 free when the free list says 0h for the day. | T03 (no change) |
 
+### Blocker B-2 ruling (2026-12-05)
+
+The owner answered «skip» to B-2 (the import preview has no source for org's reserve hour). The preview stays at reserve 0 (`PREVIEW_RESERVE_MINUTES = 0`), so it shows end times up to one hour per day earlier than the confirmed import stores. No follow-up task; the release notes keep it as a known limitation.
+
 The questions above are kept as asked.
