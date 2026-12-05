@@ -27,7 +27,7 @@ Files: `e2e/tests/scheduling/support.ts`, `e2e/tests/scheduling/timeline.spec.ts
 
 ## Definition of Done
 
-- [x] `pnpm test:e2e` clean with the 17:00 assertions updated: 53 passed, 2 failed. The two failures are not working-day-lunch: they assert the own schedule is read only, which own-schedule-editing (T08, T09) changed; updating them is own-schedule-editing T10 («Existing own-schedule specs that assert read-only are updated»). Their 18:00 and 9h parts were updated here and checked with the read-only lines left out.
+- [x] `pnpm test:e2e` clean with the 17:00 assertions updated: 53 passed, 2 failed. The two failures are not working-day-lunch: they assert the own schedule is read only, which own-schedule-editing (T08, T09) changed; updating them is own-schedule-editing T10 («Existing own-schedule specs that assert read-only are updated»). Their 18:00 and 9h parts were updated here and checked with the read-only lines left out. Fixed in `05aa712` (own-schedule specs updated to the editable own schedule); full run after it: 56 passed.
 - [x] `pnpm test:all`: `pnpm test` clean, `pnpm test:integration` clean (40 files, 1219 tests), `pnpm test:e2e` as above
 
 ## As built

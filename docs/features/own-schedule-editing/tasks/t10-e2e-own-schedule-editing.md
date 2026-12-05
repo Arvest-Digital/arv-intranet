@@ -27,5 +27,5 @@ Files: `e2e/tests/scheduling/own-schedule-editing.spec.ts`, `e2e/tests/schedulin
 
 ## Definition of Done
 
-- [ ] `pnpm test:e2e` clean, including the updated read-only assertions.
+- [ ] `pnpm test:e2e` clean, including the updated read-only assertions. (The two existing own-schedule specs that asserted read only — `day-view.spec.ts` own day view, `timeline.spec.ts` own timeline — were updated early in `05aa712` to keep the branch green; T10 still adds the full own-editing spec.)
 - [ ] `pnpm test:all` clean
