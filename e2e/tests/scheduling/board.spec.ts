@@ -147,3 +147,51 @@ test('the board passes the accessibility audit in light and dark (QS-7)', async 
     await expectNoAxeViolations(page);
   }
 });
+
+test('by project with nothing allocated lists the open projects with their members on empty rows (own-schedule-editing AC-15, T12)', async ({
+  page,
+  baseURL,
+}) => {
+  const token = await withDb(async (db) => {
+    const { userId: by, token } = await resetWithSignedInUser(
+      db,
+      'Test Planner',
+      PLANNER_PERMISSIONS,
+    );
+    const [member] = await seedEmployeeRecords(db, [
+      makeEmployeeRecord({ fullName: 'Test Resource A', lastChangedBy: by }),
+      makeEmployeeRecord({ fullName: 'Test Resource B', lastChangedBy: by }),
+    ]);
+    const [gamma] = await seedProjects(db, [
+      makeProject({ name: 'Test Project Gamma' }),
+      makeProject({ name: 'Test Project Delta' }),
+    ]);
+    if (!member || !gamma) throw new Error('seed: no resource or project');
+    // Membership has no seed helper yet (ADR-0002): raw SQL, as @arv/db/testing does.
+    await db.execute(
+      `INSERT INTO projects.project_members (project_id, employee_id, added_by)
+       VALUES ('${gamma.id}', '${member.id}', '${by}')`,
+    );
+    return token;
+  });
+  await signIn(page, baseURL, token);
+
+  await open(page, '/schedule?view=project');
+  const board = page.getByRole('table', { name: 'Schedule by project, one column per week' });
+  await expect(board).toBeVisible();
+  // Gamma with its member on an empty row; Delta has neither members nor work.
+  await expect(
+    board.getByRole('rowheader', { name: 'Test Project Gamma · Test Resource A' }),
+  ).toBeVisible();
+  await expect(board).not.toContainText('Test Project Delta');
+  await expect(board).not.toContainText('Test Resource B');
+  await expect(page.getByText('No allocations in these 12 weeks.')).toBeVisible();
+
+  // The day view by project lists them too.
+  await open(page, '/schedule?zoom=day&view=project');
+  await expect(
+    page
+      .getByRole('table', { name: 'Schedule by project, one column per day' })
+      .getByRole('rowheader', { name: 'Test Project Gamma · Test Resource A' }),
+  ).toBeVisible();
+});
