@@ -174,7 +174,7 @@
       "files_hint": ["e2e/tests/scheduling/own-schedule-editing.spec.ts", "e2e/tests/scheduling/"],
       "estimate": "M",
       "stage": "S3",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T11",
