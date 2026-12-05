@@ -1,4 +1,4 @@
-import type { Project } from '@arv/contracts/projects';
+import type { Project, ProjectListItem } from '@arv/contracts/projects';
 import { CircleCheckIcon, PlusIcon, XIcon } from 'lucide-react';
 import { useState } from 'react';
 import { data, useRouteLoaderData } from 'react-router';
@@ -11,8 +11,10 @@ import type { loader as rootLoader } from '../../../root';
 import { ProjectCloseDialog } from '../components/project-close-dialog';
 import { ProjectCreateDialog } from '../components/project-create-dialog';
 import { ProjectList } from '../components/project-list';
+import { ProjectMembersDialog } from '../components/project-members-dialog';
 import {
   dateText,
+  EDIT_ALLOCATIONS,
   isIsoDate,
   isProjectType,
   MANAGE_PROJECTS,
@@ -39,7 +41,14 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       data('Could not load the projects', { status: 502 })
     );
   }
-  return { projects: projects.value, today: new Date().toISOString().slice(0, 10) };
+  // The members dialog's names (own-schedule-editing open question 8). Only its readers get it;
+  // anyone else has no Members action, so a refusal or failure just leaves the names out.
+  const directory = await gateway.listEmployeeDirectory();
+  return {
+    projects: projects.value,
+    employees: directory.ok ? directory.value : null,
+    today: new Date().toISOString().slice(0, 10),
+  };
 }
 
 /**
@@ -105,6 +114,21 @@ export async function action({ request, context }: Route.ActionArgs) {
     return data<ProjectActionResult>(projectFailure(result, {}), { status: result.status });
   }
 
+  if (intent === 'add-member' || intent === 'remove-member') {
+    const projectId = String(form.get('projectId') ?? '');
+    const employeeId = String(form.get('employeeId') ?? '');
+    const result =
+      intent === 'add-member'
+        ? await gateway.addMember(projectId, employeeId)
+        : await gateway.removeMember(projectId, employeeId);
+    if (result.ok) {
+      return { ok: true, intent, projectId, employeeId } satisfies ProjectActionResult;
+    }
+    const refused = await refusalResponse(result, request, MANAGE_PROJECTS_LABEL);
+    if (refused) throw refused;
+    return data<ProjectActionResult>(projectFailure(result, {}), { status: result.status });
+  }
+
   return data<ProjectActionResult>(
     { ok: false, kind: 'error', error: 'Unknown action' },
     { status: 400 },
@@ -114,9 +138,13 @@ export async function action({ request, context }: Route.ActionArgs) {
 type Done = { readonly projectId: string; readonly message: string };
 
 export default function Projects({ loaderData }: Route.ComponentProps) {
-  const { projects, today } = loaderData;
+  const { projects, employees, today } = loaderData;
   const me = useRouteLoaderData<typeof rootLoader>('root')?.me;
   const canManage = me?.permissions.includes(MANAGE_PROJECTS) ?? false;
+  // own-schedule-editing AC-11: managers edit members, planners see them read-only.
+  const canSeeMembers = canManage || (me?.permissions.includes(EDIT_ALLOCATIONS) ?? false);
+  const [membersOf, setMembersOf] = useState<string | null>(null);
+  const membersProject: ProjectListItem | null = projects.find((p) => p.id === membersOf) ?? null;
   const [creating, setCreating] = useState(false);
   const [closing, setClosing] = useState<Project | null>(null);
   const [done, setDone] = useState<Done | null>(null);
@@ -145,6 +173,7 @@ export default function Projects({ loaderData }: Route.ComponentProps) {
         canManage={canManage}
         highlightId={done?.projectId}
         onClose={setClosing}
+        onMembers={canSeeMembers ? (project) => setMembersOf(project.id) : undefined}
         action={
           canManage ? (
             <Button aria-haspopup="dialog" onClick={() => setCreating(true)}>
@@ -154,6 +183,16 @@ export default function Projects({ loaderData }: Route.ComponentProps) {
           ) : null
         }
       />
+      {canSeeMembers ? (
+        <ProjectMembersDialog
+          project={membersProject}
+          employees={employees}
+          canManage={canManage}
+          onOpenChange={(open) => {
+            if (!open) setMembersOf(null);
+          }}
+        />
+      ) : null}
       {canManage ? (
         <>
           <ProjectCreateDialog

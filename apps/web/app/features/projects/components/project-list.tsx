@@ -1,5 +1,5 @@
-import type { Project, ProjectType } from '@arv/contracts/projects';
-import { ArchiveIcon, SearchIcon } from 'lucide-react';
+import type { ProjectListItem as Project, ProjectType } from '@arv/contracts/projects';
+import { ArchiveIcon, SearchIcon, UsersIcon } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
@@ -25,6 +25,7 @@ const STATUS_CHOICES: ReadonlyArray<readonly [StatusChoice, string]> = [
 /**
  * Every project the viewer may see, grouped by type (US-08), with its status and close date.
  * Holders of manage-projects see «New project» and «Close project» on open projects (AC-26).
+ * With `onMembers`, every non-leave project offers its members (own-schedule-editing AC-11).
  */
 export function ProjectList({
   projects,
@@ -32,9 +33,12 @@ export function ProjectList({
   highlightId,
   action,
   onClose,
+  onMembers,
 }: {
   projects: ReadonlyArray<Project>;
   canManage: boolean;
+  /** Opens a project's members; absent for viewers who may not see them. */
+  onMembers?: (project: Project) => void;
   /** The project just created or closed. */
   highlightId?: string;
   /** The page's primary action, at the end of the toolbar. */
@@ -45,6 +49,7 @@ export function ProjectList({
   const [status, setStatus] = useState<StatusChoice>('all');
   const [search, setSearch] = useState('');
 
+  const hasActions = canManage || onMembers !== undefined;
   const query = search.trim().toLowerCase();
   const shown = projects.filter(
     (p) =>
@@ -89,7 +94,7 @@ export function ProjectList({
                 <TableHead>Project</TableHead>
                 <TableHead>Type</TableHead>
                 <TableHead>Status</TableHead>
-                {canManage ? (
+                {hasActions ? (
                   <TableHead>
                     <span className="sr-only">Actions</span>
                   </TableHead>
@@ -102,10 +107,11 @@ export function ProjectList({
                   key={group.type}
                   label={group.label}
                   rows={group.rows}
-                  columns={canManage ? 4 : 3}
+                  columns={hasActions ? 4 : 3}
                   canManage={canManage}
                   highlightId={highlightId}
                   onClose={onClose}
+                  onMembers={onMembers}
                 />
               ))}
             </TableBody>
@@ -127,6 +133,7 @@ function ProjectGroup({
   canManage,
   highlightId,
   onClose,
+  onMembers,
 }: {
   label: string;
   rows: ReadonlyArray<Project>;
@@ -134,6 +141,7 @@ function ProjectGroup({
   canManage: boolean;
   highlightId?: string;
   onClose: (project: Project) => void;
+  onMembers?: (project: Project) => void;
 }) {
   return (
     <>
@@ -171,9 +179,22 @@ function ProjectGroup({
                 {statusText(project)}
               </Badge>
             </TableCell>
-            {canManage ? (
-              <TableCell className="py-1.5 text-right">
-                {closed ? null : (
+            {canManage || onMembers ? (
+              <TableCell className="py-1.5 text-right whitespace-nowrap">
+                {onMembers && project.type !== 'leave' ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-haspopup="dialog"
+                    aria-label={`Members of ${project.name}`}
+                    onClick={() => onMembers(project)}
+                  >
+                    <UsersIcon aria-hidden="true" />
+                    Members
+                    <span className="num text-muted-foreground">{project.memberIds.length}</span>
+                  </Button>
+                ) : null}
+                {!canManage || closed ? null : (
                   <Button
                     variant="ghost"
                     size="sm"

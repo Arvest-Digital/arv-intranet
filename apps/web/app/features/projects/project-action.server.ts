@@ -50,6 +50,8 @@ export function projectFailure(
       });
     case ProjectsErrorCodes.projectClosed:
       return { ok: false, kind: 'error', error: PROJECT_MESSAGE.closed };
+    case ProjectsErrorCodes.memberNotFound:
+      return { ok: false, kind: 'error', error: PROJECT_MESSAGE.memberGone };
     case ProjectsErrorCodes.projectNotFound:
       return { ok: false, kind: 'error', error: PROJECT_MESSAGE.gone };
     default:
