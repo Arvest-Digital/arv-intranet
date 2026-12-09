@@ -43,7 +43,7 @@ export function AppShell({
             {section ? null : <AccountMenu me={me} compact />}
           </div>
         </header>
-        <div className="mx-auto w-full max-w-[1280px] px-8 pt-8 pb-12 max-sm:px-4 max-sm:pt-6 max-sm:pb-10">
+        <div className="mx-auto w-full max-w-[2560px] px-8 pt-8 pb-12 max-sm:px-4 max-sm:pt-6 max-sm:pb-10">
           {children}
         </div>
       </div>

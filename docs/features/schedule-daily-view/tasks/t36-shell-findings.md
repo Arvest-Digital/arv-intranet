@@ -26,7 +26,14 @@ Owner findings of 2026-12-04, ruled on 2026-12-09 ([findings](../../../findings.
 
 ## Definition of Done
 
-- [ ] Web test for the collapse: no peek until the pointer has left; focus still peeks.
+- [x] Web test for the collapse: no peek until the pointer has left; focus still peeks.
 - [ ] Container capped at 2560px; pages checked at 1920 and 2560px.
 - [ ] `docs/findings.md` rows G-1, G-2 point to T36.
-- [ ] `pnpm lint && pnpm typecheck && pnpm test` clean.
+- [x] `pnpm lint && pnpm typecheck && pnpm test` clean.
+
+## As built
+
+- **G-1** (`apps/web/app/shell/app-sidebar.tsx`): «Collapse navigation» sets a `suppressPeek` flag, shown on the panel as `data-suppress-peek` and cleared on its `pointerleave`. While it is set the hover peek classes (`sm:hover:w-[232px]`, the labels' `group-hover` opacity) are left off; the `has-[:focus-visible]` ones always stay, so keyboard focus still opens the rail. «Expand» clears the flag.
+- **G-2** (`apps/web/app/shell/app-shell.tsx`): page container `max-w-[1280px]` → `max-w-[2560px]`; form pages keep their own `max-w-[720px]`.
+- **Tests** (`apps/web/app/root.test.tsx`, «collapsing the side navigation»): after hover + «Collapse» there is no hover peek but focus still peeks; after `unhover` the hover peek is back; starting collapsed, both peek. jsdom has no layout, so the tests read the classes. The shell stub's root loader now reads back what `/sidebar` kept, as the cookie does. The new collapse test fails without the fix.
+- Not done: the visual check of the board, My Schedule and the projects list at 1920 and 2560px (no browser run in this task); `docs/findings.md` rows are left to the coordinator.

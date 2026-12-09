@@ -28,6 +28,8 @@ const IMPORT = [
 /** The root `Layout`'s shell over stand-in pages, each section's pages under its layout route. */
 function renderShell(path: string, permissions: string[], sidebar: SidebarState = 'expanded') {
   const posted: string[] = [];
+  // The cookie: the root loader reads back what /sidebar last kept.
+  let kept = sidebar;
   function Root() {
     const root = useRouteLoaderData<{ me: ReturnType<typeof me> }>('root');
     const section = sectionOf(useMatches());
@@ -43,7 +45,7 @@ function renderShell(path: string, permissions: string[], sidebar: SidebarState 
       id: 'root',
       path: '/',
       Component: Root,
-      loader: () => ({ me: me(permissions), sidebar }),
+      loader: () => ({ me: me(permissions), sidebar: kept }),
       children: [
         { index: true, Component: page('Home') },
         {
@@ -57,7 +59,9 @@ function renderShell(path: string, permissions: string[], sidebar: SidebarState 
         {
           path: 'sidebar',
           action: async ({ request }) => {
-            posted.push(String((await request.formData()).get('sidebar')));
+            const next = String((await request.formData()).get('sidebar'));
+            posted.push(next);
+            kept = next as SidebarState;
             return null;
           },
         },
@@ -148,6 +152,37 @@ describe('collapsing the side navigation', () => {
     expect(expand.getAttribute('aria-expanded')).toBe('false');
     // Collapsed labels stay in the DOM, so the links keep their names.
     expect(within(await sideNav()).getByRole('link', { name: 'My schedule' })).toBeTruthy();
+  });
+
+  // jsdom has no layout, so these read the classes that open the panel (G-1).
+  const peeksOnHover = (aside: HTMLElement) => aside.className.includes('sm:hover:w-[232px]');
+  const peeksOnFocus = (aside: HTMLElement) =>
+    aside.className.includes('sm:has-[:focus-visible]:w-[232px]');
+
+  it('does not peek after «Collapse» until the pointer has left the panel', async () => {
+    const user = userEvent.setup();
+    renderShell(PATHS.mySchedule, []);
+    const aside = await sideNav();
+    await user.hover(aside);
+    await user.click(within(aside).getByRole('button', { name: 'Collapse navigation' }));
+    await within(aside).findByRole('button', { name: 'Expand navigation' });
+    expect(aside.hasAttribute('data-suppress-peek')).toBe(true);
+    expect(peeksOnHover(aside)).toBe(false);
+    // Keyboard focus still opens it.
+    expect(peeksOnFocus(aside)).toBe(true);
+
+    await user.unhover(aside);
+    expect(aside.hasAttribute('data-suppress-peek')).toBe(false);
+    expect(peeksOnHover(aside)).toBe(true);
+    expect(peeksOnFocus(aside)).toBe(true);
+  });
+
+  it('peeks on hover and on focus when it starts collapsed', async () => {
+    renderShell(PATHS.mySchedule, [], 'collapsed');
+    const aside = await sideNav();
+    expect(aside.hasAttribute('data-suppress-peek')).toBe(false);
+    expect(peeksOnHover(aside)).toBe(true);
+    expect(peeksOnFocus(aside)).toBe(true);
   });
 });
 
