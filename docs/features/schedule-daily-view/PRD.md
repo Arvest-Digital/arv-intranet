@@ -47,6 +47,7 @@ Traceability:
 - **Different hours or times on individual days within one allocation** — the allocation keeps one fixed rate per day or week (from stage 3: one fixed time interval per day); uneven plans are booked as separate allocations (idea-brief §5).
 - **Part-day leave, per-employee time zones, breaks inside the working day** — stage 3 keeps leave whole-day, one company time zone, and working hours as one continuous span (BRIEF B-01).
   > **Superseded by** [working-day-lunch](../working-day-lunch/BRIEF.md) D-01, D-02: working hours stay one continuous span, now one hour longer than the daily capacity (a reserve hour, not a modelled break).
+  > **Part-day leave:** owner ruling 2026-12-09 ([findings](../../findings.md) S-5): wanted, as its own feature (leave for hours or half an hour, like an allocation); still out of scope here.
 - **Dragging an allocation onto another resource (reassignment), multi-select, bulk or batched moves, staging, scenarios and tentative bookings** — each adds a new consistency model (Approach B, parked); reassignment stays «remove and create again» (idea-brief §5, §14).
 - **Gesture editing on phones** — on phones the board's day view is view-only (no selecting days, no click-to-edit, no gestures); allocations are still changed through the forms reached from the weekly board; gestures need a pointer or keyboard (idea-brief §5).
 - **Undo of a gesture** — the change history already shows every change with before/after values; an undo action is an open question for the post-stage-1 checkpoint (§8).
@@ -116,6 +117,7 @@ Traceability:
 **Then** the day view shows the same days, filters and figures grouped by project — for each project its total allocated hours per day (leave excluded) and, for each resource on it, their hours on that project per day next to their whole-day figures — with the same visibility rules as the weekly board grouped by project: viewers without the see-leave-reasons permission see all leave under one «away» group with no leave type or leave project name, and allocations past an employment end date stay hidden from viewers who may not see it
 
 ### AC-02 (US-01) — happy path
+> **Amended by** owner ruling 2026-12-09 ([findings](../../findings.md) S-1): the board opens on the day view with a one-week window (`DAY_WEEKS = 1`) instead of the weekly view; the weekly view stays one click away.
 **Given** a user with the view-whole-board permission is on the day view
 **When** the user picks a window of one, two, three or four weeks, or moves the window earlier or later
 **Then** the day view shows that many weeks, and can be moved back up to 12 months and forward up to 52 weeks ahead, the same limits as the weekly board; at a limit, moving further is not offered and the window stays at the limit
@@ -233,6 +235,7 @@ Traceability:
 **Then** the user gets the same preview of dates and weekly hours, the same rules and the same warnings as when dragging, and can cancel at any point before confirming so that nothing changes
 
 ### AC-21 (US-08) — happy path
+> **Amended by** owner ruling 2026-12-09 ([findings](../../findings.md) S-3): the timeline always covers 00:00–24:00 and opens scrolled to 08:00; it no longer widens around the blocks shown.
 **Given** a user with the view-whole-board permission, a resource with 40 contract hours over Monday to Friday and a working-day start of 09:00, and on next Tuesday an allocation to one project from 09:00 to 13:00 and an allocation to another project from 14:00 to 16:00
 **When** the user opens next Tuesday as a one-day timeline from the day view
 **Then** the resource's row shows their working hours 09:00–17:00, the two allocations as blocks at 09:00–13:00 and 14:00–16:00 labelled with project and hours, «6/8» as the day's figure, and free time 13:00–14:00 and 16:00–17:00; the timeline covers at least 08:00–18:00 and widens to the earliest start and latest end shown; the user can move one day earlier or later within the limits of AC-02, and the team and project filters keep applying; the timeline is its own one-day view, always grouped by resource, and a timeline asked for (for example through a shared link) for a date outside the limits of AC-02 is not shown, with the same explanation as AC-03
