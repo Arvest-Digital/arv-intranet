@@ -28,7 +28,8 @@ import { api, resetDb, withDb } from '../../helpers';
  * through the real Worker and Postgres: `listSplitParts` names the parts; `removeAllocation` with
  * `scope=split` removes them all in one unit of work under the person's lock, each part `removed`
  * in its history, the chain closing up; a part before today asks the past confirmation first and
- * nothing changes until it is given.
+ * nothing changes until it is given. The removal carries the parts listed with their versions and
+ * is refused as a conflict, nothing removed, when they changed meanwhile (ruling 2026-12-09).
  */
 
 beforeEach(resetDb);
@@ -179,8 +180,30 @@ const lastHistory = (id: string) =>
 const versionOf = async (s: Setup, id: string) =>
   (await annWork(s)).find((r) => r.id === id)?.version as number;
 
-const removeAll = (s: Setup, id: string, version: number, extra = '', token = s.tokens[0]) =>
-  send('DELETE', `/scheduling/allocations/${id}?version=${version}&scope=split${extra}`, token);
+/** The parts `listSplitParts` names for `id`, as the removal's `parts` carries them. */
+const listedParts = async (s: Setup, id: string, token = s.tokens[0]) => {
+  const res = await send('GET', `/scheduling/allocations/${id}/split-parts`, token);
+  expect(res.status, await res.clone().text()).toBe(200);
+  const { parts } = await body(AllocationSplitParts, res);
+  return parts.map((p) => `${p.allocationId}:${p.version}`).join(',');
+};
+
+/** «All N parts»: the parts listed now, unless `parts` (listed earlier) is given. */
+const removeAll = async (
+  s: Setup,
+  id: string,
+  version: number,
+  extra = '',
+  parts?: string,
+  token = s.tokens[0],
+) =>
+  send(
+    'DELETE',
+    `/scheduling/allocations/${id}?version=${version}&scope=split&parts=${
+      parts ?? (await listedParts(s, id, token))
+    }${extra}`,
+    token,
+  );
 
 describe('remove a split allocation as a whole (D-21, AC-24)', () => {
   it('lists the parts, then removes A1, A2 and A3 in one save; X and Y close up; each part `removed`', async () => {
@@ -224,6 +247,63 @@ describe('remove a split allocation as a whole (D-21, AC-24)', () => {
     expect(res.status).toBe(409);
     expect((await body(ApiErrorBody, res)).error.code).toBe('scheduling.version_conflict');
     expect(await annWork(s)).toEqual(before);
+  });
+
+  it('a part split again between the list and the removal: 409, nothing removed (ruling 2026-12-09)', async () => {
+    const s = await setup();
+    const { a2, a3 } = await splitTwice(s);
+    const parts = await listedParts(s, a2);
+    // A3 (Fri + next Monday) split again on its Monday: a new part joins the split.
+    const again = await saved(
+      await create(s, { projectId: s.beacon.id, startsOn: addDays(MON, 7) }),
+    );
+    expect(again.shifted.map((m) => m.allocationId)).toContain(a3);
+    const before = await annWork(s);
+    const historyBefore = await lastHistory(a2);
+
+    const res = await removeAll(s, a2, await versionOf(s, a2), '', parts);
+    expect(res.status, await res.clone().text()).toBe(409);
+    const { error } = await body(ApiErrorBody, res);
+    expect(error.code).toBe('scheduling.version_conflict');
+    // The asked part's current values, as for one allocation (AC-07b).
+    expect((error.details as { current: { id: string } }).current.id).toBe(a2);
+    expect(await annWork(s)).toEqual(before);
+    expect(await lastHistory(a2)).toEqual(historyBefore);
+
+    // Read again, confirmed again: all four parts go.
+    const current = await listedParts(s, a2);
+    expect(current.split(',')).toHaveLength(4);
+    const done = await removeAll(s, a2, await versionOf(s, a2), '', current);
+    expect(done.status, await done.clone().text()).toBe(200);
+    expect((await annWork(s)).map((r) => r.estimate_minutes)).toEqual([DAY, DAY, DAY]);
+  });
+
+  it('a part changed meanwhile (another version) is refused; nothing removed', async () => {
+    const s = await setup();
+    const { a1, a2 } = await splitTwice(s);
+    const parts = await listedParts(s, a2);
+    const renamed = await send('PATCH', `/scheduling/allocations/${a1}`, s.tokens[1], {
+      version: await versionOf(s, a1),
+      title: 'Renamed',
+    });
+    expect(renamed.status, await renamed.clone().text()).toBe(200);
+    const before = await annWork(s);
+    const res = await removeAll(s, a2, await versionOf(s, a2), '', parts);
+    expect(res.status).toBe(409);
+    expect((await body(ApiErrorBody, res)).error.code).toBe('scheduling.version_conflict');
+    expect(await annWork(s)).toEqual(before);
+  });
+
+  it('scope=split without the listed parts is refused as invalid', async () => {
+    const s = await setup();
+    const { a2 } = await splitTwice(s);
+    const res = await send(
+      'DELETE',
+      `/scheduling/allocations/${a2}?version=${await versionOf(s, a2)}&scope=split`,
+      s.tokens[0],
+    );
+    expect(res.status).toBe(400);
+    expect((await body(ApiErrorBody, res)).error.code).toBe('platform.validation_failed');
   });
 
   it('with a part before today asks to confirm everything that moves; nothing changes until confirmed', async () => {

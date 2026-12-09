@@ -4,7 +4,13 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { AllocationId } from '../domain/allocation';
 import type { LayoutPiece, WorkAllocation } from '../domain/effort-allocation';
 import { EDIT_ALLOCATIONS, VIEW_WHOLE_BOARD } from '../permissions';
-import { type AllocationCreateInput, createAllocation, removeAllocation } from './allocations';
+import {
+  type AllocationCreateInput,
+  changeAllocation,
+  createAllocation,
+  type RemovalScope,
+  removeAllocation,
+} from './allocations';
 import { PastChangeNeedsConfirmation } from './errors';
 import { listSplitParts } from './split-parts';
 import { makeSchedulingFakes, type SchedulingFakes } from './testing';
@@ -62,6 +68,15 @@ const create = (input: Partial<AllocationCreateInput> = {}) =>
     title: null,
     ...input,
   });
+
+/** «All N parts» as the dialog sends it: the parts it listed, at the versions it showed. */
+const listedScope = async (id: AllocationId, actor: Actor = planner): Promise<RemovalScope> => ({
+  kind: 'split',
+  parts: right(await run(listSplitParts(id), actor)).parts.map((p) => ({
+    id: p.id,
+    version: p.version,
+  })),
+});
 
 const stored = (id: AllocationId) => fakes.effortAllocation(id)?.allocation as WorkAllocation;
 const snapshot = () => ({
@@ -125,7 +140,9 @@ describe('remove all parts of a split (D-21, AC-24)', () => {
     const historyBefore = fakes.termsHistory().length;
     const locksBefore = fakes.locks().length;
 
-    const removed = right(await run(removeAllocation(a2, stored(a2).version, undefined, 'split')));
+    const removed = right(
+      await run(removeAllocation(a2, stored(a2).version, undefined, await listedScope(a2))),
+    );
 
     expect(removed.allocationId).toBe(a2);
     // The other parts first, then what closed up.
@@ -175,7 +192,7 @@ describe('remove all parts of a split (D-21, AC-24)', () => {
     const twin = right(await run(create({ startsOn: WED }))).stored.allocation;
     expect(right(await run(listSplitParts(a.id))).parts.map((p) => p.id)).toEqual([a.id]);
 
-    const removed = right(await run(removeAllocation(a.id, 1, undefined, 'split')));
+    const removed = right(await run(removeAllocation(a.id, 1, undefined, await listedScope(a.id))));
     expect(removed.shifted.map((w) => [w.allocationId, w.history.changeKind])).toEqual([
       [b.id, 'shifted'],
       [twin.id, 'shifted'],
@@ -204,9 +221,86 @@ describe('remove all parts of a split (D-21, AC-24)', () => {
     const { a2 } = await splitTwice();
     const before = snapshot();
     expect(
-      left(await run(removeAllocation(a2, stored(a2).version + 5, undefined, 'split'))),
+      left(
+        await run(removeAllocation(a2, stored(a2).version + 5, undefined, await listedScope(a2))),
+      ),
     ).toMatchObject({ _tag: 'AllocationChangedMeanwhile' });
     expect(snapshot()).toEqual(before);
+  });
+});
+
+describe('the parts the dialog listed, with their versions (D-21, ruling 2026-12-09)', () => {
+  /** Refused as a stale single removal is (AC-07b): A2's current values, nothing removed. */
+  const refused = async (a2: AllocationId, scope: RemovalScope) => {
+    const before = snapshot();
+    const conflict = left(await run(removeAllocation(a2, stored(a2).version, undefined, scope)));
+    expect(conflict).toMatchObject({
+      _tag: 'AllocationChangedMeanwhile',
+      expectedVersion: stored(a2).version,
+      current: { allocation: { id: a2, version: stored(a2).version } },
+    });
+    expect(snapshot()).toEqual(before);
+  };
+
+  it('a part split again since the list (one part more) is refused; nothing removed', async () => {
+    const { a2, a3 } = await splitTwice();
+    const scope = await listedScope(a2);
+    // A3 (Fri + next Mon) is split again on its second day: a new part joins the split.
+    expect(stored(a3).pieces.map((p) => p.date)).toEqual(['2026-11-06', '2026-11-09']);
+    newPart(right(await run(create({ projectId: beacon, startsOn: '2026-11-09' }))));
+    await refused(a2, scope);
+  });
+
+  it('a part more in the set than the list, all listed versions current, is refused', async () => {
+    const { a1, a2, a3 } = await splitTwice();
+    const listedTwo: RemovalScope = {
+      kind: 'split',
+      parts: [a1, a2].map((id) => ({ id, version: stored(id).version })),
+    };
+    expect(fakes.effortAllocation(a3)).toBeDefined();
+    await refused(a2, listedTwo);
+  });
+
+  it('a part listed that is no longer in the split is refused', async () => {
+    const { a1, a2, a3 } = await splitTwice();
+    const scope = await listedScope(a2);
+    right(await run(removeAllocation(a3, stored(a3).version)));
+    expect(scope.kind === 'split' && scope.parts.map((p) => p.id)).toEqual([a1, a2, a3]);
+    await refused(a2, scope);
+  });
+
+  it('another part at a version other than listed is refused; nothing removed', async () => {
+    const { a1, a2 } = await splitTwice();
+    const scope = await listedScope(a2);
+    right(await run(changeAllocation(a1, { version: stored(a1).version, title: 'Renamed' })));
+    await refused(a2, scope);
+  });
+
+  it('the same id listed twice never matches', async () => {
+    const { a1, a2 } = await splitTwice();
+    const twice: RemovalScope = {
+      kind: 'split',
+      parts: [a1, a2, a2].map((id) => ({ id, version: stored(id).version })),
+    };
+    await refused(a2, twice);
+  });
+
+  it('exactly the listed parts at their versions, in any order, are removed', async () => {
+    const { a1, a2, a3 } = await splitTwice();
+    const scope = await listedScope(a2);
+    const reversed: RemovalScope =
+      scope.kind === 'split' ? { kind: 'split', parts: [...scope.parts].reverse() } : scope;
+    right(await run(removeAllocation(a2, stored(a2).version, undefined, reversed)));
+    for (const id of [a1, a2, a3]) expect(fakes.effortAllocation(id)).toBeUndefined();
+  });
+
+  it('after a refusal, the re-read list removes every current part', async () => {
+    const { a1, a2, a3 } = await splitTwice();
+    const stale = await listedScope(a2);
+    right(await run(changeAllocation(a1, { version: stored(a1).version, title: 'Renamed' })));
+    await refused(a2, stale);
+    right(await run(removeAllocation(a2, stored(a2).version, undefined, await listedScope(a2))));
+    for (const id of [a1, a2, a3]) expect(fakes.effortAllocation(id)).toBeUndefined();
   });
 });
 
@@ -227,7 +321,9 @@ describe('remove all parts with a part before today (D-09, AC-06)', () => {
     expect(stored(a2).startsOn).toBe(TODAY);
     const before = snapshot();
 
-    const asked = left(await run(removeAllocation(a2, stored(a2).version, undefined, 'split')));
+    const asked = left(
+      await run(removeAllocation(a2, stored(a2).version, undefined, await listedScope(a2))),
+    );
     expect(asked).toBeInstanceOf(PastChangeNeedsConfirmation);
     const affected = (asked as PastChangeNeedsConfirmation).affected;
     expect(affected.map((w) => [w.allocationId, w.history.changeKind, w.touchesPast])).toEqual([
@@ -238,7 +334,7 @@ describe('remove all parts with a part before today (D-09, AC-06)', () => {
     // Not re-sent with the confirmation: nothing changed.
     expect(snapshot()).toEqual(before);
 
-    right(await run(removeAllocation(a2, stored(a2).version, true, 'split')));
+    right(await run(removeAllocation(a2, stored(a2).version, true, await listedScope(a2))));
     expect(fakes.effortAllocation(a1)).toBeUndefined();
     expect(fakes.effortAllocation(a2)).toBeUndefined();
     expect(stored(x)).toMatchObject({ startsOn: PAST_MON, pieces: [day(PAST_MON)] });
@@ -263,7 +359,10 @@ describe('an owner removing their own split work (own-schedule-editing T05; AC-2
       a3,
     ]);
     const removed = right(
-      await run(removeAllocation(a1, stored(a1).version, undefined, 'split'), owner),
+      await run(
+        removeAllocation(a1, stored(a1).version, undefined, await listedScope(a1, owner)),
+        owner,
+      ),
     );
     expect(removed.shifted.map((w) => w.allocationId)).toEqual([a2, a3, x, y]);
     for (const id of [a1, a2, a3]) expect(fakes.effortAllocation(id)).toBeUndefined();
@@ -276,7 +375,9 @@ describe('an owner removing their own split work (own-schedule-editing T05; AC-2
     const { a2 } = await splitTwice(ann);
     const denied = new PermissionDenied({ permission: EDIT_ALLOCATIONS });
     expect(left(await run(listSplitParts(a2), owner))).toEqual(denied);
-    expect(left(await run(removeAllocation(a2, 9, undefined, 'split'), owner))).toEqual(denied);
+    expect(
+      left(await run(removeAllocation(a2, 9, undefined, { kind: 'split', parts: [] }), owner)),
+    ).toEqual(denied);
   });
 });
 
@@ -305,7 +406,10 @@ describe('a part after an employment end the owner may not see (resource-schedul
     expect(right(await run(listSplitParts(a1))).parts.map((p) => p.id)).toEqual([a1, a2]);
 
     const removed = right(
-      await run(removeAllocation(a1, stored(a1).version, undefined, 'split'), owner),
+      await run(
+        removeAllocation(a1, stored(a1).version, undefined, await listedScope(a1, owner)),
+        owner,
+      ),
     );
     // A2 is not removed: the chain closes up behind A1, as for a single removal, which pulls
     // A2 back to Tuesday, into the owner's sight.

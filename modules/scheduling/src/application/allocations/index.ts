@@ -3,6 +3,7 @@ export { type AllocationCreateInput, createAllocation } from './create-allocatio
 export type { AllocationSaved } from './queue';
 export {
   type AllocationRemoved,
+  type ListedPart,
   type RemovalScope,
   removeAllocation,
 } from './remove-allocation';

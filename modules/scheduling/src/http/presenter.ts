@@ -11,6 +11,7 @@ import {
   AllocationSplitParts as AllocationSplitPartsDto,
   type AllocationSplitPartsEncoded,
   type AllocationTermsConflictDetailsEncoded,
+  type AllocationTermsRemovalQuery,
   type AllocationTermsRuleViolations,
   BoardByPerson,
   type AllocationRule as ContractAllocationRule,
@@ -34,7 +35,7 @@ import {
 import { ConfirmationRequired, Conflict, Invalid, NotFound, Refused } from '@arv/contracts/shared';
 import type { ProjectId } from '@arv/kernel';
 import { Effect, Option, Schema } from 'effect';
-import type { AllocationRemoved } from '../application/allocations';
+import type { AllocationRemoved, RemovalScope } from '../application/allocations';
 import type {
   AllocationBar,
   Board,
@@ -56,6 +57,7 @@ import type { StoredImportRun } from '../application/ports';
 import type { ChangerRef, Refs, WithRefs } from '../application/refs';
 import type { SplitParts } from '../application/split-parts';
 import type { Segment } from '../domain/allocation';
+import { AllocationId } from '../domain/allocation';
 import type { AllocationWrite, Allocation as EffortAllocation } from '../domain/effort-allocation';
 import type {
   AllocationNotFound,
@@ -392,6 +394,21 @@ export const presentRemovalResult = ({ value, refs }: WithRefs<AllocationRemoved
     Schema.decodeSync(AllocationRemovalResultDto)(encoded),
   );
 };
+
+/**
+ * `removeAllocation` query → what the removal takes (D-21, AC-24): `scope=split` with the parts the
+ * dialog listed and their versions (ruling 2026-12-09); otherwise the one allocation.
+ */
+export const removalScopeFrom = (query: AllocationTermsRemovalQuery): RemovalScope =>
+  query.scope === 'split' && query.parts !== undefined
+    ? {
+        kind: 'split',
+        parts: query.parts.map((part) => ({
+          id: AllocationId.make(part.allocationId),
+          version: part.version,
+        })),
+      }
+    : { kind: 'allocation' };
 
 /** OpenAPI `AllocationSplitParts` (schedule-effort-allocations D-21, AC-24). */
 export const presentSplitParts = (value: SplitParts) => {

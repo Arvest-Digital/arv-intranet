@@ -1,4 +1,5 @@
 import {
+  AllocationTermsRemovalQuery,
   BoardCell as BoardCellDto,
   PastChangeNeedsConfirmation as PastChangeDto,
 } from '@arv/contracts/scheduling';
@@ -16,6 +17,7 @@ import {
   cellDto,
   pastChangeNeedsConfirmation,
   presentSplitParts,
+  removalScopeFrom,
   toSchedulingContractError,
 } from './presenter';
 
@@ -255,6 +257,31 @@ describe('presentSplitParts (schedule-effort-allocations D-21, AC-24)', () => {
     expect(presentSplitParts({ allocationId: id, parts: [] })).toEqual({
       allocationId: id,
       parts: [],
+    });
+  });
+});
+
+describe('removalScopeFrom (schedule-effort-allocations D-21, ruling 2026-12-09)', () => {
+  const decode = Schema.decodeUnknownSync(AllocationTermsRemovalQuery);
+  const p1 = '01933b8e-0000-7000-8000-000000000601';
+  const p2 = '01933b8e-0000-7000-8000-000000000602';
+
+  it('scope=split carries the listed parts with their versions, in the order sent', () => {
+    expect(
+      removalScopeFrom(decode({ version: '2', scope: 'split', parts: `${p2}:4,${p1}:2` })),
+    ).toEqual({
+      kind: 'split',
+      parts: [
+        { id: AllocationId.make(p2), version: 4 },
+        { id: AllocationId.make(p1), version: 2 },
+      ],
+    });
+  });
+
+  it('no scope, or scope=allocation, removes the one allocation', () => {
+    expect(removalScopeFrom(decode({ version: '2' }))).toEqual({ kind: 'allocation' });
+    expect(removalScopeFrom(decode({ version: '2', scope: 'allocation' }))).toEqual({
+      kind: 'allocation',
     });
   });
 });
