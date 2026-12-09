@@ -44,6 +44,8 @@ export interface AllocationHistoryItem {
    * project and title, so the entry's own (already redacted) values name the origin.
    */
   readonly splitOf: AllocationId | null;
+  /** On the `removed` entry of a part a join took (D-20): the part it joined; `null` otherwise. */
+  readonly joinedInto: AllocationId | null;
   /** Who made the change: for a trim the user who closed the project, for an import the importer. */
   readonly changedBy: UserId;
   /** When the change was made. */
@@ -214,6 +216,7 @@ export const getAllocationHistory = (allocationId: AllocationId) =>
           beforeSpan: spanOf(entry.before, until),
           afterSpan: spanOf(entry.after, until),
           splitOf: entry.splitOf,
+          joinedInto: entry.joinedInto,
           changedBy: stored.changedBy,
           changedAt: stored.createdAt,
         },

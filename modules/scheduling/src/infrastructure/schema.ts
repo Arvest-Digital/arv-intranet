@@ -29,6 +29,10 @@ export const allocations = scheduling.table(
     startsAtMinute: integer(),
     estimateMinutes: integer(),
     title: varchar({ length: 200 }),
+    // A part a split made (D-06): the original the first split started from, through any later
+    // splits (D-20). Parts with the same root join back when they become neighbours. Null for an
+    // allocation never split off, and for leave. No foreign key: the original may be gone.
+    splitRoot: uuid(),
     // Optimistic concurrency (AC-07b) and «last changed by» (AC-07).
     version: integer().notNull(),
     lastChangedBy: uuid().notNull(),
@@ -75,11 +79,13 @@ export const allocationHistory = scheduling.table(
     allocationId: uuid().notNull(),
     employeeId: uuid().notNull(),
     projectId: uuid().notNull(),
-    // created | imported | changed | split | shifted | reflowed | trimmed | removed; validated in
-    // the domain.
+    // created | imported | changed | split | shifted | reflowed | trimmed | joined | removed;
+    // validated in the domain.
     changeKind: varchar({ length: 16 }).notNull(),
     // A part created by a split: the allocation it was cut from (AC-03). No foreign key, as above.
     splitOf: uuid(),
+    // A part removed by a join (D-20, AC-23): the part it joined. No foreign key, as above.
+    joinedInto: uuid(),
     effectiveFrom: date({ mode: 'string' }),
     // Opaque snapshots of the allocation before / after the change.
     beforeValues: jsonb(),

@@ -265,6 +265,13 @@ export const storeNewWrites = (
     Effect.catchTags({ AllocationVersionConflict: Effect.die, AllocationNotFound: Effect.die }),
   );
 
+/**
+ * The allocation a save of `id` leaves its work in: `id` itself, or the part it joined when the
+ * save made it the later of two neighbouring parts of one split (D-20, AC-23).
+ */
+export const keptIdOf = (writes: ReadonlyArray<AllocationWrite>, id: AllocationId): AllocationId =>
+  writes.find((w) => w.allocationId === id)?.history.joinedInto ?? id;
+
 /** The allocation as stored after the save; a miss inside the save's own unit of work is a defect. */
 export const reread = (id: AllocationId) =>
   Effect.flatMap(AllocationRepository, (repository) => repository.findAllocation(id)).pipe(

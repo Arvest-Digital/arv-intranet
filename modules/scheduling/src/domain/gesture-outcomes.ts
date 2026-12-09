@@ -260,6 +260,9 @@ export const stepOf = (
   update: QueueUpdate,
   fallback: { readonly start: Instant; readonly end: Instant },
 ): GestureStep => {
+  // Dropped right behind an earlier part of its own split, it joins that part (D-20, AC-23): its
+  // own write is then a removal, so the step keeps the aimed span (the drop sends that start) and
+  // the part it joins grows among the moves.
   const own = update.writes.find((w) => w.allocationId === id);
   const after = own?.after ?? null;
   const span =

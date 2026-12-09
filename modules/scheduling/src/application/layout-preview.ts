@@ -116,13 +116,30 @@ const computePreview = (writer: AllocationWriter, input: LayoutPreviewInput) =>
 
 /**
  * The preview of `update` for allocation `id`. A change to the values it already has writes
- * nothing: it then stays where it is (`current`).
+ * nothing: it then stays where it is (`current`). A change that joins it into the part of its
+ * split before it (D-20, AC-23) previews that part, as the save answers it; its own removal is
+ * listed with what else moves.
  */
 const previewOf = (
   id: string,
   update: QueueUpdate,
   current: WorkAllocation | null,
 ): LayoutPreview => {
+  const joinedInto = update.writes.find((w) => w.allocationId === id)?.history.joinedInto ?? null;
+  if (joinedInto !== null) {
+    const kept = stepOf(0, joinedInto, update, {
+      start: { date: '' as IsoDate, minute: 0 },
+      end: { date: '' as IsoDate, minute: 0 },
+    });
+    return {
+      start: kept.start,
+      end: kept.end,
+      estimateMinutes: kept.estimateMinutes,
+      shifted: kept.shifted,
+      touchesPast: kept.touchesPast,
+      overflow: kept.overflow,
+    };
+  }
   const step = stepOf(
     0,
     id,
