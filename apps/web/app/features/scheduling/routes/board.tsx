@@ -72,8 +72,9 @@ type Gateway = ReturnType<typeof schedulingGateway>;
  * and `view`. One `getBoard` call per window; by-project regroups the same response (AC-02b).
  * Without a board permission the page offers the viewer's own schedule (AC-03). With `free` set
  * the loader also asks who is free (`freeWeeks`, `minFreeHours`) for the drawer (AC-04, AC-05);
- * the board's window and filters do not apply to that list. `zoom=day` shows the same window and
- * filters by day instead (schedule-daily-view ADR-0001), see `dayLoader`.
+ * the board's window and filters do not apply to that list. All of this is the weekly view,
+ * `zoom=week`; without it the board opens by day (schedule-daily-view ADR-0001, AC-02 as amended), see
+ * `dayLoader`.
  */
 export async function loader({ request, context }: Route.LoaderArgs) {
   const params = parseBoardParams(new URL(request.url).searchParams);
