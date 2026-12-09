@@ -14,6 +14,11 @@ import {
   DropdownMenuTrigger,
 } from '~/shared/ui/dropdown-menu';
 import {
+  segmentedChosenClass,
+  segmentedItemClass,
+  segmentedTrackClass,
+} from '~/shared/ui/segmented-filter';
+import {
   addDays,
   type BoardParams,
   type BoardZoom,
@@ -31,17 +36,11 @@ import {
 } from '../board';
 import { timelineHref } from '../timeline';
 
-export const segClass =
-  'inline-flex h-8 items-center gap-0.5 rounded-md border border-border bg-background p-0.5';
-export const segItemClass = (active: boolean) =>
-  cn(
-    'inline-flex h-[26px] items-center justify-center rounded-sm px-2.5 text-[13px] font-medium text-muted-foreground outline-none transition-colors duration-150 ease-out hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/30',
-    active && 'bg-secondary text-foreground',
-  );
-
 /**
- * A segmented control of links: each option is a URL (ADR-0002). Options are data, so a later
- * «Days» zoom (PRD §8) is one more entry.
+ * A segmented control of links: each option is a URL (ADR-0002), the current one marked with
+ * `aria-current`. It looks like the shared segmented filter (`~/shared/ui/segmented-filter`): same
+ * track, same choices, the current one styled as a tab. Options are data, so a later «Days» zoom
+ * (PRD §8) is one more entry.
  */
 export function Segmented({
   label,
@@ -58,13 +57,13 @@ export function Segmented({
   className?: string;
 }) {
   return (
-    <nav aria-label={label} className={cn(segClass, className)}>
+    <nav aria-label={label} className={cn(segmentedTrackClass, className)}>
       {options.map((option) => (
         <Link
           key={option.key}
           to={option.href}
           aria-current={option.active ? 'true' : undefined}
-          className={segItemClass(option.active)}
+          className={cn(segmentedItemClass, option.active && segmentedChosenClass)}
           preventScrollReset
         >
           {option.label}
