@@ -217,6 +217,21 @@
       "estimate": "M",
       "stage": "S2",
       "status": "done"
+    },
+    {
+      "id": "T13",
+      "title": "Projects page: unpressed Type and Status filter choices pass axe color-contrast; T10 audits the fieldsets again",
+      "layer": "ui",
+      "deps": ["T10"],
+      "acs": [],
+      "dod": "The unpressed choices of the Type and Status filters meet WCAG AA contrast; `own-schedule-editing.spec.ts` no longer excludes `main fieldset` from the axe run and passes. `pnpm lint && pnpm typecheck && pnpm test` clean.",
+      "files_hint": [
+        "apps/web/app/features/projects/components/project-list.tsx",
+        "e2e/tests/scheduling/own-schedule-editing.spec.ts"
+      ],
+      "estimate": "S",
+      "stage": "S3",
+      "status": "todo"
     }
   ]
 }

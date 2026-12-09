@@ -407,6 +407,18 @@
         "apps/web/wrangler.jsonc",
         "docs/runbooks/identity.md"
       ]
+    },
+    {
+      "id": "T30",
+      "title": "Report dbConnect as 0 when no token is given, so the Server-Timing header no longer reads dur=1",
+      "layer": "app",
+      "deps": ["T28"],
+      "acs": ["AC-17"],
+      "dod": "The host reports `dbConnect;dur=0` whenever no token is given, independent of timing. The T28 integration test passes in repeated full runs. `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean.",
+      "files_hint": [
+        "apps/api/src/middleware/authenticate.ts",
+        "apps/api/test/integration/host/authenticate.test.ts"
+      ]
     }
   ]
 }

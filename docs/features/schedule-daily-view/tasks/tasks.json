@@ -519,6 +519,19 @@
         "apps/web/app/features/org/components/capacity-impact-table.tsx",
         "apps/web/app/features/org/components/holiday-add-dialog.tsx"
       ]
+    },
+    {
+      "id": "T36",
+      "title": "Shell findings: the collapse button collapses the sidebar at once, page container up to 2560px",
+      "layer": "ui",
+      "deps": [],
+      "acs": [],
+      "dod": "Web tests: after a click on «Collapse navigation» with the pointer still over the panel it stays a 56px rail, and peeks again only after the pointer has left and come back; keyboard focus still opens it. The page container is capped at 2560px. `pnpm lint && pnpm typecheck && pnpm test` clean.",
+      "files_hint": [
+        "apps/web/app/shell/app-sidebar.tsx",
+        "apps/web/app/shell/use-sidebar.ts",
+        "apps/web/app/shell/app-shell.tsx"
+      ]
     }
   ]
 }

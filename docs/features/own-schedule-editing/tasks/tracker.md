@@ -16,3 +16,4 @@
 | [T10](./t10-e2e-own-schedule-editing.md) | E2E: employee edits and creates own work on My Schedule, membership flow, refusals, keyboard and axe | S3 | tests | TBD lead | M | T07, T08, T09 | done |
 | [T11](./t11-release-notes-and-doc-folding.md) | Release notes (who adds members first, what employees can now do) and fold the delta into ARCHITECTURE.md and the base openapi | S3 | docs | TBD lead | S | T10, T12 | review |
 | [T12](./t12-board-by-project-lists-members.md) | Board and day view by project: list open projects with their members, members without work on empty rows, as By people lists everyone | S2 | ui | TBD lead | M | T04; open question 9 (defaults) | done |
+| [T13](./t13-projects-filter-contrast.md) | Projects page: unpressed Type and Status filter choices pass axe color-contrast; T10 audits the fieldsets again | S3 | ui | TBD lead | S | T10 | todo |
