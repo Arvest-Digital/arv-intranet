@@ -8,7 +8,7 @@ files_hint: ["apps/web/app/features/scheduling/board.ts", "apps/web/app/features
 owner: "TBD lead"
 estimate: "M"
 stage: "S3"
-status: "todo"
+status: "review"
 ---
 
 # T35 — Schedule UI findings: board opens on Days for 1 week, 72px day columns at 3–4 weeks, timeline 00:00–24:00 from 08:00, Leave row only with leave, no bounce under sticky parts
@@ -30,9 +30,9 @@ Owner findings of 2026-12-04, triaged and ruled on 2026-12-09 ([findings](../../
 ## Definition of Done
 
 - [x] Web tests: default zoom and window, `zoom=week` link, 72px at 3–4 weeks, axis 00:00–24:00 opened at 08:00, no Leave row without leave (board day view, timeline, My Schedule).
-- [x] e2e specs that assume the weekly default or the 08:00–18:00 axis updated (by reading; not run).
+- [x] e2e specs that assume the weekly default or the 08:00–18:00 axis updated (e2e at merge: 60 passed).
 - [ ] G-3 checked by hand in Safari and Chrome on macOS.
-- [ ] `docs/findings.md` rows S-1, S-2, S-3, S-4, G-3 point to T35.
+- [x] `docs/findings.md` rows S-1, S-2, S-3, S-4, G-3 point to T35.
 - [x] `pnpm lint && pnpm typecheck && pnpm test` clean.
 
 ## As built

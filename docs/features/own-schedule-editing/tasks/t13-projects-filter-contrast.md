@@ -8,7 +8,7 @@ files_hint: ["apps/web/app/features/projects/components/project-list.tsx", "e2e/
 owner: "TBD lead"
 estimate: "S"
 stage: "S3"
-status: "todo"
+status: "done"
 ---
 
 # T13 — Projects page: unpressed Type and Status filter choices pass axe color-contrast; T10 audits the fieldsets again
@@ -26,9 +26,9 @@ T10's first axe run on the projects page found that the unpressed choices of the
 
 ## Definition of Done
 
-- [ ] axe passes on the projects page with the fieldsets included.
-- [ ] `docs/findings.md` row P-1 points to T13.
-- [ ] `pnpm lint && pnpm typecheck && pnpm test` clean; `pnpm test:e2e` for the spec. (lint, typecheck, unit clean; e2e runs at merge.)
+- [x] axe passes on the projects page with the fieldsets included (e2e at merge: 60 passed).
+- [x] `docs/findings.md` row P-1 points to T13.
+- [x] `pnpm lint && pnpm typecheck && pnpm test` clean; `pnpm test:e2e` for the spec (60 passed at merge).
 
 ## As built
 

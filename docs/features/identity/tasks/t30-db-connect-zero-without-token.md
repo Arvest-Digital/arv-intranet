@@ -7,7 +7,7 @@ acs: ["AC-17"]
 files_hint: ["apps/api/src/middleware/authenticate.ts", "apps/api/test/integration/host/authenticate.test.ts"]
 owner: "TBD lead"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T30 — Report dbConnect as 0 when no token is given, so the Server-Timing header no longer reads dur=1
@@ -26,9 +26,9 @@ Flaky integration test «opens no connection without a token: dbConnect is 0 (T2
 ## Definition of Done
 
 - [x] `dbConnect;dur=0` without a token, by construction.
-- [ ] The T28 test passes in repeated runs (for example 20 runs of the host file).
-- [ ] `docs/findings.md` row G-4 points to T30.
-- [ ] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean.
+- [x] The T28 test passes in repeated runs: 20 of 20 runs of the host file (2026-12-09).
+- [x] `docs/findings.md` row G-4 points to T30.
+- [x] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean (integration at merge: 41 files, 1294 tests).
 
 ## As built
 

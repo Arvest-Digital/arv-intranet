@@ -8,7 +8,7 @@ files_hint: ["apps/web/app/shell/app-sidebar.tsx", "apps/web/app/shell/use-sideb
 owner: "TBD lead"
 estimate: "S"
 stage: "S3"
-status: "todo"
+status: "review"
 ---
 
 # T36 — Shell findings: the collapse button collapses the sidebar at once, page container up to 2560px
@@ -28,7 +28,7 @@ Owner findings of 2026-12-04, ruled on 2026-12-09 ([findings](../../../findings.
 
 - [x] Web test for the collapse: no peek until the pointer has left; focus still peeks.
 - [ ] Container capped at 2560px; pages checked at 1920 and 2560px.
-- [ ] `docs/findings.md` rows G-1, G-2 point to T36.
+- [x] `docs/findings.md` rows G-1, G-2 point to T36.
 - [x] `pnpm lint && pnpm typecheck && pnpm test` clean.
 
 ## As built
