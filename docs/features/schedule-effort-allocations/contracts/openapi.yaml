@@ -151,7 +151,18 @@ paths:
     delete:
       tags: [scheduling]
       summary: Remove an allocation; the chain behind it is pulled back
-      description: CHANGED (AC-05, AC-06). The answer lists what moved.
+      description: |
+        CHANGED (AC-05, AC-06). The answer lists what moved.
+
+        ADDED (T31, D-21, AC-24): `scope=split` removes every part of the allocation's split
+        (`listSplitParts`) in one save, under the person's lock: parts before today too, the chain
+        closing up behind each part (AC-05), each part `removed` in its history. Only `version` of
+        the allocation in the path is checked; the other parts are taken as read under the lock.
+        The other parts removed are listed first in `shifted` (`kind: removed`, `after: null`).
+        Touching days before today asks `scheduling.past_change_needs_confirmation` first, listing
+        every part and everything that moves (D-09). Same permissions as removing one part; an owner
+        who may not see their employment end removes no part wholly after it (AC-22). For an
+        allocation never split, whose other parts are gone, or leave, `split` removes it alone.
       operationId: removeAllocation
       parameters:
         - in: query
@@ -161,6 +172,10 @@ paths:
         - in: query
           name: confirmPast
           schema: { type: string, enum: ["true", "false"] }
+        - in: query
+          name: scope
+          description: "ADDED (T31, D-21): `allocation` (default) removes this one; `split` every part of its split"
+          schema: { $ref: "#/components/schemas/AllocationRemovalScope" }
       responses:
         "200":
           description: Removed
@@ -213,6 +228,36 @@ paths:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
               examples:
                 past: { $ref: "#/components/examples/PastChangeNeedsConfirmation" }
+
+  /scheduling/allocations/{allocationId}/split-parts:
+    parameters:
+      - $ref: "#/components/parameters/AllocationId"
+    get:
+      tags: [scheduling]
+      summary: The parts of the split an allocation belongs to (the Remove dialog's «All N parts»)
+      description: |
+        ADDED (T31, D-21, AC-24). Every work allocation of the person with the same split original
+        (`split_root`, D-20) as this one, itself included, in time order, with the version each was
+        read at, its start, computed end and estimate. One part for an allocation never split or
+        whose other parts are gone; none for leave. Read only: `removeAllocation` with
+        `scope=split` re-reads the parts under the person's lock. Requires
+        `scheduling:edit-allocations`, or the allocation is the caller's own work, as for
+        `removeAllocation` (own-schedule-editing T05): anyone else, and an owner asking for a
+        foreign, unknown, leave or hidden id, `403 scheduling.missing_permission`. For an owner who
+        may not see their employment end no part wholly after it is listed and ends stop at it
+        (resource-scheduling AC-22, own-schedule-editing AC-10).
+      operationId: listSplitParts
+      responses:
+        "200":
+          description: The parts, in time order
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AllocationSplitParts" }
+              examples:
+                parts: { $ref: "#/components/examples/AllocationSplitParts" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /scheduling/allocations/{allocationId}/gesture-outcomes:
     parameters:
@@ -676,6 +721,7 @@ components:
           type: array
           items: { $ref: "#/components/schemas/AllocationMove" }
     AllocationRemovalResult:
+      description: With `scope=split`, the other parts removed come first in `shifted` (T31, D-21).
       type: object
       required: [allocationId, shifted]
       additionalProperties: false
@@ -684,6 +730,31 @@ components:
         shifted:
           type: array
           items: { $ref: "#/components/schemas/AllocationMove" }
+    AllocationRemovalScope:
+      description: ADDED (T31, D-21). What `removeAllocation` removes.
+      type: string
+      enum: [allocation, split]
+    AllocationSplitPart:
+      description: ADDED (T31, D-21). One part of a split, as the Remove dialog lists it.
+      type: object
+      required: [allocationId, version, startsAt, endsAt, estimateMinutes]
+      additionalProperties: false
+      properties:
+        allocationId: { type: string, format: uuid }
+        version: { type: integer, minimum: 1 }
+        startsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        endsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        estimateMinutes: { $ref: "#/components/schemas/EstimateMinutes" }
+    AllocationSplitParts:
+      description: ADDED (T31, D-21, AC-24). `listSplitParts` answer.
+      type: object
+      required: [allocationId, parts]
+      additionalProperties: false
+      properties:
+        allocationId: { type: string, format: uuid }
+        parts:
+          type: array
+          items: { $ref: "#/components/schemas/AllocationSplitPart" }
 
     # ── Reads ──
     WorkAllocationDetail:
@@ -1205,6 +1276,21 @@ components:
             version: 1
             lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
             lastChangedAt: "2026-11-28T09:00:00.000Z"
+    AllocationSplitParts:
+      summary: A2 of a split A1 → X → A2 (T31, D-21)
+      value:
+        allocationId: 01933b8e-0000-7000-8000-000000000611
+        parts:
+          - allocationId: 01933b8e-0000-7000-8000-000000000610
+            version: 2
+            startsAt: { date: "2026-12-07", minute: 540 }
+            endsAt: { date: "2026-12-07", minute: 780 }
+            estimateMinutes: 240
+          - allocationId: 01933b8e-0000-7000-8000-000000000611
+            version: 1
+            startsAt: { date: "2026-12-08", minute: 540 }
+            endsAt: { date: "2026-12-08", minute: 1020 }
+            estimateMinutes: 480
     GestureStepTable:
       summary: Move on the weeks board (one working day per step)
       value:

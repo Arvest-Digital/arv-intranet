@@ -37,6 +37,12 @@
 # question 8, ruled (a), T07). That delta is now history; this file is the contract.
 #
 # Changelog (`info.version`):
+#   0.6.0 (2026-12-09) — schedule-effort-allocations T31 (D-21, AC-24; delta in its
+#     contracts/openapi.yaml, additive): a split allocation can be removed as a whole.
+#     `removeAllocation` takes the optional query `scope` (`AllocationRemovalScope`: `allocation`,
+#     the default, or `split`, every part of its split in one save; the other parts listed first in
+#     `shifted` as `removed`); new read `listSplitParts` (`AllocationSplitParts`,
+#     `AllocationSplitPart`) for the Remove dialog's «All N parts».
 #   0.5.0 (2026-12-09) — schedule-effort-allocations T30 (D-20, AC-23; delta in its
 #     contracts/openapi.yaml): neighbouring parts of one split join back. `ChangeKind` and
 #     `AllocationMoveKind` gain `joined`; `AllocationHistoryEntry` gains the required `joinedInto`
@@ -65,7 +71,7 @@ openapi: 3.1.0
 
 info:
   title: Resource scheduling API
-  version: 0.5.0
+  version: 0.6.0
   description: |
     Planning who works on what lives in a spreadsheet and in tracker tickets, with no combined view
     per person, so the people who plan cannot answer «who is free in the next 2 weeks?» without a
@@ -1328,6 +1334,15 @@ paths:
         days (D-07, D-11). The answer lists what moved. A removal that touches days before today
         answers `scheduling.past_change_needs_confirmation` until re-sent with `confirmPast=true`
         (D-09, AC-06). A `removed` history entry is written by the remover.
+
+        `scope=split` (schedule-effort-allocations D-21, AC-24): every part of the allocation's
+        split (`listSplitParts`) goes in the same save, under the person's lock, past parts too,
+        the chain closing up behind each (AC-05), each part `removed` in its history. Only
+        `version` of the allocation in the path is checked; the other parts are taken as read under
+        the lock. They are listed first in `shifted` (`kind: removed`, `after: null`). The past
+        confirmation lists every part and everything that moves. An owner who may not see their
+        employment end removes no part wholly after it (AC-22). For an allocation never split,
+        whose other parts are gone, or leave, `split` removes it alone.
       operationId: removeAllocation
       parameters:
         - in: query
@@ -1340,6 +1355,10 @@ paths:
           name: confirmPast
           description: Confirms what a removal touching days before today moves (schedule-effort-allocations AC-06)
           schema: { type: string, enum: ["true", "false"] }
+        - in: query
+          name: scope
+          description: "`allocation` (default) removes this one; `split` every part of its split (schedule-effort-allocations D-21)"
+          schema: { $ref: "#/components/schemas/AllocationRemovalScope" }
       responses:
         "200":
           description: Removed, with every other allocation the removal moved
@@ -1367,6 +1386,42 @@ paths:
                 closed: { $ref: "#/components/examples/SchedulingProjectClosed" }
                 versionConflict: { $ref: "#/components/examples/AllocationVersionConflict" }
                 past: { $ref: "#/components/examples/PastChangeNeedsConfirmation" }
+
+  /scheduling/allocations/{allocationId}/split-parts:
+    parameters:
+      - $ref: "#/components/parameters/AllocationId"
+    get:
+      tags: [scheduling]
+      x-stage: effort-allocations (T31)
+      summary: The parts of the split an allocation belongs to
+      description: |
+        schedule-effort-allocations D-21, AC-24: what the Remove dialog's «All N parts» lists.
+        Every work allocation of the person with the same split original (D-06, D-20) as this one,
+        itself included, in time order, with the version each was read at, its start, computed end
+        and estimate. One part for an allocation never split or whose other parts are gone; none for
+        leave. Read only: `removeAllocation` with `scope=split` re-reads the parts under the
+        person's lock. Requires `scheduling:edit-allocations`, or the allocation is the caller's own
+        work, as for `removeAllocation` (own-schedule-editing T05). For an owner who may not see
+        their employment end no part wholly after it is listed and ends stop at it (AC-22,
+        own-schedule-editing AC-10).
+      operationId: listSplitParts
+      responses:
+        "200":
+          description: The parts, in time order
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AllocationSplitParts" }
+              examples:
+                parts: { $ref: "#/components/examples/AllocationSplitParts" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/OwnerForbidden" }
+        "404":
+          description: "`scheduling.allocation_not_found` (edit-allocations only)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                notFound: { $ref: "#/components/examples/AllocationNotFound" }
 
   /scheduling/allocations/{allocationId}/gesture-outcomes:
     parameters:
@@ -2684,7 +2739,10 @@ components:
           items: { $ref: "#/components/schemas/AllocationMove" }
     AllocationRemovalResult:
       x-stage: effort-allocations (replaces `AllocationRemoval`)
-      description: "`removeAllocation` answer (D-05, AC-05): the chain pulled back behind it."
+      description: |
+        `removeAllocation` answer (D-05, AC-05): the chain pulled back behind it. With `scope=split`
+        the other parts removed come first, `kind: removed` with `after: null` (schedule-effort-
+        allocations D-21).
       type: object
       required: [allocationId, shifted]
       additionalProperties: false
@@ -2693,6 +2751,34 @@ components:
         shifted:
           type: array
           items: { $ref: "#/components/schemas/AllocationMove" }
+    AllocationRemovalScope:
+      x-stage: effort-allocations (T31)
+      description: What `removeAllocation` removes (schedule-effort-allocations D-21).
+      type: string
+      enum: [allocation, split]
+    AllocationSplitPart:
+      x-stage: effort-allocations (T31)
+      description: One part of a split as the Remove dialog lists it (D-21).
+      type: object
+      required: [allocationId, version, startsAt, endsAt, estimateMinutes]
+      additionalProperties: false
+      properties:
+        allocationId: { type: string, format: uuid }
+        version: { type: integer, minimum: 1 }
+        startsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        endsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        estimateMinutes: { $ref: "#/components/schemas/EstimateMinutes" }
+    AllocationSplitParts:
+      x-stage: effort-allocations (T31)
+      description: "`listSplitParts` answer (D-21, AC-24): the parts in time order, the asked one included."
+      type: object
+      required: [allocationId, parts]
+      additionalProperties: false
+      properties:
+        allocationId: { type: string, format: uuid }
+        parts:
+          type: array
+          items: { $ref: "#/components/schemas/AllocationSplitPart" }
 
     WorkAllocationDetail:
       x-stage: effort-allocations
@@ -4004,6 +4090,21 @@ components:
             after: { startsAt: { date: "2026-12-02", minute: 840 }, endsAt: { date: "2026-12-03", minute: 840 } }
             touchesPast: false
             overflow: { pastEmploymentEnd: false, pastProjectClose: false }
+    AllocationSplitParts:
+      summary: A2 of a split A1 → X → A2 (schedule-effort-allocations T31)
+      value:
+        allocationId: 01933b8e-0000-7000-8000-000000000611
+        parts:
+          - allocationId: 01933b8e-0000-7000-8000-000000000610
+            version: 2
+            startsAt: { date: "2026-12-07", minute: 540 }
+            endsAt: { date: "2026-12-07", minute: 780 }
+            estimateMinutes: 240
+          - allocationId: 01933b8e-0000-7000-8000-000000000611
+            version: 1
+            startsAt: { date: "2026-12-08", minute: 540 }
+            endsAt: { date: "2026-12-08", minute: 1020 }
+            estimateMinutes: 480
     AllocationRemovalResult:
       summary: Removing Monday's allocation pulls the next one back to its start
       value:
