@@ -202,7 +202,7 @@ test('a viewer opens a day on the timeline from the day view, steps a day and fi
   await signIn(page, baseURL, await seedTimeline([VIEW_WHOLE_BOARD]));
 
   // From the day view, the day's header opens it on the timeline.
-  await open(page, `/schedule?zoom=day&from=${nextMonday}`);
+  await open(page, `/schedule?from=${nextMonday}`);
   await expect(page.getByRole('table', { name: DAY_TABLE })).toBeVisible();
   await openTimeline(page, nextTuesday).click();
   await expect(page).toHaveURL(new RegExp(`/schedule/timeline\\?date=${nextTuesday}$`));
@@ -228,11 +228,16 @@ test('a viewer opens a day on the timeline from the day view, steps a day and fi
   await expect(free).toHaveCount(2);
   await expect(free.nth(0)).toHaveAttribute('title', 'Free 13:00–14:00');
   await expect(free.nth(1)).toHaveAttribute('title', 'Free 16:00–18:00');
-  // B works 11:00–20:00: the work from 17:00 is drawn at its time, and B's hours widen the axis.
+  // B works 11:00–20:00: the work from 17:00 is drawn at its time. The axis is the whole day,
+  // 00:00–24:00, opened with 08:00 at its left edge (AC-21 as amended, T35 S-3): at 1280px the
+  // day is wider than the screen, so the 08:00 tick sits right beside the sticky name column.
   await expect(block(timeline, 'Test Project Beta, 2h, 17:00–19:00')).toBeVisible();
-  await expect(
-    timeline.getByRole('columnheader', { name: 'Time of day 08:00–20:00' }),
-  ).toBeVisible();
+  const axis = timeline.getByRole('columnheader', { name: 'Time of day 00:00–24:00' });
+  await expect(axis).toBeVisible();
+  const names = await timeline.getByRole('columnheader').first().boundingBox();
+  const eight = await axis.getByText('08:00', { exact: true }).boundingBox();
+  if (!names || !eight) throw new Error('no timeline geometry');
+  expect(Math.abs(eight.x - (names.x + names.width))).toBeLessThan(8);
 
   // The block opens its details with History, as on the weeks board, and nothing to change (owner
   // ruling 2026-12-03 on open question 6).
@@ -253,7 +258,7 @@ test('a viewer opens a day on the timeline from the day view, steps a day and fi
   await page.getByRole('link', { name: 'Previous day' }).click();
   await expect(timeline).toBeVisible();
 
-  // The team filter applies: only Core, and the axis is back to 08:00–18:00.
+  // The team filter applies: only Core, and the axis is still the whole day.
   await page.getByRole('button', { name: /^Team / }).click();
   await page.getByRole('menuitemradio', { name: 'Test Team Core' }).click();
   await expect(page).toHaveURL(/[?&]team=/);
@@ -262,7 +267,7 @@ test('a viewer opens a day on the timeline from the day view, steps a day and fi
   await expect(timeline).not.toContainText('Test Resource B');
   await expect(timeline).toContainText('Test Resource A');
   await expect(
-    timeline.getByRole('columnheader', { name: 'Time of day 08:00–18:00' }),
+    timeline.getByRole('columnheader', { name: 'Time of day 00:00–24:00' }),
   ).toBeVisible();
 
   // Back to the day view: the filter still applies there.
@@ -341,6 +346,11 @@ test('a planner drags leave past the end of the day to the next working day, and
   const away = leaveBlock(timeline);
   await expect(away).toBeVisible();
 
+  // The axis is the whole day and opens at 08:00 (schedule-daily-view T35, S-3): scroll the
+  // timeline to its end, so the day's end and the day figures past it are on screen.
+  await timeline.locator('xpath=..').evaluate((scroller) => {
+    scroller.scrollLeft = scroller.scrollWidth;
+  });
   // Pressed in the middle, dragged past the day's end (over the day figures), let go.
   const box = await away.boundingBox();
   const axisBox = await timeline.locator('thead th[data-axis]').boundingBox();

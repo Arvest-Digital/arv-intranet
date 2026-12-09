@@ -339,7 +339,7 @@ export function MyWeekStrip({
       aria-label="My weeks"
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region needs a tab stop
       tabIndex={0}
-      className="overflow-x-auto rounded-lg border border-border bg-background outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
+      className="overflow-x-auto overscroll-x-none rounded-lg border border-border bg-background outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
     >
       <table
         aria-label="My schedule, one column per week"
@@ -442,15 +442,17 @@ export function MyWeekStrip({
               renderBar={(bar) => <WorkBar bar={bar} />}
             />
           ))}
-          <BarRows
-            header={<LeaveHeader />}
-            placed={leave}
-            count={weeks.length}
-            columnKey={(i) => weeks[i] ?? String(i)}
-            gapClassName={gapClass}
-            itemKey={(l) => l.id}
-            renderBar={(l) => <LeaveBlock leave={l} />}
-          />
+          {leave.length === 0 ? null : (
+            <BarRows
+              header={<LeaveHeader />}
+              placed={leave}
+              count={weeks.length}
+              columnKey={(i) => weeks[i] ?? String(i)}
+              gapClassName={gapClass}
+              itemKey={(l) => l.id}
+              renderBar={(l) => <LeaveBlock leave={l} />}
+            />
+          )}
         </TableBody>
       </table>
     </section>
@@ -489,7 +491,7 @@ function MyWeekBoard({
   return (
     <section
       aria-label="My weeks"
-      className="overflow-x-auto rounded-lg border border-border bg-background [--namew:248px]"
+      className="overflow-x-auto overscroll-x-none rounded-lg border border-border bg-background [--namew:248px]"
     >
       <BoardTable
         board={board}
@@ -819,15 +821,17 @@ export function MyDayGrid({ view, today }: { view: MyDayViewByPerson; today: str
             renderBar={(bar) => <WorkBar bar={bar} />}
           />
         ))}
-        <BarRows
-          header={<LeaveHeader />}
-          placed={leave}
-          count={days.length}
-          columnKey={(i) => days[i] ?? String(i)}
-          gapClassName={gapClass}
-          itemKey={(l) => l.id}
-          renderBar={(l) => <LeaveBlock leave={l} />}
-        />
+        {leave.length === 0 ? null : (
+          <BarRows
+            header={<LeaveHeader />}
+            placed={leave}
+            count={days.length}
+            columnKey={(i) => days[i] ?? String(i)}
+            gapClassName={gapClass}
+            itemKey={(l) => l.id}
+            renderBar={(l) => <LeaveBlock leave={l} />}
+          />
+        )}
       </TableBody>
     </DayTable>
   );

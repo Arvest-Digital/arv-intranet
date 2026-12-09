@@ -12,16 +12,16 @@ import {
   timelineFixture,
 } from './test-data';
 import {
+  AXIS_OPEN_AT,
   blockHours,
   blockLanes,
   dayNav,
-  daySpans,
   myTimelineHref,
   myTimelineItems,
   outsideParts,
   parseTimelineParams,
   selectionRange,
-  timelineAxis,
+  TIMELINE_AXIS,
   timelineDay,
   timelineDayName,
   timelineHref,
@@ -119,22 +119,13 @@ describe('dayNav (AC-21 within the AC-02 limits)', () => {
   });
 });
 
-describe('timelineAxis (api-sync notes: a rendering rule)', () => {
-  it('covers at least 08:00–18:00', () => {
-    expect(timelineAxis([])).toMatchObject({ startMinute: 480, endMinute: 1080 });
-  });
-
-  it('widens to the whole hours around the earliest start and latest end shown', () => {
-    const { date, rows } = timelineByPerson(timelineFixture());
-    const axis = timelineAxis(rows.flatMap((row) => daySpans(row, timelineDay(row, date))));
-    expect(axis).toMatchObject({ startMinute: 480, endMinute: 1140 });
-    expect(axis.hours).toEqual([480, 540, 600, 660, 720, 780, 840, 900, 960, 1020, 1080]);
-    expect(
-      timelineAxis([
-        { startMinute: 405, endMinute: 885 },
-        { startMinute: 420, endMinute: 480 },
-      ]),
-    ).toMatchObject({ startMinute: 360, endMinute: 1080 });
+describe('the timeline axis (AC-21 as amended 2026-12-09, S-3)', () => {
+  it('always covers the whole day, 00:00–24:00, with a tick per hour', () => {
+    expect(TIMELINE_AXIS).toMatchObject({ startMinute: 0, endMinute: 1440 });
+    expect(TIMELINE_AXIS.hours).toHaveLength(24);
+    expect(TIMELINE_AXIS.hours[0]).toBe(0);
+    expect(TIMELINE_AXIS.hours[8]).toBe(AXIS_OPEN_AT);
+    expect(TIMELINE_AXIS.hours[23]).toBe(23 * 60);
   });
 });
 

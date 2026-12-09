@@ -83,17 +83,50 @@ describe('timeline grid (AC-21)', () => {
     expect(within(olena).getByText('Partly booked')).toBeTruthy();
   });
 
-  it('places each block on the axis, which covers 08:00–18:00 widened to fit', () => {
+  it('places each block on the axis, which always covers 00:00–24:00 (AC-21 as amended, S-3)', () => {
     renderAt(<TimelineGrid data={fixture()} />);
-    // Sofia's 17:00–19:00 block widens the end to 19:00.
-    const axis = screen.getByRole('columnheader', { name: /^Time of day 08:00–19:00/ });
+    const axis = screen.getByRole('columnheader', { name: /^Time of day 00:00–24:00/ });
+    // A tick per hour, 00:00 to 23:00; 24:00 is the end, unlabelled.
+    expect(within(axis).getByText('00:00')).toBeTruthy();
     expect(within(axis).getByText('08:00')).toBeTruthy();
-    expect(within(axis).getByText('18:00')).toBeTruthy();
+    expect(within(axis).getByText('23:00')).toBeTruthy();
+    expect(within(axis).queryByText('24:00')).toBeNull();
     const atlas = within(rowOf('Olena Kovalenko')).getByRole('button', { name: /^Atlas CRM/ });
     const box = atlas.closest('[data-block]') as HTMLElement;
-    // 09:00–13:00 on an 08:00–19:00 axis: from 1/11 for 4/11 of the width.
-    expect(Number.parseFloat(box.style.left)).toBeCloseTo((1 / 11) * 100, 5);
-    expect(Number.parseFloat(box.style.width)).toBeCloseTo((4 / 11) * 100, 5);
+    // 09:00–13:00 on a 24-hour axis: from 9/24 for 4/24 of the width.
+    expect(Number.parseFloat(box.style.left)).toBeCloseTo((9 / 24) * 100, 5);
+    expect(Number.parseFloat(box.style.width)).toBeCloseTo((4 / 24) * 100, 5);
+  });
+
+  it('opens its scroller with 08:00 at the left edge of the axis, on the first render only (S-3)', () => {
+    // jsdom has no layout: the axis is 24 × 60px wide.
+    const real = Element.prototype.getBoundingClientRect;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      if (this.matches('th[data-axis]')) {
+        return { left: 248, right: 1688, width: 1440, top: 0, bottom: 40, height: 40 } as DOMRect;
+      }
+      return real.call(this);
+    });
+    const Stub = createRoutesStub([
+      {
+        path: '/schedule/timeline',
+        Component: () => (
+          <div data-testid="scroller" className="overflow-auto">
+            <TimelineGrid data={fixture()} />
+          </div>
+        ),
+      },
+    ]);
+    const { rerender } = render(<Stub initialEntries={['/schedule/timeline']} />);
+    const scroller = screen.getByTestId('scroller');
+    // The sticky name column stays put, so 8/24 of the axis is the offset: 08:00 right beside it.
+    expect(scroller.scrollLeft).toBe(480);
+    // Where the reader scrolls to stays on a later render.
+    scroller.scrollLeft = 100;
+    rerender(<Stub initialEntries={['/schedule/timeline']} />);
+    expect(scroller.scrollLeft).toBe(100);
   });
 
   it('keeps the day figure in view: sticky on the right from `sm` up, opaque', () => {
@@ -109,30 +142,26 @@ describe('timeline grid (AC-21)', () => {
 
   it('lets the axis shrink to the space left, down to 48px an hour', () => {
     renderAt(<TimelineGrid data={fixture()} />);
-    // 08:00–19:00 is 11 hours: the table scrolls only below 11 × 48px of axis.
-    expect(screen.getByRole('table').style.minWidth).toBe('calc(var(--namew) + 624px)');
+    // 24 hours: the table scrolls below 24 × 48px of axis, plus the 96px day figure.
+    expect(screen.getByRole('table').style.minWidth).toBe('calc(var(--namew) + 1248px)');
   });
 
-  it('keeps the minimum axis when everything fits', () => {
+  it('keeps the whole day when nothing is booked', () => {
     renderAt(<TimelineGrid data={timelineByPerson(timelineHolidayFixture())} />);
-    expect(screen.getByRole('columnheader', { name: /^Time of day 08:00–18:00/ })).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: /^Time of day 00:00–24:00/ })).toBeTruthy();
   });
 });
 
 describe('project rows on the timeline (schedule-effort-allocations D-15, AC-14)', () => {
-  it('draws per person the summary, one row per project with its bars, then the leave row', () => {
+  it('draws per person the summary, one row per project with its bars, then a leave row only with leave (S-4)', () => {
     renderAt(<TimelineGrid data={fixture()} />);
     const olena = rowOf('Olena Kovalenko');
     expect(
       within(olena)
         .getAllByRole('rowheader')
         .map((h) => h.getAttribute('aria-label') ?? 'summary'),
-    ).toEqual([
-      'summary',
-      'Olena Kovalenko · Atlas CRM',
-      'Olena Kovalenko · Cobalt billing',
-      'Olena Kovalenko · Leave',
-    ]);
+    ).toEqual(['summary', 'Olena Kovalenko · Atlas CRM', 'Olena Kovalenko · Cobalt billing']);
+    expect(screen.queryByRole('rowheader', { name: 'Olena Kovalenko · Leave' })).toBeNull();
     // Each bar sits in its own project's row; the summary row has none.
     const atlasRow = subRow('Olena Kovalenko · Atlas CRM');
     expect(within(atlasRow).getByRole('button', { name: /^Atlas CRM, 4h/ })).toBeTruthy();
@@ -316,9 +345,9 @@ describe('states and details', () => {
 
 // ---------- the timeline as an editor sees it (schedule-effort-allocations T18) ----------
 
-/** 100 px an hour from 08:00 at x = 0: the effort timeline's axis is 08:00–18:00. */
+/** 100 px an hour from 00:00 at x = 0: the axis is 00:00–24:00. */
 const HOUR_PX = 100;
-const xAt = (hour: number, minute = 0) => ((hour - 8) * 60 + minute) * (HOUR_PX / 60);
+const xAt = (hour: number, minute = 0) => (hour * 60 + minute) * (HOUR_PX / 60);
 
 /** jsdom has no layout: the axis header and every track span the axis at 100 px an hour. */
 function stubTracks(hours: number) {
@@ -363,7 +392,7 @@ function renderEditor({
   canEdit = true,
 } = {}) {
   stubLayout();
-  stubTracks(10);
+  stubTracks(24);
   vi.stubGlobal(
     'fetch',
     vi.fn(async (href: string) => {
@@ -558,9 +587,9 @@ describe('timeline fixes before release (open questions 4–6, 2026-12-03)', () 
     const preview = await screen.findByRole('region', { name: 'Change preview' });
     // Still inside the day: where it was.
     await waitFor(() => expect(preview.textContent).toContain('nothing changes'));
-    pointer('move', bar, xAt(18, 30));
+    pointer('move', bar, xAt(24, 30));
     await waitFor(() => expect(preview.textContent).toContain('Wed 25 Nov'));
-    pointer('up', bar, xAt(18, 30));
+    pointer('up', bar, xAt(24, 30));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({
       intent: 'gesture',

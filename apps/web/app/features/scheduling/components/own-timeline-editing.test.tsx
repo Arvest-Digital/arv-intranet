@@ -124,9 +124,9 @@ function renderPage(loaderData: unknown, answers: Answer[] = []) {
   return { sent };
 }
 
-/** 100 px an hour from 08:00 at x = 0: the effort timeline's axis is 08:00–18:00. */
+/** 100 px an hour from 00:00 at x = 0: the axis is 00:00–24:00. */
 const HOUR_PX = 100;
-const xAt = (hour: number, minute = 0) => ((hour - 8) * 60 + minute) * (HOUR_PX / 60);
+const xAt = (hour: number, minute = 0) => (hour * 60 + minute) * (HOUR_PX / 60);
 
 beforeEach(() => {
   stubLayout();
@@ -134,7 +134,7 @@ beforeEach(() => {
   const real = Element.prototype.getBoundingClientRect;
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     if (this.matches('[data-track], th[data-axis]')) {
-      const width = 10 * HOUR_PX;
+      const width = 24 * HOUR_PX;
       return {
         left: 0,
         right: width,

@@ -76,7 +76,7 @@ test('a planner books 16 h for someone booked 30 h that week: no overbooking que
 }) => {
   await signIn(page, baseURL, await seedBoard());
 
-  await open(page, '/schedule');
+  await open(page, '/schedule?zoom=week');
   const board = page.getByRole('table', { name: BOARD_TABLE });
   await expect(board).toBeVisible();
 
@@ -136,7 +136,7 @@ test('the board passes the accessibility audit in light and dark (QS-7)', async 
 
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
-    await open(page, '/schedule');
+    await open(page, '/schedule?zoom=week');
     await expect(page.getByRole('table', { name: BOARD_TABLE })).toBeVisible();
     // The audit covers the shell too: the section switcher and the side navigation.
     await expect(page.getByRole('complementary', { name: 'Main navigation' })).toBeVisible();
@@ -176,7 +176,7 @@ test('by project with nothing allocated lists the open projects with their membe
   });
   await signIn(page, baseURL, token);
 
-  await open(page, '/schedule?view=project');
+  await open(page, '/schedule?zoom=week&view=project');
   const board = page.getByRole('table', { name: 'Schedule by project, one column per week' });
   await expect(board).toBeVisible();
   // Gamma with its member on an empty row; Delta has neither members nor work.
@@ -187,8 +187,8 @@ test('by project with nothing allocated lists the open projects with their membe
   await expect(board).not.toContainText('Test Resource B');
   await expect(page.getByText('No allocations in these 12 weeks.')).toBeVisible();
 
-  // The day view by project lists them too.
-  await open(page, '/schedule?zoom=day&view=project');
+  // The day view by project (the board's default zoom) lists them too.
+  await open(page, '/schedule?view=project');
   await expect(
     page
       .getByRole('table', { name: 'Schedule by project, one column per day' })

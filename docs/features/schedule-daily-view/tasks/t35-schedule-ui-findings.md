@@ -29,8 +29,18 @@ Owner findings of 2026-12-04, triaged and ruled on 2026-12-09 ([findings](../../
 
 ## Definition of Done
 
-- [ ] Web tests: default zoom and window, `zoom=week` link, 72px at 3–4 weeks, axis 00:00–24:00 opened at 08:00, no Leave row without leave (board day view, timeline, My Schedule).
-- [ ] e2e specs that assume the weekly default or the 08:00–18:00 axis updated.
+- [x] Web tests: default zoom and window, `zoom=week` link, 72px at 3–4 weeks, axis 00:00–24:00 opened at 08:00, no Leave row without leave (board day view, timeline, My Schedule).
+- [x] e2e specs that assume the weekly default or the 08:00–18:00 axis updated (by reading; not run).
 - [ ] G-3 checked by hand in Safari and Chrome on macOS.
 - [ ] `docs/findings.md` rows S-1, S-2, S-3, S-4, G-3 point to T35.
-- [ ] `pnpm lint && pnpm typecheck && pnpm test` clean.
+- [x] `pnpm lint && pnpm typecheck && pnpm test` clean.
+
+## As built
+
+- **S-1.** `parseBoardParams` reads any `zoom` but `week` as days; `DAY_WEEKS = 1`; `boardHref` writes `zoom=week` for the weekly view and nothing for days, so `/schedule` opens one week by day and the old `zoom=day` links still open days. The weekly window moved to `parseWeekWindow` (`board.ts`), which My Schedule's weeks now use: before, they shared `parseBoardParams`, and the new default would have opened My Schedule on one unclamped week. My Schedule keeps its own windows (12 weeks; days two, one on a phone). A refused viewer's «Open my day view» still leaves the board's default window out, so My Schedule's own default applies.
+- **S-2.** `day-grid.tsx`: `DAY_WIDTH = 72` at any window; 3–4 weeks scroll sideways.
+- **S-3.** `timeline.ts`: `TIMELINE_AXIS` is always 00:00–24:00 (24 ticks; `timelineAxis` and `daySpans` removed), `AXIS_OPEN_AT = 08:00`. `TimelineGrid` scrolls its scroller (the table's parent: the board timeline and My timeline) on mount so 08:00 sits beside the sticky name column; later renders keep the reader's scroll. Hour width unchanged (48px minimum): the 24-hour table needs 248 + 1152 + 96 px, so it scrolls below about 1500px of content width and fits whole above it.
+- **S-4.** The Leave row is drawn only when the person has leave placed in the window, on all five grids: board days (`day-grid.tsx`), timeline (`timeline-grid.tsx`), the weekly board (`board-grid.tsx`, «all views» in the finding), My weeks and My days read-only (`my-schedule.tsx`). No grid selected days in the Leave row, so booking leave is unchanged (day selection «Book leave», the toolbar form).
+- **G-3.** `overscroll-x-none` on My Schedule's sideways scrollers (My weeks in `components/my-schedule.tsx`, both; My days and My timeline in `routes/my-schedule.tsx`); `overscroll-none` instead of `overscroll-contain` on the board and timeline scrollers.
+- **Tests.** Web: `board.test.ts` (day default, one week, `zoom=week` links, legacy `zoom=day`), `routes/board.test.ts` (loader opens days for one week without params; weekly tests on `zoom=week`), `routes/my-schedule.test.ts` (12 weeks kept), `timeline.test.ts` (axis), `timeline-grid.test.tsx` (00:00–24:00, opens at 08:00 once, 24 × 48px minimum, no Leave row), `day-grid.test.tsx` (72px at 2 and 4 weeks, no Leave row), `my-schedule.test.tsx` and `board.test.tsx` (no Leave row), gesture tests on the 24-hour axis. e2e (not run): weekly specs open `zoom=week`; day-view specs keep their two weeks with `weeks=2`; `day-view.spec.ts` checks Days opens one week without `zoom`; `timeline.spec.ts` checks the 00:00–24:00 axis opened at 08:00 and scrolls to the day's end before dragging leave past it; `effort-allocations.spec.ts` expects no Leave row without leave.
+- **Not done here.** e2e runs, the manual Safari/Chrome check of G-3, `docs/findings.md`, and the release-notes line («a link without `zoom` opens days»).

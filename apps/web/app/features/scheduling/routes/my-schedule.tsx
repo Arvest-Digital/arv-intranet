@@ -13,7 +13,7 @@ import {
   MAX_WEEKS,
   mondayOf,
   myScheduleHref,
-  parseBoardParams,
+  parseWeekWindow,
   windowLabel,
   windowNav,
 } from '../board';
@@ -135,7 +135,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     return { kind: 'days' as const, params, weeks, today, view: view.value };
   }
 
-  const { from, weeks } = parseBoardParams(search);
+  const { from, weeks } = parseWeekWindow(search);
   const schedule = await schedulingGateway(api, token).getMySchedule({ from, weeks });
   if (!schedule.ok) return failed(schedule, request);
   return { kind: 'schedule' as const, weeks, today, schedule: schedule.value };
@@ -342,7 +342,7 @@ export default function MyScheduleRoute({ loaderData }: Route.ComponentProps) {
               <section
                 aria-label="My days"
                 tabIndex={view.canEdit ? undefined : 0}
-                className="overflow-x-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
+                className="overflow-x-auto overscroll-x-none outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
               >
                 <MyDayGrid view={view} today={today} />
               </section>
@@ -472,7 +472,7 @@ function MyTimelineScreen({ today, timeline }: { today: string; timeline: MyTime
             <section
               aria-label="My timeline"
               tabIndex={canEdit ? undefined : 0}
-              className="overflow-x-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
+              className="overflow-x-auto overscroll-x-none outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
             >
               <TimelineGrid
                 data={{ date, rows: [row] }}

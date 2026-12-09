@@ -108,11 +108,12 @@ describe('board by people', () => {
     expect(screen.getByText('1 over')).toBeTruthy();
   });
 
-  it('always shows each person’s project rows and leave row, no expand toggle (D-15)', () => {
+  it('always shows each person’s project rows, no expand toggle (D-15), and a leave row only with leave (S-4)', () => {
     renderAt(<PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />);
     expect(screen.queryByRole('button', { name: /^Show allocations for/ })).toBeNull();
     expect(screen.getByRole('rowheader', { name: 'Taras Melnyk · Cobalt billing' })).toBeTruthy();
-    expect(screen.getByRole('rowheader', { name: 'Taras Melnyk · Leave' })).toBeTruthy();
+    expect(screen.getByRole('rowheader', { name: 'Andrii Shevchenko · Leave' })).toBeTruthy();
+    expect(screen.queryByRole('rowheader', { name: 'Taras Melnyk · Leave' })).toBeNull();
   });
 
   it('keeps only the load and state in the 1-week summary cell', () => {
@@ -282,7 +283,7 @@ describe('board screens', () => {
   });
 
   it('keeps every control in the URL', () => {
-    const params = parseBoardParams(new URLSearchParams('weeks=4'));
+    const params = parseBoardParams(new URLSearchParams('zoom=week&weeks=4'));
     renderAt(
       <BoardToolbar
         params={params}
@@ -293,7 +294,7 @@ describe('board screens', () => {
         projects={[]}
         canSeeLeaveReasons={false}
       />,
-      '/schedule?weeks=4',
+      '/schedule?zoom=week&weeks=4',
     );
     const zoom = screen.getByRole('navigation', { name: 'Zoom: number of week columns' });
     expect(
@@ -301,18 +302,18 @@ describe('board screens', () => {
         .getAllByRole('link')
         .map((a) => [a.textContent, a.getAttribute('href')]),
     ).toEqual([
-      ['1 week', '/schedule?weeks=1'],
-      ['4 weeks', '/schedule?weeks=4'],
-      ['12 weeks', '/schedule'],
+      ['1 week', '/schedule?zoom=week&weeks=1'],
+      ['4 weeks', '/schedule?zoom=week&weeks=4'],
+      ['12 weeks', '/schedule?zoom=week'],
     ]);
     expect(within(zoom).getByRole('link', { name: '4 weeks' }).getAttribute('aria-current')).toBe(
       'true',
     );
     expect(screen.getByRole('link', { name: 'By project' }).getAttribute('href')).toBe(
-      '/schedule?weeks=4&view=project',
+      '/schedule?zoom=week&weeks=4&view=project',
     );
     expect(screen.getByRole('link', { name: 'Next week' }).getAttribute('href')).toBe(
-      `/schedule?from=${W48}&weeks=4`,
+      `/schedule?zoom=week&from=${W48}&weeks=4`,
     );
     // Already on the current week.
     expect(screen.getByRole('button', { name: 'Today' })).toHaveProperty('disabled', true);

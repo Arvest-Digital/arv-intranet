@@ -125,7 +125,7 @@ describe('timeline loader (schedule-daily-view AC-21, flow 10)', () => {
       `${PATHS.timeline}?team=${TEAM_DELIVERY.id}`,
     );
     expect(screen.getByRole('link', { name: 'Back to the day view' }).getAttribute('href')).toBe(
-      `/schedule?zoom=day&team=${TEAM_DELIVERY.id}`,
+      `/schedule?team=${TEAM_DELIVERY.id}`,
     );
   });
 
@@ -170,7 +170,7 @@ describe('timeline route (AC-21)', () => {
     await screen.findByRole('table', { name: 'Timeline for Tue 24 Nov 2026, one row per person' });
     expect(screen.getByRole('heading', { level: 1, name: 'Schedule' })).toBeTruthy();
     expect(screen.getByText('Tue 24 Nov 2026')).toBeTruthy();
-    expect(screen.getByRole('columnheader', { name: /^Time of day 08:00–19:00/ })).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: /^Time of day 00:00–24:00/ })).toBeTruthy();
     expect(screen.getByText('Booked twice', { selector: 'footer span' })).toBeTruthy();
   });
 
@@ -204,10 +204,10 @@ describe('timeline route (AC-21)', () => {
       'true',
     );
     expect(within(zoom).getByRole('link', { name: 'Days' }).getAttribute('href')).toBe(
-      `/schedule?zoom=day&from=${W48}&team=${TEAM_DELIVERY.id}`,
+      `/schedule?from=${W48}&team=${TEAM_DELIVERY.id}`,
     );
     expect(within(zoom).getByRole('link', { name: 'Weeks' }).getAttribute('href')).toBe(
-      `/schedule?from=${W48}&team=${TEAM_DELIVERY.id}`,
+      `/schedule?zoom=week&from=${W48}&team=${TEAM_DELIVERY.id}`,
     );
   });
 
@@ -284,18 +284,18 @@ async function renderAs(permissions: string[], query: string) {
   await screen.findByRole('table');
 }
 
-/** jsdom has no layout: every track spans the 08:00–19:00 axis at 100 px an hour from x = 0. */
+/** jsdom has no layout: every track spans the 00:00–24:00 axis at 100 px an hour from x = 0. */
 function stubTracks() {
   const real = Element.prototype.getBoundingClientRect;
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     if (this.matches('[data-track], th[data-axis]')) {
-      return { left: 0, right: 1100, width: 1100, top: 0, bottom: 28, height: 28 } as DOMRect;
+      return { left: 0, right: 2400, width: 2400, top: 0, bottom: 28, height: 28 } as DOMRect;
     }
     return real.call(this);
   });
   Element.prototype.setPointerCapture = vi.fn();
 }
-const xAt = (hour: number, minute = 0) => ((hour - 8) * 60 + minute) * (100 / 60);
+const xAt = (hour: number, minute = 0) => (hour * 60 + minute) * (100 / 60);
 
 /** The track of a person's summary row. */
 const summaryTrack = (name: string) =>

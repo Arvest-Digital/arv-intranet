@@ -604,23 +604,25 @@ export function PersonRows({
           )}
         />
       ))}
-      <BarRows
-        label={`${name} · Leave`}
-        header={
-          <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-10 text-muted-foreground">
-            <PlaneIcon aria-hidden="true" className="size-3.5 shrink-0" />
-            <span>Leave</span>
-          </div>
-        }
-        placed={leave}
-        weeks={board.weeks}
-        days={days}
-        currentMonday={currentMonday}
-        itemKey={(l) => l.id}
-        renderBar={(l, place) => (
-          <LeaveBlock leave={l} row={row} days={days} place={place} to={board.to} />
-        )}
-      />
+      {leave.length === 0 ? null : (
+        <BarRows
+          label={`${name} · Leave`}
+          header={
+            <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-10 text-muted-foreground">
+              <PlaneIcon aria-hidden="true" className="size-3.5 shrink-0" />
+              <span>Leave</span>
+            </div>
+          }
+          placed={leave}
+          weeks={board.weeks}
+          days={days}
+          currentMonday={currentMonday}
+          itemKey={(l) => l.id}
+          renderBar={(l, place) => (
+            <LeaveBlock leave={l} row={row} days={days} place={place} to={board.to} />
+          )}
+        />
+      )}
     </>
   );
 }

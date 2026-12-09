@@ -88,6 +88,18 @@ describe('my schedule loader', () => {
     expect(Object.fromEntries(call.searchParams)).toEqual({ from: '2026-11-16', weeks: '4' });
   });
 
+  it('keeps opening on 12 weeks without a zoom, unlike the board (schedule-daily-view T35, S-1)', async () => {
+    const { fake, result } = load(() => json(myScheduleAnswer(mySchedule())));
+    expect(body(await result)).toMatchObject({ kind: 'schedule', weeks: 12 });
+    const call = new URL(fake.requests[0]?.url ?? '');
+    expect(call.pathname).toBe('/scheduling/my-schedule');
+    expect(Object.fromEntries(call.searchParams)).toEqual({ weeks: '12' });
+    // A weeks count outside 1–12 still falls back to 12.
+    const wide = load(() => json(myScheduleAnswer(mySchedule())), '?weeks=13');
+    await wide.result;
+    expect(new URL(wide.fake.requests[0]?.url ?? '').searchParams.get('weeks')).toBe('12');
+  });
+
   it('tells a login with no employee record it is not set up (AC-18)', async () => {
     const { result } = load(notAResource);
     expect(body(await result)).toEqual({ kind: 'not-set-up' });

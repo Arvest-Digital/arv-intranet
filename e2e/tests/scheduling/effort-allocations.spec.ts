@@ -237,8 +237,8 @@ const HOUR_STEP = {
 } satisfies Omit<View, 'name' | 'url'>;
 
 const VIEWS: ReadonlyArray<View> = [
-  { name: 'weeks', url: `/schedule?from=${nextMonday}&weeks=4`, ...DAY_STEP },
-  { name: 'week', url: `/schedule?zoom=day&from=${nextMonday}`, ...HOUR_STEP },
+  { name: 'weeks', url: `/schedule?zoom=week&from=${nextMonday}&weeks=4`, ...DAY_STEP },
+  { name: 'week', url: `/schedule?from=${nextMonday}&weeks=2`, ...HOUR_STEP },
   {
     name: 'day',
     url: `/schedule/timeline?date=${nextTuesday}`,
@@ -261,12 +261,12 @@ const VIEWS: ReadonlyArray<View> = [
   },
   {
     name: 'projects on weeks',
-    url: `/schedule?from=${nextMonday}&weeks=4&view=project`,
+    url: `/schedule?zoom=week&from=${nextMonday}&weeks=4&view=project`,
     ...DAY_STEP,
   },
   {
     name: 'projects on the week zoom',
-    url: `/schedule?zoom=day&from=${nextMonday}&view=project`,
+    url: `/schedule?from=${nextMonday}&weeks=2&view=project`,
     ...HOUR_STEP,
   },
 ];
@@ -418,8 +418,8 @@ for (const view of VIEWS) {
 
 // ---------- the model, through the form and the org dialogs ----------
 
-const WEEKS = `/schedule?from=${nextMonday}&weeks=4`;
-const WEEK = `/schedule?zoom=day&from=${nextMonday}`;
+const WEEKS = `/schedule?zoom=week&from=${nextMonday}&weeks=4`;
+const WEEK = `/schedule?from=${nextMonday}&weeks=2`;
 
 /** Fills the allocation form's start, estimate and (optional) title. */
 async function fillTerms(
@@ -580,7 +580,7 @@ test('a change touching days before today lists every allocation that moves; can
     [p.beta, effortSeed(afterNext, 9)],
   ]);
   await signIn(page, baseURL, token);
-  const url = `/schedule?from=${twoWeeksAgo}&weeks=4`;
+  const url = `/schedule?zoom=week&from=${twoWeeksAgo}&weeks=4`;
   await open(page, url);
   const alpha = page.getByRole('button', {
     name: `${ALPHA} 135h estimate, ${spanName(lastMonday, 9 * H, nextFriday, 18 * H)}. Open details`,
@@ -694,7 +694,7 @@ test('adding a holiday says what will move, moves the work from that day on, and
   );
 });
 
-test('each person has one row per project and a leave row on weeks, week and day, and the views pass the audit (AC-14, QS-7)', async ({
+test('each person has one row per project, and no leave row without leave, on weeks, week and day, and the views pass the audit (AC-14, QS-7; schedule-daily-view T35, S-4)', async ({
   page,
   baseURL,
 }) => {
@@ -707,9 +707,11 @@ test('each person has one row per project and a leave row on weeks, week and day
   await signIn(page, baseURL, token);
   for (const url of [WEEKS, WEEK, `/schedule/timeline?date=${nextTuesday}`]) {
     await open(page, url);
-    for (const row of [ALPHA, BETA, 'Leave']) {
+    for (const row of [ALPHA, BETA]) {
       await expect(page.getByRole('rowheader', { name: `${A} · ${row}` })).toHaveCount(1);
     }
+    // No leave in the plan: no empty Leave row (S-4).
+    await expect(page.getByRole('rowheader', { name: `${A} · Leave` })).toHaveCount(0);
     // Two projects never share a row: Alpha's row holds only Alpha's bars, Beta's only Beta's.
     await expect(
       rowOf(page, ALPHA).getByRole('button', { name: new RegExp(`^${BETA}`) }),

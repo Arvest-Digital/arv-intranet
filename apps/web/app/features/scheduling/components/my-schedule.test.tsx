@@ -497,3 +497,28 @@ describe('my allocations table (AC-15, AC-16)', () => {
     expectReadOnly(table);
   });
 });
+
+describe('own schedule without leave (schedule-daily-view T35, S-4)', () => {
+  const rowHeaders = (name: string) =>
+    within(screen.getByRole('table', { name }))
+      .getAllByRole('rowheader')
+      .map((th) => th.textContent);
+
+  it('draws no leave row on the own days when there is no leave in the window', () => {
+    const view = myDayView();
+    renderAt(<MyDayGrid view={{ ...view, row: { ...view.row, leave: [] } }} today={TODAY} />);
+    expect(rowHeaders('My schedule, one column per day')).toEqual([
+      expect.stringContaining('Taras Melnyk'),
+      'Cobalt billing',
+    ]);
+  });
+
+  it('draws no leave row on the own weeks when there is no leave in the window', () => {
+    renderAt(<MyWeekStrip schedule={{ ...mySchedule(), leave: [] }} currentMonday={W47} />);
+    expect(rowHeaders('My schedule, one column per week')).toEqual([
+      expect.stringContaining('Olena Kovalenko'),
+      'Atlas CRM',
+      'Cobalt billing',
+    ]);
+  });
+});
