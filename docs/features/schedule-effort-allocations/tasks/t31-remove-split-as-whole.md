@@ -8,7 +8,7 @@ files_hint: ["modules/scheduling/src/application/allocations/remove-allocation.t
 owner: "TBD lead"
 estimate: "M"
 stage: "S4"
-status: "todo"
+status: "review"
 ---
 
 # T31 — Remove a split allocation as a whole: «All N parts» in the Remove dialog, with the past-change confirmation (D-21, AC-24; finding S-8)
@@ -29,8 +29,27 @@ Owner request 2026-12-09 (finding S-8): a split allocation (D-06) is removed one
 
 ## Definition of Done
 
-- [ ] Application, presenter, contract and web tests (see `dod` in `tasks.json`).
-- [ ] Integration: one transaction, per-employee lock, history per part.
-- [ ] e2e: split by a drag, Remove → all parts gone.
+- [x] Application, presenter, contract and web tests (see `dod` in `tasks.json`).
+- [x] Integration: one transaction, per-employee lock, history per part.
+- [x] e2e: split by a drag, Remove → all parts gone.
 - [ ] `docs/findings.md` row S-8 points to T31.
-- [ ] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration && pnpm test:e2e` clean.
+- [x] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration && pnpm test:e2e` clean.
+
+## As built
+
+**Api: a scope on the existing remove, plus one small read.** `removeAllocation` (`DELETE /scheduling/allocations/{id}`) takes the optional query `scope` (`AllocationRemovalScope`: `allocation`, the default and today's behaviour, or `split`). Chosen over a new write operation because the permission check, version check, project-closed check, past confirmation, conflict answer, lock and unit of work are exactly the single remove's; only the set of allocations removed grows. The answer shape is unchanged: the other parts removed are listed first in `shifted` as `removed` with `after: null` (the web already renders such moves, T30). The web has no lineage in any read (board, day view, timeline carry no `splitRoot`, and parts may lie outside the window), so the dialog's list comes from a new read, `listSplitParts` (`GET /scheduling/allocations/{id}/split-parts` → `AllocationSplitParts { allocationId, parts: [{ allocationId, version, startsAt, endsAt, estimateMinutes }] }`, the asked part included, in time order; one part for an allocation never split or whose other parts are gone; none for leave). It follows the write policy of `removeAllocation` (edit-allocations, or the owner of the work; `403 scheduling.missing_permission` otherwise, `404 scheduling.allocation_not_found` for a planner asking for a missing id), since only writers open Remove. Delta in this feature's `contracts/openapi.yaml`; base `resource-scheduling/contracts/openapi.yaml` 0.6.0 with a changelog line (additive).
+
+**Domain.** `reflow`'s `remove` operation takes `also` (other ids): every target is removed in time order, each from where the earlier removals left the chain, so the chain closes up behind each part (AC-05) with the ordinary pull rules (a gap still stops it). `ReflowResult.removed` is now a list; each removal's `touchesPast` is judged by where the part was stored. `removeWorkAllocation(queue, id, version, ctx, also)` checks `id`'s version and every part's project is open; `splitPartsOf(queue, id)` finds the parts (same `splitRoot ?? id`). Removal writes come first (own first, then the other parts), then what moved.
+
+**Application.** `removeAllocation(id, version, confirmPast, scope)`: with `split`, the parts are read from the queue loaded under the person's lock, inside the save's unit of work; only the asked part's version is checked (the others are taken as read under the lock). An owner who may not see their employment end (`writerSeesUntil`) removes no part wholly after it; the save result and past confirmation are cut as before (`failuresSeenBy`, `shiftedSeenBy`). `listSplitParts` cuts the same way. Each part gets its own `removed` history entry by the remover.
+
+**Web.** `RemoveBody` reads the parts when it opens (`/schedule/allocations?parts=split&allocationId=…`, a loader branch of the allocation resource route, like `preview=layout`); Remove is disabled until they answer (an error offers the one allocation). With two parts or more it shows «All N parts (X h)», chosen, listing each part's day and time (and «(this part)»), and «Only this part»; the save sends `scope=split`, also when re-sent after the past-change confirmation. Notice: «All N parts of {project} for {person} removed.» A never-split allocation, one whose other parts are gone, and leave keep today's dialog. Native radio inputs (no radio group in `shared/ui`; adding one was not needed for two options).
+
+**Tests.** Domain: `reflow.test.ts` (remove with `also`, the closing up, an unknown id a defect). Application `modules/scheduling/src/application/remove-split-parts.test.ts` (12): parts listed in order with versions; A1 → X → A2 → Y → A3 removed in one save (one lock, history `removed` per part, X and Y close up); «only this part» unchanged; never split (a same-named twin stays); other parts gone; leave none; stale version removes nothing; past part asks to confirm listing every part and move, cancel changes nothing, confirm removes; an owner removing their own split; someone else's split refused; a part after a hidden employment end not listed and not removed (planner sees it). Presenter (`presentSplitParts`), contracts (scope query, `AllocationSplitParts`). Web: dialog (5: default all with the list, scope sent, scope kept through the past confirmation, only this part, never split) and the route (parts read, refusal, scope sent). Integration `apps/api/test/integration/scheduling/remove-split-parts.test.ts` (5: whole removal and history; stale version removes nothing; past confirmation then confirmed; concurrent save of the same person; only this part); `listSplitParts` in the redaction matrix (`late` made a part of `work`'s split for the check). e2e in `effort-allocations.spec.ts`: split by a drag, Remove → «All 2 parts (27h)» chosen → both gone, Beta closed up to Monday.
+
+**Left as is / for the owner.**
+1. The other parts are removed at their current version, not at versions the dialog showed: a part added to the split (a new split of one of its parts) between opening the dialog and confirming is removed too. Sending the listed ids/versions would close that; not done, as nothing in D-21 asks for it.
+2. An owner whose employment end is hidden: a part wholly after it is neither listed nor removed; removing the visible parts may then pull it back into sight (the chain closes up, as for a single removal), so after «All N parts» one part can appear. Planners see and remove every part.
+3. No migration.
+
+**Checks (2026-12-09).** `pnpm lint` clean; `pnpm typecheck` clean; `pnpm test` (scheduling 834, contracts 278, web 731, the rest unchanged) green; `pnpm test:integration` 1339 passed (43 files); `pnpm test:e2e` 62 passed.
