@@ -77,6 +77,7 @@ const toEffort = (row: AllocationRow, segments: ReadonlyArray<SegmentRow>): Effo
       startsAtMinute: row.startsAtMinute,
       estimateMinutes: row.estimateMinutes,
       title: row.title,
+      splitRoot: row.splitRoot === null ? null : AllocationId.make(row.splitRoot),
       pieces: segments.map((s) => {
         if (s.startsOn !== s.endsOn || s.startsAtMinute === null || s.endsAtMinute === null)
           throw new Error(`work allocation ${row.id} has a segment that is not one laid-out day`);
@@ -109,6 +110,9 @@ const termsColumns = (a: EffortAllocation) =>
         title: a.title,
       }
     : { startsOn: null, startsAtMinute: null, estimateMinutes: null, title: null };
+
+/** Lineage is set once, when a split inserts the part (D-20); an update never changes it. */
+const splitRootColumn = (a: EffortAllocation) => (a.kind === 'work' ? a.splitRoot : null);
 
 /**
  * The terms and whole layout of a start + estimate work row (T12); `undefined` for leave and for a
@@ -436,6 +440,7 @@ export const DrizzleAllocationRepositoryLive = Layer.effect(
                   employeeId: after.employeeId,
                   projectId: after.projectId,
                   ...termsColumns(after),
+                  splitRoot: splitRootColumn(after),
                   version: after.version,
                   lastChangedBy: changedBy,
                 };

@@ -166,6 +166,7 @@ const historyPage = {
         title: 'Discovery',
       },
       splitOf: null,
+      joinedInto: null,
       changedBy: changer,
       createdAt: '2026-09-30T09:00:00Z',
     },
@@ -185,6 +186,7 @@ const historyPage = {
       beforeSpan: null,
       afterSpan: null,
       splitOf: null,
+      joinedInto: null,
       changedBy: { id: '01933b8e-0000-7000-8000-000000000103', name: 'Test User 3' },
       createdAt: '2026-10-28T09:00:00Z',
     },
@@ -206,8 +208,31 @@ const historyPage = {
         title: 'Discovery',
       },
       splitOf: '01933b8e-0000-7000-8000-000000000601',
+      joinedInto: null,
       changedBy: changer,
       createdAt: '2026-11-20T09:00:00Z',
+    },
+    {
+      id: '01933b8e-0000-7000-8000-000000000704',
+      allocationId: '01933b8e-0000-7000-8000-000000000604',
+      employee,
+      project: { id: '01933b8e-0000-7000-8000-000000000501', name: 'Test Project', type: 'client' },
+      away: false,
+      changeKind: 'removed',
+      effectiveFrom: null,
+      before: [{ ...workSegment, startsOn: '2026-12-01', endsOn: '2026-12-01' }],
+      after: null,
+      beforeSpan: {
+        startsAt: { date: '2026-12-01', minute: 540 },
+        endsAt: { date: '2026-12-01', minute: 780 },
+        estimateMinutes: 240,
+        title: 'Discovery',
+      },
+      afterSpan: null,
+      splitOf: null,
+      joinedInto: '01933b8e-0000-7000-8000-000000000601',
+      changedBy: changer,
+      createdAt: '2026-11-21T09:00:00Z',
     },
   ],
   hasNext: false,
@@ -289,6 +314,15 @@ describe('scheduling read responses refuse what the contract forbids', () => {
     const { splitOf: _, ...withoutSplitOf } = historyPage.items[0] ?? {};
     expect(decodes(AllocationHistoryPage, { ...historyPage, items: [withoutSplitOf] })).toBe(false);
     const notUuid = { ...historyPage.items[2], splitOf: 'A1' };
+    expect(decodes(AllocationHistoryPage, { ...historyPage, items: [notUuid] })).toBe(false);
+  });
+
+  it('a history entry without joinedInto, or with one that is not a uuid', () => {
+    const { joinedInto: _, ...withoutJoinedInto } = historyPage.items[3] ?? {};
+    expect(decodes(AllocationHistoryPage, { ...historyPage, items: [withoutJoinedInto] })).toBe(
+      false,
+    );
+    const notUuid = { ...historyPage.items[3], joinedInto: 'A1' };
     expect(decodes(AllocationHistoryPage, { ...historyPage, items: [notUuid] })).toBe(false);
   });
 

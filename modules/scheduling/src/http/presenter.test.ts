@@ -120,6 +120,39 @@ describe('pastChangeNeedsConfirmation (schedule-effort-allocations D-09, AC-06)'
       ],
     });
   });
+
+  it('lists a join (D-20, AC-23): the kept part `joined`, the part it took `removed`', () => {
+    const later = work('01933b8e-0000-7000-8000-000000000602', 1, '2026-11-25', [
+      { date: '2026-11-25', startsAtMinute: 540, endsAtMinute: 1020 },
+    ]);
+    const joined: AllocationWrite = {
+      ...write,
+      history: new HistoryEntry({ changeKind: 'joined', before: null, after: null, splitOf: null }),
+    };
+    const removed: AllocationWrite = {
+      allocationId: later.id,
+      before: later,
+      after: null,
+      history: new HistoryEntry({
+        changeKind: 'removed',
+        before: null,
+        after: null,
+        splitOf: null,
+        joinedInto: before.id,
+      }),
+      touchesPast: true,
+      overflow: { pastEmploymentEnd: false, pastProjectClose: false },
+    };
+    const error = pastChangeNeedsConfirmation({
+      value: new PastChangeNeedsConfirmation({ affected: [joined, removed] }),
+      refs,
+    });
+    const details = Schema.decodeUnknownSync(PastChangeDto)(error.details);
+    expect(details.affected.map((m) => [m.allocationId, m.kind, m.after])).toEqual([
+      [before.id, 'joined', expect.anything()],
+      [later.id, 'removed', null],
+    ]);
+  });
 });
 
 describe('AllocationTermsRulesBroken (schedule-effort-allocations ADR-0001)', () => {

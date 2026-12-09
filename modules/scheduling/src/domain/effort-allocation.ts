@@ -78,6 +78,12 @@ export class WorkAllocation extends Schema.Class<WorkAllocation>('WorkAllocation
   estimateMinutes: Schema.Int,
   title: Schema.NullOr(Schema.String),
   pieces: Schema.Array(LayoutPiece),
+  /**
+   * For a part a split made (D-06): the original the first split started from, followed through
+   * every later split (D-20). Parts with the same root join back when they become neighbours.
+   * Null for an allocation never split off.
+   */
+  splitRoot: Schema.optionalWith(Schema.NullOr(AllocationId), { default: () => null }),
 }) {}
 
 /** Leave (D-11, AC-20): whole days, both dates inclusive; no time, estimate or title. */
@@ -129,7 +135,9 @@ export const termsOf = (a: Allocation): AllocationTerms =>
 /**
  * History kinds (BRIEF §3 defaults): `split` = cut by another allocation's start (D-06); `shifted`
  * = moved by someone else's change; `reflowed` = moved by an event (D-07); `trimmed` = estimate cut
- * at an employment end or close date (D-17). A part created by a split is `created` with `splitOf`.
+ * at an employment end or close date (D-17); `joined` = took a neighbouring part of the same split
+ * (D-20). A part created by a split is `created` with `splitOf`; a part a join took is `removed`
+ * with `joinedInto`.
  */
 export const ChangeKind = Schema.Literal(
   'created',
@@ -139,6 +147,7 @@ export const ChangeKind = Schema.Literal(
   'shifted',
   'reflowed',
   'trimmed',
+  'joined',
   'removed',
 );
 export type ChangeKind = typeof ChangeKind.Type;
@@ -152,6 +161,8 @@ export class HistoryEntry extends Schema.Class<HistoryEntry>('AllocationTermsHis
   after: Schema.NullOr(AllocationTerms),
   /** For a part created by a split: the allocation it was cut from (AC-03). */
   splitOf: Schema.NullOr(AllocationId),
+  /** For a part removed by a join (D-20, AC-23): the part it joined. */
+  joinedInto: Schema.optionalWith(Schema.NullOr(AllocationId), { default: () => null }),
 }) {}
 
 /** Limits a write's layout runs past (D-17, AC-08): saved, marked needs attention. */
@@ -301,6 +312,7 @@ const queued = (a: WorkAllocation, ctx: QueueContext): QueuedAllocation => ({
   estimateMinutes: a.estimateMinutes,
   pieces: a.pieces,
   projectCloseDate: closeDateOf(ctx, a.projectId),
+  splitRoot: a.splitRoot,
 });
 
 const plainPieces = (pieces: ReadonlyArray<DayPiece>): LayoutPiece[] =>
@@ -317,6 +329,7 @@ const KIND: Record<Exclude<ReflowChange, 'unchanged'>, ChangeKind> = {
   reflowed: 'reflowed',
   split: 'split',
   createdBySplit: 'created',
+  joined: 'joined',
 };
 
 /**
@@ -347,6 +360,7 @@ const writesOf = (
         estimateMinutes: r.estimateMinutes,
         title: r.title,
         pieces: plainPieces(r.pieces),
+        splitRoot: r.splitRoot as AllocationId | null,
       },
       true,
     );
@@ -360,6 +374,7 @@ const writesOf = (
           before: before === null ? null : termsOf(before),
           after: termsOf(after),
           splitOf: r.change === 'createdBySplit' ? (r.splitOf as AllocationId | null) : null,
+          joinedInto: null,
         },
         true,
       ),
@@ -384,6 +399,25 @@ const writesOf = (
         overflow: NO_OVERFLOW,
       });
     }
+  }
+  // Parts a join took (D-20): removed, `joinedInto` the part that stays.
+  for (const j of result.joined) {
+    const before = stored.get(j.id) ?? null;
+    if (before === null) continue;
+    writes.push({
+      allocationId: before.id,
+      before,
+      after: null,
+      history: new HistoryEntry({
+        changeKind: 'removed',
+        before: termsOf(before),
+        after: null,
+        splitOf: null,
+        joinedInto: j.into as AllocationId,
+      }),
+      touchesPast: j.touchesPast,
+      overflow: NO_OVERFLOW,
+    });
   }
   const own = writes.filter((w) => w.allocationId === ownId);
   return [...own, ...writes.filter((w) => w.allocationId !== ownId)];

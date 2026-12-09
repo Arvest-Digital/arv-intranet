@@ -29,6 +29,13 @@ import { freeSpans } from './working-hours';
  * - **Limits** (ruling 2026-11-28, option B on D-17): layouts keep going past the employment end over
  *   the usual weekly pattern; pieces past it or past the project close date are flagged.
  * - **Floor** (D-08): only `recalculate` has one, a date: no piece before it ever changes.
+ * - **Join** (D-20, AC-23): after the operation, two neighbours in the queue (consecutive, no other
+ *   allocation between them, whatever non-working time lies between) that are parts of one split
+ *   (same `splitRoot`, or one is the other's root) become one: the earlier stays, takes the later
+ *   one's estimate laid out from its own end (filling any gap between them), keeps its start,
+ *   project and title; the later one goes (`joined`). Repeated along the queue, so a double split
+ *   joins transitively. Fixed blocks never join. Under a floor (`recalculate`), a part with a
+ *   piece before the floor is never joined away: events never rewrite the past.
  */
 
 /** A stored work allocation of the person, as the repository loads it. */
@@ -42,10 +49,15 @@ export interface QueuedAllocation {
   readonly pieces: ReadonlyArray<DayPiece>;
   /** Last day the project accepts work; a date before `today` makes the allocation a fixed block. */
   readonly projectCloseDate: IsoDate | null;
+  /**
+   * For a part a split made (D-06): the original allocation the split started from, through any
+   * number of splits (D-20). Null or left out for an allocation that was never split off.
+   */
+  readonly splitRoot?: string | null;
 }
 
 /** A new allocation to insert: no layout yet. */
-export type NewAllocation = Omit<QueuedAllocation, 'pieces'>;
+export type NewAllocation = Omit<QueuedAllocation, 'pieces' | 'splitRoot'>;
 
 export type ReflowOperation =
   | { readonly kind: 'insert'; readonly allocation: NewAllocation }
@@ -70,6 +82,8 @@ export interface ReflowContext {
  * What happened to an allocation. `inserted` / `edited`: the operation's own allocation.
  * `shifted` (manual change) / `reflowed` (`recalculate`): moved by the change, estimate kept.
  * `split`: cut, the rest went to `createdBySplit` parts (`splitOf` names it).
+ * `joined`: a stored part that took a neighbouring part of the same split (D-20); the part it took
+ * is listed in `ReflowResult.joined`.
  */
 export type ReflowChange =
   | 'unchanged'
@@ -78,7 +92,8 @@ export type ReflowChange =
   | 'shifted'
   | 'reflowed'
   | 'split'
-  | 'createdBySplit';
+  | 'createdBySplit'
+  | 'joined';
 
 export interface ReflowedAllocation {
   readonly id: string;
@@ -94,6 +109,8 @@ export interface ReflowedAllocation {
   readonly change: ReflowChange;
   /** For a `createdBySplit` part: the allocation it was cut from. */
   readonly splitOf: string | null;
+  /** The original of the split this part comes from (D-20); null for one never split off. */
+  readonly splitRoot: string | null;
   /** A closed project's allocation: a fixed block. */
   readonly fixed: boolean;
   /** The change touches days before today (D-09: confirm before saving). */
@@ -107,6 +124,15 @@ export interface ReflowResult {
   readonly queue: ReadonlyArray<ReflowedAllocation>;
   /** The removed allocation of a `remove`. */
   readonly removed: { readonly id: string; readonly touchesPast: boolean } | null;
+  /**
+   * Stored allocations removed because they joined the part before them (D-20), with the part they
+   * joined (`into`). A part the same operation created and joined is simply never created.
+   */
+  readonly joined: ReadonlyArray<{
+    readonly id: string;
+    readonly into: string;
+    readonly touchesPast: boolean;
+  }>;
   readonly touchesPast: boolean;
 }
 
@@ -177,9 +203,15 @@ interface Entry {
   readonly projectCloseDate: IsoDate | null;
   readonly change: ReflowChange;
   readonly splitOf: string | null;
+  readonly splitRoot: string | null;
   readonly fixed: boolean;
   /** The stored allocation it continues (same id), null for a new one. */
   readonly stored: QueuedAllocation | null;
+  /**
+   * A joined entry (D-20): the stored layout of every part it took, its own included, so the past
+   * check compares the time they covered rather than one part's pieces.
+   */
+  readonly joinedFrom?: ReadonlyArray<DayPiece> | undefined;
 }
 
 const firstStart = (e: Pick<Entry, 'start' | 'pieces'>): Instant => {
@@ -192,10 +224,14 @@ const lastEnd = (e: Pick<Entry, 'start' | 'pieces'>): Instant => {
   return last ? { date: last.date, minute: last.endsAtMinute } : e.start;
 };
 
+/** The original a part was split from (D-20); an allocation never split off is its own. */
+const rootOf = (e: Pick<Entry, 'id' | 'splitRoot'>): string => e.splitRoot ?? e.id;
+
 const fromStored = (q: QueuedAllocation, today: IsoDate, targetId: string | null): Entry => ({
   ...q,
   change: 'unchanged',
   splitOf: null,
+  splitRoot: q.splitRoot ?? null,
   fixed: q.id !== targetId && q.projectCloseDate !== null && q.projectCloseDate < today,
   stored: q,
 });
@@ -348,6 +384,7 @@ const fromParts = (
     change: extras.length > 0 && change !== 'inserted' && change !== 'edited' ? 'split' : change,
   };
   const splitOf = base.splitOf ?? base.id;
+  const splitRoot = rootOf(base);
   const created: Entry[] = extras.map(({ part, unplaced }) => ({
     ...base,
     id: ctx.newId(),
@@ -356,7 +393,9 @@ const fromParts = (
     estimateMinutes: part.minutes + (unplaced ? laid.unplaced : 0),
     change: 'createdBySplit',
     splitOf,
+    splitRoot,
     stored: null,
+    joinedFrom: undefined,
   }));
   const s = base.stored;
   if (
@@ -468,6 +507,7 @@ const insertAt = (
       estimateMinutes: inside.estimateMinutes - headMinutes,
       change: 'createdBySplit',
       splitOf: inside.id,
+      splitRoot: rootOf(inside),
       stored: null,
     };
     const tail = fromParts(
@@ -576,6 +616,87 @@ const recalculate = (
 };
 
 // ---------------------------------------------------------------------------------------------
+// Join (D-20, AC-23)
+
+/** Pieces in time order, those that meet on the same day merged: the time they cover. */
+const covered = (pieces: ReadonlyArray<DayPiece>): DayPiece[] => {
+  const sorted = [...pieces].sort((a, b) =>
+    a.date < b.date ? -1 : a.date > b.date ? 1 : a.startsAtMinute - b.startsAtMinute,
+  );
+  const out: DayPiece[] = [];
+  for (const p of sorted) {
+    const last = out[out.length - 1];
+    if (last && last.date === p.date && last.endsAtMinute >= p.startsAtMinute) {
+      out[out.length - 1] = { ...last, endsAtMinute: Math.max(last.endsAtMinute, p.endsAtMinute) };
+    } else out.push(p);
+  }
+  return out;
+};
+
+/**
+ * `prev` taking `next` (D-20): `next`'s estimate laid out from `prev`'s end (from the floor when
+ * that end lies before it), so the joined allocation runs from `prev`'s start through any gap
+ * between them. Only fixed blocks could cut it; none lie between neighbours, so normally one entry.
+ */
+const joinPair = (
+  tl: Timeline,
+  prev: Entry,
+  next: Entry,
+  floor: Instant | null,
+  ctx: ReflowContext,
+): Entry[] => {
+  const end = lastEnd(prev);
+  const from = floor !== null ? later(end, floor) : end;
+  const prevUnplaced = Math.max(0, prev.estimateMinutes - minutesOf(prev.pieces));
+  const change: ReflowChange = prev.stored === null ? prev.change : 'joined';
+  const [kept, ...rest] = fromParts(prev, layAround(tl, from, next.estimateMinutes), change, ctx, {
+    pieces: prev.pieces,
+    start: prev.start,
+  });
+  if (kept === undefined) return [];
+  const joinedFrom = [
+    ...(prev.joinedFrom ?? prev.stored?.pieces ?? []),
+    ...(next.stored?.pieces ?? []),
+  ];
+  return [{ ...kept, estimateMinutes: kept.estimateMinutes + prevUnplaced, joinedFrom }, ...rest];
+};
+
+/**
+ * Joins neighbouring parts of one split along `entries` (time order), D-20. Returns the queue after
+ * it and the stored allocations that went, each with the one it joined.
+ */
+const joinNeighbours = (
+  tl: Timeline,
+  entries: ReadonlyArray<Entry>,
+  floor: Instant | null,
+  ctx: ReflowContext,
+): { readonly entries: Entry[]; readonly joined: Array<{ id: string; into: string }> } => {
+  const out: Entry[] = [];
+  const joined: Array<{ id: string; into: string }> = [];
+  for (const e of entries) {
+    const prev = out[out.length - 1];
+    const beforeFloor =
+      floor !== null &&
+      (e.pieces.length > 0 ? e.pieces.some((p) => p.date < floor.date) : e.start.date < floor.date);
+    if (
+      prev === undefined ||
+      prev.fixed ||
+      e.fixed ||
+      beforeFloor ||
+      prev.id === e.id ||
+      rootOf(prev) !== rootOf(e)
+    ) {
+      out.push(e);
+      continue;
+    }
+    out.pop();
+    out.push(...joinPair(tl, prev, e, floor, ctx));
+    if (e.stored !== null) joined.push({ id: e.id, into: prev.id });
+  }
+  return { entries: out, joined };
+};
+
+// ---------------------------------------------------------------------------------------------
 // Report
 
 const touchesPast = (e: Entry, today: IsoDate): boolean => {
@@ -584,8 +705,11 @@ const touchesPast = (e: Entry, today: IsoDate): boolean => {
   const s = e.stored;
   if (s === null) return e.start.date < today || pastOf(e.pieces).length > 0;
   const startMoved = cmp(s.start, e.start) !== 0;
+  // A join changes the past only where the time its parts covered changes (D-20).
+  const was = e.joinedFrom === undefined ? s.pieces : covered(e.joinedFrom);
+  const now = e.joinedFrom === undefined ? e.pieces : covered(e.pieces);
   return (
-    !samePieces(pastOf(s.pieces), pastOf(e.pieces)) ||
+    !samePieces(pastOf(was), pastOf(now)) ||
     (startMoved && (s.start.date < today || e.start.date < today))
   );
 };
@@ -607,6 +731,7 @@ const report = (e: Entry, ctx: ReflowContext): ReflowedAllocation => {
     unplacedMinutes: Math.max(0, e.estimateMinutes - minutesOf(e.pieces)),
     change: e.change,
     splitOf: e.splitOf,
+    splitRoot: e.splitRoot,
     fixed: e.fixed,
     touchesPast: touchesPast(e, ctx.today),
     overflow: {
@@ -652,6 +777,7 @@ export const reflow = (
         pieces: [],
         change: 'inserted',
         splitOf: null,
+        splitRoot: null,
         fixed: false,
         stored: null,
       };
@@ -681,10 +807,27 @@ export const reflow = (
       break;
   }
 
-  const result = next.sort((a, b) => cmp(firstStart(a), firstStart(b))).map((e) => report(e, ctx));
+  const floor: Instant | null =
+    operation.kind === 'recalculate' ? { date: operation.floor, minute: 0 } : null;
+  const after = joinNeighbours(
+    tl,
+    next.sort((a, b) => cmp(firstStart(a), firstStart(b))),
+    floor,
+    ctx,
+  );
+  const result = after.entries.map((e) => report(e, ctx));
+  // A part that went in a join touches the past as far as the join does.
+  const joined = after.joined.map((j) => ({
+    ...j,
+    touchesPast: result.find((a) => a.id === j.into)?.touchesPast ?? false,
+  }));
   return {
     queue: result,
     removed,
-    touchesPast: result.some((a) => a.touchesPast) || (removed?.touchesPast ?? false),
+    joined,
+    touchesPast:
+      result.some((a) => a.touchesPast) ||
+      (removed?.touchesPast ?? false) ||
+      joined.some((j) => j.touchesPast),
   };
 };

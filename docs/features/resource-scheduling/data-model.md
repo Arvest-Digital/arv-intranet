@@ -198,6 +198,7 @@ Applying the course defaults: `created_at TIMESTAMPTZ NOT NULL DEFAULT now()` on
 | `version` | INTEGER | NOT NULL | AC-07b: `UPDATE … WHERE id = $1 AND version = $2` and 0 rows → `Conflict` |
 | `last_changed_by` | UUID | NOT NULL | AC-07. For a project-close trim it is the closer (AC-16). |
 | `last_changed_at` | TIMESTAMPTZ | NOT NULL DEFAULT now() | AC-07 |
+| `split_root` | UUID | NULL | schedule-effort-allocations D-20 (T30, migrations 0010/0011): for a part a split made, the original the first split started from, through every later split. Set on insert, never updated; NULL for an allocation never split off and for leave. No FK: the original may be gone. Two neighbouring parts with the same root (or one being the other's root) join on the next save. |
 | `created_at` | TIMESTAMPTZ | NOT NULL DEFAULT now() | |
 
 #### `scheduling.allocation_segments`
@@ -228,6 +229,8 @@ Applying the course defaults: `created_at TIMESTAMPTZ NOT NULL DEFAULT now()` on
 | `effective_from` | DATE | NULL | «Change taking effect today» (AC-09b). NULL for `created` / `imported`. |
 | `before_values` | JSONB | NULL | **JSONB justified:** an opaque display snapshot of the segment list `[{startsOn, endsOn, rateMinutes, ratePeriod}]`, never queried by field. NULL for `created` / `imported`. |
 | `after_values` | JSONB | NULL | Same shape. NULL for `removed`. |
+| `split_of` | UUID | NULL | schedule-effort-allocations D-06: on a split part's `created` entry, the allocation it was cut from. No FK. |
+| `joined_into` | UUID | NULL | schedule-effort-allocations D-20 (T30): on the `removed` entry of a part a join took, the part it joined («removed via join»). No FK. Since D-20 `change_kind` also takes `joined` (the kept part). |
 | `changed_by` | UUID | NOT NULL | Who made it. On a trim, the closer. On an import entry, the importer (AC-16). |
 | `created_at` | TIMESTAMPTZ | NOT NULL DEFAULT now() | **When** the change happened. The 12-month window and the purge key. |
 

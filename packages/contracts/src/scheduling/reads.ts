@@ -182,7 +182,8 @@ export type FreeListEncoded = typeof FreeList.Encoded;
 
 /**
  * OpenAPI `ChangeKind` (AC-16; schedule-effort-allocations: `split` cut by another allocation's
- * start, `shifted` moved by someone else's save, `reflowed` moved by a working-time event).
+ * start, `shifted` moved by someone else's save, `reflowed` moved by a working-time event,
+ * `joined` took a neighbouring part of the same split, D-20).
  */
 export const ChangeKind = Schema.Literal(
   'created',
@@ -192,6 +193,7 @@ export const ChangeKind = Schema.Literal(
   'shifted',
   'reflowed',
   'trimmed',
+  'joined',
   'removed',
 );
 export type ChangeKind = typeof ChangeKind.Type;
@@ -448,6 +450,11 @@ export const AllocationHistoryEntry = Schema.Struct({
    * title, so the entry's own `project` and `afterSpan.title` name the origin.
    */
   splitOf: Schema.NullOr(Schema.UUID),
+  /**
+   * The part this one joined (D-20, AC-23): set only on the `removed` entry of a part a join took
+   * («removed via join»); null otherwise.
+   */
+  joinedInto: Schema.NullOr(Schema.UUID),
   changedBy: UserRef,
   createdAt: Schema.Date,
 });
@@ -483,7 +490,8 @@ export type AllocationOverflow = typeof AllocationOverflow.Type;
 /**
  * What a save does to one allocation (OpenAPI `AllocationMoveKind`, ADR-0001): the edited one is
  * `created`, `changed` or `removed`; a neighbour the queue moved is `shifted`; an allocation the new
- * start fell inside is `split`, and its second part is `created` (AC-03).
+ * start fell inside is `split`, and its second part is `created` (AC-03). Two neighbouring parts
+ * of one split join (D-20, AC-23): the earlier is `joined` (it grows), the later `removed`.
  */
 export const AllocationMoveKind = Schema.Literal(
   'created',
@@ -491,6 +499,7 @@ export const AllocationMoveKind = Schema.Literal(
   'removed',
   'split',
   'shifted',
+  'joined',
 );
 export type AllocationMoveKind = typeof AllocationMoveKind.Type;
 

@@ -14,6 +14,7 @@ import { changedBy, loadProject } from './context';
 import {
   type AllocationSaved,
   inUnitOfWork,
+  keptIdOf,
   loadQueue,
   requirePastConfirmation,
   reread,
@@ -104,8 +105,10 @@ export const changeAllocation = (id: AllocationId, input: AllocationChangeInput)
           );
           yield* requirePastConfirmation(update, input.confirmPast);
           yield* storeWrites(queue, update.writes, actor);
-          const shifted = update.writes.filter((w) => w.allocationId !== id);
-          const saved: AllocationSaved = { stored: yield* reread(id), shifted };
+          // Joined into the part before it (D-20): the answer is that part, this one went.
+          const kept = keptIdOf(update.writes, id);
+          const shifted = update.writes.filter((w) => w.allocationId !== kept);
+          const saved: AllocationSaved = { stored: yield* reread(kept), shifted };
           return saved;
         }
 

@@ -31,6 +31,7 @@ const toStoredTerms = (row: Row): StoredTermsHistoryEntry => {
       before: decodeTerms(row.beforeValues, projectId),
       after: decodeTerms(row.afterValues, projectId),
       splitOf: row.splitOf === null ? null : AllocationId.make(row.splitOf),
+      joinedInto: row.joinedInto === null ? null : AllocationId.make(row.joinedInto),
     }),
   };
 };
@@ -63,6 +64,7 @@ export const DrizzleAllocationHistoryRepositoryLive = Layer.effect(
                   beforeValues: encodeTerms(e.entry.before),
                   afterValues: encodeTerms(e.entry.after),
                   splitOf: e.entry.splitOf,
+                  joinedInto: e.entry.joinedInto,
                   changedBy: e.changedBy,
                 })),
               );

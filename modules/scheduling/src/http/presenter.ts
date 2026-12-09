@@ -325,6 +325,7 @@ const MOVE_KIND: Record<AllocationWrite['history']['changeKind'], AllocationMove
   shifted: 'shifted',
   reflowed: 'shifted',
   trimmed: 'changed',
+  joined: 'joined',
   removed: 'removed',
 };
 
@@ -432,6 +433,7 @@ export const presentAllocationHistoryPage = ({
       beforeSpan: item.beforeSpan,
       afterSpan: item.afterSpan,
       splitOf: item.splitOf,
+      joinedInto: item.joinedInto,
       changedBy: userRef(refs.user(item.changedBy)),
       createdAt: item.changedAt,
     })),
