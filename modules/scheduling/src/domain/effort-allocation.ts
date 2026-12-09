@@ -382,24 +382,26 @@ const writesOf = (
       overflow: r.overflow,
     });
   }
-  if (result.removed !== null) {
-    const before = stored.get(result.removed.id) ?? null;
-    if (before !== null) {
-      writes.push({
-        allocationId: before.id,
-        before,
+  // Removed first, in time order: the operation's own is moved to the front below.
+  const removals: AllocationWrite[] = [];
+  for (const r of result.removed) {
+    const before = stored.get(r.id) ?? null;
+    if (before === null) continue;
+    removals.push({
+      allocationId: before.id,
+      before,
+      after: null,
+      history: new HistoryEntry({
+        changeKind: 'removed',
+        before: termsOf(before),
         after: null,
-        history: new HistoryEntry({
-          changeKind: 'removed',
-          before: termsOf(before),
-          after: null,
-          splitOf: null,
-        }),
-        touchesPast: result.removed.touchesPast,
-        overflow: NO_OVERFLOW,
-      });
-    }
+        splitOf: null,
+      }),
+      touchesPast: r.touchesPast,
+      overflow: NO_OVERFLOW,
+    });
   }
+  writes.unshift(...removals);
   // Parts a join took (D-20): removed, `joinedInto` the part that stays.
   for (const j of result.joined) {
     const before = stored.get(j.id) ?? null;
@@ -603,19 +605,54 @@ export const changeWorkAllocation = (
  * Removes a work allocation whole, past days included, and pulls the contiguous chain behind it
  * back to where it started (AC-05). Removing one that ran before today is allowed and flagged
  * (D-09). Refused when its project closed before today (AC-11).
+ *
+ * `also`: other allocations of the queue removed in the same save, the other parts of its split
+ * when the whole split goes (D-21, AC-24, `splitPartsOf`). Only `id`'s version is checked: the
+ * others are taken as the queue holds them, read under the person's lock. They close up one after
+ * the other in time order, each written `removed`.
  */
 export const removeWorkAllocation = (
   queue: ReadonlyArray<WorkAllocation>,
   id: AllocationId,
   expectedVersion: number,
   ctx: QueueContext,
+  also: ReadonlyArray<AllocationId> = [],
 ): Either.Either<QueueUpdate<WorkAllocation>, ProjectClosed | AllocationVersionConflict> =>
   Either.gen(function* () {
     const current = findIn(queue, id);
     yield* checkVersion(current, expectedVersion);
     yield* checkProjectOpen(current.projectId, closeDateOf(ctx, current.projectId), ctx.today);
-    return runReflow(queue, queue, { kind: 'remove', id }, id, ctx);
+    for (const other of also) {
+      const part = findIn(queue, other);
+      yield* checkProjectOpen(part.projectId, closeDateOf(ctx, part.projectId), ctx.today);
+    }
+    const others = also.filter((other) => other !== id);
+    return runReflow(queue, queue, { kind: 'remove', id, also: others }, id, ctx);
   });
+
+/**
+ * The parts of the split `id` belongs to (D-06, D-20, D-21): every work allocation in `queue` with
+ * the same original (`splitRoot`, or the allocation itself for the original), `id`'s own included,
+ * in time order. Just `id` for an allocation never split, or whose other parts are gone; empty when
+ * the queue does not hold it.
+ */
+export const splitPartsOf = (
+  queue: ReadonlyArray<WorkAllocation>,
+  id: AllocationId,
+): ReadonlyArray<WorkAllocation> => {
+  const target = queue.find((a) => a.id === id);
+  if (target === undefined) return [];
+  const root = target.splitRoot ?? target.id;
+  return queue
+    .filter((a) => (a.splitRoot ?? a.id) === root)
+    .sort((a, b) =>
+      a.startsOn === b.startsOn
+        ? a.startsAtMinute - b.startsAtMinute
+        : a.startsOn < b.startsOn
+          ? -1
+          : 1,
+    );
+};
 
 /**
  * Recalculates the person's queue after a work-calendar event (D-07, D-08, AC-07): `before` is the

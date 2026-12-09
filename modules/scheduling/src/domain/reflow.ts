@@ -63,7 +63,11 @@ export type ReflowOperation =
   | { readonly kind: 'insert'; readonly allocation: NewAllocation }
   | { readonly kind: 'move'; readonly id: string; readonly start: Instant }
   | { readonly kind: 'resizeEnd'; readonly id: string; readonly estimateMinutes: number }
-  | { readonly kind: 'remove'; readonly id: string }
+  /**
+   * Removes `id`, and with it every allocation in `also` (the other parts of its split, D-21,
+   * AC-24): removed one after the other in time order, the chain closing up behind each (AC-05).
+   */
+  | { readonly kind: 'remove'; readonly id: string; readonly also?: ReadonlyArray<string> }
   /**
    * A change to the work calendar (D-07): `before` is the calendar the stored layouts were made on,
    * the context's calendar is the new one. Nothing before `floor` (today, D-08) moves.
@@ -122,8 +126,8 @@ export interface ReflowedAllocation {
 export interface ReflowResult {
   /** Every work allocation of the person after the change, in time order. */
   readonly queue: ReadonlyArray<ReflowedAllocation>;
-  /** The removed allocation of a `remove`. */
-  readonly removed: { readonly id: string; readonly touchesPast: boolean } | null;
+  /** The allocations a `remove` removed, in time order (one, or the parts of a split, D-21). */
+  readonly removed: ReadonlyArray<{ readonly id: string; readonly touchesPast: boolean }>;
   /**
    * Stored allocations removed because they joined the part before them (D-20), with the part they
    * joined (`into`). A part the same operation created and joined is simply never created.
@@ -227,12 +231,12 @@ const lastEnd = (e: Pick<Entry, 'start' | 'pieces'>): Instant => {
 /** The original a part was split from (D-20); an allocation never split off is its own. */
 const rootOf = (e: Pick<Entry, 'id' | 'splitRoot'>): string => e.splitRoot ?? e.id;
 
-const fromStored = (q: QueuedAllocation, today: IsoDate, targetId: string | null): Entry => ({
+const fromStored = (q: QueuedAllocation, today: IsoDate, targets: ReadonlySet<string>): Entry => ({
   ...q,
   change: 'unchanged',
   splitOf: null,
   splitRoot: q.splitRoot ?? null,
-  fixed: q.id !== targetId && q.projectCloseDate !== null && q.projectCloseDate < today,
+  fixed: !targets.has(q.id) && q.projectCloseDate !== null && q.projectCloseDate < today,
   stored: q,
 });
 
@@ -756,8 +760,13 @@ export const reflow = (
   ctx: ReflowContext,
 ): ReflowResult => {
   const targetId = targetOf(operation);
+  const targets = new Set<string>(
+    targetId === null
+      ? []
+      : [targetId, ...(operation.kind === 'remove' ? (operation.also ?? []) : [])],
+  );
   const entries = queue
-    .map((q) => fromStored(q, ctx.today, targetId))
+    .map((q) => fromStored(q, ctx.today, targets))
     .sort((a, b) => cmp(firstStart(a), firstStart(b)));
   const index = targetId === null ? -1 : entries.findIndex((e) => e.id === targetId);
   if (targetId !== null && index < 0) {
@@ -769,7 +778,7 @@ export const reflow = (
   };
 
   let next: Entry[];
-  let removed: ReflowResult['removed'] = null;
+  const removed: Array<ReflowResult['removed'][number]> = [];
   switch (operation.kind) {
     case 'insert': {
       const x: Entry = {
@@ -794,12 +803,27 @@ export const reflow = (
       next = resizeEnd(tl, entries, index, operation.estimateMinutes, ctx);
       break;
     case 'remove': {
-      const x = entries[index] as Entry;
-      removed = {
-        id: x.id,
-        touchesPast: x.start.date < ctx.today || x.pieces.some((p) => p.date < ctx.today),
-      };
-      next = remove(tl, entries, index, ctx);
+      for (const id of operation.also ?? []) {
+        if (!entries.some((e) => e.id === id)) {
+          throw new RangeError(`allocation ${id} is not in the queue`);
+        }
+      }
+      // In time order, each from where the earlier removals left it (D-21).
+      next = entries;
+      for (const x of entries.filter((e) => targets.has(e.id))) {
+        const stored = x.stored ?? x;
+        removed.push({
+          id: x.id,
+          touchesPast:
+            stored.start.date < ctx.today || stored.pieces.some((p) => p.date < ctx.today),
+        });
+        next = remove(
+          tl,
+          next,
+          next.findIndex((e) => e.id === x.id),
+          ctx,
+        );
+      }
       break;
     }
     case 'recalculate':
@@ -827,7 +851,7 @@ export const reflow = (
     joined,
     touchesPast:
       result.some((a) => a.touchesPast) ||
-      (removed?.touchesPast ?? false) ||
+      removed.some((r) => r.touchesPast) ||
       joined.some((j) => j.touchesPast),
   };
 };

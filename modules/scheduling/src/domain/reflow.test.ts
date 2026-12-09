@@ -288,7 +288,7 @@ describe('reflow — remove (AC-05)', () => {
       },
       { id: 'C', change: 'unchanged', estimate: 2, pieces: [piece(TUE, '14:00', '16:00')] },
     ]);
-    expect(result.removed).toEqual({ id: 'X', touchesPast: false });
+    expect(result.removed).toEqual([{ id: 'X', touchesPast: false }]);
   });
 
   it('treats a weekend, a holiday and leave between two allocations as no gap', () => {
@@ -297,6 +297,28 @@ describe('reflow — remove (AC-05)', () => {
     const b = stored('B', at(addDays(NEXT_TUE, 1), '09:00'), 4, { cal });
     const result = reflow([x, b], { kind: 'remove', id: 'X' }, context({ calendar: cal }));
     expect(plain(byId(result.queue, 'B').pieces)).toEqual([piece(FRI, '09:00', '13:00')]);
+  });
+
+  it('D-21: removes the other parts of a split too, the chain closing up behind each', () => {
+    const a1 = stored('A1', at(MON, '09:00'), 4);
+    const x = stored('X', at(MON, '13:00'), 4);
+    const a2 = stored('A2', at(TUE, '09:00'), 4);
+    const b = stored('B', at(TUE, '13:00'), 4);
+    const c = stored('C', at(THU, '09:00'), 4); // after a gap: stays
+    const result = reflow([a1, x, a2, b, c], { kind: 'remove', id: 'A2', also: ['A1'] }, context());
+    expect(summary(result.queue)).toEqual([
+      { id: 'X', change: 'shifted', estimate: 4, pieces: [piece(MON, '09:00', '13:00')] },
+      { id: 'B', change: 'shifted', estimate: 4, pieces: [piece(MON, '13:00', '17:00')] },
+      { id: 'C', change: 'unchanged', estimate: 4, pieces: [piece(THU, '09:00', '13:00')] },
+    ]);
+    // In time order, each judged by where it was stored.
+    expect(result.removed).toEqual([
+      { id: 'A1', touchesPast: false },
+      { id: 'A2', touchesPast: false },
+    ]);
+    expect(() => reflow([a1, x], { kind: 'remove', id: 'A1', also: ['nope'] }, context())).toThrow(
+      RangeError,
+    );
   });
 });
 
