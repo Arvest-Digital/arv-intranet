@@ -163,9 +163,7 @@ test('a project manager adds an employee to a project and removes another; a pla
   await expect(members).toHaveAccessibleName(`Members of ${ALPHA}, 1 member`);
   // Leave projects have no members.
   await expect(page.getByRole('button', { name: /^Members of Annual leave/ })).toHaveCount(0);
-  // The page, but its Type/Status filters: their unpressed text fails contrast since before this
-  // feature (docs/findings.md P-1).
-  await expectNoViolations(page, (axe) => axe.exclude('main fieldset'));
+  await expectNoAxeViolations(page);
   const dialog = page.getByRole('dialog', { name: `Members of ${ALPHA}` });
   await clickToOpen(members, dialog);
   const list = dialog.getByRole('region', { name: /^Members/ });
