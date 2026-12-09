@@ -814,6 +814,15 @@ const MATRIX: Record<string, ReadCheck> = {
         : [f.atlas.name],
     );
     if (!mayListLeaveProjects(v)) expectNoSickLeave(v, res.text);
+    // Members are not redacted: every reader sees who is on a project, leave projects carry none
+    // (owner ruling 2026-12-09).
+    const members = Object.fromEntries(
+      decode(ProjectPage, res.text).items.map((project) => [project.name, project.memberIds]),
+    );
+    expect(members[f.atlas.name]).toEqual([f.other.id]);
+    for (const leave of [f.parental.name, f.sick.name]) {
+      if (leave in members) expect(members[leave]).toEqual([]);
+    }
   },
 
   // own-schedule-editing AC-11: ids and who added them, nothing of anyone's schedule, employment or

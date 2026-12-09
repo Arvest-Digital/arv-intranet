@@ -612,6 +612,9 @@ paths:
         employee ids in the order they were added (own-schedule-editing T12, AC-15); leave projects
         carry none. The board and day view by project draw a member only when their id is a row of
         the board read, so the board's redaction, employment window and team filter apply to them.
+        Every viewer who may list projects sees `memberIds`, `scheduling:view-whole-board` alone
+        included: who belongs to which project is not redacted; when and by whom they were added is
+        only in `listProjectMembers` (owner ruling 2026-12-09).
       operationId: listProjects
       parameters:
         - in: query
@@ -742,7 +745,9 @@ paths:
         own-schedule-editing AC-11. Every member of the project, ordered by when they were added.
         Ids only: the names come from `listEmployeeDirectory` (its open question 8, ruling (a)). Not
         paged: a project's team is a bounded sub-collection. Requires `projects:manage-projects` or
-        `scheduling:edit-allocations` (read-only, its open question 1).
+        `scheduling:edit-allocations` (read-only, its open question 1). The permission is checked
+        before the project is looked up: without it the answer is 403 whether the project exists or
+        not, as for every read (owner ruling 2026-12-09).
       operationId: listProjectMembers
       responses:
         "200":

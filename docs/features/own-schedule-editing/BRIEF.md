@@ -44,6 +44,11 @@ Defaults taken without asking (change them here if wrong):
 - **No backfill.** Membership starts empty; whoever manages projects adds the members.
 - **No new module edge.** `projects` stores a member's `EmployeeId` without asking `org` whether it exists. An unknown id never matches an actor, so it grants nothing.
 
+Accepted on review of the redaction matrix (owner, 2026-12-09):
+
+- **Members are visible to board viewers.** `listProjects` carries `memberIds` for everyone who may list projects, `scheduling:view-whole-board` alone included, so the board by project can draw members (T12). Who added a member and when stays in `listProjectMembers` (manage-projects or edit-allocations).
+- **Residual risk: the directory lists former employees.** `listEmployeeDirectory` includes people whose employment has ended, without dates, for holders of manage-employee-records, manage-projects or edit-allocations. Comparing it with the board can tell that someone has left. Accepted: no end date or reason is shown.
+
 ## 3. Acceptance criteria
 
 | AC | Story | Criterion |
