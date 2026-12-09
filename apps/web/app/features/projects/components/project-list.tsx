@@ -6,6 +6,7 @@ import { cn } from '~/shared/lib/utils';
 import { Badge } from '~/shared/ui/badge';
 import { Button } from '~/shared/ui/button';
 import { Input } from '~/shared/ui/input';
+import { SegmentedFilter } from '~/shared/ui/segmented-filter';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import { dateText, PROJECT_MESSAGE, PROJECT_TYPES, TYPE_LABEL } from '../project';
 
@@ -63,8 +64,13 @@ export function ProjectList({
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
-        <Segmented label="Type" choices={TYPE_CHOICES} value={type} onChange={setType} />
-        <Segmented label="Status" choices={STATUS_CHOICES} value={status} onChange={setStatus} />
+        <SegmentedFilter label="Type" choices={TYPE_CHOICES} value={type} onChange={setType} />
+        <SegmentedFilter
+          label="Status"
+          choices={STATUS_CHOICES}
+          value={status}
+          onChange={setStatus}
+        />
         <div className="relative w-52 max-sm:w-full">
           <SearchIcon
             aria-hidden="true"
@@ -243,34 +249,5 @@ function Swatch({ project }: { project: Project }) {
       className="project-block size-3 shrink-0 rounded-[2px]"
       style={projectColorStyle(project.id)}
     />
-  );
-}
-
-function Segmented<V extends string>({
-  label,
-  choices,
-  value,
-  onChange,
-}: {
-  label: string;
-  choices: ReadonlyArray<readonly [V, string]>;
-  value: V;
-  onChange: (value: V) => void;
-}) {
-  return (
-    <fieldset className="inline-flex h-8 flex-wrap items-center gap-0.5 rounded-md border border-border bg-input/50 p-0.5">
-      <legend className="sr-only">{label}</legend>
-      {choices.map(([choice, text]) => (
-        <button
-          key={choice}
-          type="button"
-          aria-pressed={value === choice}
-          onClick={() => onChange(choice)}
-          className="h-6.5 cursor-pointer rounded-sm border border-transparent px-2.5 text-[13px] font-medium text-foreground/65 outline-none transition-[color,background-color,box-shadow] duration-150 ease-out hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/30 aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm dark:aria-pressed:border-input dark:aria-pressed:bg-input/30"
-        >
-          {text}
-        </button>
-      ))}
-    </fieldset>
   );
 }
