@@ -10,6 +10,7 @@ import {
   AllocationDetail,
   AllocationHistoryPage,
   AllocationSaveResult,
+  AllocationSplitParts,
   BoardByPerson as Board,
   type BoardPersonRow,
   DayViewByPerson as DayView,
@@ -30,7 +31,7 @@ import openapi from '../../../../../docs/features/resource-scheduling/contracts/
 // base contract gets only once stage 2 ships (T27 folded stages 1 and 3). Reading both keeps every
 // read enumerated.
 import dailyViewOpenapi from '../../../../../docs/features/schedule-daily-view/contracts/openapi.yaml?raw';
-import { api, resetDb } from '../../helpers';
+import { api, resetDb, withDb } from '../../helpers';
 import {
   addDays,
   COMBOS,
@@ -730,6 +731,48 @@ const MATRIX: Record<string, ReadCheck> = {
         const preview = decode(LayoutPreview, res.text);
         for (const moved of preview.shifted) expect(moved.project.type).not.toBe('leave');
       }
+    }
+  },
+
+  // schedule-effort-allocations T31 (D-21, AC-24): the Remove dialog's parts, under the write
+  // policy (edit-allocations, or the owner of the work, own-schedule-editing T05). `late` is made a
+  // part of `work`'s split for this check only: a part wholly after an end the viewer may not see
+  // is never named, and no part shows a day past it (AC-22, AC-10). Leave has no parts.
+  async listSplitParts(v) {
+    const lineage = (root: (r: ResourceFixture) => string | null) =>
+      withDb(async (db) => {
+        for (const r of [f.other, ...f.viewers.map((viewer) => viewer.own)]) {
+          const value = root(r);
+          await db.execute(
+            `UPDATE scheduling.allocations SET split_root = ${value === null ? 'NULL' : `'${value}'`}
+             WHERE id = '${r.late}'`,
+          );
+        }
+      });
+    await lineage((r) => r.work);
+    try {
+      for (const r of [v.own, f.other]) {
+        for (const id of [r.work, r.late, r.leave]) {
+          const res = await get(`/scheduling/allocations/${id}/split-parts`, v);
+          expectNoSickLeave(v, res.text);
+          if (!mayWrite(v, r, id)) {
+            expectForbidden(res, 'scheduling');
+            continue;
+          }
+          expectStatus(res, 200);
+          expectNothingPastEnd(v, res.text);
+          const { allocationId, parts } = decode(AllocationSplitParts, res.text);
+          expect(allocationId).toBe(id);
+          expect(parts.map((p) => p.allocationId)).toEqual(
+            id === r.leave ? [] : maySeeEnd(v) ? [r.work, r.late] : [r.work],
+          );
+          if (id === r.work) {
+            expect(parts[0]?.endsAt.date).toBe(lastWorkdayFrom(maySeeEnd(v) ? WORK_END : END));
+          }
+        }
+      }
+    } finally {
+      await lineage(() => null);
     }
   },
 
