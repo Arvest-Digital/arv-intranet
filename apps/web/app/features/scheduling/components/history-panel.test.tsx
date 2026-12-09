@@ -6,7 +6,9 @@ import {
   ATLAS,
   allocation,
   atlasHistory,
+  atlasJoinedHistory,
   atlasRestHistory,
+  atlasRestJoinedHistory,
   LEAVE_ALLOCATION,
   redactedLeaveHistory,
   W47,
@@ -160,6 +162,30 @@ describe('HistoryPanel', () => {
       ['Estimate', '—', '13h'],
       ['Title', '—', 'Discovery'],
     ]);
+  });
+
+  it('reads a join as «Joined»: the kept part grows, the later part is removed via join (D-20, AC-23)', async () => {
+    renderPanel(atlas(), { kind: 'list', entries: atlasJoinedHistory });
+    const [kept] = await entries(await screen.findByRole('dialog', { name: 'History' }));
+    expect(kept!.querySelector('[data-slot="badge"]')?.textContent).toBe('Joined');
+    expect(
+      within(kept!).getByText("Joined with the next part of the same split after Marko's change"),
+    ).toBeTruthy();
+    expect(spanRows(kept!).slice(1, 3)).toEqual([
+      ['End', 'Was Mon 16 Nov, 17:00', 'Wed 18 Nov, 14:00'],
+      ['Estimate', 'Was 7h', '20h'],
+    ]);
+    cleanup();
+
+    renderPanel(atlas(), { kind: 'list', entries: atlasRestJoinedHistory });
+    const [gone] = await entries(await screen.findByRole('dialog', { name: 'History' }));
+    expect(gone!.querySelector('[data-slot="badge"]')?.textContent).toBe('Joined');
+    expect(within(gone!).queryByText('Removed')).toBeNull();
+    expect(
+      within(gone!).getByText(
+        "Joined into the part of Atlas CRM · Discovery before it, after Marko's change",
+      ),
+    ).toBeTruthy();
   });
 
   it('shows hidden leave as «away» only (AC-29)', async () => {

@@ -46,6 +46,7 @@ export const KIND_LABEL: Record<ChangeKind, string> = {
   shifted: 'Moved',
   reflowed: 'Reflowed',
   trimmed: 'Trimmed',
+  joined: 'Joined',
   removed: 'Removed',
 };
 
@@ -142,9 +143,14 @@ function noteFor(entry: HistoryEntry): string | null {
   if (entry.splitOf !== null) {
     return `Split off from ${splitOriginName(entry)} by an allocation ${who} placed inside it`;
   }
+  if (entry.joinedInto !== null) {
+    return `Joined into the part of ${splitOriginName(entry)} before it, after ${who}'s change`;
+  }
   switch (entry.changeKind) {
     case 'split':
       return `Split by an allocation ${who} placed inside it`;
+    case 'joined':
+      return `Joined with the next part of the same split after ${who}'s change`;
     case 'shifted':
       return `Moved by ${who}'s change to another allocation`;
     case 'reflowed':
@@ -163,6 +169,9 @@ function noteFor(entry: HistoryEntry): string | null {
 /** The badge of a part a split made: «Split off» rather than a plain «Created» (D-06). */
 export const SPLIT_OFF_LABEL = 'Split off';
 
+/** The badge of a part a join took: «Joined» rather than a plain «Removed» (D-20, AC-23). */
+export const JOINED_AWAY_LABEL = 'Joined';
+
 /**
  * The allocation a part was split off from, as the panel names it (owner ruling 2026-11-29): a part
  * keeps its origin's project and title, so the entry's own name them — «Atlas CRM · Discovery»,
@@ -170,7 +179,8 @@ export const SPLIT_OFF_LABEL = 'Split off';
  */
 function splitOriginName(entry: HistoryEntry): string {
   const project = entry.project?.name ?? 'another allocation';
-  const title = entry.afterSpan?.title;
+  // A part a join took has no after: its before names it.
+  const title = entry.afterSpan?.title ?? entry.beforeSpan?.title;
   return title ? `${project} · ${title}` : project;
 }
 
@@ -185,7 +195,12 @@ export function entryView(entry: HistoryEntry): EntryView {
   return {
     id: entry.id,
     kind: entry.changeKind,
-    label: entry.splitOf === null ? KIND_LABEL[entry.changeKind] : SPLIT_OFF_LABEL,
+    label:
+      entry.splitOf !== null
+        ? SPLIT_OFF_LABEL
+        : entry.joinedInto !== null
+          ? JOINED_AWAY_LABEL
+          : KIND_LABEL[entry.changeKind],
     who: entry.changedBy.name,
     when: changedAtText(entry.createdAt),
     note: noteFor(entry),

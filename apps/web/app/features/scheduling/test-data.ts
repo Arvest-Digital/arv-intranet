@@ -355,6 +355,7 @@ const atlasEntry = (
   beforeSpan,
   afterSpan,
   splitOf: null,
+  joinedInto: null,
   changedBy: by,
   createdAt,
 });
@@ -420,6 +421,43 @@ export const atlasRestHistory: ReadonlyArray<HistoryEntry> = [
     ),
     allocationId: '01933b8e-0000-7000-8000-000000000611',
     splitOf: ATLAS_ALLOCATION,
+    joinedInto: null,
+  },
+];
+
+/**
+ * The rest of Atlas CRM joined back into Atlas CRM once they were neighbours again (D-20, AC-23):
+ * the kept part `joined` (its estimate grew), the later part `removed` via join.
+ */
+export const atlasJoinedHistory: ReadonlyArray<HistoryEntry> = [
+  atlasEntry(
+    8,
+    'joined',
+    MARKO,
+    '2026-11-03T11:00:00.000Z',
+    [[workDay('2026-11-16', 10, 17)], historySpan(['2026-11-16', 10], ['2026-11-16', 17], 7)],
+    [
+      [workDay('2026-11-16', 10, 17), workDay('2026-11-17', 9, 17), workDay('2026-11-18', 9, 14)],
+      historySpan(['2026-11-16', 10], ['2026-11-18', 14], 20),
+    ],
+  ),
+];
+
+export const atlasRestJoinedHistory: ReadonlyArray<HistoryEntry> = [
+  {
+    ...atlasEntry(
+      9,
+      'removed',
+      MARKO,
+      '2026-11-03T11:00:00.000Z',
+      [
+        [workDay('2026-11-17', 9, 17), workDay('2026-11-18', 9, 14)],
+        historySpan(['2026-11-17', 9], ['2026-11-18', 14], 13),
+      ],
+      [null, null],
+    ),
+    allocationId: '01933b8e-0000-7000-8000-000000000611',
+    joinedInto: ATLAS_ALLOCATION,
   },
 ];
 
@@ -438,6 +476,7 @@ export const redactedLeaveHistory: ReadonlyArray<HistoryEntry> = [
     beforeSpan: null,
     afterSpan: null,
     splitOf: null,
+    joinedInto: null,
     changedBy: MARKO,
     createdAt: '2026-11-12T08:05:00.000Z',
   },
@@ -454,6 +493,7 @@ export const redactedLeaveHistory: ReadonlyArray<HistoryEntry> = [
     beforeSpan: null,
     afterSpan: null,
     splitOf: null,
+    joinedInto: null,
     changedBy: MARKO,
     createdAt: '2026-11-13T09:20:00.000Z',
   },
