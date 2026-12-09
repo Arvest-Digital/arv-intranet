@@ -270,3 +270,14 @@ Book the demo allocations again through the app (allocation dialog, T14): each w
 - **After step 2:** there is no schema rollback (`.claude/rules/backend/db.md`). Fix forward with a new migration, and redeploy. Rolling the Workers back to a version that writes date range work does not work: a later roll-forward meets those rows as defects (clean them with the [already-migrated variant](#already-migrated-databases)).
 - **A save, an allocation's detail or a gesture table answers 500 after the release** (`allocation … is neither start + estimate work nor leave`): run 4.1; a work row without terms survived (the board reads still draw it by its segments, so it can look fine there). Delete it with the [already-migrated variant](#already-migrated-databases).
 - **A history read answers 500:** run 4.5; a legacy work snapshot survived. Delete it as described under the variant.
+
+## T30 — joining split parts back (D-20, AC-23)
+
+Two migrations, both additive, applied by `pnpm db:migrate` with the release that ships T30:
+
+| Migration | What it does |
+|---|---|
+| `0010_scheduling_split_root` (drizzle-generated) | `scheduling.allocations` gains `split_root uuid` (nullable); `scheduling.allocation_history` gains `joined_into uuid` (nullable). |
+| `0011_scheduling_split_root_backfill` (custom) | Sets `split_root` on every work allocation that history names as a split part (`allocation_history.split_of`), following `split_of` to the first allocation that was not split off. Touches nothing else; re-runnable (only rows with a null `split_root`). |
+
+No allocation is changed by the release: the next save in a person's chain joins their neighbouring parts (owner ruling 2026-12-09). Lineage the 12-month history purge already removed cannot be recovered: such parts never join. A Worker rollback to a version before T30 keeps working (it ignores both columns), but parts it splits get no `split_root` until the backfill is run again.
