@@ -566,6 +566,77 @@ test('booking inside an allocation splits it around the new one, with no overboo
   await expect(restHistory.first()).toContainText('Split off from');
 });
 
+test('a drag that splits an allocation and a drag back that joins its parts again, with the join previewed and in history (AC-03, AC-23)', async ({
+  page,
+  baseURL,
+}) => {
+  // Alpha's 27 h run Monday to Wednesday; Beta's 9 h sit on Friday after a free Thursday.
+  const { token, ids } = await seedPlan((p) => [
+    [p.alpha, effortSeed(nextMonday, 27)],
+    [p.beta, effortSeed(nextFriday, 9)],
+  ]);
+  const [alpha, beta] = ids as [string, string];
+  await signIn(page, baseURL, token);
+  await open(page, WEEK);
+
+  /** Drags Beta's bar by one constant-height move from `grab` to `aim`; returns the preview. */
+  const dragBeta = async (grab: Instant, aim: Instant) => {
+    const bar = gestureBar(page, beta);
+    await expect(bar).toBeVisible();
+    const { y, height } = await boxOf(bar);
+    const row = y + height / 2;
+    const fromX = await weekX(page, beta, grab);
+    const toX = await weekX(page, beta, aim);
+    await page.mouse.move(fromX, row);
+    await page.mouse.down();
+    await page.mouse.move(fromX + 8, row, { steps: 2 });
+    await page.mouse.move(toX, row, { steps: 8 });
+    return gesturePreview(page);
+  };
+  const moves = (preview: Locator) =>
+    preview.getByRole('list', { name: 'Allocations that move' }).getByRole('listitem');
+
+  // Beta onto Tuesday: it lands inside Alpha and splits it (AC-03).
+  const split = await dragBeta(at(nextFriday, 12 * H), at(nextTuesday, 12 * H));
+  await expect(split).toContainText(timeSpan(at(nextTuesday, 9 * H), at(nextTuesday, 18 * H)));
+  await expect(moves(split)).toHaveText([
+    `${ALPHA}${timeSpan(at(nextMonday, 9 * H), at(nextMonday, 18 * H))}`,
+    `${ALPHA}${timeSpan(at(nextWednesday, 9 * H), at(nextThursday, 18 * H))}`,
+  ]);
+  await page.mouse.up();
+  await expect(savedNotice(page)).toHaveText(
+    `${BETA} for ${A} now runs ${timeSpan(at(nextTuesday, 9 * H), at(nextTuesday, 18 * H))}.`,
+  );
+  await open(page, WEEK);
+  const rest = weekBar(page, ALPHA, 18, spanName(nextWednesday, 9 * H, nextThursday, 18 * H));
+  await expect(
+    weekBar(page, ALPHA, 9, spanName(nextMonday, 9 * H, nextMonday, 18 * H)),
+  ).toBeVisible();
+  await expect(rest).toBeVisible();
+
+  // Beta back to Friday: Alpha's parts are neighbours again and join (D-20, AC-23). The preview
+  // shows the first part growing over Beta's old day and the second one going.
+  const joined = await dragBeta(at(nextTuesday, 12 * H), at(nextFriday, 12 * H));
+  await expect(moves(joined)).toHaveText([
+    `${ALPHA}${timeSpan(at(nextMonday, 9 * H), at(nextWednesday, 18 * H))}`,
+    `${ALPHA}removed`,
+  ]);
+  await page.mouse.up();
+  await expect(savedNotice(page)).toHaveText(
+    `${BETA} for ${A} now runs ${timeSpan(at(nextFriday, 9 * H), at(nextFriday, 18 * H))}.`,
+  );
+
+  // One Alpha again, Monday to Wednesday with all 27 h, under its first id.
+  await open(page, WEEK);
+  const whole = weekBar(page, ALPHA, 27, spanName(nextMonday, 9 * H, nextWednesday, 18 * H));
+  await expect(whole).toBeVisible();
+  await expect(gestureBar(page, alpha)).toHaveCount(1);
+  await expect(rowOf(page, ALPHA).getByRole('button', { name: /estimate/ })).toHaveCount(1);
+  const history = await historyFrom(page, whole);
+  await expect(history.first()).toContainText('Joined');
+  await expect(history.first()).toContainText('Joined with the next part of the same split');
+});
+
 test('a change touching days before today lists every allocation that moves; cancel keeps everything, confirm saves (AC-06)', async ({
   page,
   baseURL,
