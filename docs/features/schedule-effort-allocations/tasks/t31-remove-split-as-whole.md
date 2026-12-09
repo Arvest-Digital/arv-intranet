@@ -32,7 +32,7 @@ Owner request 2026-12-09 (finding S-8): a split allocation (D-06) is removed one
 - [x] Application, presenter, contract and web tests (see `dod` in `tasks.json`).
 - [x] Integration: one transaction, per-employee lock, history per part.
 - [x] e2e: split by a drag, Remove → all parts gone.
-- [ ] `docs/findings.md` row S-8 points to T31.
+- [x] `docs/findings.md` row S-8 points to T31.
 - [x] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration && pnpm test:e2e` clean.
 
 ## As built
