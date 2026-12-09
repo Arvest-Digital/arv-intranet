@@ -41,8 +41,9 @@
 | [T34](./t34-overbooking-details-in-confirms-and-cells.md) | Carry the hours behind overbooked days into the API and show them as in design V3 (availability chart, allocated/capacity, per-day hours over) | S1 | ports | TBD lead | L | T12 | done |
 | [T35](./t35-schedule-ui-findings.md) | Schedule UI findings: board opens on Days for 1 week, 72px day columns at 3–4 weeks, timeline 00:00–24:00 from 08:00, Leave row only with leave, no bounce under sticky parts | S3 | ui | TBD lead | M | — | todo |
 | [T36](./t36-shell-findings.md) | Shell findings: the collapse button collapses the sidebar at once, page container up to 2560px | S3 | ui | TBD lead | S | — | todo |
+| [T37](./t37-timeline-drag-autoscroll.md) | Timeline: scroll the timeline while dragging leave towards its edge, so «past the day's end» is reachable on a narrow screen | S3 | ui | TBD lead | S | T35 | todo |
 
-**Total:** 36 tasks, ~20 person-days (stage 1: ~8 · stage 3: ~8.25 · stage 2: ~3.75).
+**Total:** 37 tasks, ~20.25 person-days (stage 1: ~8 · stage 3: ~8.5 · stage 2: ~3.75).
 
 **Gates outside the DAG:**
 - **T21** waited for the PRD §8 import decision (PM + Tech Lead, before stage 3); resolved with the default in `07ba6c3`.

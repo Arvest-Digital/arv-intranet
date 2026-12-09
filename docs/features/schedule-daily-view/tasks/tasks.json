@@ -532,6 +532,21 @@
         "apps/web/app/shell/use-sidebar.ts",
         "apps/web/app/shell/app-shell.tsx"
       ]
+    },
+    {
+      "id": "T37",
+      "title": "Timeline: scroll the timeline while dragging leave towards its edge, so «past the day's end» is reachable on a narrow screen",
+      "layer": "ui",
+      "deps": ["T35"],
+      "acs": ["AC-21"],
+      "dod": "Dragging a block or leave towards the scroller's left or right edge scrolls the timeline at a steady speed until the axis edge, so leave can be dragged past 24:00 (or before 00:00) to the next or previous working day without scrolling first; keyboard steps unchanged. Component test for the autoscroll; the T35 e2e leave-drag test no longer scrolls before dragging. `pnpm lint && pnpm typecheck && pnpm test` clean.",
+      "files_hint": [
+        "apps/web/app/features/scheduling/timeline.ts",
+        "apps/web/app/features/scheduling/components/timeline-block.tsx",
+        "apps/web/app/features/scheduling/components/timeline-grid.tsx",
+        "apps/web/app/features/scheduling/components/gesture-island.tsx",
+        "e2e/tests/scheduling/timeline.spec.ts"
+      ]
     }
   ]
 }

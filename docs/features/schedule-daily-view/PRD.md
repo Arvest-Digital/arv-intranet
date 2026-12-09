@@ -178,6 +178,7 @@ Traceability:
 **Then** no form opens and nothing moves; clicking a bar shows the allocation's details read-only (project, dates, rate and hours, with leave shown under the same visibility rules as AC-01b and AC-05), selecting days does nothing, and the plan stays unchanged
 
 ### AC-12 (US-04) — happy path
+> **Amended by** owner ruling 2026-12-09 ([findings](../../findings.md) S-1, review of T35): My Schedule's day view also opens on one week, on every device (was two, one on a phone).
 **Given** a user who is a resource and has no view-whole-board permission
 **When** the user opens the day view of their own schedule
 **Then** the user sees their own allocations and leave day by day against their daily capacity, including the type of their own leave and their overbooked days, over a window of one to four weeks (two by default, one on a phone) within the same limits as AC-02, and cannot change any of them
