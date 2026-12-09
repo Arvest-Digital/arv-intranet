@@ -11,6 +11,7 @@ import {
   type LayoutPreviewResult,
   moveValues,
   type SavedWork,
+  type SplitPartsResult,
   workTerms,
 } from '../allocation';
 import { allocationFailure } from '../allocation-action.server';
@@ -64,6 +65,7 @@ const savedWork = ({ allocation, shifted }: AllocationSaveResult): SavedWork | u
 export async function loader({ request, context }: Route.LoaderArgs) {
   const query = new URL(request.url).searchParams;
   if (query.get('preview') === 'layout') return layoutPreview(query, request, context);
+  if (query.get('parts') === 'split') return splitParts(query, request, context);
   const kind = query.get('gesture');
   if (kind === null) throw data('Not found', { status: 404 });
   const scale = query.get('scale') ?? '';
@@ -92,6 +94,41 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 }
 
 const previewAnswer = (body: LayoutPreviewResult) => Response.json(body);
+
+/**
+ * With `parts=split`: the Remove dialog's parts of the split `allocationId` belongs to
+ * (schedule-effort-allocations D-21, AC-24). Anything the api refuses answers `ok: false`: the
+ * dialog then offers the one allocation, and the removal explains; a lost session is refused as
+ * everywhere.
+ */
+async function splitParts(
+  query: URLSearchParams,
+  request: Request,
+  context: Route.LoaderArgs['context'],
+) {
+  const allocationId = query.get('allocationId') ?? '';
+  const answer = (body: SplitPartsResult) => Response.json(body);
+  if (!UUID.test(allocationId)) return answer({ ok: false });
+  const gateway = schedulingGateway(context.cloudflare.env.API, await getSessionToken(request));
+  const result = await gateway.listSplitParts(allocationId);
+  if (result.ok) {
+    return answer({
+      ok: true,
+      parts: result.value.parts.map((part) => ({
+        allocationId: part.allocationId,
+        span: {
+          startsOn: part.startsAt.date,
+          startsAtMinute: part.startsAt.minute,
+          endsOn: part.endsAt.date,
+          endsAtMinute: part.endsAt.minute,
+        },
+        estimateMinutes: part.estimateMinutes,
+      })),
+    });
+  }
+  if (result.status === 401) throw await refusalResponse(result, request);
+  return answer({ ok: false });
+}
 
 /**
  * With `preview=layout`: the allocation form's computed end before saving (schedule-effort-
@@ -311,7 +348,9 @@ export async function action({ request, context }: Route.ActionArgs) {
   }
 
   if (intent === 'remove') {
-    const result = await gateway.removeAllocation(allocationId, version, confirm);
+    // «All N parts» (D-21, AC-24) or the one allocation.
+    const scope = form.get('scope') === 'split' ? 'split' : 'allocation';
+    const result = await gateway.removeAllocation(allocationId, version, confirm, scope);
     if (result.ok) {
       // A removal deletes the whole allocation now (schedule-effort-allocations D-09).
       return {

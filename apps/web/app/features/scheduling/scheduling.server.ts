@@ -5,7 +5,9 @@ import {
   type AllocationHistoryEntry,
   AllocationHistoryPage,
   AllocationRemovalResult,
+  type AllocationRemovalScope,
   AllocationSaveResult,
+  AllocationSplitParts,
   type AllocationTerms,
   type AllocationTermsChange,
   BoardByPerson,
@@ -40,6 +42,7 @@ const decodeFreeList = Schema.decodeUnknownSync(FreeList);
 const decodeMySchedule = Schema.decodeUnknownSync(MyScheduleByPerson);
 const decodeSaveResult = Schema.decodeUnknownSync(AllocationSaveResult);
 const decodeRemoval = Schema.decodeUnknownSync(AllocationRemovalResult);
+const decodeSplitParts = Schema.decodeUnknownSync(AllocationSplitParts);
 const decodeGestureSteps = Schema.decodeUnknownSync(GestureStepTable);
 const decodeLayoutPreview = Schema.decodeUnknownSync(LayoutPreview);
 
@@ -248,15 +251,35 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
       return { ok: true, value: decodeLayoutPreview(await res.json()) };
     },
 
-    /** Removes an allocation whole; the chain behind it is pulled back (AC-05, AC-06). */
+    /**
+     * The parts of the split an allocation belongs to, itself included, in time order
+     * (schedule-effort-allocations D-21, AC-24): what the Remove dialog's «All N parts» lists.
+     */
+    async listSplitParts(allocationId: string): Promise<ApiResult<AllocationSplitParts>> {
+      const res = await scheduling.scheduling.allocations[':allocationId']['split-parts'].$get({
+        param: { allocationId },
+      });
+      if (!res.ok) return failure(res, 'Could not read the parts of the allocation');
+      return { ok: true, value: decodeSplitParts(await res.json()) };
+    },
+
+    /**
+     * Removes an allocation whole; the chain behind it is pulled back (AC-05, AC-06). With scope
+     * `split`, every part of its split goes in the same save (D-21, AC-24).
+     */
     async removeAllocation(
       allocationId: string,
       version: number,
       confirmPast = false,
+      scope: AllocationRemovalScope = 'allocation',
     ): Promise<ApiResult<AllocationRemovalResult>> {
       const res = await scheduling.scheduling.allocations[':allocationId'].$delete({
         param: { allocationId },
-        query: { version: String(version), ...(confirmPast ? { confirmPast: true } : {}) },
+        query: {
+          version: String(version),
+          ...(confirmPast ? { confirmPast: true } : {}),
+          ...(scope === 'split' ? { scope } : {}),
+        },
       });
       if (!res.ok) return failure(res, 'Could not remove the allocation');
       return { ok: true, value: decodeRemoval(await res.json()) };

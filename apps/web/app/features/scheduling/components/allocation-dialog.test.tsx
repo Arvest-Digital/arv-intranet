@@ -625,6 +625,136 @@ describe('AllocationDialog: remove', () => {
   });
 });
 
+describe('AllocationDialog: remove a split allocation as a whole (schedule-effort-allocations D-21, AC-24)', () => {
+  const A1 = '01933b8e-0000-7000-8000-000000000611';
+  const A3 = '01933b8e-0000-7000-8000-000000000613';
+  /** A2 is the target; A1 before it and A3 after, each with its day and time. */
+  const parts = (target: ReturnType<typeof atlasForOlena>) => [
+    { allocationId: A1, span: span('2026-11-09', 540, '2026-11-10', 1020), estimateMinutes: 960 },
+    {
+      allocationId: target.allocation.id,
+      span: span('2026-11-16', 540, '2026-11-27', 1020),
+      estimateMinutes: 4800,
+    },
+    { allocationId: A3, span: span('2026-11-30', 540, '2026-11-30', 780), estimateMinutes: 240 },
+  ];
+
+  /** The parts read answers `answer`; the hrefs asked are collected. */
+  const answerParts = (answer: unknown) => {
+    const asked: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (href: string) => {
+        asked.push(href);
+        return Response.json(href.includes('parts=split') ? answer : { ok: false });
+      }),
+    );
+    return asked;
+  };
+
+  it('offers «All 3 parts (100h)», chosen, listing each part, and «Only this part»', async () => {
+    const target = atlasForOlena();
+    const asked = answerParts({ ok: true, parts: parts(target) });
+    renderDialog({ mode: 'remove', target }, []);
+    const dialog = await screen.findByRole('alertdialog', { name: 'Remove allocation?' });
+    const all = await within(dialog).findByRole('radio', { name: /All 3 parts \(100h\)/ });
+    expect((all as HTMLInputElement).checked).toBe(true);
+    const only = within(dialog).getByRole('radio', { name: 'Only this part' });
+    expect((only as HTMLInputElement).checked).toBe(false);
+    expect(
+      within(within(dialog).getByRole('list', { name: 'Parts' }))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual([
+      'Mon 9 Nov, 09:00 – Tue 10 Nov, 17:00 · 16h',
+      'Mon 16 Nov, 09:00 – Fri 27 Nov, 17:00 · 80h (this part)',
+      'Mon 30 Nov, 09:00 – Mon 30 Nov, 13:00 · 4h',
+    ]);
+    expect(asked).toContain(
+      `/schedule/allocations?parts=split&allocationId=${target.allocation.id}`,
+    );
+  });
+
+  it('removes all parts by default: the save carries scope=split', async () => {
+    const target = atlasForOlena();
+    answerParts({ ok: true, parts: parts(target) });
+    const { forms, onDone } = renderDialog({ mode: 'remove', target }, [
+      { ok: true, intent: 'remove', outcome: 'deleted', endsOn: null },
+    ]);
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('alertdialog', { name: 'Remove allocation?' });
+    await within(dialog).findByRole('radio', { name: /All 3 parts/ });
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    await waitFor(() =>
+      expect(onDone).toHaveBeenCalledWith('All 3 parts of Atlas CRM for Olena Kovalenko removed.'),
+    );
+    expect(Object.fromEntries(forms[0]!)).toMatchObject({
+      intent: 'remove',
+      allocationId: target.allocation.id,
+      version: '3',
+      scope: 'split',
+    });
+  });
+
+  it('keeps scope=split through the past-change confirmation (AC-06)', async () => {
+    const target = atlasForOlena();
+    answerParts({ ok: true, parts: parts(target) });
+    const { forms } = renderDialog({ mode: 'remove', target }, [
+      pastChange,
+      { ok: true, intent: 'remove', outcome: 'deleted', endsOn: null },
+    ]);
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('alertdialog', { name: 'Remove allocation?' });
+    await within(dialog).findByRole('radio', { name: /All 3 parts/ });
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    const confirm = await screen.findByRole('alertdialog', { name: 'Change time before today?' });
+    await user.click(within(confirm).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(forms).toHaveLength(2));
+    expect(forms[1]!.get('scope')).toBe('split');
+    expect(forms[1]!.get('confirm')).toBe('true');
+  });
+
+  it('«Only this part» removes the one allocation, as before', async () => {
+    const target = atlasForOlena();
+    answerParts({ ok: true, parts: parts(target) });
+    const { forms, onDone } = renderDialog({ mode: 'remove', target }, [
+      { ok: true, intent: 'remove', outcome: 'deleted', endsOn: null },
+    ]);
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('alertdialog', { name: 'Remove allocation?' });
+    await user.click(await within(dialog).findByRole('radio', { name: 'Only this part' }));
+    expect(
+      within(dialog).getByText(
+        'The allocation will be deleted, days before today included. You’ll confirm what moves.',
+      ),
+    ).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    await waitFor(() =>
+      expect(onDone).toHaveBeenCalledWith('Atlas CRM for Olena Kovalenko removed.'),
+    );
+    expect(forms[0]!.get('scope')).toBeNull();
+  });
+
+  it('a never-split allocation, or one whose other parts are gone, keeps today’s dialog', async () => {
+    const target = atlasForOlena();
+    answerParts({ ok: true, parts: parts(target).slice(1, 2) });
+    const { forms } = renderDialog({ mode: 'remove', target }, [
+      { ok: true, intent: 'remove', outcome: 'deleted', endsOn: null },
+    ]);
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('alertdialog', { name: 'Remove allocation?' });
+    await waitFor(() =>
+      expect(
+        (within(dialog).getByRole('button', { name: 'Remove' }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+    expect(within(dialog).queryByRole('radio')).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(forms).toHaveLength(1));
+    expect(forms[0]!.get('scope')).toBeNull();
+  });
+});
+
 describe('History and Remove in the edit form (schedule-daily-view AC-10)', () => {
   it('offers both for an allocation being edited and hands over its target', async () => {
     const onHistory = vi.fn();

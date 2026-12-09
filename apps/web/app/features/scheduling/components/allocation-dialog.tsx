@@ -55,8 +55,11 @@ import {
   type MoveValues,
   parseClock,
   type SavedWork,
+  type SplitPartsResult,
+  type SplitPartValues,
   START_TIMES,
   spanText,
+  splitPartsHref,
   TITLE_MAX,
   timeText,
   weekdayDate,
@@ -1099,9 +1102,93 @@ function ConflictView({
   );
 }
 
+/** What the Remove dialog removes (schedule-effort-allocations D-21). */
+type RemoveScope = 'split' | 'allocation';
+
+/**
+ * The Remove dialog's parts read (D-21): `undefined` until it answers, `null` when there is
+ * nothing to read (leave). A failed read offers the one allocation.
+ */
+function useSplitParts(href: string | null): SplitPartsResult | null | undefined {
+  const [answer, setAnswer] = useState<{ href: string; result: SplitPartsResult } | null>(null);
+  useEffect(() => {
+    if (href === null) return;
+    const abort = new AbortController();
+    fetch(href, { signal: abort.signal, headers: { Accept: 'application/json' } })
+      .then((res) => res.json() as Promise<SplitPartsResult>)
+      .then((result) => setAnswer({ href, result }))
+      .catch(() => {
+        if (!abort.signal.aborted) setAnswer({ href, result: { ok: false } });
+      });
+    return () => abort.abort();
+  }, [href]);
+  if (href === null) return null;
+  return answer?.href === href ? answer.result : undefined;
+}
+
+/**
+ * «All N parts (X h)» or «Only this part» (schedule-effort-allocations D-21, AC-24): offered for a
+ * part whose split still has other parts, each listed with its day and time.
+ */
+function SplitChoice({
+  allocationId,
+  parts,
+  scope,
+  onChange,
+}: {
+  allocationId: string;
+  parts: ReadonlyArray<SplitPartValues>;
+  scope: RemoveScope;
+  onChange: (scope: RemoveScope) => void;
+}) {
+  const name = useId();
+  const total = parts.reduce((sum, part) => sum + part.estimateMinutes, 0);
+  const option = (value: RemoveScope, label: string, children?: React.ReactNode) => (
+    <label
+      className={cn(
+        'flex cursor-pointer items-start gap-2.5 rounded-md border border-border p-3',
+        scope === value && 'border-ring bg-accent',
+      )}
+    >
+      <input
+        type="radio"
+        name={name}
+        value={value}
+        checked={scope === value}
+        onChange={() => onChange(value)}
+        className="mt-0.5 size-4 shrink-0 accent-primary"
+      />
+      <span className="flex min-w-0 flex-col gap-1.5">
+        <span className="font-medium">{label}</span>
+        {children}
+      </span>
+    </label>
+  );
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend className="sr-only">What to remove</legend>
+      {option(
+        'split',
+        `All ${parts.length} parts (${estimateText(total)})`,
+        <ul aria-label="Parts" className="flex flex-col gap-0.5 text-xs text-muted-foreground">
+          {parts.map((part) => (
+            <li key={part.allocationId} className="num">
+              {spanText(part.span)} · {estimateText(part.estimateMinutes)}
+              {part.allocationId === allocationId ? ' (this part)' : ''}
+            </li>
+          ))}
+        </ul>,
+      )}
+      {option('allocation', 'Only this part')}
+    </fieldset>
+  );
+}
+
 /**
  * Remove an allocation whole, past days included (schedule-effort-allocations AC-05, AC-06). One
  * that ran before today asks to confirm what moves (D-09). Either way it stays in the history.
+ * A part of a split whose other parts still exist offers «All N parts», chosen by default, or
+ * «Only this part» (D-21, AC-24); the parts are read when the dialog opens.
  */
 function RemoveBody({
   target,
@@ -1124,13 +1211,24 @@ function RemoveBody({
   const failure = result && !result.ok ? result : null;
   const submitting = fetcher.state !== 'idle';
 
+  // The parts of its split (D-21): leave is never split.
+  const partsAnswer = useSplitParts(
+    target.allocation.away ? null : splitPartsHref(ALLOCATION_ACTION, target.allocation.id),
+  );
+  const loadingParts = partsAnswer === undefined;
+  const parts = partsAnswer?.ok && partsAnswer.parts.length > 1 ? partsAnswer.parts : null;
+  const [chosen, setChosen] = useState<RemoveScope>('split');
+  const scope: RemoveScope = parts ? chosen : 'allocation';
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: run once per answer, not per render
   useEffect(() => {
     if (result?.ok && result.intent === 'remove') {
       onDone(
         result.outcome === 'ended' && result.endsOn
           ? `${name} for ${target.employeeName} ends on ${longDate(result.endsOn)}.`
-          : `${name} for ${target.employeeName} removed.`,
+          : scope === 'split' && parts
+            ? `All ${parts.length} parts of ${name} for ${target.employeeName} removed.`
+            : `${name} for ${target.employeeName} removed.`,
       );
     }
   }, [result]);
@@ -1142,6 +1240,7 @@ function RemoveBody({
         allocationId: target.allocation.id,
         version: String(atVersion),
         projectName: name,
+        ...(scope === 'split' ? { scope } : {}),
         ...(confirm ? { confirm: 'true' } : {}),
       },
       { method: 'post', action: ALLOCATION_ACTION },
@@ -1217,11 +1316,21 @@ function RemoveBody({
           <p>{error}</p>
         </Alert>
       ) : null}
+      {parts ? (
+        <SplitChoice
+          allocationId={target.allocation.id}
+          parts={parts}
+          scope={chosen}
+          onChange={setChosen}
+        />
+      ) : null}
       <div className="flex flex-col gap-1">
         <p id={`remove-${target.allocation.id}`}>
-          {terms.started
-            ? 'The allocation will be deleted, days before today included. You’ll confirm what moves.'
-            : 'The allocation will be deleted.'}
+          {scope === 'split' && parts
+            ? 'Every part will be deleted, days before today included. If any part or anything that moves lies before today, you’ll confirm what moves.'
+            : terms.started
+              ? 'The allocation will be deleted, days before today included. You’ll confirm what moves.'
+              : 'The allocation will be deleted.'}
         </p>
         <p className="text-xs text-muted-foreground">It stays in the allocation history.</p>
       </div>
@@ -1229,7 +1338,7 @@ function RemoveBody({
         <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
         <Button
           variant="destructive"
-          disabled={submitting || closed !== null}
+          disabled={submitting || loadingParts || closed !== null}
           onClick={() => send(version)}
         >
           <Trash2Icon aria-hidden="true" />
