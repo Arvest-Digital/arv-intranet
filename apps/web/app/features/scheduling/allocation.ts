@@ -129,6 +129,8 @@ export const layoutPreviewHref = (
 /** One part of a split as the Remove dialog lists it (schedule-effort-allocations D-21). */
 export type SplitPartValues = {
   readonly allocationId: string;
+  /** The version listed: «All N parts» sends it back, to be refused if it moved on (ruling 2026-12-09). */
+  readonly version: number;
   readonly span: SpanValues;
   readonly estimateMinutes: number;
 };
@@ -140,6 +142,13 @@ export type SplitPartValues = {
 export type SplitPartsResult =
   | { readonly ok: true; readonly parts: ReadonlyArray<SplitPartValues> }
   | { readonly ok: false };
+
+/**
+ * The parts «All N parts» removes, as the removal's `parts` carries them (`removeAllocation`,
+ * ruling 2026-12-09): `{allocationId}:{version}`, comma-separated.
+ */
+export const listedPartsParam = (parts: ReadonlyArray<SplitPartValues>) =>
+  parts.map((part) => `${part.allocationId}:${part.version}`).join(',');
 
 /** The Remove dialog's read: the allocation route with `parts=split`. */
 export const splitPartsHref = (base: string, allocationId: string) =>
@@ -194,6 +203,9 @@ export const TITLE_MAX = 200;
 
 export const ALLOCATION_MESSAGE = {
   employee: 'Choose a person',
+  /** «All N parts»: the split changed since the dialog listed it (D-21, ruling 2026-12-09). */
+  partsChanged:
+    'The parts changed meanwhile. These are the parts now; check them and remove again.',
   project: 'Choose an open project',
   leaveType: 'Choose a leave type',
   date: 'Enter a date as YYYY-MM-DD',

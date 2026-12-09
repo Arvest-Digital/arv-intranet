@@ -116,15 +116,56 @@ export type AllocationTermsChange = typeof AllocationTermsChange.Type;
 export const AllocationRemovalScope = Schema.Literal('allocation', 'split');
 export type AllocationRemovalScope = typeof AllocationRemovalScope.Type;
 
+const VersionFromString = Schema.NumberFromString.pipe(
+  Schema.int(),
+  Schema.greaterThanOrEqualTo(1),
+);
+
+/** One part the Remove dialog listed, with the version it showed (D-21, ruling 2026-12-09). */
+export const ListedSplitPart = Schema.Struct({ allocationId: Schema.UUID, version: Version });
+export type ListedSplitPart = typeof ListedSplitPart.Type;
+
+/** A listed part on the wire: `{allocationId}:{version}`. */
+const ListedSplitPartFromString = Schema.transform(
+  Schema.TemplateLiteralParser(Schema.UUID, ':', VersionFromString),
+  ListedSplitPart,
+  {
+    strict: true,
+    decode: ([allocationId, , version]) => ({ allocationId, version }),
+    encode: ({ allocationId, version }) => [allocationId, ':', version] as const,
+  },
+);
+
+/**
+ * `removeAllocation` `parts` (D-21, ruling 2026-12-09): every part the dialog listed
+ * (`listSplitParts`), the asked one included, comma-separated `{allocationId}:{version}`.
+ */
+export const ListedSplitParts = Schema.compose(
+  Schema.split(','),
+  Schema.Array(ListedSplitPartFromString).pipe(Schema.minItems(1)),
+);
+
 /**
  * `removeAllocation` query from this feature on: the version, the past confirmation as a query
- * string, and what to remove (`scope`, D-21).
+ * string, and what to remove (`scope`, D-21). `scope=split` requires `parts`, the parts the dialog
+ * listed with their versions; the api refuses with `scheduling.version_conflict` when the parts
+ * the caller may see now differ from them in set or in any version. `parts` without
+ * `scope=split` is refused.
  */
 export const AllocationTermsRemovalQuery = Schema.Struct({
-  version: Schema.NumberFromString.pipe(Schema.int(), Schema.greaterThanOrEqualTo(1)),
+  version: VersionFromString,
   confirmPast: Schema.optional(Schema.transformLiterals(['true', true], ['false', false])),
   scope: Schema.optional(AllocationRemovalScope),
-});
+  parts: Schema.optional(ListedSplitParts),
+}).pipe(
+  Schema.filter((query) =>
+    query.scope === 'split' && query.parts === undefined
+      ? { path: ['parts'], message: 'scope=split needs the listed parts' }
+      : query.scope !== 'split' && query.parts !== undefined
+        ? { path: ['parts'], message: 'parts go with scope=split only' }
+        : undefined,
+  ),
+);
 export type AllocationTermsRemovalQuery = typeof AllocationTermsRemovalQuery.Type;
 
 /**

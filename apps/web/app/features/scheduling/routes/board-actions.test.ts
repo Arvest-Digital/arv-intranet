@@ -642,6 +642,7 @@ describe('split parts and removing them all (schedule-effort-allocations D-21, A
       parts: [
         {
           allocationId: OTHER,
+          version: 2,
           span: {
             startsOn: '2026-11-16',
             startsAtMinute: 540,
@@ -650,7 +651,7 @@ describe('split parts and removing them all (schedule-effort-allocations D-21, A
           },
           estimateMinutes: 240,
         },
-        { allocationId: ALLOCATION, span: SAVED_SPAN, estimateMinutes: 240 },
+        { allocationId: ALLOCATION, version: 1, span: SAVED_SPAN, estimateMinutes: 240 },
       ],
     });
     expect(new URL(api.requests[0]!.url).pathname).toBe(
@@ -671,13 +672,57 @@ describe('split parts and removing them all (schedule-effort-allocations D-21, A
     });
   });
 
-  it('sends scope=split for «All N parts», nothing for one allocation', async () => {
+  it('sends scope=split with the listed parts for «All N parts», nothing for one allocation', async () => {
     const api = fakeApi(() => json({ allocationId: ALLOCATION, shifted: [] }));
-    await submit(api, { intent: 'remove', allocationId: ALLOCATION, version: '2', scope: 'split' });
+    const parts = `${OTHER}:2,${ALLOCATION}:1`;
+    await submit(api, {
+      intent: 'remove',
+      allocationId: ALLOCATION,
+      version: '2',
+      scope: 'split',
+      parts,
+      confirm: 'true',
+    });
     await submit(api, { intent: 'remove', allocationId: ALLOCATION, version: '2' });
     const [all, one] = api.requests.map((r) => new URL(r.url).searchParams);
-    expect(all!.get('scope')).toBe('split');
-    expect(one!.get('scope')).toBeNull();
+    expect(Object.fromEntries(all!)).toEqual({
+      version: '2',
+      confirmPast: 'true',
+      scope: 'split',
+      parts,
+    });
+    expect(Object.fromEntries(one!)).toEqual({ version: '2' });
+  });
+
+  it('refuses «All N parts» without well-formed parts, asking nothing of the api', async () => {
+    const api = fakeApi(() => json({ allocationId: ALLOCATION, shifted: [] }));
+    const res = await submit(api, {
+      intent: 'remove',
+      allocationId: ALLOCATION,
+      version: '2',
+      scope: 'split',
+      parts: 'nope',
+    });
+    expect(api.requests).toHaveLength(0);
+    expect(body(res)).toMatchObject({ ok: false, kind: 'error' });
+  });
+
+  it('answers changed parts as a conflict (ruling 2026-12-09)', async () => {
+    const api = fakeApi(() =>
+      apiError('Conflict', 'scheduling.version_conflict', 'Changed meanwhile', 409, {
+        current: allocationBody({ version: 4 }),
+      }),
+    );
+    const result = body(
+      await submit(api, {
+        intent: 'remove',
+        allocationId: ALLOCATION,
+        version: '2',
+        scope: 'split',
+        parts: `${OTHER}:2,${ALLOCATION}:1`,
+      }),
+    );
+    expect(result).toMatchObject({ ok: false, kind: 'conflict', version: 4 });
   });
 });
 

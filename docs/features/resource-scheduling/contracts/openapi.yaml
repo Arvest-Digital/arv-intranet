@@ -37,6 +37,13 @@
 # question 8, ruled (a), T07). That delta is now history; this file is the contract.
 #
 # Changelog (`info.version`):
+#   0.7.0 (2026-12-09) — schedule-effort-allocations T31 follow-up (D-21, owner ruling on the T31
+#     review; delta in its contracts/openapi.yaml): `removeAllocation` with `scope=split` requires
+#     the query `parts` (`ListedSplitParts`, the parts the dialog listed with their versions); when
+#     the parts the caller may see differ in set or in any version it answers 409
+#     `scheduling.version_conflict` (the path allocation's current values), nothing removed.
+#     `parts` without `scope=split`, or `scope=split` without it, is 400. Not additive for a caller
+#     of 0.6.0's `scope=split`: api and web ship together.
 #   0.6.0 (2026-12-09) — schedule-effort-allocations T31 (D-21, AC-24; delta in its
 #     contracts/openapi.yaml, additive): a split allocation can be removed as a whole.
 #     `removeAllocation` takes the optional query `scope` (`AllocationRemovalScope`: `allocation`,
@@ -71,7 +78,7 @@ openapi: 3.1.0
 
 info:
   title: Resource scheduling API
-  version: 0.6.0
+  version: 0.7.0
   description: |
     Planning who works on what lives in a spreadsheet and in tracker tickets, with no combined view
     per person, so the people who plan cannot answer «who is free in the next 2 weeks?» without a
@@ -1337,12 +1344,19 @@ paths:
 
         `scope=split` (schedule-effort-allocations D-21, AC-24): every part of the allocation's
         split (`listSplitParts`) goes in the same save, under the person's lock, past parts too,
-        the chain closing up behind each (AC-05), each part `removed` in its history. Only
-        `version` of the allocation in the path is checked; the other parts are taken as read under
-        the lock. They are listed first in `shifted` (`kind: removed`, `after: null`). The past
-        confirmation lists every part and everything that moves. An owner who may not see their
-        employment end removes no part wholly after it (AC-22). For an allocation never split,
-        whose other parts are gone, or leave, `split` removes it alone.
+        the chain closing up behind each (AC-05), each part `removed` in its history. The request
+        carries `parts`, every part the dialog listed (the path allocation included) with the
+        version it showed; when the parts the caller may see now differ from them in set (a part
+        added by a new split, or gone) or in any version, the removal answers 409
+        `scheduling.version_conflict` with the path allocation's current values, as a stale single
+        removal does (AC-07b), and removes nothing; the client reads the parts again and asks
+        again (0.7.0, owner ruling 2026-12-09). They are listed first in `shifted` (`kind:
+        removed`, `after: null`). The past confirmation lists every part and everything that moves;
+        its re-send carries the same `parts`. An owner who may not see their employment end is
+        never listed, nor compared on, nor removes a part wholly after it (AC-22). For an
+        allocation never split, whose other parts are gone, or leave, `split` removes it alone.
+        `scope=split` without `parts`, or `parts` without `scope=split`, is 400
+        `platform.validation_failed`.
       operationId: removeAllocation
       parameters:
         - in: query
@@ -1359,6 +1373,11 @@ paths:
           name: scope
           description: "`allocation` (default) removes this one; `split` every part of its split (schedule-effort-allocations D-21)"
           schema: { $ref: "#/components/schemas/AllocationRemovalScope" }
+        - in: query
+          name: parts
+          description: "Required with `scope=split`, refused without it (0.7.0): the parts listed, with their versions (D-21)"
+          schema: { $ref: "#/components/schemas/ListedSplitParts" }
+          example: 01933b8e-0000-7000-8000-000000000601:2,01933b8e-0000-7000-8000-000000000602:1
       responses:
         "200":
           description: Removed, with every other allocation the removal moved
@@ -2756,6 +2775,14 @@ components:
       description: What `removeAllocation` removes (schedule-effort-allocations D-21).
       type: string
       enum: [allocation, split]
+    ListedSplitParts:
+      x-stage: effort-allocations (T31 follow-up, 0.7.0)
+      description: |
+        `removeAllocation` `parts` (D-21, owner ruling 2026-12-09): every part the Remove dialog
+        listed (`listSplitParts`), the path allocation included, each `{allocationId}:{version}`,
+        comma-separated, in any order. Effect Schema `ListedSplitParts`.
+      type: string
+      pattern: "^[0-9a-fA-F-]{36}:[1-9][0-9]*(,[0-9a-fA-F-]{36}:[1-9][0-9]*)*$"
     AllocationSplitPart:
       x-stage: effort-allocations (T31)
       description: One part of a split as the Remove dialog lists it (D-21).

@@ -65,6 +65,7 @@ import {
   presentSaveResult,
   presentSplitParts,
   projectsOfWrites,
+  removalScopeFrom,
 } from './presenter';
 
 /** A query-string number as AC-05 reads it: blank or not a number is `NaN`, which fails the range. */
@@ -358,14 +359,14 @@ export const schedulingRoutes = new Hono<HttpEnv>()
     validate('param', AllocationIdPath),
     validate('query', AllocationTermsRemovalQuery),
     (c) => {
-      const { version, confirmPast, scope } = c.req.valid('query');
+      const query = c.req.valid('query');
       return runEffect(
         c,
         removeAllocation(
           AllocationId.make(c.req.valid('param').allocationId),
-          version,
-          confirmPast,
-          scope,
+          query.version,
+          query.confirmPast,
+          removalScopeFrom(query),
         ).pipe(
           Effect.flatMap(
             withRefs((removed) => ({ projectIds: projectsOfWrites(removed.shifted) })),

@@ -5,11 +5,11 @@ import {
   type AllocationHistoryEntry,
   AllocationHistoryPage,
   AllocationRemovalResult,
-  type AllocationRemovalScope,
   AllocationSaveResult,
   AllocationSplitParts,
   type AllocationTerms,
   type AllocationTermsChange,
+  AllocationTermsRemovalQuery,
   BoardByPerson,
   DayViewByPerson,
   FreeList,
@@ -20,6 +20,7 @@ import {
   ImportStatus,
   LayoutPreview,
   type LeaveBooking,
+  type ListedSplitPart,
   MyDayViewByPerson,
   MyScheduleByPerson,
   MyTimelineByPerson,
@@ -43,6 +44,7 @@ const decodeMySchedule = Schema.decodeUnknownSync(MyScheduleByPerson);
 const decodeSaveResult = Schema.decodeUnknownSync(AllocationSaveResult);
 const decodeRemoval = Schema.decodeUnknownSync(AllocationRemovalResult);
 const decodeSplitParts = Schema.decodeUnknownSync(AllocationSplitParts);
+const encodeRemovalQuery = Schema.encodeSync(AllocationTermsRemovalQuery);
 const decodeGestureSteps = Schema.decodeUnknownSync(GestureStepTable);
 const decodeLayoutPreview = Schema.decodeUnknownSync(LayoutPreview);
 
@@ -264,22 +266,27 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
     },
 
     /**
-     * Removes an allocation whole; the chain behind it is pulled back (AC-05, AC-06). With scope
-     * `split`, every part of its split goes in the same save (D-21, AC-24).
+     * Removes an allocation whole; the chain behind it is pulled back (AC-05, AC-06). With the
+     * listed `parts` (scope `split`), every part of its split goes in the same save (D-21, AC-24),
+     * refused as a conflict when they are no longer the parts at those versions (ruling
+     * 2026-12-09).
      */
     async removeAllocation(
       allocationId: string,
       version: number,
       confirmPast = false,
-      scope: AllocationRemovalScope = 'allocation',
+      parts?: ReadonlyArray<ListedSplitPart>,
     ): Promise<ApiResult<AllocationRemovalResult>> {
+      // Encoded by the contract: the route's typed input is the decoded query, but `parts` travels
+      // as its string form (`{allocationId}:{version},…`).
+      const query = encodeRemovalQuery({
+        version,
+        ...(confirmPast ? { confirmPast: true } : {}),
+        ...(parts ? { scope: 'split', parts } : {}),
+      });
       const res = await scheduling.scheduling.allocations[':allocationId'].$delete({
         param: { allocationId },
-        query: {
-          version: String(version),
-          ...(confirmPast ? { confirmPast: true } : {}),
-          ...(scope === 'split' ? { scope } : {}),
-        },
+        query: query as never,
       });
       if (!res.ok) return failure(res, 'Could not remove the allocation');
       return { ok: true, value: decodeRemoval(await res.json()) };
