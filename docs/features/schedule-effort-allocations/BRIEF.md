@@ -59,6 +59,7 @@ Where this goes next (context, not in scope): projects get **tasks**; allocation
 | D-17 | Ripple or recalculation pushes an allocation past the employment end or the project close date | **Saved, and the part past the limit is marked needs attention** (the existing concept). Setting an employment end or closing a project **trims the estimate** at that date (history `trimmed`), as closing a project does today. |
 | D-18 | Preparing for tasks and Jira | An optional **title** on the allocation ("what"), shown on the bar. Split parts share it. No task id or external reference yet. |
 | D-19 | Existing data | **Test data. Delete and re-seed**, using the same guard pattern as schedule-daily-view ADR-0003. No conversion. |
+| D-20 | Parts of a split end up next to each other again (owner, 2026-12-09, finding S-6) | **Join them back, automatically.** Two parts of the same split (D-06, followed through `split_of` to one original) that become neighbours in the person's chain — no other allocation between them, across lunch, day ends, non-working days or leave — are joined on the save that makes them neighbours: the earlier part stays and takes the sum of the estimates, the later one is removed. History: the kept part `joined`, the later part `removed` via join. Gesture previews show the join. Only parts of one split join: two separate allocations with the same project and title stay apart. Data split before this rule joins on the next save in that person's chain; no data migration. |
 
 Defaults taken without asking (change them here if wrong):
 - **Create from the day view** (columns per day): selecting days sets the start to the first day's working-day start and the estimate to the working hours of the selected days. **Create from the timeline:** selecting a time range sets the start and the estimate to its length.
@@ -94,6 +95,7 @@ Short form. Detailed Given/When/Then goes into each task's tests.
 | AC-20 | leave | Leave stays a whole-day range and drags by whole days. Booking or moving leave reflows the person's work (AC-07). |
 | AC-21 | visibility | Redaction is unchanged: leave type, employment end and allocations after the end are hidden from unentitled viewers on every new row and DTO. Titles follow allocation visibility. |
 | AC-22 | import | An import row takes a start date, start time, estimate and optional title. Range or interval rows are refused with an explanation. |
+| AC-23 | join (D-20) | A split into A1 → X → A2; X moved out of the chain (or after A2), so A1 and A2 become neighbours: one allocation A1 remains with A1 + A2's estimate, project and title, laid out from A1's start; A2 is gone. History: A1 `joined` (before/after estimate), A2 `removed` via join. Two neighbouring allocations with the same project and title that were never one allocation are not joined. A part split twice (A → A1, A2, A3) joins any neighbouring pair of its parts, transitively. |
 
 ## 5. What this supersedes
 

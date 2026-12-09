@@ -549,6 +549,30 @@
       "estimate": "S",
       "stage": "S4",
       "status": "done"
+    },
+    {
+      "id": "T30",
+      "title": "Join split parts back when they become neighbours in the chain again (D-20, AC-23; finding S-6)",
+      "layer": "domain",
+      "deps": ["T29"],
+      "acs": ["AC-03", "AC-23"],
+      "estimate": "L",
+      "stage": "S4",
+      "status": "todo",
+      "dod": "Domain tests: A1 → X → A2 with X moved away joins into A1 (estimate summed, A2 removed); parts of a double split join transitively; neighbours across lunch, a day end, a weekend and leave join; two never-split allocations with the same project and title stay apart; a split part moved manually next to its sibling joins. Application tests for the history entries (`joined`, `removed` via join) and the gesture preview. Integration test: the save that makes parts neighbours joins them in one transaction under the per-employee lock; data split before the rule joins on the next save. `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean; e2e for one drag that splits and moves back.",
+      "files_hint": [
+        "modules/scheduling/src/domain/effort-allocation.ts",
+        "modules/scheduling/src/domain/reflow.ts",
+        "modules/scheduling/src/domain/gesture-outcomes.ts",
+        "modules/scheduling/src/application/allocations/events.ts",
+        "modules/scheduling/src/application/history.ts",
+        "modules/scheduling/src/infrastructure/schema.ts",
+        "modules/scheduling/src/infrastructure/drizzle-history-repository.ts",
+        "packages/contracts/src/scheduling/",
+        "apps/web/app/features/scheduling/components/history-panel.tsx",
+        "docs/features/schedule-effort-allocations/contracts/openapi.yaml",
+        "e2e/tests/scheduling/effort-allocations.spec.ts"
+      ]
     }
   ]
 }
