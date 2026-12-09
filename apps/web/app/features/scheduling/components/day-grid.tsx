@@ -47,8 +47,8 @@ import { GestureScope } from './gesture-island';
 /** A day column's frame: the board's week cell, today tinted. */
 const dayClass = (date: string, today: string) => cn(weekCellClass, date === today && currentTint);
 
-/** Day columns narrow from 72px (1–2 weeks) to 48px (3–4 weeks): figures only, bars truncate. */
-const dayWidth = (days: number) => (days > 14 ? 48 : 72);
+/** Day columns are 72px at any window (S-2): 3–4 weeks scroll sideways rather than narrow. */
+const DAY_WIDTH = 72;
 
 /** The day columns as the rows' own time scales measure them (T17). */
 type DayColumns = {
@@ -109,7 +109,7 @@ export function DayTable({
       aria-label={label}
       className="w-full table-fixed border-separate border-spacing-0 text-sm"
       style={{
-        minWidth: `calc(var(--namew) + ${data.days.length * dayWidth(data.days.length)}px)`,
+        minWidth: `calc(var(--namew) + ${data.days.length * DAY_WIDTH}px)`,
       }}
     >
       <colgroup>
@@ -349,7 +349,8 @@ function useRowScale(row: DayViewPersonRow): TimeScale | undefined {
 /**
  * One resource on the day view (D-15, AC-14): the summary row of day cells (each day against
  * capacity, its state in text and icon; select days here to create), then one row per project with
- * its bars at hour precision, then the leave row. Always expanded.
+ * its bars at hour precision, then the leave row when the person has leave in the window (S-4).
+ * Always expanded.
  */
 export function DayPersonRows({
   row,
@@ -364,6 +365,9 @@ export function DayPersonRows({
   const { days } = data;
   const scale = useRowScale(row);
   const position = useMemo(() => dayPosition(days, row), [days, row]);
+  const leave = row.leave
+    .map((l) => ({ item: l, place: hourPlace(position, leaveSpan(l)) }))
+    .filter(isPlaced);
   const target = {
     key: row.employee.id,
     employeeId: row.employee.id,
@@ -432,30 +436,30 @@ export function DayPersonRows({
           )}
         />
       ))}
-      <DayBarRows
-        label={`${name} · Leave`}
-        header={
-          <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-10 text-muted-foreground">
-            <PlaneIcon aria-hidden="true" className="size-3.5 shrink-0" />
-            <span>Leave</span>
-          </div>
-        }
-        placed={row.leave
-          .map((l) => ({ item: l, place: hourPlace(position, leaveSpan(l)) }))
-          .filter(isPlaced)}
-        days={days}
-        today={today}
-        itemKey={(l) => l.id}
-        renderBar={(l, place) => (
-          <DayLeaveBar
-            leave={l}
-            row={row}
-            from={dayAt(days, place.start)}
-            to={data.to}
-            scale={scale}
-          />
-        )}
-      />
+      {leave.length === 0 ? null : (
+        <DayBarRows
+          label={`${name} · Leave`}
+          header={
+            <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-10 text-muted-foreground">
+              <PlaneIcon aria-hidden="true" className="size-3.5 shrink-0" />
+              <span>Leave</span>
+            </div>
+          }
+          placed={leave}
+          days={days}
+          today={today}
+          itemKey={(l) => l.id}
+          renderBar={(l, place) => (
+            <DayLeaveBar
+              leave={l}
+              row={row}
+              from={dayAt(days, place.start)}
+              to={data.to}
+              scale={scale}
+            />
+          )}
+        />
+      )}
     </>
   );
 }

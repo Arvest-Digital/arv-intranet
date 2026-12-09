@@ -376,7 +376,7 @@ function TimelineBody({
         ) : null}
       </div>
       {/* On a phone the axis scrolls sideways under the sticky name column. */}
-      <div className="relative max-h-[calc(100dvh-16rem)] min-h-64 overflow-auto overscroll-contain">
+      <div className="relative max-h-[calc(100dvh-16rem)] min-h-64 overflow-auto overscroll-none">
         {timeline.rows.length === 0 && filtered ? (
           <NoResults
             clearHref={timelineHref(params, { team: null, project: null })}

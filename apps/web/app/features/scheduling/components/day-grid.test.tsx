@@ -141,6 +141,30 @@ describe('day view by people (AC-01)', () => {
   });
 });
 
+describe('owner findings of 2026-12-04 (schedule-daily-view T35)', () => {
+  it('draws a person’s leave row only when they have leave in the window (S-4)', () => {
+    renderAt(<PeopleDayGrid data={dayViewByPerson(dayViewFixture())} today={TODAY} />);
+    expect(screen.getByRole('rowheader', { name: 'Olena Kovalenko · Leave' })).toBeTruthy();
+    expect(screen.getByRole('rowheader', { name: 'Taras Melnyk · Leave' })).toBeTruthy();
+    // Iryna has no leave: no empty Leave row under her projects.
+    expect(screen.getByRole('rowheader', { name: 'Iryna Bondar · Atlas CRM' })).toBeTruthy();
+    expect(screen.queryByRole('rowheader', { name: 'Iryna Bondar · Leave' })).toBeNull();
+  });
+
+  it('keeps day columns 72px wide at any window, so 3–4 weeks scroll sideways (S-2)', () => {
+    const data = dayViewByPerson(dayViewFixture());
+    renderAt(<PeopleDayGrid data={data} today={TODAY} />);
+    expect(screen.getByRole('table').style.minWidth).toBe('calc(var(--namew) + 1008px)');
+    cleanup();
+    // Four weeks: 28 columns, still 72px each (they narrowed to 48px past two weeks).
+    const days = Array.from({ length: 28 }, (_, i) =>
+      new Date(Date.UTC(2026, 10, 16 + i)).toISOString().slice(0, 10),
+    );
+    renderAt(<PeopleDayGrid data={{ ...data, days, to: days[27] ?? '' }} today={TODAY} />);
+    expect(screen.getByRole('table').style.minWidth).toBe('calc(var(--namew) + 2016px)');
+  });
+});
+
 describe('day view by project (AC-01b; schedule-effort-allocations T19)', () => {
   const groupRow = (name: RegExp) =>
     screen

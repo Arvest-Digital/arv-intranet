@@ -154,7 +154,9 @@ async function dayLoader(gateway: Gateway, params: BoardParams, today: string, r
 /**
  * What a viewer refused the day view gets (schedule-daily-view AC-04): their own day view for the
  * same window when they are a resource, otherwise that they have no schedule to show. Whether they
- * are a resource is the answer for their own schedule's smallest window.
+ * are a resource is the answer for their own schedule's smallest window. The board's default
+ * window stays out of the link, so My Schedule's own default applies (AC-12: two weeks, one on a
+ * phone).
  */
 async function ownDayView(gateway: Gateway, params: BoardParams, request: Request) {
   const mine = await gateway.getMySchedule({ from: null, weeks: 1 });
@@ -454,7 +456,7 @@ function BoardScreen({
           ) : null}
           {/* Scroll padding: what focus scrolls into view (a bar, a day) clears the sticky name
               column and header instead of hiding under them (WCAG 2.4.11; AC-20 keyboard-only). */}
-          <div className="relative max-h-[calc(100dvh-16rem)] min-h-64 scroll-pt-14 scroll-pl-[var(--namew)] overflow-auto overscroll-contain">
+          <div className="relative max-h-[calc(100dvh-16rem)] min-h-64 scroll-pt-14 scroll-pl-[var(--namew)] overflow-auto overscroll-none">
             {empty && filtered ? (
               noResults
             ) : loaderData.kind === 'day' ? (

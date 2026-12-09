@@ -89,7 +89,7 @@ describe('board params', () => {
   it('reads the window, filters and view from the URL', () => {
     expect(
       params(
-        'from=2026-11-18&weeks=4&team=01933b8e-0000-7000-8000-000000000101&project=01933b8e-0000-7000-8000-000000000501&view=project',
+        'zoom=week&from=2026-11-18&weeks=4&team=01933b8e-0000-7000-8000-000000000101&project=01933b8e-0000-7000-8000-000000000501&view=project',
       ),
     ).toEqual({
       from: '2026-11-16',
@@ -103,7 +103,7 @@ describe('board params', () => {
   });
 
   it('drops values that cannot be right and falls back to the default window', () => {
-    expect(params('from=2026-02-30&weeks=13&team=nope&view=grid&zoom=hours')).toEqual({
+    expect(params('zoom=week&from=2026-02-30&weeks=13&team=nope&view=grid')).toEqual({
       from: null,
       weeks: 12,
       team: null,
@@ -114,30 +114,50 @@ describe('board params', () => {
     });
   });
 
-  it('keeps defaults out of the URL', () => {
-    const p = params('');
-    expect(boardHref(p)).toBe('?');
-    expect(boardHref(p, { weeks: 1, view: 'project' })).toBe('?weeks=1&view=project');
+  it('keeps defaults out of the URL, and the weekly view’s zoom in it', () => {
+    const p = params('zoom=week');
+    expect(boardHref(p)).toBe('?zoom=week');
+    expect(boardHref(p, { weeks: 1, view: 'project' })).toBe('?zoom=week&weeks=1&view=project');
     expect(
-      boardHref(params('weeks=4&team=01933b8e-0000-7000-8000-000000000101'), { team: null }),
-    ).toBe('?weeks=4');
+      boardHref(params('zoom=week&weeks=4&team=01933b8e-0000-7000-8000-000000000101'), {
+        team: null,
+      }),
+    ).toBe('?zoom=week&weeks=4');
   });
 });
 
 describe('day zoom params (schedule-daily-view ADR-0001)', () => {
-  it('opens on two weeks and keeps that default out of the URL', () => {
+  it('opens on days for one week without a zoom, and keeps both out of the URL (AC-02, S-1)', () => {
+    expect(params('')).toEqual({
+      from: null,
+      weeks: 1,
+      team: null,
+      project: null,
+      view: 'people',
+      zoom: 'day',
+      free: null,
+    });
+    expect(boardHref(params(''))).toBe('?');
+    // An unknown zoom is the default one, days.
+    expect(params('zoom=hours')).toMatchObject({ zoom: 'day', weeks: 1 });
+    // The old day link still opens days.
     const p = params('zoom=day&from=2026-11-18');
-    expect(p).toMatchObject({ zoom: 'day', from: W47, weeks: 2 });
-    expect(boardHref(p)).toBe(`?zoom=day&from=${W47}`);
-    expect(boardHref(p, { weeks: 4 })).toBe(`?zoom=day&from=${W47}&weeks=4`);
-    expect(boardHref(p, { zoom: 'week', weeks: 12 })).toBe(`?from=${W47}`);
+    expect(p).toMatchObject({ zoom: 'day', from: W47, weeks: 1 });
+    expect(boardHref(p)).toBe(`?from=${W47}`);
+    expect(boardHref(p, { weeks: 4 })).toBe(`?from=${W47}&weeks=4`);
+  });
+
+  it('writes zoom=week for the weekly view, its 12 weeks left out (S-1)', () => {
+    const p = params(`from=${W47}&weeks=2`);
+    expect(boardHref(p, { zoom: 'week', weeks: 12 })).toBe(`?zoom=week&from=${W47}`);
+    expect(params(`zoom=week&from=${W47}`)).toMatchObject({ zoom: 'week', weeks: 12 });
   });
 
   it('keeps a whole number of weeks outside 1–4 for the api to refuse (AC-03)', () => {
-    expect(params('zoom=day&weeks=6').weeks).toBe(6);
-    expect(params('zoom=day&weeks=0').weeks).toBe(0);
-    expect(params('zoom=day&weeks=two').weeks).toBe(2);
-    expect(params('zoom=day&weeks=').weeks).toBe(2);
+    expect(params('weeks=6').weeks).toBe(6);
+    expect(params('weeks=0').weeks).toBe(0);
+    expect(params('weeks=two').weeks).toBe(1);
+    expect(params('weeks=').weeks).toBe(1);
   });
 
   it('labels the day window by ISO weeks and dates', () => {

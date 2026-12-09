@@ -16,22 +16,22 @@ import {
   PlaneIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import { Fragment, useCallback, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import { dayCellView } from '../day-view';
 import {
+  AXIS_OPEN_AT,
   blockLanes,
   clockOf,
   type DayBlock,
-  daySpans,
   placeIn,
   selectionRange,
+  TIMELINE_AXIS,
   type TimelineAxis,
   type TimelineDay,
   type TimeSelection,
-  timelineAxis,
   timelineDay,
   timelineDayName,
   timelineLeaveScale,
@@ -93,8 +93,8 @@ export function MarkIcon({ mark, className }: { mark: TimelineMark; className?: 
 
 /**
  * The narrowest an hour gets, in px: 15-minute steps stay 12px, on the 4px grid, and «08:00» still
- * fits. The axis takes whatever width is left beside the name and day columns, so on a desktop the
- * whole day fits without sideways scrolling; below this the table scrolls (a phone).
+ * fits. The axis takes whatever width is left beside the name and day columns; the whole day at
+ * this width needs 1152px of axis, so below that the table scrolls sideways (opened at 08:00).
  */
 const MIN_HOUR_WIDTH = 48;
 /** The day-figure column at the row end, sticky on the right from `sm` up like the name column. */
@@ -117,14 +117,32 @@ const gridLines = (axis: TimelineAxis, quarters: boolean): React.CSSProperties =
     : { backgroundImage: hour, backgroundSize: `${100 / hourCount}% 100%` };
 };
 
+/**
+ * Scrolls the timeline's scroller (the table's parent) once, on mount, so 08:00 sits at the left
+ * edge of the track, just right of the sticky name column (AC-21 as amended, S-3). Later updates
+ * (another day, a save) keep where the reader scrolled to. The name column scrolls with the table's
+ * content but stays stuck at the left, so the axis' x = width × share is the scroll offset.
+ */
+function useOpenAtWorkingDay(table: React.RefObject<HTMLTableElement | null>, axis: TimelineAxis) {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on the first render only, by design
+  useLayoutEffect(() => {
+    const scroller = table.current?.parentElement;
+    const track = table.current?.querySelector<HTMLElement>('thead th[data-axis]');
+    if (!scroller || !track) return;
+    const share = (AXIS_OPEN_AT - axis.startMinute) / (axis.endMinute - axis.startMinute);
+    scroller.scrollLeft = track.getBoundingClientRect().width * share;
+  }, []);
+}
+
 /** A track's height for `lanes` lanes of blocks. */
 const laneHeight = (lanes: number) => LANE_GAP + Math.max(1, lanes) * (LANE + LANE_GAP);
 
 /**
  * The one-day timeline (AC-21; schedule-effort-allocations D-15, AC-14): a sticky name column and a
- * time axis of at least 08:00–18:00 widened to fit. Per person: the summary row (working hours in
- * the name column and as a quiet band, free time, overlaps, the day's figure «6/8» at the row end),
- * one row per project with its bars at their times, then the leave row. For editors (the board's
+ * time axis of the whole day, 00:00–24:00, its scroller opened at 08:00 (AC-21 as amended, S-3).
+ * Per person: the summary row (working hours in the name column and as a quiet band, free time,
+ * overlaps, the day's figure «6/8» at the row end), one row per project with its bars at their
+ * times, then the leave row when the person has leave that day (S-4). For editors (the board's
  * editing context) the rows sit in the shared gesture layer at 15 minutes (ADR-0003): a press on a
  * bar drags it, or its right edge. With `onSelect`, a press and drag on empty space in a person's
  * summary or project row selects a time range on the 15-minute grid (AC-12); viewers and phones get
@@ -146,16 +164,14 @@ export function TimelineGrid({
     () => data.rows.map((row) => ({ row, day: timelineDay(row, date) })),
     [data.rows, date],
   );
-  const axis = useMemo(
-    () => timelineAxis(days.flatMap(({ row, day }) => daySpans(row, day))),
-    [days],
-  );
+  const axis = TIMELINE_AXIS;
   const table = useRef<HTMLTableElement>(null);
+  useOpenAtWorkingDay(table, axis);
   const track = useCallback(() => {
     const rect = table.current?.querySelector('thead th[data-axis]')?.getBoundingClientRect();
     return rect ? { left: rect.left, width: rect.width } : null;
   }, []);
-  const scale = useMemo(() => timelineScale({ date, axis, track }), [date, axis, track]);
+  const scale = useMemo(() => timelineScale({ date, axis, track }), [date, track]);
   // Each person's bars: drawn against their own working hours (open questions 4 and 5).
   const scalesOf = useMemo(() => {
     const byPerson = new Map<string, BarScales>();
@@ -167,7 +183,7 @@ export function TimelineGrid({
       });
     }
     return byPerson;
-  }, [days, date, axis, track]);
+  }, [days, date, track]);
   const phone = useIsPhone();
   const select = phone ? undefined : onSelect;
   const trackWidth = ((axis.endMinute - axis.startMinute) / 60) * MIN_HOUR_WIDTH;
@@ -442,22 +458,24 @@ function TimelinePerson({
           select={selectIn(project.id)}
         />
       ))}
-      <BlockRow
-        label={`${name} · Leave`}
-        header={
-          <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-10 text-muted-foreground">
-            <PlaneIcon aria-hidden="true" className="size-3.5 shrink-0" />
-            <span>Leave</span>
-          </div>
-        }
-        blocks={day.leave}
-        row={row}
-        day={day}
-        date={date}
-        axis={axis}
-        scales={scales}
-        select={null}
-      />
+      {day.leave.length === 0 ? null : (
+        <BlockRow
+          label={`${name} · Leave`}
+          header={
+            <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-10 text-muted-foreground">
+              <PlaneIcon aria-hidden="true" className="size-3.5 shrink-0" />
+              <span>Leave</span>
+            </div>
+          }
+          blocks={day.leave}
+          row={row}
+          day={day}
+          date={date}
+          axis={axis}
+          scales={scales}
+          select={null}
+        />
+      )}
     </TableBody>
   );
 }

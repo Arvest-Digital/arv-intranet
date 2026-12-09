@@ -95,9 +95,11 @@ export const timeSpanText = (span: TimeSpan) =>
 
 // ---------- the axis ----------
 
-/** The axis covers at least 08:00–18:00 (AC-21). */
-export const AXIS_START = 8 * 60;
-export const AXIS_END = 18 * 60;
+/** The axis covers the whole day, 00:00–24:00 (AC-21, amended by the owner's ruling of 2026-12-09, S-3). */
+export const AXIS_START = 0;
+export const AXIS_END = 24 * 60;
+/** The hour the timeline's scroller opens on: 08:00 at its left edge (AC-21, S-3). */
+export const AXIS_OPEN_AT = 8 * 60;
 
 export type TimelineAxis = {
   readonly startMinute: number;
@@ -107,20 +109,14 @@ export type TimelineAxis = {
 };
 
 /**
- * At least 08:00–18:00, widened to the whole hours around the earliest start and latest end shown:
- * every block and every working-hours band (AC-21).
+ * The timeline's axis: always the whole day, 00:00–24:00, whatever it shows (AC-21 as amended:
+ * it no longer widens around the blocks), so every block and working-hours band fits.
  */
-export function timelineAxis(spans: Iterable<TimeSpan>): TimelineAxis {
-  let start = AXIS_START;
-  let end = AXIS_END;
-  for (const span of spans) {
-    start = Math.min(start, Math.floor(span.startMinute / 60) * 60);
-    end = Math.max(end, Math.ceil(span.endMinute / 60) * 60);
-  }
-  const hours: number[] = [];
-  for (let m = start; m < end; m += 60) hours.push(m);
-  return { startMinute: start, endMinute: end, hours };
-}
+export const TIMELINE_AXIS: TimelineAxis = {
+  startMinute: AXIS_START,
+  endMinute: AXIS_END,
+  hours: Array.from({ length: (AXIS_END - AXIS_START) / 60 }, (_, i) => AXIS_START + i * 60),
+};
 
 /** Where `span` sits within `within` (the axis, or a block), as CSS percentages of its width. */
 export function placeIn(span: TimeSpan, within: TimeSpan) {
@@ -276,13 +272,6 @@ export function timelineDay(row: TimelinePersonRow, date: string): TimelineDay {
   );
   return { projects, leave, overlaps };
 }
-
-/** Every span a day draws, to fit the axis to: the working hours and each block. */
-export const daySpans = (row: Pick<TimelinePersonRow, 'workingHours'>, day: TimelineDay) => [
-  ...(row.workingHours ? [row.workingHours] : []),
-  ...day.projects.flatMap((r) => r.blocks.map((b) => b.span)),
-  ...day.leave.map((b) => b.span),
-];
 
 /** Exact hours of a block: 135 → «2.25», 240 → «4». */
 export const blockHours = (minutes: number) => String(Number((minutes / 60).toFixed(2)));
