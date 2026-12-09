@@ -51,6 +51,7 @@ import {
   instantText,
   type LayoutPreviewResult,
   layoutPreviewHref,
+  listedPartsParam,
   longDate,
   type MoveValues,
   parseClock,
@@ -1107,23 +1108,25 @@ type RemoveScope = 'split' | 'allocation';
 
 /**
  * The Remove dialog's parts read (D-21): `undefined` until it answers, `null` when there is
- * nothing to read (leave). A failed read offers the one allocation.
+ * nothing to read (leave). A failed read offers the one allocation. A new `round` reads again
+ * (after the parts changed meanwhile, ruling 2026-12-09).
  */
-function useSplitParts(href: string | null): SplitPartsResult | null | undefined {
-  const [answer, setAnswer] = useState<{ href: string; result: SplitPartsResult } | null>(null);
+function useSplitParts(href: string | null, round = 0): SplitPartsResult | null | undefined {
+  const [answer, setAnswer] = useState<{ key: string; result: SplitPartsResult } | null>(null);
+  const key = `${round}:${href}`;
   useEffect(() => {
     if (href === null) return;
     const abort = new AbortController();
     fetch(href, { signal: abort.signal, headers: { Accept: 'application/json' } })
       .then((res) => res.json() as Promise<SplitPartsResult>)
-      .then((result) => setAnswer({ href, result }))
+      .then((result) => setAnswer({ key, result }))
       .catch(() => {
-        if (!abort.signal.aborted) setAnswer({ href, result: { ok: false } });
+        if (!abort.signal.aborted) setAnswer({ key, result: { ok: false } });
       });
     return () => abort.abort();
-  }, [href]);
+  }, [href, key]);
   if (href === null) return null;
-  return answer?.href === href ? answer.result : undefined;
+  return answer?.key === key ? answer.result : undefined;
 }
 
 /**
@@ -1188,7 +1191,9 @@ function SplitChoice({
  * Remove an allocation whole, past days included (schedule-effort-allocations AC-05, AC-06). One
  * that ran before today asks to confirm what moves (D-09). Either way it stays in the history.
  * A part of a split whose other parts still exist offers «All N parts», chosen by default, or
- * «Only this part» (D-21, AC-24); the parts are read when the dialog opens.
+ * «Only this part» (D-21, AC-24); the parts are read when the dialog opens. «All N parts» sends
+ * the parts listed with their versions; when they changed meanwhile the api refuses, and the
+ * dialog reads and shows the current parts to confirm again (ruling 2026-12-09).
  */
 function RemoveBody({
   target,
@@ -1211,14 +1216,20 @@ function RemoveBody({
   const failure = result && !result.ok ? result : null;
   const submitting = fetcher.state !== 'idle';
 
-  // The parts of its split (D-21): leave is never split.
+  // The parts of its split (D-21): leave is never split. Read again after the api refused the
+  // listed parts as changed meanwhile (`round`).
+  const [round, setRound] = useState(0);
   const partsAnswer = useSplitParts(
     target.allocation.away ? null : splitPartsHref(ALLOCATION_ACTION, target.allocation.id),
+    round,
   );
   const loadingParts = partsAnswer === undefined;
   const parts = partsAnswer?.ok && partsAnswer.parts.length > 1 ? partsAnswer.parts : null;
   const [chosen, setChosen] = useState<RemoveScope>('split');
   const scope: RemoveScope = parts ? chosen : 'allocation';
+  // What the last save sent: a conflict on «All N parts» means the parts changed meanwhile.
+  const [sentSplit, setSentSplit] = useState(false);
+  const partsChanged = failure?.kind === 'conflict' && sentSplit;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: run once per answer, not per render
   useEffect(() => {
@@ -1231,20 +1242,29 @@ function RemoveBody({
             : `${name} for ${target.employeeName} removed.`,
       );
     }
+    // The parts changed meanwhile (ruling 2026-12-09): show the current ones, to confirm again.
+    if (result?.ok === false && result.kind === 'conflict' && sentSplit) {
+      setVersion(result.version);
+      setRound((n) => n + 1);
+    }
   }, [result]);
 
-  const send = (atVersion: number, confirm = false) =>
+  // «All N parts» carries the parts listed, also when re-sent after the past confirmation.
+  const send = (atVersion: number, confirm = false) => {
+    const split = scope === 'split' && parts !== null;
+    setSentSplit(split);
     fetcher.submit(
       {
         intent: 'remove',
         allocationId: target.allocation.id,
         version: String(atVersion),
         projectName: name,
-        ...(scope === 'split' ? { scope } : {}),
+        ...(split ? { scope: 'split', parts: listedPartsParam(parts) } : {}),
         ...(confirm ? { confirm: 'true' } : {}),
       },
       { method: 'post', action: ALLOCATION_ACTION },
     );
+  };
 
   // Removing time before today pulls the chain back in the past too (D-05, D-09, D-10, AC-06).
   if (failure?.kind === 'confirm-past') {
@@ -1261,7 +1281,7 @@ function RemoveBody({
     );
   }
 
-  if (failure?.kind === 'conflict') {
+  if (failure?.kind === 'conflict' && !partsChanged) {
     return (
       <ConflictView
         personName={target.employeeName}
@@ -1314,6 +1334,12 @@ function RemoveBody({
         <Alert variant="destructive">
           <CircleAlertIcon aria-hidden="true" />
           <p>{error}</p>
+        </Alert>
+      ) : null}
+      {partsChanged ? (
+        <Alert>
+          <CircleAlertIcon aria-hidden="true" />
+          <p>{ALLOCATION_MESSAGE.partsChanged}</p>
         </Alert>
       ) : null}
       {parts ? (

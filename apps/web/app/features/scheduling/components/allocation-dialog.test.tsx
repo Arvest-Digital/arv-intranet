@@ -630,23 +630,41 @@ describe('AllocationDialog: remove a split allocation as a whole (schedule-effor
   const A3 = '01933b8e-0000-7000-8000-000000000613';
   /** A2 is the target; A1 before it and A3 after, each with its day and time. */
   const parts = (target: ReturnType<typeof atlasForOlena>) => [
-    { allocationId: A1, span: span('2026-11-09', 540, '2026-11-10', 1020), estimateMinutes: 960 },
+    {
+      allocationId: A1,
+      version: 2,
+      span: span('2026-11-09', 540, '2026-11-10', 1020),
+      estimateMinutes: 960,
+    },
     {
       allocationId: target.allocation.id,
+      version: target.allocation.version,
       span: span('2026-11-16', 540, '2026-11-27', 1020),
       estimateMinutes: 4800,
     },
-    { allocationId: A3, span: span('2026-11-30', 540, '2026-11-30', 780), estimateMinutes: 240 },
+    {
+      allocationId: A3,
+      version: 1,
+      span: span('2026-11-30', 540, '2026-11-30', 780),
+      estimateMinutes: 240,
+    },
   ];
+  /** The `parts` the save carries for `parts(target)` (ruling 2026-12-09). */
+  const listed = (target: ReturnType<typeof atlasForOlena>) =>
+    `${A1}:2,${target.allocation.id}:${target.allocation.version},${A3}:1`;
 
-  /** The parts read answers `answer`; the hrefs asked are collected. */
-  const answerParts = (answer: unknown) => {
+  /**
+   * The parts read answers `answers` in turn (the last one again after that); the hrefs asked
+   * are collected.
+   */
+  const answerParts = (...answers: unknown[]) => {
     const asked: string[] = [];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (href: string) => {
+        if (!href.includes('parts=split')) return Response.json({ ok: false });
         asked.push(href);
-        return Response.json(href.includes('parts=split') ? answer : { ok: false });
+        return Response.json(answers[Math.min(asked.length, answers.length) - 1]);
       }),
     );
     return asked;
@@ -693,6 +711,7 @@ describe('AllocationDialog: remove a split allocation as a whole (schedule-effor
       allocationId: target.allocation.id,
       version: '3',
       scope: 'split',
+      parts: listed(target),
     });
   });
 
@@ -711,7 +730,85 @@ describe('AllocationDialog: remove a split allocation as a whole (schedule-effor
     await user.click(within(confirm).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(forms).toHaveLength(2));
     expect(forms[1]!.get('scope')).toBe('split');
+    expect(forms[1]!.get('parts')).toBe(listed(target));
     expect(forms[1]!.get('confirm')).toBe('true');
+  });
+
+  it('parts changed meanwhile: reads them again, shows the current ones, removes on confirm', async () => {
+    const target = atlasForOlena();
+    // Meanwhile A3 was split again: A3 shrank (version 2) and a new part A4 joined.
+    const A4 = '01933b8e-0000-7000-8000-000000000614';
+    const now = [
+      ...parts(target).slice(0, 2),
+      {
+        allocationId: A3,
+        version: 2,
+        span: span('2026-11-30', 540, '2026-11-30', 660),
+        estimateMinutes: 120,
+      },
+      {
+        allocationId: A4,
+        version: 1,
+        span: span('2026-12-01', 540, '2026-12-01', 660),
+        estimateMinutes: 120,
+      },
+    ];
+    const asked = answerParts({ ok: true, parts: parts(target) }, { ok: true, parts: now });
+    const { forms, onDone } = renderDialog({ mode: 'remove', target }, [
+      {
+        ok: false,
+        kind: 'conflict',
+        message: 'Marko Ivanov changed this allocation meanwhile',
+        version: 4,
+        changedBy: 'Marko Ivanov',
+        changedAt: '2026-11-18T14:32:00.000Z',
+        current: {
+          projectName: 'Atlas CRM',
+          startsOn: '2026-11-16',
+          endsOn: '2026-11-27',
+          startsAtMinute: 540,
+          endsAtMinute: 1020,
+          estimateMinutes: 4800,
+          title: null,
+        },
+      },
+      { ok: true, intent: 'remove', outcome: 'deleted', endsOn: null },
+    ]);
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('alertdialog', { name: 'Remove allocation?' });
+    await within(dialog).findByRole('radio', { name: /All 3 parts/ });
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
+
+    // Not the single allocation's conflict view: the same dialog, the parts read again.
+    const again = await screen.findByRole('alertdialog', { name: 'Remove allocation?' });
+    expect(
+      await within(again).findByText(
+        'The parts changed meanwhile. These are the parts now; check them and remove again.',
+      ),
+    ).toBeTruthy();
+    const all = await within(again).findByRole('radio', { name: /All 4 parts \(100h\)/ });
+    expect((all as HTMLInputElement).checked).toBe(true);
+    expect(asked).toHaveLength(2);
+    expect(
+      within(within(again).getByRole('list', { name: 'Parts' }))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual([
+      'Mon 9 Nov, 09:00 – Tue 10 Nov, 17:00 · 16h',
+      'Mon 16 Nov, 09:00 – Fri 27 Nov, 17:00 · 80h (this part)',
+      'Mon 30 Nov, 09:00 – Mon 30 Nov, 11:00 · 2h',
+      'Tue 1 Dec, 09:00 – Tue 1 Dec, 11:00 · 2h',
+    ]);
+    expect(onDone).not.toHaveBeenCalled();
+
+    await user.click(within(again).getByRole('button', { name: 'Remove' }));
+    await waitFor(() =>
+      expect(onDone).toHaveBeenCalledWith('All 4 parts of Atlas CRM for Olena Kovalenko removed.'),
+    );
+    expect(forms[1]!.get('parts')).toBe(
+      `${A1}:2,${target.allocation.id}:${target.allocation.version},${A3}:2,${A4}:1`,
+    );
+    expect(forms[1]!.get('version')).toBe('4');
   });
 
   it('«Only this part» removes the one allocation, as before', async () => {

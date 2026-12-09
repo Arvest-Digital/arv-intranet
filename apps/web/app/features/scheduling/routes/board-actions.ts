@@ -1,4 +1,9 @@
-import type { AllocationSaveResult, AllocationTermsChange } from '@arv/contracts/scheduling';
+import {
+  type AllocationSaveResult,
+  type AllocationTermsChange,
+  ListedSplitParts,
+} from '@arv/contracts/scheduling';
+import { Option, Schema } from 'effect';
 import { data } from 'react-router';
 import { foreignOriginResponse, isAllowedOrigin } from '~/shared/lib/origin-check.server';
 import { refusalResponse } from '~/shared/lib/refusal.server';
@@ -19,6 +24,8 @@ import { isIsoDate } from '../board';
 import { failureText, type GestureTableResult, isGestureKind, isGestureScale } from '../gesture';
 import { schedulingGateway } from '../scheduling.server';
 import type { Route } from './+types/board-actions';
+
+const decodeListedParts = Schema.decodeUnknownOption(ListedSplitParts);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -116,6 +123,7 @@ async function splitParts(
       ok: true,
       parts: result.value.parts.map((part) => ({
         allocationId: part.allocationId,
+        version: part.version,
         span: {
           startsOn: part.startsAt.date,
           startsAtMinute: part.startsAt.minute,
@@ -348,9 +356,19 @@ export async function action({ request, context }: Route.ActionArgs) {
   }
 
   if (intent === 'remove') {
-    // «All N parts» (D-21, AC-24) or the one allocation.
-    const scope = form.get('scope') === 'split' ? 'split' : 'allocation';
-    const result = await gateway.removeAllocation(allocationId, version, confirm, scope);
+    // «All N parts» (D-21, AC-24), with the parts the dialog listed and their versions (ruling
+    // 2026-12-09), or the one allocation.
+    const parts =
+      form.get('scope') === 'split'
+        ? decodeListedParts(String(form.get('parts') ?? ''))
+        : Option.some(undefined);
+    if (Option.isNone(parts)) {
+      return data<AllocationActionResult>(
+        { ok: false, kind: 'error', error: 'The parts to remove are missing' },
+        { status: 400 },
+      );
+    }
+    const result = await gateway.removeAllocation(allocationId, version, confirm, parts.value);
     if (result.ok) {
       // A removal deletes the whole allocation now (schedule-effort-allocations D-09).
       return {
