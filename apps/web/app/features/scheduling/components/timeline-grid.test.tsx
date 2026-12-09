@@ -129,6 +129,60 @@ describe('timeline grid (AC-21)', () => {
     expect(scroller.scrollLeft).toBe(100);
   });
 
+  it('scrolls to 08:00 from the server-rendered page before hydration, which then keeps it (T35 follow-up)', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      return {
+        left: 0,
+        width: this.matches('th[data-axis]') ? 1440 : 0,
+        top: 0,
+        height: 0,
+      } as DOMRect;
+    });
+    const Stub = createRoutesStub([
+      {
+        path: '/schedule/timeline',
+        Component: () => (
+          <div data-testid="scroller" className="overflow-auto">
+            <TimelineGrid data={fixture()} />
+          </div>
+        ),
+      },
+    ]);
+    render(<Stub initialEntries={['/schedule/timeline']} />);
+    const scroller = screen.getByTestId('scroller');
+    // The inline script sits right after the table, inside the scroller.
+    const script = scroller.querySelector('table + script');
+    if (!script?.textContent) throw new Error('no inline script after the timeline table');
+    // As the browser runs it while parsing the server's HTML (React never runs it on the client).
+    scroller.scrollLeft = 0;
+    new Function('document', script.textContent)({ currentScript: script });
+    expect(scroller.scrollLeft).toBe(480);
+  });
+
+  it('leaves a scroller already scrolled before hydration where it is', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      return {
+        left: 0,
+        width: this.matches('th[data-axis]') ? 1440 : 0,
+        top: 0,
+        height: 0,
+      } as DOMRect;
+    });
+    const scroller = document.createElement('div');
+    document.body.appendChild(scroller);
+    Object.defineProperty(scroller, 'scrollLeft', { value: 300, writable: true });
+    const Stub = createRoutesStub([
+      { path: '/schedule/timeline', Component: () => <TimelineGrid data={fixture()} /> },
+    ]);
+    render(<Stub initialEntries={['/schedule/timeline']} />, { container: scroller });
+    expect(scroller.scrollLeft).toBe(300);
+    scroller.remove();
+  });
+
   it('keeps the day figure in view: sticky on the right from `sm` up, opaque', () => {
     renderAt(<TimelineGrid data={fixture()} />);
     const header = screen.getByRole('columnheader', { name: 'Day' });

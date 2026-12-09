@@ -262,9 +262,9 @@ describe('my schedule page, day zoom', () => {
     page({
       kind: 'days',
       params: { from: null, weeks: null },
-      weeks: 2,
+      weeks: 1,
       today: TODAY,
-      view: myDayView(2),
+      view: myDayView(1),
     });
     const zoom = screen.getByRole('navigation', { name: 'Zoom level' });
     expect(within(zoom).getByRole('link', { name: 'Days' }).getAttribute('aria-current')).toBe(
@@ -277,16 +277,16 @@ describe('my schedule page, day zoom', () => {
     const picker = screen.getByRole('navigation', { name: 'Zoom: number of week columns' });
     const sizes = within(picker).getAllByRole('link');
     expect(sizes.map((l) => l.textContent)).toEqual(['1 week', '2 weeks', '3 weeks', '4 weeks']);
-    expect(sizes.map((l) => l.getAttribute('aria-current'))).toEqual([null, 'true', null, null]);
+    expect(sizes.map((l) => l.getAttribute('aria-current'))).toEqual(['true', null, null, null]);
     expect(sizes[3]?.getAttribute('href')).toBe('/schedule/mine?zoom=day&weeks=4');
 
-    // The default size stays out of the URL, so a phone keeps its one-week default.
+    // The default size (one week) stays out of the URL.
     expect(screen.getByRole('link', { name: 'Next week' }).getAttribute('href')).toBe(
       '/schedule/mine?zoom=day&from=2026-11-23',
     );
 
     screen.getByRole('table', { name: 'My schedule, one column per day' });
-    screen.getByRole('list', { name: 'My days, in date order' });
+    screen.getByRole('list', { name: 'My days, Monday to Sunday' });
     for (const name of [/edit/i, /remove/i, /new allocation/i, /book leave/i]) {
       expect(screen.queryByRole('button', { name })).toBeNull();
     }

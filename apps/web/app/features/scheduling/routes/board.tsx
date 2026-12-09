@@ -156,8 +156,7 @@ async function dayLoader(gateway: Gateway, params: BoardParams, today: string, r
  * What a viewer refused the day view gets (schedule-daily-view AC-04): their own day view for the
  * same window when they are a resource, otherwise that they have no schedule to show. Whether they
  * are a resource is the answer for their own schedule's smallest window. The board's default
- * window stays out of the link, so My Schedule's own default applies (AC-12: two weeks, one on a
- * phone).
+ * window stays out of the link, so My Schedule's own default applies (AC-12: one week, as here).
  */
 async function ownDayView(gateway: Gateway, params: BoardParams, request: Request) {
   const mine = await gateway.getMySchedule({ from: null, weeks: 1 });

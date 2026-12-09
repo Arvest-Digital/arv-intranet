@@ -457,7 +457,15 @@ test('a resource sees their own day view in project rows with titles and their l
   await expect(days).toBeVisible();
   await expect(page).toHaveURL(/[?&]zoom=day/);
 
-  // Two weeks by default on a desktop, day by day.
+  // One week by default, day by day, on every device (AC-12 as amended 2026-12-09); the default
+  // stays out of the URL. Two weeks, to see next week's work and leave.
+  await expect(days.getByRole('columnheader')).toHaveCount(1 + 7);
+  await expect(page).not.toHaveURL(/[?&]weeks=/);
+  await page
+    .getByRole('navigation', { name: 'Zoom: number of week columns' })
+    .getByRole('link', { name: '2 weeks' })
+    .click();
+  await expect(page).toHaveURL(/[?&]weeks=2/);
   await expect(days.getByRole('columnheader')).toHaveCount(1 + 14);
   const me = 'Test Resource Own';
   // Their days full, their own leave type, and one row per project with the bars' titles and

@@ -40,13 +40,15 @@ export const meta: Route.MetaFunction = () => [{ title: 'My schedule · ARV Intr
 
 /** The own day view's longest window, in weeks (schedule-daily-view AC-12). */
 const MAX_DAY_WEEKS = 4;
-/** The own day view's default window: two weeks, one on a phone (AC-12). */
-const DAY_WEEKS_DEFAULT = 2;
-const DAY_WEEKS_PHONE = 1;
+/**
+ * The own day view's default window: one week on every device (AC-12 as amended 2026-12-09, as the
+ * board's day zoom; it was two weeks, one on a phone).
+ */
+const DAY_WEEKS_DEFAULT = 1;
 
 /**
  * The day zoom's window as the URL carries it (ADR-0001): `zoom=day`, `from` and `weeks`. `weeks`
- * is null when the URL leaves it out, so the default (two weeks, one on a phone) applies and links
+ * is null when the URL leaves it out, so the default (one week) applies and links
  * keep leaving it out. A whole number goes to the api as given: one outside 1–4 answers
  * `window_out_of_range` (as AC-03 on the board) rather than being clamped.
  */
@@ -70,19 +72,6 @@ function myDayHref(window: DayParams): string {
   return `?${search.toString()}`;
 }
 
-/**
- * Whether the request comes from a phone, for the day zoom's one-week default (AC-12, sad §8).
- * Decided on the server from the request, so the SSR page and the api read agree on one window and
- * nothing re-fetches after hydration: Chromium's low-entropy client hint `Sec-CH-UA-Mobile` when
- * sent, otherwise «Mobi» in the user agent (iPhone and Android phones carry it, tablets do not).
- * Layout stays on CSS breakpoints, as elsewhere in the app; this only picks the default window.
- */
-function isPhone(headers: Headers): boolean {
-  const hint = headers.get('sec-ch-ua-mobile');
-  if (hint !== null) return hint.trim() === '?1';
-  return /Mobi/i.test(headers.get('user-agent') ?? '');
-}
-
 /** Maps a failed own-schedule read: not a resource (AC-18, AC-04), out of range, or refused. */
 async function failed(result: Extract<ApiResult<unknown>, { ok: false }>, request: Request) {
   if (result.code === SchedulingErrorCodes.notAResource) {
@@ -98,8 +87,8 @@ async function failed(result: Extract<ApiResult<unknown>, { ok: false }>, reques
 
 /**
  * The signed-in user's own schedule, read-only (US-06, AC-17), for the window in the URL. Week by
- * week by default (`from`, `weeks`); with `zoom=day` day by day over 1–4 weeks, two by default and
- * one on a phone (schedule-daily-view AC-12, flow 8). A login not linked to an employee record gets
+ * week by default (`from`, `weeks`); with `zoom=day` day by day over 1–4 weeks, one by default
+ * (schedule-daily-view AC-12, flow 8). A login not linked to an employee record gets
  * AC-18's explanation, in every zoom (AC-04). With `zoom=timeline` one day (`date`, today when
  * absent) on the own timeline (AC-30, flow 10 own branch), editable with `canEdit`
  * (own-schedule-editing AC-01); a day the api refuses as out
@@ -129,7 +118,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 
   if (search.get('zoom') === 'day') {
     const params = parseDayParams(search);
-    const weeks = params.weeks ?? (isPhone(request.headers) ? DAY_WEEKS_PHONE : DAY_WEEKS_DEFAULT);
+    const weeks = params.weeks ?? DAY_WEEKS_DEFAULT;
     const view = await getMyDayView(api, token, { from: params.from, weeks });
     if (!view.ok) return failed(view, request);
     return { kind: 'days' as const, params, weeks, today, view: view.value };
@@ -173,8 +162,7 @@ function Step({
 /**
  * Weeks | Days | Day: switching keeps the first week (AC-01); each zoom opens on its default size.
  * Near the 52-weeks-ahead limit the first week moves back so the larger window still fits (AC-03),
- * as on the board. The day zoom is clamped for its two-week desktop default, which also fits a
- * phone's one. «Day» opens the own timeline (AC-30) on `day`, as the board's zoom does (AC-21).
+ * as on the board. The day zoom is clamped for its one-week default. «Day» opens the own timeline (AC-30) on `day`, as the board's zoom does (AC-21).
  */
 function ZoomSwitch({
   zoom,

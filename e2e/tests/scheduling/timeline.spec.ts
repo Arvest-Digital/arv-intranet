@@ -25,7 +25,6 @@ import {
   resetWithSignedInUser,
   signIn,
   VIEW_WHOLE_BOARD,
-  zoomTo,
 } from './support';
 
 // Stage 3 of schedule-daily-view end to end: the board's one-day timeline (AC-21), a time range
@@ -460,9 +459,9 @@ test('a resource opens a day of their own schedule on the timeline and may edit 
   await signIn(page, baseURL, await seedResource());
   const me = 'Test Resource Own';
 
-  // The own day view's header opens the own timeline.
-  await open(page, '/schedule/mine');
-  await zoomTo(page, 'Days');
+  // The own day view's header opens the own timeline. Two weeks pinned in the URL, so next week's
+  // days are on it (the own day view opens on one week by default).
+  await open(page, '/schedule/mine?zoom=day&weeks=2');
   await expect(page.getByRole('table', { name: MY_DAY_TABLE })).toBeVisible();
   await openTimeline(page, nextTuesday).click();
   await expect(page).toHaveURL(new RegExp(`/schedule/mine\\?zoom=timeline&date=${nextTuesday}$`));
