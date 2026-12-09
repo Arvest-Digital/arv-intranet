@@ -49,7 +49,7 @@ const A = 'Test Resource A';
 const ALPHA = 'Test Project Alpha';
 const BETA = 'Test Project Beta';
 /** The day view of next week and the week after, where every gesture here runs. */
-const DAY_VIEW = `/schedule?zoom=day&from=${nextMonday}`;
+const DAY_VIEW = `/schedule?from=${nextMonday}&weeks=2`;
 
 /**
  * «Mon 7 Dec 09:00 – Wed 9 Dec 18:00», as the bar, the preview and the result name a span at the
@@ -297,7 +297,7 @@ test('the pointer reaches starts before the window: dragged past its first day, 
     return token;
   });
   await signIn(page, baseURL, token);
-  await open(page, `/schedule?zoom=day&from=${laterMonday}`);
+  await open(page, `/schedule?from=${laterMonday}&weeks=2`);
   const bar = workBar(page, ALPHA, range(nextFriday, laterTuesday));
   await expect(bar).toBeVisible();
 

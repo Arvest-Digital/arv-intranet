@@ -139,7 +139,7 @@ test('the preview updates within 300 ms of each arrow-key step on a 100 × 4-wee
 }, testInfo) => {
   test.setTimeout(180_000);
   await signIn(page, baseURL, await seedBoard());
-  await open(page, `/schedule?zoom=day&from=${nextMonday}&weeks=${WEEKS}`);
+  await open(page, `/schedule?from=${nextMonday}&weeks=${WEEKS}`);
   const days = page.getByRole('table', { name: DAY_TABLE });
   await expect(days.getByRole('columnheader')).toHaveCount(1 + WEEKS * 7);
   // The person rows only, not their project and leave rows («Test Resource 000 · …», T17).

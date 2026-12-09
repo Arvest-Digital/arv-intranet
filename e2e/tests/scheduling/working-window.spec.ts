@@ -47,7 +47,7 @@ const MANAGE_EMPLOYEE_RECORDS = 'org:manage-employee-records';
 const nextTuesday = addDays(nextMonday, 1);
 const nextWednesday = addDays(nextMonday, 2);
 
-const DAY_VIEW = `/schedule?zoom=day&from=${nextMonday}`;
+const DAY_VIEW = `/schedule?from=${nextMonday}&weeks=2`;
 
 /** «Tue 1 Dec 2026», as the timeline names its day. */
 const timelineDay = (date: string) => `${dayName(date)} ${date.slice(0, 4)}`;
@@ -197,7 +197,7 @@ test('a day above its window is overbooked by the hours over it; the week names 
   await expect(wednesday).toContainText('+1h over');
 
   // The weekly board: the week is overbooked by its Wednesday, «Wed +1h», never «+Nh over».
-  await open(page, `/schedule?from=${nextMonday}`);
+  await open(page, `/schedule?zoom=week&from=${nextMonday}`);
   const week = weekCell(page.getByRole('table', { name: BOARD_TABLE }), A, nextMonday);
   await expect(week).toContainText('Overbooked');
   await expect(week).toContainText('10/40');
@@ -224,7 +224,7 @@ test('leave fills the 09:00–18:00 window as one block and counts the day’s 8
     0,
   );
   // The week counts the leave day as its capacity, 8h, not its window.
-  await open(page, `/schedule?from=${nextMonday}`);
+  await open(page, `/schedule?zoom=week&from=${nextMonday}`);
   await expect(
     weekCell(page.getByRole('table', { name: BOARD_TABLE }), A, nextMonday),
   ).toContainText('8/40');
