@@ -40,10 +40,9 @@ Result: the 30- and 45-min parts of «еуые» are neighbours (12:45–14:00) 
 - [x] Application tests: history entries, previews.
 - [x] Integration: join in one transaction under the per-employee lock; old split data joins on the next save.
 - [x] e2e: a drag that splits an allocation and a drag back that joins it.
-- [ ] `docs/findings.md` row S-6 points to T30.
+- [x] `docs/findings.md` row S-6 points to T30.
 - [x] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean.
 
-(The `docs/findings.md` row is left to the lead: this task may not edit it.)
 
 ## As built
 
