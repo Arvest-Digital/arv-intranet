@@ -22,15 +22,38 @@ export class EmploymentEndsBeforeStart extends Schema.TaggedError<EmploymentEnds
   { employmentStart: Schema.String, employmentEnd: Schema.String },
 ) {}
 
-/** One rule of AC-20 an employee record breaks. */
+// --- AC-27b: the working-day start (schedule-daily-view, stage 3) --------------------------------
+
+/**
+ * `working_day_start_off_quarter_hour`: the working-day start is not a whole number of minutes
+ * from midnight on a 15-minute step between 00:00 and 23:45.
+ */
+export class WorkingDayStartOffQuarterHour extends Schema.TaggedError<WorkingDayStartOffQuarterHour>()(
+  'WorkingDayStartOffQuarterHour',
+  { workingDayStart: Schema.Number },
+) {}
+
+/**
+ * `working_day_ends_after_midnight`: the working window (start + daily capacity + the reserve
+ * hour) ends after 24:00 (1440). `workingDayEnd` is the computed window end in minutes, possibly
+ * off a 15-minute step.
+ */
+export class WorkingDayEndsAfterMidnight extends Schema.TaggedError<WorkingDayEndsAfterMidnight>()(
+  'WorkingDayEndsAfterMidnight',
+  { workingDayStart: Schema.Number, workingDayEnd: Schema.Number },
+) {}
+
+/** One rule of AC-20 or AC-27b an employee record breaks. */
 export const EmployeeRecordRuleViolation = Schema.Union(
   ContractHoursOutOfRange,
   NoWorkingDay,
   EmploymentEndsBeforeStart,
+  WorkingDayStartOffQuarterHour,
+  WorkingDayEndsAfterMidnight,
 );
 export type EmployeeRecordRuleViolation = typeof EmployeeRecordRuleViolation.Type;
 
-/** `org.invalid_employee_record`: every AC-20 rule the input breaks, so the user sees them all. */
+/** `org.invalid_employee_record`: every AC-20 / AC-27b rule the input breaks, so the user sees them all. */
 export class InvalidEmployeeRecord extends Schema.TaggedError<InvalidEmployeeRecord>()(
   'InvalidEmployeeRecord',
   { violations: Schema.NonEmptyArray(EmployeeRecordRuleViolation) },
@@ -94,22 +117,17 @@ export class DuplicateHolidayDate extends Schema.TaggedError<DuplicateHolidayDat
   { holidayDate: Schema.String },
 ) {}
 
-/** A resource's week that a capacity change would overbook, by how many minutes (AC-19c). */
-export const OverbookedWeek = Schema.Struct({
-  employeeId: Schema.String,
-  /** The Monday of the week, `YYYY-MM-DD`. */
-  weekStart: Schema.String,
-  overMinutes: Schema.Number.pipe(Schema.positive()),
-});
-export type OverbookedWeek = typeof OverbookedWeek.Type;
-
 /**
- * `org.capacity_confirmation_required`: a change to contract hours, working days or the holiday
- * list would overbook these weeks; nothing was saved until the user confirms (AC-19c, AC-27).
+ * `org.capacity_confirmation_required`: a holiday or terms change would move scheduled work
+ * (schedule-effort-allocations D-07, T09) — `allocations` of `people`; nothing was saved until the
+ * user confirms. Replaces the overbooked-weeks warning (D-16); the contract code stays.
  */
-export class CapacityConfirmationRequired extends Schema.TaggedError<CapacityConfirmationRequired>()(
-  'CapacityConfirmationRequired',
-  { overbookedWeeks: Schema.NonEmptyArray(OverbookedWeek) },
+export class ReflowConfirmationRequired extends Schema.TaggedError<ReflowConfirmationRequired>()(
+  'ReflowConfirmationRequired',
+  {
+    allocations: Schema.Int.pipe(Schema.positive()),
+    people: Schema.Int.pipe(Schema.positive()),
+  },
 ) {}
 
 // --- Import (AC-30, AC-31) -----------------------------------------------------------------------

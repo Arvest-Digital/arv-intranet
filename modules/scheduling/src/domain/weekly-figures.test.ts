@@ -1,7 +1,7 @@
 import { Option } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { EDIT_ALLOCATIONS } from '../permissions';
-import type { EmploymentTerms, Holidays, RateSegment } from './capacity';
+import type { BookedSegment, Holidays, ScheduleTerms } from './capacity';
 import { hoursToTicks } from './ticks';
 import { employmentEndView, type Viewer } from './visibility';
 import {
@@ -23,20 +23,29 @@ const SUN2 = '2026-11-29';
 
 const NO_HOLIDAYS: Holidays = new Set();
 
-const terms = (overrides: Partial<EmploymentTerms> = {}): EmploymentTerms => ({
+const terms = (overrides: Partial<ScheduleTerms> = {}): ScheduleTerms => ({
   contractMinutes: 40 * 60,
   workingDays: [1, 2, 3, 4, 5],
   employmentStart: '2020-01-01',
   employmentEnd: null,
+  reserveMinutes: 60,
   ...overrides,
 });
 
-const weekly = (hours: number, startsOn = MON, endsOn = SUN2): ScheduledAllocation => ({
-  segments: [{ startsOn, endsOn, rateMinutes: hours * 60, ratePeriod: 'week' }],
+/** `hours` a week as a daily interval from 09:00 over `workingDays` days. */
+const weekly = (
+  hours: number,
+  startsOn = MON,
+  endsOn = SUN2,
+  workingDays = 5,
+): ScheduledAllocation => ({
+  segments: [
+    { startsOn, endsOn, startsAtMinute: 540, endsAtMinute: 540 + (hours * 60) / workingDays },
+  ],
 });
 
 const leave = (startsOn: string, endsOn: string): ScheduledAllocation => ({
-  segments: [{ startsOn, endsOn, rateMinutes: null, ratePeriod: 'full-day' } as RateSegment],
+  segments: [{ startsOn, endsOn, startsAtMinute: null, endsAtMinute: null } as BookedSegment],
 });
 
 const h = hoursToTicks;
@@ -44,7 +53,7 @@ const h = hoursToTicks;
 describe('AC-01 / AC-06: exactly one state per board cell', () => {
   it.each<{
     name: string;
-    terms?: Partial<EmploymentTerms>;
+    terms?: Partial<ScheduleTerms>;
     allocations: ScheduledAllocation[];
     holidays?: string[];
     capacity: number | null;
@@ -75,6 +84,22 @@ describe('AC-01 / AC-06: exactly one state per board cell', () => {
       allocated: 40,
       leaveDays: 0,
       state: 'partly-booked',
+    },
+    {
+      name: '«45/40» over five 9-hour days is partly booked: within the reserve (working-day-lunch C2)',
+      allocations: [weekly(45)],
+      capacity: 40,
+      allocated: 45,
+      leaveDays: 0,
+      state: 'partly-booked',
+    },
+    {
+      name: '«46/40» is overbooked: above capacity plus the 5 h reserve',
+      allocations: [weekly(46)],
+      capacity: 40,
+      allocated: 46,
+      leaveDays: 0,
+      state: 'overbooked',
     },
     {
       name: '48/40',
@@ -149,7 +174,7 @@ describe('AC-01 / AC-06: exactly one state per board cell', () => {
     {
       name: 'part-timer Mon–Wed, 24 h fully booked',
       terms: { contractMinutes: 24 * 60, workingDays: [1, 2, 3] },
-      allocations: [weekly(24)],
+      allocations: [weekly(24, MON, SUN2, 3)],
       capacity: 24,
       allocated: 24,
       leaveDays: 0,

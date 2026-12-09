@@ -1,5 +1,5 @@
 ---
-status: Accepted
+status: Superseded
 owner: "dmitro.b"
 reviewers: ["Tech Lead"]
 updated_at: "2026-11-22"
@@ -10,7 +10,8 @@ ticket: "BRIEFS B-01 (docs/features/resource-scheduling/BRIEFS.md)"
 
 # 0004 — Precompute a gesture's outcomes once per gesture on the server
 
-- **Status:** Accepted
+- **Status:** Superseded
+- **Superseded by:** [schedule-effort-allocations ADR-0003](../../schedule-effort-allocations/adr/0003-drive-gestures-on-every-view-from-one-time-scaled-layer.md) (2026-11-28). The outcome table is still fetched once per gesture and each step is a local lookup, but it now serves every view at the view's step (working day, hour or 15 minutes), has two kinds (`move`, right-edge `end` = estimate), and each position carries the new start, end and estimate, the allocations the ripple shifts, a past flag and limit flags instead of weekly figures, overbooking impact and past-freeze refusals (BRIEF D-12–D-14, D-16, D-09, D-17). The drop still sends the version the bar showed.
 - **Date:** 2026-11-22
 - **Deciders:** dmitro.b (author / PM) with the architect during the architecture-design pass
 
@@ -49,6 +50,7 @@ The step must also show when the change would be refused: past plans, employment
 **Negative**
 - The first step waits for one request (fired at gesture start). A slow response shows a brief «calculating» state.
 - The table can go stale if someone else saves meanwhile. The drop's `version` check catches this and refuses with the current values (AC-17); open views do not update live.
+- The drop sends the version the bar was shown at, not the table's. The table is read fresh at the gesture start, so its version would miss a change saved after the board loaded but before the gesture began, and the drop would overwrite it (amended 2026-11-28, found by the T33 e2e).
 - A new read on the scheduling contract (the outcome table) for api-forge to define.
 
 **Neutral**

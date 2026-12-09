@@ -1,5 +1,5 @@
-import type { EmployeeRecord, Team } from '@arv/contracts/org';
-import { CalendarIcon, CircleAlertIcon, InfoIcon, UserIcon } from 'lucide-react';
+import type { EmployeeRecord, ReflowPreview, Team } from '@arv/contracts/org';
+import { CalendarIcon, CircleAlertIcon, UserIcon } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useFetcher } from 'react-router';
 import { cn } from '~/shared/lib/utils';
@@ -16,26 +16,31 @@ import {
 } from '~/shared/ui/dialog';
 import { Input } from '~/shared/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~/shared/ui/select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import {
+  clockSpanText,
+  clockText,
+  DEFAULT_WORKING_DAY_START,
   type EmployeeRecordActionResult,
   type FieldErrors,
   hoursOf,
   type Login,
   loginName,
   NONE,
-  type OverbookedWeek,
+  parseClock,
   WEEKDAYS,
-  weekLabel,
+  WORKING_DAY_STARTS,
   workingDaysText,
+  workingHoursText,
 } from '../employee-record';
+import { ReflowNotice } from './reflow-notice';
 
 /** Monday to Friday: a new record's working days unless changed (AC-06). */
 const DEFAULT_DAYS = [1, 2, 3, 4, 5];
 
 /**
  * «New employee record» (no `record`) or «Edit employee record»: the form, then — when the save
- * would overbook weeks — the list to confirm (AC-19c). Mounted inside the dialog's popup, so a
+ * would move scheduled work — what will move, to confirm (AC-19c; schedule-effort-allocations
+ * D-07, T21). Mounted inside the dialog's popup, so a
  * reopened dialog starts clean.
  */
 export function EmployeeRecordDialog({
@@ -168,8 +173,9 @@ function RecordDialogBody({
         </DialogFooter>
       </fetcher.Form>
       {view === 'confirm' && failure?.kind === 'confirm' ? (
-        <ConfirmOverbooking
-          weeks={failure.weeks}
+        <ConfirmReflow
+          reflow={failure.reflow}
+          trims={endMovedEarlier(record, lastSubmit.current)}
           description={impactDescription(record, submittedHours)}
           submitting={submitting}
           onBack={() => setView('form')}
@@ -205,6 +211,7 @@ function RecordFields({
     record?.contractMinutes == null ? '' : hoursOf(record.contractMinutes),
   );
   const [days, setDays] = useState<ReadonlyArray<number>>(record?.workingDays ?? DEFAULT_DAYS);
+  const [start, setStart] = useState(record?.workingDayStartMinute ?? DEFAULT_WORKING_DAY_START);
   const teamItems = [
     { value: NONE, label: 'No team' },
     ...teams.map((team) => ({ value: team.id, label: team.name })),
@@ -262,6 +269,12 @@ function RecordFields({
         </Field>
       </div>
       <WorkingDaysField days={days} onChange={setDays} error={errors.workingDays} />
+      <WorkingDayStartField
+        start={start}
+        onChange={setStart}
+        moved={record !== undefined && record.workingDayStartMinute !== start}
+        error={errors.workingDayStart}
+      />
       <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
         <Field label="Employment start" error={errors.employmentStart}>
           {(props) => (
@@ -280,7 +293,7 @@ function RecordFields({
         </Field>
       </div>
       <LoginField record={record} logins={logins} error={errors.userId} />
-      <CapacityPreview hours={hours} days={days} />
+      <CapacityPreview hours={hours} days={days} start={start} />
     </div>
   );
 }
@@ -408,6 +421,62 @@ function WorkingDaysField({
   );
 }
 
+const START_ITEMS = WORKING_DAY_STARTS.map((minute) => ({
+  value: clockText(minute),
+  label: clockText(minute),
+}));
+
+/**
+ * «Working day starts»: a 15-minute step, 09:00 for a new record (schedule-daily-view AC-27). Posted
+ * as `workingDayStart` «HH:MM»; moving it moves the working hours, never an allocation.
+ */
+function WorkingDayStartField({
+  start,
+  onChange,
+  moved,
+  error,
+}: {
+  start: number;
+  onChange: (start: number) => void;
+  moved: boolean;
+  error?: string;
+}) {
+  return (
+    <Field
+      label="Working day starts"
+      error={error}
+      hint={
+        moved
+          ? 'Work from today on is laid out again over the new hours. Start times stay.'
+          : undefined
+      }
+    >
+      {(props) => (
+        <Select
+          name="workingDayStart"
+          items={START_ITEMS}
+          value={clockText(start)}
+          onValueChange={(value) => {
+            const minute = typeof value === 'string' ? parseClock(value) : null;
+            if (minute !== null) onChange(minute);
+          }}
+        >
+          <SelectTrigger {...props} className="num w-28">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {START_ITEMS.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+    </Field>
+  );
+}
+
 /** The linked intranet login: one login belongs to one record (AC-19b). */
 function LoginField({
   record,
@@ -456,8 +525,19 @@ function LoginField({
   );
 }
 
-/** «Capacity: 8h per working day · 24h per full week», live as hours and days change (AC-19). */
-function CapacityPreview({ hours, days }: { hours: string; days: ReadonlyArray<number> }) {
+/**
+ * «Capacity: 8h per working day · 40h per full week · working hours 09:00–17:00», live as hours,
+ * days and the start change (AC-19; schedule-daily-view AC-27, AC-27b: the end is exact).
+ */
+function CapacityPreview({
+  hours,
+  days,
+  start,
+}: {
+  hours: string;
+  days: ReadonlyArray<number>;
+  start: number;
+}) {
   const weekly = Number(hours);
   const valid = hours.trim() !== '' && weekly > 0 && weekly <= 60 && days.length > 0;
   return (
@@ -471,7 +551,10 @@ function CapacityPreview({ hours, days }: { hours: string; days: ReadonlyArray<n
           <span className="num font-medium">{hoursOf((weekly * 60) / days.length)}h</span>
           <span className="text-muted-foreground">per working day ·</span>
           <span className="num font-medium">{hoursOf(weekly * 60)}h</span>
-          <span className="text-muted-foreground">per full week</span>
+          <span className="text-muted-foreground">per full week · working hours</span>
+          <span className="num font-medium">
+            {workingHoursText(start, (weekly * 60) / days.length)}
+          </span>
         </>
       ) : hours.trim() === '' ? (
         <span className="text-muted-foreground">
@@ -486,15 +569,28 @@ function CapacityPreview({ hours, days }: { hours: string; days: ReadonlyArray<n
   );
 }
 
-/** «These weeks will become overbooked»: nothing is saved until the user confirms (AC-19c). */
-function ConfirmOverbooking({
-  weeks,
+/**
+ * Whether the save sets an employment end or brings it forward: then work after it is trimmed at
+ * that date (schedule-effort-allocations D-17).
+ */
+function endMovedEarlier(record: EmployeeRecord | undefined, form: FormData | null): boolean {
+  const end = String(form?.get('employmentEnd') ?? '').trim();
+  if (end === '' || end === NONE) return false;
+  const was = record?.employmentEnd ?? null;
+  return was === null || end < was;
+}
+
+/** «Saving moves scheduled work»: nothing is saved until the user confirms (AC-19c, T21). */
+function ConfirmReflow({
+  reflow,
+  trims,
   description,
   submitting,
   onBack,
   onConfirm,
 }: {
-  weeks: ReadonlyArray<OverbookedWeek>;
+  reflow: ReflowPreview;
+  trims: boolean;
   description?: string;
   submitting: boolean;
   onBack: () => void;
@@ -503,41 +599,16 @@ function ConfirmOverbooking({
   return (
     <div className="flex flex-col gap-4">
       <DialogHeader>
-        <DialogTitle>These weeks will become overbooked</DialogTitle>
+        <DialogTitle>Saving moves scheduled work</DialogTitle>
         {description ? <DialogDescription>{description}</DialogDescription> : null}
       </DialogHeader>
-      <div className="overflow-hidden rounded-lg border border-border">
-        <Table>
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead>Resource</TableHead>
-              <TableHead>Week</TableHead>
-              <TableHead className="text-right">Over</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {weeks.map((week) => (
-              <TableRow key={`${week.employeeName}-${week.weekStart}`}>
-                <TableCell>{week.employeeName}</TableCell>
-                <TableCell className="num">{weekLabel(week.weekStart)}</TableCell>
-                <TableCell className="num text-right font-medium text-overload">
-                  +{hoursOf(week.overMinutes)}h
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-      <Alert role="note" className="bg-muted">
-        <InfoIcon aria-hidden="true" />
-        <p>Allocations are not changed.</p>
-      </Alert>
+      <ReflowNotice reflow={reflow} from="from today on" trims={trims} />
       <DialogFooter>
         <Button variant="outline" onClick={onBack}>
           Back
         </Button>
         <Button onClick={onConfirm} disabled={submitting}>
-          {submitting ? 'Saving…' : 'Save anyway'}
+          {submitting ? 'Saving…' : 'Save and move'}
         </Button>
       </DialogFooter>
     </div>
@@ -565,6 +636,12 @@ function ConflictNotice({
       current.contractMinutes === null ? '—' : `${hoursOf(current.contractMinutes)}h per week`,
     ],
     ['Working days', workingDaysText(current.workingDays)],
+    [
+      'Working hours',
+      current.workingDayEndMinute === null
+        ? `From ${clockText(current.workingDayStartMinute)}`
+        : clockSpanText(current.workingDayStartMinute, current.workingDayEndMinute),
+    ],
     ['Employment', `${current.employmentStart ?? '—'} – ${current.employmentEnd ?? 'present'}`],
   ];
   return (

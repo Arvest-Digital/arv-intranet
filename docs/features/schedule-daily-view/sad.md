@@ -69,7 +69,7 @@ The feature serves the ~5 users with the edit-allocations permission, who plan, 
   - 0009 — integer minutes are stored and integer 1/420-minute ticks are computed.
   - 0010 — warn-then-confirm by re-sending with `confirm: true`.
 - **Override — stage 3 migration and contract (pre-production only):** the stage 3 migration drops the rate columns in one step instead of expand → contract, and adds `org.employee_records.working_day_start_minute` NOT NULL in one step (a one-shot `DEFAULT 540` backfill, dropped in the same migration) instead of nullable → backfill → NOT NULL (`.claude/rules/backend/db.md`; org part added by the author on 2026-11-22, [data-model](./data-model.md)), and the allocation contract loses the weekly rate non-additively (ARCHITECTURE.md «changes are additive only»). This is allowed only because scheduling holds no production data yet ([ADR-0003](./adr/0003-replace-the-rate-without-converting-pre-production-allocations.md), §11). If the precondition breaks, the normal rules apply. A rollback is a new forward migration, never a schema rollback.
-- **No new package without approval** (CLAUDE.md). `apps/web` has no drag-and-drop or gesture package today; choosing one is PRD §8's open question (§11).
+- **No new package without approval** (CLAUDE.md). `apps/web` has no drag-and-drop or gesture package, and stage 2 adds none: the gesture island uses native Pointer Events ([ADR-0006](./adr/0006-build-the-gesture-island-on-native-pointer-events-without-a-drag-and-drop-package.md)).
 
 **Organisational.**
 - No hard deadline (PRD §1). Effort budget and team composition are not quantified.
@@ -178,7 +178,7 @@ C4Context
    - At gesture start (pointer or keyboard), the web asks `scheduling` for every reachable position in the visible window: the resulting dates, weekly totals, the days and weeks made worse, the overlaps created or lengthened, or the reason a position is refused.
    - Each one-day step is a local lookup, which meets the 300 ms target.
    - The drop is the ordinary save with `version` and `confirm` (resource-scheduling ADR-0010), recomputed on fresh data and checked for permission at that moment (AC-17, AC-18).
-   - The drag-and-drop support itself (a new package needs approval) is PRD §8's open question, decided before stage 2 starts (§11).
+   - The drag-and-drop support itself is native Pointer Events plus own keyboard handling, with no new package ([ADR-0006](./adr/0006-build-the-gesture-island-on-native-pointer-events-without-a-drag-and-drop-package.md)). It only produces positions and steps.
 
 Each tactical decision in later sections should be traceable to one of these strategic seeds. Tactical decisions that *contradict* a strategic choice are red flags — surface them in §11 Risks.
 
@@ -765,13 +765,13 @@ Coverage: 10/10 user stories · 32/32 ACs — 1 non-runtime N/A.
 The feature ships inside the two existing Cloudflare Workers, which are serverless and scaled by Cloudflare per request. It adds **no Worker, binding, Cron Trigger or Hyperdrive config**: `arv-web` gains routes and components in `features/scheduling` and `features/org`, and `arv-api` gains reads and rules in `scheduling` and `org`. The monthly history purge (`0 3 1 * *`) is unchanged.
 
 - **Stage 1** has **no database migration**: per-day figures are computed from existing inputs.
-- **Stage 3** has **one drizzle-generated migration** ([ADR-0002](./adr/0002-store-daily-time-interval-as-minutes-on-segments-and-drop-the-rate.md), [ADR-0003](./adr/0003-replace-the-rate-without-converting-pre-production-allocations.md)):
+- **Stage 3** has **two drizzle-generated migrations**, `0006_scheduling_time_interval` and `0007_org_working_day_start`, applied together by one `pnpm db:migrate` ([ADR-0002](./adr/0002-store-daily-time-interval-as-minutes-on-segments-and-drop-the-rate.md), [ADR-0003](./adr/0003-replace-the-rate-without-converting-pre-production-allocations.md)):
   - `scheduling.allocation_segments` gains `starts_at_minute` and `ends_at_minute` and loses `rate_minutes` and `rate_period` (leave = NULL interval);
   - `org.employee_records` gains `working_day_start_minute` NOT NULL, existing rows backfilled to 540, no DB default kept ([data-model](./data-model.md)).
 
 Because the stage 3 migration drops columns, it is **not additive** (§2 override). Rolling back past it is done with a new forward migration, as `.claude/rules/backend/db.md` requires, never with a schema rollback. This is acceptable only because scheduling holds no production data yet (ADR-0003).
 
-**Stage 3 release sequence** (every environment, previews included):
+**Stage 3 release sequence** (every environment, previews included; the SQL and checks are in the [stage 3 release runbook](./release-stage-3.md)):
 0. **Guard** — count allocations in the environment that are not test data. In production a non-zero count **stops the release**, and the ADR-0003 fallback (expand → convert → contract) is built first (§11).
 1. Delete test allocations: non-leave allocations, their segments and history.
 2. Apply the migration through `@arv/migrations` (`pnpm db:migrate`).
@@ -841,6 +841,7 @@ The feature **inherits every convention** of [resource-scheduling SAD §8](../re
 | [0003](./adr/0003-replace-the-rate-without-converting-pre-production-allocations.md) | Replace the rate with the time interval without converting allocations, because none exist in production yet | Accepted | §4 |
 | [0004](./adr/0004-precompute-gesture-outcomes-once-per-gesture-on-the-server.md) | Precompute a gesture's outcomes once per gesture on the server | Accepted | §4 |
 | [0005](./adr/0005-serve-day-view-and-timeline-through-dedicated-reads.md) | Serve the day view and the timeline through dedicated reads beside the board | Accepted | §5 |
+| [0006](./adr/0006-build-the-gesture-island-on-native-pointer-events-without-a-drag-and-drop-package.md) | Build the gesture island on native pointer events, without a drag-and-drop package | Accepted | §2, §8 |
 
 ADR files live under `docs/features/schedule-daily-view/adr/NNNN-<title>.md`.
 
@@ -848,7 +849,7 @@ Decisions this feature builds on and keeps in force:
 - [resource-scheduling ADRs](../resource-scheduling/adr/): 0001 surfaces, 0002 SSR board with the window in the URL, 0004 permissions on the actor, 0005 compute on read, 0007 host-wired ports, 0008 effective-dated segments, 0009 minutes and ticks, 0010 confirm by re-sending.
 - Repo [ADR 0001](../../adr/0001-modular-monolith.md).
 
-Five ADRs is below the 10–15 typical for an L feature. That is deliberate: the feature extends an existing architecture rather than founding one, and the per-day rule, the surfaces and the crosscutting conventions inherit existing ADRs instead of re-deciding them.
+Six ADRs is below the 10–15 typical for an L feature. That is deliberate: the feature extends an existing architecture rather than founding one, and the per-day rule, the surfaces and the crosscutting conventions inherit existing ADRs instead of re-deciding them.
 
 ## 10. Quality requirements
 
@@ -908,7 +909,7 @@ Each top goal from §1 is expanded into a full scenario. Numbers are quoted verb
 
 | Risk / debt | Severity | Mitigation | Owner |
 |---|---|---|---|
-| Open architectural decision (PRD §8): which drag-and-drop support does the web adopt for stage 2? A new package needs approval and is hard to reverse | Open question | Resolve before stage 2 starts; PRD default: decided in architecture, recorded only once stage 2 is funded. It only produces positions and steps; previews and rules come from the outcome table (ADR-0004). Pick a version that passes pnpm's minimum release age | Tech Lead |
+| Resolved (PRD §8): which drag-and-drop support does the web adopt for stage 2? Residual: the pointer edge cases (cancel, lost capture, a second pointer) are ours | Low | Decided in [ADR-0006](./adr/0006-build-the-gesture-island-on-native-pointer-events-without-a-drag-and-drop-package.md): native Pointer Events plus own keyboard handling, no new package. T31 component tests and T33 e2e cover cancel and revert on each edge case | Tech Lead |
 | Open question (PRD §8): is an undo action needed in stage 2, or is the change history enough? | Open question | Resolve at the post-stage-1 checkpoint; default: history only. An undo would be one more ordinary save of the previous dates with `version`, with no architecture change | PM |
 | Open question (PRD §8): how are planners told that some weeks show as overbooked after per-day overbooking ships with no change to the plan (AC-07)? | Open question | Resolve before stage 1 ships; default: release note plus a one-time list of newly overbooked days. Likely moot if scheduling's first production launch includes stages 1 and 3 together (ADR-0003), because no earlier plan would exist | PM |
 | Open question (PRD §8): what evidence supports the time-of-day scope (stage 3)? | Open question | Resolve before stage 3 starts; default: author decision recorded in PRD §1 | PM |
@@ -929,6 +930,7 @@ Each top goal from §1 is expanded into a full scenario. Numbers are quoted verb
 - No rate limiting on allocation changes (PRD §6.1 divergence, inherited from resource-scheduling).
 - No live updates: open day views and timelines show other users' changes only after the next save, refusal or reload (AC-17).
 - The structured per-request log line (§7) arrives with this feature; until then resource-scheduling's latency targets had no production metric.
+- Capacity-impact confirmations in `org` (adding a holiday, changing an employee record) list every affected person's overbooked weeks and days to anyone with holiday or employee-record management, even without view-whole-board. Accepted risk (security review of T12, 2026-11-26): it shows workload only, no projects or leave. If these roles are ever split from board viewers, the org presenter would return a count instead of per-person rows to callers without view-whole-board. The figures behind each week (allocated and capacity hours, per-day hours, booked days lost; T34) go only to callers holding `org:manage-employee-records`, who may see employment ends: a capacity like 16 of 40 hours would reveal a hidden end. The holiday confirm withholds them from a holiday-list manager without that permission (`addPublicHoliday`), who gets each week's hours over and overbooked dates only; the employee-record confirm always requires it.
 - PRD §8's two conversion questions (rounding converted rates; telling planners about migration overlaps) are closed by ADR-0003 rather than answered; they return if the ADR-0003 precondition breaks.
 
 ## 12. Glossary

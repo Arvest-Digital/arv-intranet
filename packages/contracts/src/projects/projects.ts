@@ -23,9 +23,20 @@ export const Project = Schema.Struct({
 export type Project = typeof Project.Type;
 export type ProjectEncoded = typeof Project.Encoded;
 
+/**
+ * A project as `listProjects` answers it (OpenAPI `ProjectListItem`, own-schedule-editing T12):
+ * with its members' employee ids, in the order they were added; empty for leave projects. Always
+ * sent; a body without it decodes as no members.
+ */
+export const ProjectListItem = Schema.Struct({
+  ...Project.fields,
+  memberIds: Schema.optionalWith(Schema.Array(Schema.UUID), { default: () => [] }),
+});
+export type ProjectListItem = typeof ProjectListItem.Type;
+
 /** `listProjects` 200: a cursor page, ordered by name. */
 export const ProjectPage = Schema.Struct({
-  items: Schema.Array(Project),
+  items: Schema.Array(ProjectListItem),
   hasNext: Schema.Boolean,
   hasPrev: Schema.Boolean,
   nextCursor: Schema.NullOr(Schema.UUID),

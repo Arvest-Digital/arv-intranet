@@ -3,7 +3,7 @@ import { addTicks, divideTicksExactly, minutesToTicks, type Ticks, ZERO_TICKS } 
 
 /**
  * The capacity calendar (ADR-0005, ADR-0009): per-day capacity and the per-day spread of an
- * allocation rate, both in exact ticks, plus ISO-week bucketing. Pure functions over the inputs
+ * allocation, both in exact ticks, plus ISO-week bucketing. Pure functions over the inputs
  * `org` owns (employment terms, public holidays) and the segments `scheduling` owns.
  *
  * Dates are business dates `YYYY-MM-DD` with no time (sad §8); weeks are ISO weeks, Monday to
@@ -78,6 +78,16 @@ export type EmploymentTerms = {
   readonly employmentEnd: IsoDate | null;
 };
 
+/**
+ * Employment terms plus the reserve on top of the daily capacity (`OrgApi.ResourceTerms.reserveMinutes`,
+ * working-day-lunch ADR-0001 B1): what the figures judge overbooking with (ADR-0001 C2). Capacity
+ * itself stays contract hours ÷ working days.
+ */
+export type ScheduleTerms = EmploymentTerms & {
+  /** Minutes a day with capacity may carry above it before it is overbooked (60 for everyone). */
+  readonly reserveMinutes: number;
+};
+
 /** The company-wide public holidays (US-09), as a set of dates. */
 export type Holidays = ReadonlySet<IsoDate>;
 
@@ -123,43 +133,38 @@ export const dailyCapacity = (
   return dailyShare(terms);
 };
 
-/** `day` and `week` are work at a rate (AC-07); `full-day` is leave (AC-15). */
-export type RatePeriod = 'day' | 'week' | 'full-day';
-
-/** The part of an allocation segment the spread needs (structurally matches the stored segment). */
-export type RateSegment = {
+/**
+ * The part of an allocation segment the spread needs (structurally matches the stored segment):
+ * a daily time interval for work, both minutes null for leave (kind `full-day`, ADR-0002).
+ */
+export type BookedSegment = {
   readonly startsOn: IsoDate;
   readonly endsOn: IsoDate;
-  /** Null only for `full-day`. */
-  readonly rateMinutes: number | null;
-  readonly ratePeriod: RatePeriod;
+  readonly startsAtMinute: number | null;
+  readonly endsAtMinute: number | null;
 };
+
+/** Leave: a segment with no interval of its own (kind `full-day`, AC-15, AC-22). */
+export const isFullDay = (segment: { readonly startsAtMinute: number | null }): boolean =>
+  segment.startsAtMinute === null;
 
 /**
  * What a segment allocates on `date` (AC-08, AC-15, AC-19): nothing outside the segment, on a
- * non-working day or on a public holiday; otherwise the daily rate (`day`), the weekly rate ÷ the
- * resource's working-day count (`week`), or the full daily share (`full-day`, following later
- * contract changes). The employment period is not applied: allocations past it stay visible and
- * are marked needing attention (AC-21). `None` only for leave on unknown contract hours.
+ * non-working day or on a public holiday; otherwise its interval's length (work, ADR-0002), or the
+ * full daily share (leave, following later contract changes). The employment period is not
+ * applied: allocations past it stay visible and are marked needing attention (AC-21). `None` only
+ * for leave on unknown contract hours.
  */
 export const allocatedOn = (
-  segment: RateSegment,
+  segment: BookedSegment,
   terms: EmploymentTerms,
   holidays: Holidays,
   date: IsoDate,
 ): Option.Option<Ticks> => {
   if (date < segment.startsOn || date > segment.endsOn) return Option.some(ZERO_TICKS);
   if (!isWorkingDay(terms, holidays, date)) return Option.some(ZERO_TICKS);
-  switch (segment.ratePeriod) {
-    case 'full-day':
-      return dailyShare(terms);
-    case 'day':
-      return Option.some(minutesToTicks(segment.rateMinutes ?? 0));
-    case 'week':
-      return Option.some(
-        divideTicksExactly(minutesToTicks(segment.rateMinutes ?? 0), workingDayCount(terms)),
-      );
-  }
+  if (segment.startsAtMinute === null || segment.endsAtMinute === null) return dailyShare(terms);
+  return Option.some(minutesToTicks(segment.endsAtMinute - segment.startsAtMinute));
 };
 
 /** Sums `perDay` over `from`…`to`; `None` as soon as any day is unknown. */
@@ -187,7 +192,7 @@ export const capacityBetween = (
 
 /** Hours all `segments` allocate over `from`…`to`. */
 export const allocatedBetween = (
-  segments: ReadonlyArray<RateSegment>,
+  segments: ReadonlyArray<BookedSegment>,
   terms: EmploymentTerms,
   holidays: Holidays,
   from: IsoDate,
@@ -228,7 +233,7 @@ export const weeklyCapacity = (
 
 /** Weekly hours `segments` allocate over `from`…`to`. */
 export const weeklyAllocated = (
-  segments: ReadonlyArray<RateSegment>,
+  segments: ReadonlyArray<BookedSegment>,
   terms: EmploymentTerms,
   holidays: Holidays,
   from: IsoDate,

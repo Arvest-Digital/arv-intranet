@@ -1,4 +1,8 @@
-import type { EmployeeRecord } from '@arv/contracts/org';
+import {
+  type EmployeeRecord,
+  type ReflowPreview,
+  WORKING_DAY_START_RULE,
+} from '@arv/contracts/org';
 
 /** The permission that shows «People» in the navigation and opens the employee records (AC-22). */
 export const MANAGE_EMPLOYEE_RECORDS = 'org:manage-employee-records';
@@ -15,18 +19,21 @@ export type RecordField =
   | 'teamId'
   | 'contractHours'
   | 'workingDays'
+  | 'workingDayStart'
   | 'employmentStart'
   | 'employmentEnd'
   | 'userId';
 
 export type FieldErrors = Partial<Record<RecordField, string>>;
 
-/** A resource-week the change would overbook (AC-19c), ready to list. */
-export type OverbookedWeek = {
-  readonly employeeName: string;
-  readonly weekStart: string;
-  readonly overMinutes: number;
-};
+/**
+ * What a holiday or terms change would move, as the confirm says it (schedule-effort-allocations
+ * D-07, T21): «5 allocations of 2 people will move».
+ */
+export const reflowText = ({ allocations, people }: ReflowPreview) =>
+  `${allocations} allocation${allocations === 1 ? '' : 's'} of ${people} ${
+    people === 1 ? 'person' : 'people'
+  } will move`;
 
 /** What the employee-record action answers the dialog. */
 export type EmployeeRecordActionResult =
@@ -44,8 +51,8 @@ export type EmployeeRecordActionResult =
       readonly fieldErrors: FieldErrors;
       readonly error?: string;
     }
-  /** Nothing saved: these weeks would become overbooked; resubmit with `confirm` (AC-19c). */
-  | { readonly ok: false; readonly kind: 'confirm'; readonly weeks: ReadonlyArray<OverbookedWeek> }
+  /** Nothing saved: this much scheduled work would move; resubmit with `confirm` (AC-19c, T21). */
+  | { readonly ok: false; readonly kind: 'confirm'; readonly reflow: ReflowPreview }
   /** Someone saved the record meanwhile; `current` is what they saved (sad §8 Concurrency). */
   | {
       readonly ok: false;
@@ -60,6 +67,7 @@ export const RULE_MESSAGE = {
   fullName: 'Enter a full name',
   contractHours: 'Contract hours must be more than 0 and at most 60',
   workingDays: 'Select at least one working day',
+  workingDayStart: WORKING_DAY_START_RULE,
   endBeforeStart: 'End date is before start date',
   date: 'Enter a date as YYYY-MM-DD',
   loginLinked: (holder: string) => `This login is already linked to ${holder}.`,
@@ -77,6 +85,60 @@ export const WEEKDAYS = [
   { day: 6, short: 'Sat', letter: 'S' },
   { day: 7, short: 'Sun', letter: 'S' },
 ] as const;
+
+/** A new record's working-day start unless set otherwise: 09:00 (schedule-daily-view AC-27). */
+export const DEFAULT_WORKING_DAY_START = 540;
+
+/** The working-day starts the form offers: every 15-minute step from 00:00 to 23:45 (AC-27b). */
+export const WORKING_DAY_STARTS: ReadonlyArray<number> = Array.from(
+  { length: 96 },
+  (_, step) => step * 15,
+);
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * Minutes from midnight as a clock: 540 → «09:00», 1440 → «24:00». An end off a whole minute keeps
+ * its seconds («12:34:17»), so working hours are shown exactly (AC-27b).
+ */
+export function clockText(minute: number): string {
+  const seconds = Math.round(minute * 60);
+  const hh = Math.floor(seconds / 3600);
+  const mm = Math.floor((seconds % 3600) / 60);
+  const ss = seconds % 60;
+  return ss === 0 ? `${pad(hh)}:${pad(mm)}` : `${pad(hh)}:${pad(mm)}:${pad(ss)}`;
+}
+
+/** «09:00» → 540; null when it is not a clock time. */
+export function parseClock(raw: string): number | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(raw.trim());
+  if (!match) return null;
+  const minutes = Number(match[2]);
+  const minute = Number(match[1]) * 60 + minutes;
+  return minutes < 60 && minute <= 24 * 60 ? minute : null;
+}
+
+/**
+ * The reserve hour every working day gets on top of the daily capacity (working-day-lunch
+ * ADR-0001 B1). Org owns it; the web needs it only for the live hint of unsaved hours.
+ */
+export const WORKING_DAY_RESERVE_MINUTES = 60;
+
+/** A span of the day as clocks, exact: «09:00–18:00», «09:00–16:24» (AC-27b). */
+export const clockSpanText = (startMinute: number, endMinute: number) =>
+  `${clockText(startMinute)}–${clockText(endMinute)}`;
+
+/**
+ * Working hours of hours not yet saved (the form's live hint): the start plus the daily capacity
+ * plus the reserve hour, exact, cut at 24:00 — «09:00–18:00» for 40h / 5, «09:00–14:00» for
+ * 20h / 5, «09:00–16:24» for 6 h 24 min (AC-27, AC-27b; working-day-lunch AC-01). A saved record
+ * reads its end from the api (`workingDayEndMinute`) through `clockSpanText`.
+ */
+export const workingHoursText = (startMinute: number, dailyMinutes: number) =>
+  clockSpanText(
+    startMinute,
+    Math.min(24 * 60, startMinute + dailyMinutes + WORKING_DAY_RESERVE_MINUTES),
+  );
 
 /** Hours with at most two decimals and no trailing zeros: 2400 min → «40», 450 → «7.5». */
 export const hoursOf = (minutes: number) => String(Math.round((minutes / 60) * 100) / 100);
@@ -102,15 +164,6 @@ export function workingDaysText(days: ReadonlyArray<number>): string {
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-/** A week by its Monday: «W48 · 23 Nov» (ISO week number). */
-export function weekLabel(monday: string): string {
-  const date = new Date(`${monday}T00:00:00Z`);
-  const thursday = new Date(date.getTime() + 3 * 86_400_000);
-  const yearStart = Date.UTC(thursday.getUTCFullYear(), 0, 1);
-  const week = Math.ceil(((thursday.getTime() - yearStart) / 86_400_000 + 1) / 7);
-  return `W${week} · ${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}`;
-}
 
 /** A business date for reading: «2026-12-15» → «15 Dec 2026». */
 export function dateText(iso: string): string {

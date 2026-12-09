@@ -2,17 +2,27 @@ import { describe, expect, it } from 'vitest';
 import {
   boardHref,
   cellView,
+  dayLanes,
+  dayWindowLabel,
   groupByProject,
   groupByTeam,
   isoWeek,
+  lastWorkDay,
+  leavePlace,
+  overflowShare,
   parseBoardParams,
+  placeDays,
+  projectWeekTotals,
+  windowDays,
   windowLabel,
   windowNav,
+  workPlace,
 } from './board';
 import {
   ATLAS,
   allocation,
   board,
+  boardByPerson,
   COBALT,
   cell,
   everyStateBoard,
@@ -20,7 +30,58 @@ import {
   SICK,
   W47,
   W48,
+  weeksBoard,
 } from './test-data';
+
+describe('bars on the weeks board (schedule-effort-allocations D-15, AC-08)', () => {
+  const days = windowDays([W47, W48]);
+  const olena = weeksBoard().rows[0];
+  const [atlas] = olena?.projects[0]?.allocations ?? [];
+  const [cobalt] = olena?.projects[1]?.allocations ?? [];
+  const [leave] = olena?.leave ?? [];
+
+  it('counts seven days per week column', () => {
+    expect(days).toHaveLength(14);
+    expect([days[0], days[6], days[7], days[13]]).toEqual([W47, '2026-11-22', W48, '2026-11-29']);
+  });
+
+  it('places a bar from its start day to its last working day, clipped to the window', () => {
+    if (!atlas || !leave) throw new Error('fixture');
+    // Wed 18 – Tue 24: day 2, seven days.
+    expect(workPlace(days, atlas)).toEqual({ start: 2, span: 7 });
+    expect(leavePlace(days, leave)).toEqual({ start: 11, span: 1 });
+    expect(placeDays(days, '2026-11-01', '2026-11-17')).toEqual({ start: 0, span: 2 });
+    expect(placeDays(days, '2026-11-28', '2026-12-31')).toEqual({ start: 12, span: 2 });
+    expect(placeDays(days, '2026-12-01', '2026-12-31')).toBeNull();
+  });
+
+  it('puts an end at midnight on the day before', () => {
+    expect(
+      lastWorkDay({
+        startsAt: { date: '2026-11-18', minute: 540 },
+        endsAt: { date: '2026-11-20', minute: 0 },
+      }),
+    ).toBe('2026-11-19');
+  });
+
+  it('marks the part from the first piece past a limit to the bar’s end (AC-08)', () => {
+    if (!atlas || !cobalt) throw new Error('fixture');
+    expect(overflowShare(days, cobalt)).toEqual({ left: 0.5 });
+    expect(overflowShare(days, atlas)).toBeNull();
+    const hidden = weeksBoard({ attention: false }).rows[0]?.projects[1]?.allocations[0];
+    if (!hidden) throw new Error('fixture');
+    expect(overflowShare(days, hidden)).toBeNull();
+  });
+
+  it('stacks bars that share a day in lanes', () => {
+    const lanes = dayLanes([
+      { item: 'a', place: { start: 0, span: 3 } },
+      { item: 'b', place: { start: 2, span: 2 } },
+      { item: 'c', place: { start: 3, span: 1 } },
+    ]);
+    expect(lanes.map((lane) => lane.map((p) => p.item))).toEqual([['a', 'c'], ['b']]);
+  });
+});
 
 const params = (query: string) => parseBoardParams(new URLSearchParams(query));
 
@@ -36,17 +97,19 @@ describe('board params', () => {
       team: '01933b8e-0000-7000-8000-000000000101',
       project: '01933b8e-0000-7000-8000-000000000501',
       view: 'project',
+      zoom: 'week',
       free: null,
     });
   });
 
   it('drops values that cannot be right and falls back to the default window', () => {
-    expect(params('from=2026-02-30&weeks=13&team=nope&view=grid')).toEqual({
+    expect(params('from=2026-02-30&weeks=13&team=nope&view=grid&zoom=hours')).toEqual({
       from: null,
       weeks: 12,
       team: null,
       project: null,
       view: 'people',
+      zoom: 'week',
       free: null,
     });
   });
@@ -58,6 +121,32 @@ describe('board params', () => {
     expect(
       boardHref(params('weeks=4&team=01933b8e-0000-7000-8000-000000000101'), { team: null }),
     ).toBe('?weeks=4');
+  });
+});
+
+describe('day zoom params (schedule-daily-view ADR-0001)', () => {
+  it('opens on two weeks and keeps that default out of the URL', () => {
+    const p = params('zoom=day&from=2026-11-18');
+    expect(p).toMatchObject({ zoom: 'day', from: W47, weeks: 2 });
+    expect(boardHref(p)).toBe(`?zoom=day&from=${W47}`);
+    expect(boardHref(p, { weeks: 4 })).toBe(`?zoom=day&from=${W47}&weeks=4`);
+    expect(boardHref(p, { zoom: 'week', weeks: 12 })).toBe(`?from=${W47}`);
+  });
+
+  it('keeps a whole number of weeks outside 1–4 for the api to refuse (AC-03)', () => {
+    expect(params('zoom=day&weeks=6').weeks).toBe(6);
+    expect(params('zoom=day&weeks=0').weeks).toBe(0);
+    expect(params('zoom=day&weeks=two').weeks).toBe(2);
+    expect(params('zoom=day&weeks=').weeks).toBe(2);
+  });
+
+  it('labels the day window by ISO weeks and dates', () => {
+    expect(dayWindowLabel([W47, W48])).toBe('W47–W48 · 16–29 Nov 2026');
+    expect(dayWindowLabel([W48])).toBe('W48 · 23–29 Nov 2026');
+    expect(dayWindowLabel(['2026-11-30', '2026-12-07', '2026-12-14', '2026-12-21'])).toBe(
+      'W49–W52 · 30 Nov – 27 Dec 2026',
+    );
+    expect(dayWindowLabel(['2026-12-28', '2027-01-04'])).toBe('W53–W1 · 28 Dec – 10 Jan 2027');
   });
 });
 
@@ -96,7 +185,8 @@ describe('cell view', () => {
       ['Free', '0/40', null],
       ['Partly booked', '24/40', null],
       ['Fully booked', '40/40', null],
-      ['Overbooked', '48/40', '+8h over'],
+      // No day named: the note never reads allocated − capacity (working-day-lunch C2).
+      ['Overbooked', '48/40', null],
       ['Non-working', '—', null],
       ['Incomplete record', '?', 'Capacity unknown'],
       ['Needs attention', '16/0', 'Past end date'],
@@ -107,6 +197,68 @@ describe('cell view', () => {
     const view = cellView(cell(W47, 'partly-booked', 16, 40, 2));
     expect(view.away).toBe('Away · 2d');
     expect(view.description).toBe('Partly booked · 16h of 40h · away 2 days');
+  });
+
+  it('names the overbooked days of a week within its own capacity, never «+0h» or negative hours (AC-06)', () => {
+    const over = (allocated: number, days: ReadonlyArray<string>) =>
+      cellView({ ...cell(W47, 'overbooked', allocated, 40), overbookedDays: days });
+    // 40/40 with a 16 h Wednesday; 28/40 with an overbooked Friday; three days over.
+    const wed = over(40, ['2026-11-18']);
+    const fri = over(28, ['2026-11-20']);
+    const two = over(40, ['2026-11-18', '2026-11-20']);
+    const three = over(36, ['2026-11-16', '2026-11-18', '2026-11-20']);
+    expect([wed, fri, two, three].map((v) => [v.label, v.figure, v.note])).toEqual([
+      ['Overbooked', '40/40', 'Over on Wed'],
+      ['Overbooked', '28/40', 'Over on Fri'],
+      ['Overbooked', '40/40', 'Over on Wed, Fri'],
+      ['Overbooked', '36/40', 'Over on 3 days'],
+    ]);
+    expect(wed.description).toBe('Overbooked · 40h of 40h · Over on Wed');
+    expect(fri.description).toBe('Overbooked · 28h of 40h · Over on Fri');
+    // Above capacity, the note still names the days (working-day-lunch C2: allocated − capacity
+    // is not the hours over the threshold).
+    expect(over(48, ['2026-11-18']).note).toBe('Over on Wed');
+  });
+
+  it('reads a full week of five 9h days as fully booked, not overbooked (working-day-lunch C2)', () => {
+    // The api judges a week against capacity + the reserve hour per working day: 45/40 is not over.
+    const view = cellView(cell(W47, 'partly-booked', 45, 40));
+    expect([view.label, view.figure, view.note, view.fill]).toEqual([
+      'Fully booked',
+      '45/40',
+      null,
+      100,
+    ]);
+  });
+
+  it('names each overbooked day with its hours over, as design V3 «Wed +8h» (T34)', () => {
+    const dayOver = (date: string, overHours: number) => ({
+      date,
+      capacityMinutes: 480,
+      allocatedMinutes: 480 + overHours * 60,
+      overMinutes: overHours * 60,
+    });
+    const over = (allocated: number, days: ReadonlyArray<ReturnType<typeof dayOver>>) =>
+      cellView({
+        ...cell(W47, 'overbooked', allocated, 40),
+        overbookedDays: days.map((d) => d.date),
+        daysOver: days,
+      });
+    const wed = over(40, [dayOver('2026-11-18', 8)]);
+    expect(wed.note).toBe('Wed +8h');
+    expect(wed.description).toBe('Overbooked · 40h of 40h · Wed +8h');
+    expect(over(40, [dayOver('2026-11-18', 8), dayOver('2026-11-20', 2.5)]).note).toBe(
+      'Wed +8h, Fri +2.5h',
+    );
+    expect(
+      over(36, [dayOver('2026-11-16', 1), dayOver('2026-11-18', 1), dayOver('2026-11-20', 1)]).note,
+    ).toBe('Over on 3 days');
+    // A week above its total reads its days' hours over their windows, not allocated − capacity
+    // (working-day-lunch C2): a 46/40 week with a 10h Wednesday is «Wed +1h», never «+6h over».
+    expect(over(46, [dayOver('2026-11-18', 1)]).note).toBe('Wed +1h');
+    // A sliver over rounds up, never «+0h»; an exact tenth stays as it is.
+    expect(over(40, [dayOver('2026-11-18', 2 / 60)]).note).toBe('Wed +0.1h');
+    expect(over(40, [dayOver('2026-11-18', 0.5)]).note).toBe('Wed +0.5h');
   });
 
   it('shows hours to one decimal from exact minutes', () => {
@@ -130,59 +282,155 @@ describe('group by team', () => {
   });
 });
 
-describe('group by project (AC-02b)', () => {
-  it('totals each project per week and puts each resource beside their whole-week state', () => {
-    const groups = groupByProject(everyStateBoard());
+describe('group by project (AC-02b; schedule-effort-allocations T19)', () => {
+  it('groups the person rows by project with each person’s bars on it, and totals each week', () => {
+    const b = boardByPerson(everyStateBoard());
+    const groups = groupByProject(b.rows);
     const atlas = groups.find((g) => g.key === ATLAS.id);
-    expect(atlas?.totals).toEqual(['40h', '48h']);
-    expect(atlas?.rows.map((r) => r.row.employee.fullName)).toEqual([
+    if (!atlas) throw new Error('no Atlas group');
+    expect(projectWeekTotals(atlas, b.weeks)).toEqual(['40h', '48h']);
+    expect(atlas.rows.map((r) => r.row.employee.fullName)).toEqual([
       'Andrii Shevchenko',
       'Olena Kovalenko',
       'Taras Melnyk',
     ]);
-    const taras = atlas?.rows.find((r) => r.row.employee.fullName === 'Taras Melnyk');
-    expect(taras?.cells.map((c) => [c.hours, c.week.label, c.week.figure])).toEqual([
-      ['24h', 'Overbooked', '48/40'],
-      ['24h', 'Fully booked', '40/40'],
-    ]);
+    const taras = atlas.rows.find((r) => r.row.employee.fullName === 'Taras Melnyk');
+    expect(taras?.bars.map((bar) => bar.project.id)).toEqual([ATLAS.id]);
+    expect(taras?.leave).toEqual([]);
   });
 
-  it('puts all leave the viewer may not name into one «Away» group, after the projects (AC-29)', () => {
-    const b = board([
-      row(
-        1,
-        'Olena Kovalenko',
-        [cell(W47, 'partly-booked', 8, 40, 1), cell(W48, 'free', 0, 40)],
-        [allocation(null, [[W47, 8]], true)],
-      ),
-      row(
-        2,
-        'Taras Melnyk',
-        [cell(W47, 'partly-booked', 40, 40, 3), cell(W48, 'free', 0, 40)],
-        [allocation(COBALT, [[W47, 16]]), allocation(null, [[W47, 24]], true)],
-      ),
-    ]);
-    const groups = groupByProject(b);
+  it('puts all leave the viewer may not name into one «Away» group, after the projects (AC-21, AC-29)', () => {
+    const b = boardByPerson(
+      board([
+        row(
+          1,
+          'Olena Kovalenko',
+          [cell(W47, 'partly-booked', 8, 40, 1), cell(W48, 'free', 0, 40)],
+          [allocation(null, [[W47, 8]], true)],
+        ),
+        row(
+          2,
+          'Taras Melnyk',
+          [cell(W47, 'partly-booked', 40, 40, 3), cell(W48, 'free', 0, 40)],
+          [allocation(COBALT, [[W47, 16]]), allocation(null, [[W47, 24]], true)],
+        ),
+      ]),
+    );
+    const groups = groupByProject(b.rows);
     expect(groups.map((g) => g.name)).toEqual(['Cobalt billing', 'Away']);
     const away = groups[1];
-    expect(away?.type).toBeNull();
-    expect(away?.rows.map((r) => r.cells[0]?.away)).toEqual(['Away · 1d', 'Away · 3d']);
+    if (!away) throw new Error('no Away group');
+    expect(away.type).toBeNull();
+    expect(away.leave).toBe(true);
+    expect(away.rows.map((r) => [r.bars.length, r.leave.length])).toEqual([
+      [0, 1],
+      [0, 1],
+    ]);
     // Leave is not work: the group shows days away, not hours.
-    expect(away?.totals).toEqual(['4d away', '']);
+    expect(projectWeekTotals(away, b.weeks)).toEqual(['4d away', '']);
   });
 
   it('names leave projects for viewers who may see the leave type', () => {
-    const b = board([
-      row(
-        1,
-        'Olena Kovalenko',
-        [cell(W47, 'partly-booked', 8, 40, 1), cell(W48, 'free', 0, 40)],
-        [allocation(SICK, [[W47, 8]], true), allocation(ATLAS, [[W48, 8]])],
-      ),
-    ]);
-    expect(groupByProject(b).map((g) => [g.name, g.leave])).toEqual([
+    const b = boardByPerson(
+      board([
+        row(
+          1,
+          'Olena Kovalenko',
+          [cell(W47, 'partly-booked', 8, 40, 1), cell(W48, 'free', 0, 40)],
+          [allocation(SICK, [[W47, 8]], true), allocation(ATLAS, [[W48, 8]])],
+        ),
+      ]),
+    );
+    expect(groupByProject(b.rows).map((g) => [g.name, g.leave])).toEqual([
       ['Atlas CRM', false],
       ['Sick leave', true],
     ]);
+  });
+});
+
+describe('group by project with members (own-schedule-editing T12, AC-15)', () => {
+  const OLENA = '01933b8e-0000-7000-8000-000000000301';
+  const TARAS = '01933b8e-0000-7000-8000-000000000302';
+  const NOT_ON_BOARD = '01933b8e-0000-7000-8000-000000000399';
+  const free = [cell(W47, 'free', 0, 40), cell(W48, 'free', 0, 40)];
+  const quiet = () =>
+    boardByPerson(board([row(1, 'Olena Kovalenko', free), row(2, 'Taras Melnyk', free)]));
+  const project = (
+    p: { id: string; name: string; type: 'client' | 'leave' },
+    memberIds: string[],
+    closeDate: string | null = null,
+  ) => ({ ...p, closeDate, memberIds });
+  const shape = (groups: ReturnType<typeof groupByProject>) =>
+    groups.map((g) => [g.name, g.rows.map((r) => [r.row.employee.fullName, r.bars.length])]);
+
+  it('lists open projects with their members on empty rows when nothing is allocated', () => {
+    const b = quiet();
+    const groups = groupByProject(b.rows, {
+      from: b.from,
+      projects: [project(ATLAS, [TARAS, OLENA]), project(COBALT, [])],
+    });
+    // Cobalt has no member and no work: no group.
+    expect(shape(groups)).toEqual([
+      [
+        'Atlas CRM',
+        [
+          ['Olena Kovalenko', 0],
+          ['Taras Melnyk', 0],
+        ],
+      ],
+    ]);
+    expect(projectWeekTotals(groups[0] as never, b.weeks)).toEqual(['', '']);
+  });
+
+  it('draws a member only when they are a row of the board', () => {
+    const b = quiet();
+    const groups = groupByProject(b.rows, {
+      from: b.from,
+      projects: [project(ATLAS, [NOT_ON_BOARD]), project(COBALT, [NOT_ON_BOARD, TARAS])],
+    });
+    expect(shape(groups)).toEqual([['Cobalt billing', [['Taras Melnyk', 0]]]]);
+  });
+
+  it('keeps non-members with work, adds members without, and leaves totals as they were', () => {
+    const b = boardByPerson(
+      board([
+        row(1, 'Olena Kovalenko', free, [allocation(ATLAS, [[W47, 8]])]),
+        row(2, 'Taras Melnyk', free),
+      ]),
+    );
+    const groups = groupByProject(b.rows, { from: b.from, projects: [project(ATLAS, [TARAS])] });
+    expect(shape(groups)).toEqual([
+      [
+        'Atlas CRM',
+        [
+          ['Olena Kovalenko', 1],
+          ['Taras Melnyk', 0],
+        ],
+      ],
+    ]);
+    expect(projectWeekTotals(groups[0] as never, b.weeks)).toEqual(['8h', '']);
+  });
+
+  it('leaves out projects closed before the window, leave projects and, under a project filter, the others', () => {
+    const b = quiet();
+    const projects = [
+      project(ATLAS, [OLENA], '2026-11-15'),
+      project(COBALT, [OLENA]),
+      project(SICK, [TARAS]),
+    ];
+    expect(shape(groupByProject(b.rows, { from: b.from, projects }))).toEqual([
+      ['Cobalt billing', [['Olena Kovalenko', 0]]],
+    ]);
+    // Closing inside the window still counts as open in it.
+    const closingLater = [project(ATLAS, [OLENA], W48), project(COBALT, [TARAS])];
+    expect(
+      shape(groupByProject(b.rows, { from: b.from, projects: closingLater, project: ATLAS.id })),
+    ).toEqual([['Atlas CRM', [['Olena Kovalenko', 0]]]]);
+  });
+
+  it('has no group when there are neither members nor allocations', () => {
+    const b = quiet();
+    expect(groupByProject(b.rows, { from: b.from, projects: [project(ATLAS, [])] })).toEqual([]);
+    expect(groupByProject(b.rows)).toEqual([]);
   });
 });

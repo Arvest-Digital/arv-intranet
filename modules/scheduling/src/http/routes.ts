@@ -1,44 +1,68 @@
 import {
-  AllocationChange,
-  AllocationCreate,
   AllocationHistoryQuery,
   AllocationIdPath,
-  AllocationRemovalQuery,
+  AllocationTerms,
+  AllocationTermsChange,
+  AllocationTermsRemovalQuery,
   BoardQuery,
+  DayViewQuery,
   FreeListQuery,
+  GestureStepsQuery,
   ImportUpload,
+  LayoutPreviewQuery,
   LeaveBooking,
+  MyDayViewQuery,
   MyScheduleQuery,
+  MyTimelineQuery,
+  TimelineQuery,
 } from '@arv/contracts/scheduling';
 import { EmployeeId, ProjectId } from '@arv/kernel';
 import { type HttpEnv, runEffect, validate } from '@arv/platform/http';
 import { Effect, Option } from 'effect';
 import { Hono } from 'hono';
 import { changeAllocation, createAllocation, removeAllocation } from '../application/allocations';
+import type { AllocationSaved } from '../application/allocations/queue';
 import { boardQueryFrom, getBoard } from '../application/board';
-import type { AllocationChangedMeanwhile } from '../application/errors';
+import { getDayView } from '../application/day-view';
+import type {
+  AllocationChangedMeanwhile,
+  PastChangeNeedsConfirmation,
+} from '../application/errors';
 import { getFreeList } from '../application/free-list';
+import { getGestureOutcomes } from '../application/gesture-outcomes';
 import { type AllocationView, getAllocation, viewAllocation } from '../application/get-allocation';
 import { listAllocationHistory } from '../application/history';
 import { getImportStatus, importSpreadsheet } from '../application/import-commit';
+import { previewLayout } from '../application/layout-preview';
 import { bookLeave } from '../application/leave';
-import { getMySchedule } from '../application/my-schedule';
-import type { StoredAllocation } from '../application/ports';
+import { getMyDayView, getMySchedule, getMyTimeline } from '../application/my-schedule';
 import { withRefs } from '../application/refs';
+import { getTimeline } from '../application/timeline';
 import { AllocationId, type IsoDate } from '../domain/allocation';
-import type { OverbookingConfirmationRequired } from '../domain/errors';
+import {
+  dayWindowOutOfRange,
+  presentDayView,
+  presentMyDayView,
+  presentMyTimeline,
+  presentTimeline,
+} from './day-view-presenter';
 import {
   allocationVersionConflict,
+  changersOf,
   mapSchedulingErrors,
-  overbookingConfirmationRequired,
+  pastChangeNeedsConfirmation,
   presentAllocation,
   presentAllocationHistoryPage,
-  presentAllocationRemoval,
   presentBoard,
   presentFreeList,
+  presentGestureOutcomes,
   presentImportResult,
   presentImportStatus,
+  presentLayoutPreview,
   presentMySchedule,
+  presentRemovalResult,
+  presentSaveResult,
+  projectsOfWrites,
 } from './presenter';
 
 /** A query-string number as AC-05 reads it: blank or not a number is `NaN`, which fails the range. */
@@ -50,27 +74,48 @@ const allocationRefs = withRefs((allocation: AllocationView) => ({
   userIds: [allocation.lastChangedBy],
 }));
 
-/** A saved allocation as the writer may see it (leave type redacted, AC-29), as `Allocation`. */
-const presentSaved = (saved: StoredAllocation) =>
-  viewAllocation(saved).pipe(Effect.flatMap(allocationRefs), Effect.map(presentAllocation));
+/**
+ * A save's answer (`AllocationSaveResult`): the saved allocation as the writer may see it (leave
+ * type redacted, AC-29) and every other allocation the save moved, with their projects named.
+ */
+const presentSaved = (saved: AllocationSaved) =>
+  viewAllocation(saved.stored).pipe(
+    Effect.map((allocation) => ({ allocation, shifted: saved.shifted })),
+    Effect.flatMap(
+      withRefs((answer: { allocation: AllocationView; shifted: AllocationSaved['shifted'] }) => ({
+        employeeIds: [answer.allocation.employeeId],
+        userIds: [answer.allocation.lastChangedBy],
+        projectIds: projectsOfWrites(answer.shifted),
+      })),
+    ),
+    Effect.map(presentSaveResult),
+  );
 
-/** AC-07b: the current values and who changed them, redacted for the writer; nothing was saved. */
+/** AC-17: the current values and who changed them, redacted for the writer; nothing was saved. */
 const describeConflict = (error: AllocationChangedMeanwhile) =>
   viewAllocation(error.current).pipe(
     Effect.flatMap(allocationRefs),
     Effect.flatMap((current) => Effect.fail(allocationVersionConflict(current))),
   );
 
-/** AC-10, AC-15: the overbooked weeks and the work on leave days, with their projects named. */
-const describeOverbooking = (error: OverbookingConfirmationRequired) =>
-  withRefs((impact: OverbookingConfirmationRequired) => ({
-    projectIds: impact.workOnLeaveDays.map((c) => ProjectId.make(c.projectId)),
-  }))(error).pipe(Effect.flatMap((impact) => Effect.fail(overbookingConfirmationRequired(impact))));
+/** D-09, AC-06: every allocation the save would move, with its project named; nothing was saved. */
+const describePastChange = (error: PastChangeNeedsConfirmation) =>
+  withRefs((e: PastChangeNeedsConfirmation) => ({ projectIds: projectsOfWrites(e.affected) }))(
+    error,
+  ).pipe(Effect.flatMap((described) => Effect.fail(pastChangeNeedsConfirmation(described))));
+
+/** Every write failure a save answers with before the shared mapping. */
+const describeSaveFailures = {
+  AllocationChangedMeanwhile: describeConflict,
+  PastChangeNeedsConfirmation: describePastChange,
+};
 
 /**
  * Scheduling read views and allocation writes (openapi.yaml `/scheduling/*`, US-01 to US-06).
- * Writes require `scheduling:edit-allocations`, checked first on this request (AC-12, AC-14); a
- * save that overbooks answers `ConfirmationRequired` until re-sent with `confirm: true` (ADR-0010). The board, the
+ * Writes require `scheduling:edit-allocations`, checked first on this request (AC-12, AC-14); work
+ * is saved by start + estimate through the person's queue, and a save that touches days before
+ * today answers `ConfirmationRequired` until re-sent with `confirmPast: true`
+ * (schedule-effort-allocations D-09, AC-06). The board, the
  * free list, an allocation and its history require `scheduling:view-whole-board` or
  * `scheduling:edit-allocations` (AC-03, AC-12b); my schedule only a login linked to an employee
  * record (AC-18). Each query checks access first and redacts before the presenter sees the result
@@ -86,7 +131,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
         Effect.flatMap(
           withRefs((board) => ({
             teamIds: board.rows.map((row) => row.teamId),
-            userIds: board.rows.flatMap((row) => row.allocations.map((a) => a.lastChangedBy)),
+            userIds: board.rows.flatMap(changersOf),
           })),
         ),
         Effect.map(presentBoard),
@@ -119,7 +164,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
         Effect.flatMap(
           withRefs((mine) => ({
             teamIds: [mine.teamId],
-            userIds: mine.allocations.map((a) => a.lastChangedBy),
+            userIds: changersOf(mine),
           })),
         ),
         Effect.map(presentMySchedule),
@@ -127,6 +172,122 @@ export const schedulingRoutes = new Hono<HttpEnv>()
       ),
     ),
   )
+  // The day view (schedule-daily-view S1, ADR-0005): 1 to 4 weeks by day, redacted by the query.
+  .get('/scheduling/day-view', validate('query', DayViewQuery), (c) =>
+    runEffect(
+      c,
+      getDayView(boardQueryFrom(c.req.valid('query'))).pipe(
+        Effect.flatMap(
+          withRefs((view) => ({
+            teamIds: view.rows.map((row) => row.teamId),
+            userIds: view.rows.flatMap(changersOf),
+          })),
+        ),
+        Effect.map(presentDayView),
+        Effect.catchTag('DayWindowOutOfRange', (error) => Effect.fail(dayWindowOutOfRange(error))),
+        mapSchedulingErrors,
+      ),
+    ),
+  )
+  .get('/scheduling/my-schedule/day-view', validate('query', MyDayViewQuery), (c) =>
+    runEffect(
+      c,
+      getMyDayView(c.req.valid('query')).pipe(
+        Effect.flatMap(
+          withRefs((mine) => ({
+            teamIds: [mine.row.teamId],
+            userIds: changersOf(mine.row),
+          })),
+        ),
+        Effect.map(presentMyDayView),
+        Effect.catchTag('DayWindowOutOfRange', (error) => Effect.fail(dayWindowOutOfRange(error))),
+        mapSchedulingErrors,
+      ),
+    ),
+  )
+  // The timeline (schedule-daily-view S3, ADR-0005): one day at its times, redacted by the query.
+  .get('/scheduling/timeline', validate('query', TimelineQuery), (c) => {
+    const { date, ...filters } = c.req.valid('query');
+    return runEffect(
+      c,
+      getTimeline({ date, ...boardQueryFrom(filters) }).pipe(
+        Effect.flatMap(
+          withRefs((timeline) => ({
+            teamIds: timeline.rows.map((row) => row.teamId),
+            userIds: timeline.rows.flatMap(changersOf),
+          })),
+        ),
+        Effect.map(presentTimeline),
+        Effect.catchTag('DayWindowOutOfRange', (error) => Effect.fail(dayWindowOutOfRange(error))),
+        mapSchedulingErrors,
+      ),
+    );
+  })
+  .get('/scheduling/my-schedule/timeline', validate('query', MyTimelineQuery), (c) =>
+    runEffect(
+      c,
+      getMyTimeline(c.req.valid('query')).pipe(
+        Effect.flatMap(
+          withRefs((mine) => ({ teamIds: [mine.row.teamId], userIds: changersOf(mine.row) })),
+        ),
+        Effect.map(presentMyTimeline),
+        Effect.catchTag('DayWindowOutOfRange', (error) => Effect.fail(dayWindowOutOfRange(error))),
+        mapSchedulingErrors,
+      ),
+    ),
+  )
+  // The gesture outcome table with the ripple, per view scale (schedule-effort-allocations
+  // ADR-0003, T10): fetched once per gesture.
+  .get(
+    '/scheduling/allocations/:allocationId/gesture-outcomes',
+    validate('param', AllocationIdPath),
+    validate('query', GestureStepsQuery),
+    (c) => {
+      const { kind, scale, from, weeks } = c.req.valid('query');
+      return runEffect(
+        c,
+        getGestureOutcomes(AllocationId.make(c.req.valid('param').allocationId), {
+          kind,
+          scale,
+          ...(from === undefined ? {} : { from: from as IsoDate }),
+          ...(weeks === undefined ? {} : { weeks }),
+        }).pipe(
+          Effect.flatMap(
+            withRefs((table) => ({
+              projectIds: table.positions.flatMap((position) => projectsOfWrites(position.shifted)),
+            })),
+          ),
+          Effect.map(presentGestureOutcomes),
+          Effect.catchTag('DayWindowOutOfRange', (error) =>
+            Effect.fail(dayWindowOutOfRange(error)),
+          ),
+          mapSchedulingErrors,
+        ),
+      );
+    },
+  )
+  // The allocation form's computed end before saving (AC-01; open question 13, 2026-12-03).
+  .get('/scheduling/layout-preview', validate('query', LayoutPreviewQuery), (c) => {
+    const query = c.req.valid('query');
+    return runEffect(
+      c,
+      previewLayout({
+        startsOn: query.startsOn as IsoDate,
+        startsAtMinute: query.startsAtMinute,
+        estimateMinutes: query.estimateMinutes,
+        ...('allocationId' in query
+          ? { allocationId: AllocationId.make(query.allocationId) }
+          : {
+              employeeId: EmployeeId.make(query.employeeId),
+              projectId: ProjectId.make(query.projectId),
+            }),
+      }).pipe(
+        Effect.flatMap(withRefs((preview) => ({ projectIds: projectsOfWrites(preview.shifted) }))),
+        Effect.map(presentLayoutPreview),
+        mapSchedulingErrors,
+      ),
+    );
+  })
   .get('/scheduling/allocations/:allocationId', validate('param', AllocationIdPath), (c) =>
     runEffect(
       c,
@@ -137,19 +298,21 @@ export const schedulingRoutes = new Hono<HttpEnv>()
       ),
     ),
   )
-  .post('/scheduling/allocations', validate('json', AllocationCreate), (c) => {
+  .post('/scheduling/allocations', validate('json', AllocationTerms), (c) => {
     const body = c.req.valid('json');
     return runEffect(
       c,
       createAllocation({
-        ...body,
         employeeId: EmployeeId.make(body.employeeId),
         projectId: ProjectId.make(body.projectId),
         startsOn: body.startsOn as IsoDate,
-        endsOn: body.endsOn as IsoDate,
+        startsAtMinute: body.startsAtMinute,
+        estimateMinutes: body.estimateMinutes,
+        title: body.title ?? null,
+        ...(body.confirmPast === undefined ? {} : { confirmPast: body.confirmPast }),
       }).pipe(
         Effect.flatMap(presentSaved),
-        Effect.catchTag('OverbookingConfirmationRequired', describeOverbooking),
+        Effect.catchTag('PastChangeNeedsConfirmation', describePastChange),
         mapSchedulingErrors,
       ),
       201,
@@ -158,7 +321,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
   .patch(
     '/scheduling/allocations/:allocationId',
     validate('param', AllocationIdPath),
-    validate('json', AllocationChange),
+    validate('json', AllocationTermsChange),
     (c) => {
       const { startsOn, endsOn, ...rest } = c.req.valid('json');
       return runEffect(
@@ -169,10 +332,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
           ...(endsOn === undefined ? {} : { endsOn: endsOn as IsoDate }),
         }).pipe(
           Effect.flatMap(presentSaved),
-          Effect.catchTags({
-            AllocationChangedMeanwhile: describeConflict,
-            OverbookingConfirmationRequired: describeOverbooking,
-          }),
+          Effect.catchTags(describeSaveFailures),
           mapSchedulingErrors,
         ),
       );
@@ -181,33 +341,41 @@ export const schedulingRoutes = new Hono<HttpEnv>()
   .delete(
     '/scheduling/allocations/:allocationId',
     validate('param', AllocationIdPath),
-    validate('query', AllocationRemovalQuery),
-    (c) =>
-      runEffect(
+    validate('query', AllocationTermsRemovalQuery),
+    (c) => {
+      const { version, confirmPast } = c.req.valid('query');
+      return runEffect(
         c,
         removeAllocation(
           AllocationId.make(c.req.valid('param').allocationId),
-          c.req.valid('query').version,
+          version,
+          confirmPast,
         ).pipe(
-          Effect.map(presentAllocationRemoval),
-          Effect.catchTag('AllocationChangedMeanwhile', describeConflict),
+          Effect.flatMap(
+            withRefs((removed) => ({ projectIds: projectsOfWrites(removed.shifted) })),
+          ),
+          Effect.map(presentRemovalResult),
+          Effect.catchTags(describeSaveFailures),
           mapSchedulingErrors,
         ),
-      ),
+      );
+    },
   )
+  // Leave keeps its body; `confirm` is ignored (work flows around leave, D-11, D-16). Booking days
+  // before today is confirmed like a work save (`confirmPast`, ADR-0003 «Drop»).
   .post('/scheduling/leave', validate('json', LeaveBooking), (c) => {
     const body = c.req.valid('json');
     return runEffect(
       c,
       bookLeave({
-        ...body,
         employeeId: EmployeeId.make(body.employeeId),
         projectId: ProjectId.make(body.projectId),
         startsOn: body.startsOn as IsoDate,
         endsOn: body.endsOn as IsoDate,
+        ...(body.confirmPast === undefined ? {} : { confirmPast: body.confirmPast }),
       }).pipe(
         Effect.flatMap(presentSaved),
-        Effect.catchTag('OverbookingConfirmationRequired', describeOverbooking),
+        Effect.catchTag('PastChangeNeedsConfirmation', describePastChange),
         mapSchedulingErrors,
       ),
       201,

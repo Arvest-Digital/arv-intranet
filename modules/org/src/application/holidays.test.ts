@@ -2,10 +2,9 @@ import { Actor, CurrentActor, PermissionDenied, Today, Unauthenticated } from '@
 import { Effect, Either, Layer, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 import {
-  CapacityConfirmationRequired,
   DuplicateHolidayDate,
-  type OverbookedWeek,
   PublicHolidayNotFound,
+  ReflowConfirmationRequired,
 } from '../domain/errors';
 import { HolidayName, PublicHolidayId } from '../domain/public-holiday';
 import { MANAGE_EMPLOYEE_RECORDS, MANAGE_HOLIDAY_LIST } from '../permissions';
@@ -37,62 +36,67 @@ const run = <A, E>(fakes: OrgFakes, actor: Actor, effect: Effect.Effect<A, E, Or
 /** A Monday holiday (AC-27). */
 const monday = { holidayDate: '2026-12-07', name: holidayName('Company day') } as const;
 
-/** The full-timer's week that the Monday would overbook, as scheduling would report it. */
-const overbooked: ReadonlyArray<OverbookedWeek> = [
-  { employeeId: unknownId, weekStart: '2026-12-07', overMinutes: 240 },
-];
+/** What scheduling would report the Monday moves. */
+const moves = { allocations: 5, people: 2 };
 
 describe('public holidays (AC-27, AC-28)', () => {
-  it('adds a holiday that overbooks nothing, after asking the capacity check', async () => {
+  it('adds a holiday that moves nothing, then has scheduling apply it by the user (T09)', async () => {
     const { fakes, actor } = setup();
     const result = await run(fakes, actor, addPublicHoliday(monday));
     expect(Either.getOrThrow(result)).toMatchObject({
       holidayDate: '2026-12-07',
       name: 'Company day',
     });
-    expect(fakes.impact.holidayDates).toEqual(['2026-12-07']);
+    const change = { kind: 'holiday_added', holidayDate: '2026-12-07' };
+    expect(fakes.reflow.previews).toEqual([change]);
+    expect(fakes.reflow.applied).toEqual([{ change, changedBy: actor.id }]);
   });
 
-  it('asks to confirm when the holiday would overbook a week, then saves on confirm (AC-19c)', async () => {
+  it('asks to confirm what the holiday moves, then saves and reflows on confirm (T09)', async () => {
     const { fakes, actor } = setup();
-    fakes.impact.weeks = overbooked;
+    fakes.reflow.moves = moves;
 
     const warned = await run(fakes, actor, addPublicHoliday(monday));
-    expect(warned).toEqual(
-      Either.left(new CapacityConfirmationRequired({ overbookedWeeks: [overbooked[0]!] })),
-    );
+    expect(warned).toEqual(Either.left(new ReflowConfirmationRequired(moves)));
     expect(fakes.listsSnapshot().holidays).toEqual([]);
+    expect(fakes.reflow.applied).toEqual([]);
 
-    // The client re-sends the same request with confirm; the warning is not recomputed.
-    const callsBefore = fakes.impact.calls;
+    // The client re-sends the same request with confirm; the preview is not recomputed.
+    const previewsBefore = fakes.reflow.previews.length;
     const saved = await run(fakes, actor, addPublicHoliday({ ...monday, confirm: true }));
     expect(Either.getOrThrow(saved).holidayDate).toBe('2026-12-07');
-    expect(fakes.impact.calls).toBe(callsBefore);
+    expect(fakes.reflow.previews).toHaveLength(previewsBefore);
+    expect(fakes.reflow.applied).toHaveLength(1);
     expect(fakes.listsSnapshot().holidays).toHaveLength(1);
   });
 
-  it('refuses a date already on the list before any warning', async () => {
+  it('refuses a date already on the list before any preview', async () => {
     const { fakes, actor } = setup();
     fakes.seedHoliday('2026-12-07', 'Already there');
-    fakes.impact.weeks = overbooked;
+    fakes.reflow.moves = moves;
 
     const result = await run(fakes, actor, addPublicHoliday(monday));
     expect(result).toEqual(Either.left(new DuplicateHolidayDate({ holidayDate: '2026-12-07' })));
-    expect(fakes.impact.calls).toBe(0);
+    expect(fakes.reflow.previews).toEqual([]);
+    expect(fakes.reflow.applied).toEqual([]);
   });
 
-  it('removes a holiday without a warning, and reports one that is gone', async () => {
+  it('removes a holiday without a warning, reflowing from its date, and reports one that is gone', async () => {
     const { fakes, actor } = setup();
     const holiday = fakes.seedHoliday('2026-12-07', 'Company day');
-    fakes.impact.weeks = overbooked;
+    fakes.reflow.moves = moves;
 
     expect(Either.isRight(await run(fakes, actor, removePublicHoliday(holiday.id)))).toBe(true);
     expect(fakes.listsSnapshot().holidays).toEqual([]);
-    expect(fakes.impact.calls).toBe(0);
+    expect(fakes.reflow.previews).toEqual([]);
+    expect(fakes.reflow.applied).toEqual([
+      { change: { kind: 'holiday_removed', holidayDate: '2026-12-07' }, changedBy: actor.id },
+    ]);
 
     expect(await run(fakes, actor, removePublicHoliday(holiday.id))).toEqual(
       Either.left(new PublicHolidayNotFound({ id: holiday.id })),
     );
+    expect(fakes.reflow.applied).toHaveLength(1);
   });
 
   describe('without org:manage-holiday-list (AC-28)', () => {
@@ -116,7 +120,8 @@ describe('public holidays (AC-27, AC-28)', () => {
         Either.left(new PermissionDenied({ permission: MANAGE_HOLIDAY_LIST })),
       );
       expect(fakes.listsSnapshot()).toEqual(before);
-      expect(fakes.impact.calls).toBe(0);
+      expect(fakes.reflow.previews).toEqual([]);
+      expect(fakes.reflow.applied).toEqual([]);
     });
 
     it.each(probes)('%s answers Unauthenticated for an anonymous caller', async (_, make) => {

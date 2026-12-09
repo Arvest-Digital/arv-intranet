@@ -2,30 +2,47 @@ import type { OrgRoutes, ProjectsRoutes, SchedulingRoutes } from '@arv/api';
 import { TeamPage } from '@arv/contracts/org';
 import { ProjectPage } from '@arv/contracts/projects';
 import {
-  Allocation,
-  type AllocationChange,
-  type AllocationCreate,
   type AllocationHistoryEntry,
   AllocationHistoryPage,
-  AllocationRemoval,
-  Board,
+  AllocationRemovalResult,
+  AllocationSaveResult,
+  type AllocationTerms,
+  type AllocationTermsChange,
+  BoardByPerson,
+  DayViewByPerson,
   FreeList,
+  type GestureScale,
+  type GestureStepKind,
+  GestureStepTable,
   ImportResult,
   ImportStatus,
+  LayoutPreview,
   type LeaveBooking,
-  MySchedule,
+  MyDayViewByPerson,
+  MyScheduleByPerson,
+  MyTimelineByPerson,
+  TimelineByPerson,
 } from '@arv/contracts/scheduling';
 import { PAGE_LIMIT_MAX } from '@arv/contracts/shared';
 import { Schema } from 'effect';
 import { hc } from 'hono/client';
 import { API_BASE_URL, type ApiResult, bindingFetch, failure } from '../../shared/lib/api.server';
 import type { BoardParams, FilterOption, FreeParams } from './board';
+import type { TimelineParams } from './timeline';
 
-const decodeBoard = Schema.decodeUnknownSync(Board);
+// The schedule reads answer person rows (schedule-effort-allocations T12). The weeks board (T16),
+// the day view (T17), the timeline (T18) and the own schedule (T20) read them as they come; the
+// by-project groupings of the board and the day view regroup the same rows (T19).
+const decodeBoard = Schema.decodeUnknownSync(BoardByPerson);
+const decodeDayView = Schema.decodeUnknownSync(DayViewByPerson);
+const decodeTimeline = Schema.decodeUnknownSync(TimelineByPerson);
 const decodeFreeList = Schema.decodeUnknownSync(FreeList);
-const decodeMySchedule = Schema.decodeUnknownSync(MySchedule);
-const decodeAllocation = Schema.decodeUnknownSync(Allocation);
-const decodeRemoval = Schema.decodeUnknownSync(AllocationRemoval);
+const decodeMySchedule = Schema.decodeUnknownSync(MyScheduleByPerson);
+const decodeSaveResult = Schema.decodeUnknownSync(AllocationSaveResult);
+const decodeRemoval = Schema.decodeUnknownSync(AllocationRemovalResult);
+const decodeGestureSteps = Schema.decodeUnknownSync(GestureStepTable);
+const decodeLayoutPreview = Schema.decodeUnknownSync(LayoutPreview);
+
 const decodeHistoryPage = Schema.decodeUnknownSync(AllocationHistoryPage);
 const decodeImportStatus = Schema.decodeUnknownSync(ImportStatus);
 const decodeImportResult = Schema.decodeUnknownSync(ImportResult);
@@ -74,7 +91,7 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
      * redacted for the viewer (AC-22, AC-29). Without view-whole-board or edit-allocations it
      * answers 403 (AC-03); a window out of range answers 400.
      */
-    async getBoard(params: BoardParams): Promise<ApiResult<Board>> {
+    async getBoard(params: BoardParams): Promise<ApiResult<BoardByPerson>> {
       const res = await scheduling.scheduling.board.$get({
         query: {
           ...(params.from ? { from: params.from } : {}),
@@ -85,6 +102,46 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
       });
       if (!res.ok) return failure(res, 'Could not load the schedule');
       return { ok: true, value: decodeBoard(await res.json()) };
+    },
+
+    /**
+     * The board by day (schedule-daily-view AC-01, ADR-0001): 1 to 4 weeks of day columns from the
+     * week of `from`, narrowed by team and / or project, redacted for the viewer (AC-05). Another
+     * number of weeks or a window past 12 months back or 52 weeks ahead answers 400
+     * `scheduling.window_out_of_range` (AC-03); without view-whole-board or edit-allocations 403
+     * (AC-04).
+     */
+    async getDayView(params: BoardParams): Promise<ApiResult<DayViewByPerson>> {
+      const res = await scheduling.scheduling['day-view'].$get({
+        query: {
+          ...(params.from ? { from: params.from } : {}),
+          weeks: params.weeks,
+          ...(params.team ? { teamId: params.team } : {}),
+          ...(params.project ? { projectId: params.project } : {}),
+        },
+      });
+      if (!res.ok) return failure(res, 'Could not load the day view');
+      return { ok: true, value: decodeDayView(await res.json()) };
+    },
+
+    /**
+     * One day on the timeline (schedule-daily-view AC-21, flow 10), one row per resource, narrowed
+     * by team and / or project, redacted for the viewer (AC-29). A date past 12 months back or 52
+     * weeks ahead answers 400 `scheduling.window_out_of_range` with the day view's explanation;
+     * without view-whole-board or edit-allocations 403.
+     */
+    async getTimeline(
+      params: TimelineParams & { readonly date: string },
+    ): Promise<ApiResult<TimelineByPerson>> {
+      const res = await scheduling.scheduling.timeline.$get({
+        query: {
+          date: params.date,
+          ...(params.team ? { teamId: params.team } : {}),
+          ...(params.project ? { projectId: params.project } : {}),
+        },
+      });
+      if (!res.ok) return failure(res, 'Could not load the timeline');
+      return { ok: true, value: decodeTimeline(await res.json()) };
     },
 
     /**
@@ -106,7 +163,7 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
     async getMySchedule(window: {
       readonly from: string | null;
       readonly weeks: number;
-    }): Promise<ApiResult<MySchedule>> {
+    }): Promise<ApiResult<MyScheduleByPerson>> {
       const res = await scheduling.scheduling['my-schedule'].$get({
         query: { ...(window.from ? { from: window.from } : {}), weeks: window.weeks },
       });
@@ -115,55 +172,105 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
     },
 
     /**
-     * Allocates a resource to an open project (AC-07). A save that overbooks answers 409
-     * `ConfirmationRequired` until re-sent with `confirm: true` (AC-10, ADR-0010); broken rules
-     * answer 400 with `details.rules` (AC-09, AC-13); a closed project 409 (AC-11); no
-     * edit-allocations 403 (AC-12).
+     * Creates a work allocation by start + estimate (schedule-effort-allocations AC-01): the
+     * answer names every allocation the person's queue moved. A create touching days before today
+     * answers 409 `past_change_needs_confirmation` until re-sent with `confirmPast: true` (AC-06);
+     * broken rules 400 with `details.rules`; a closed project 409; no edit-allocations 403.
      */
-    async createAllocation(body: AllocationCreate): Promise<ApiResult<Allocation>> {
+    async createAllocation(body: AllocationTerms): Promise<ApiResult<AllocationSaveResult>> {
       const res = await scheduling.scheduling.allocations.$post({ json: body });
       if (!res.ok) return failure(res, 'Could not save the allocation');
-      return { ok: true, value: decodeAllocation(await res.json()) };
+      return { ok: true, value: decodeSaveResult(await res.json()) };
     },
 
     /**
-     * Changes an allocation from today on (AC-09b) at the version it was opened at; a stale
-     * version answers 409 `version_conflict` with the current values (AC-07b).
+     * Changes an allocation at the version it was opened at: work by start, estimate and title,
+     * leave by its days; a stale version answers 409 `version_conflict` with the current values
+     * (AC-17), a past change 409 `past_change_needs_confirmation` (AC-06).
      */
     async changeAllocation(
       allocationId: string,
-      body: AllocationChange,
-    ): Promise<ApiResult<Allocation>> {
+      body: AllocationTermsChange,
+    ): Promise<ApiResult<AllocationSaveResult>> {
       const res = await scheduling.scheduling.allocations[':allocationId'].$patch({
         param: { allocationId },
         json: body,
       });
       if (!res.ok) return failure(res, 'Could not save the allocation');
-      return { ok: true, value: decodeAllocation(await res.json()) };
+      return { ok: true, value: decodeSaveResult(await res.json()) };
     },
 
-    /** Ends a started allocation yesterday, or deletes one that has not started (AC-07a, AC-09b). */
+    /**
+     * Every position one move or right-edge drag of an allocation can reach in the view's window
+     * at the view's step, with the neighbours it shifts and what letting go there would do
+     * (schedule-effort-allocations ADR-0003), fetched once at gesture start. Without
+     * edit-allocations 403; a window outside the scale's limits 400.
+     */
+    async getGestureOutcomes(
+      allocationId: string,
+      query: {
+        readonly kind: GestureStepKind;
+        readonly scale: GestureScale;
+        readonly from: string;
+        readonly weeks: number;
+      },
+    ): Promise<ApiResult<GestureStepTable>> {
+      const res = await scheduling.scheduling.allocations[':allocationId']['gesture-outcomes'].$get(
+        { param: { allocationId }, query },
+      );
+      if (!res.ok) return failure(res, 'Could not work out where the allocation can go');
+      return { ok: true, value: decodeGestureSteps(await res.json()) };
+    },
+
+    /**
+     * What saving the allocation form would do, before saving (schedule-effort-allocations AC-01):
+     * the computed end and what would move — for a new allocation of a person on a project, or a
+     * change of one (`allocationId`). Broken rules answer 400 as the save does.
+     */
+    async getLayoutPreview(
+      query: {
+        readonly startsOn: string;
+        readonly startsAtMinute: number;
+        readonly estimateMinutes: number;
+      } & (
+        | { readonly employeeId: string; readonly projectId: string }
+        | { readonly allocationId: string }
+      ),
+    ): Promise<ApiResult<LayoutPreview>> {
+      const res = await scheduling.scheduling['layout-preview'].$get({
+        query: {
+          ...query,
+          startsAtMinute: String(query.startsAtMinute),
+          estimateMinutes: String(query.estimateMinutes),
+        },
+      });
+      if (!res.ok) return failure(res, 'Could not work out where the allocation would end');
+      return { ok: true, value: decodeLayoutPreview(await res.json()) };
+    },
+
+    /** Removes an allocation whole; the chain behind it is pulled back (AC-05, AC-06). */
     async removeAllocation(
       allocationId: string,
       version: number,
-    ): Promise<ApiResult<AllocationRemoval>> {
+      confirmPast = false,
+    ): Promise<ApiResult<AllocationRemovalResult>> {
       const res = await scheduling.scheduling.allocations[':allocationId'].$delete({
         param: { allocationId },
-        query: { version: String(version) },
+        query: { version: String(version), ...(confirmPast ? { confirmPast: true } : {}) },
       });
       if (!res.ok) return failure(res, 'Could not remove the allocation');
       return { ok: true, value: decodeRemoval(await res.json()) };
     },
 
     /**
-     * Books whole working days of leave on an open leave-type project (AC-15). Work on the leave
-     * days answers 409 `ConfirmationRequired` with `workOnLeaveDays` until re-sent with
-     * `confirm: true`; a work project answers 400 `not_a_leave_project`.
+     * Books whole working days of leave on an open leave-type project (AC-15); work flows around
+     * it (schedule-effort-allocations D-11). Days before today answer 409 `ConfirmationRequired`
+     * until re-sent with `confirmPast: true`; a work project answers 400 `not_a_leave_project`.
      */
-    async bookLeave(body: LeaveBooking): Promise<ApiResult<Allocation>> {
+    async bookLeave(body: LeaveBooking): Promise<ApiResult<AllocationSaveResult>> {
       const res = await scheduling.scheduling.leave.$post({ json: body });
       if (!res.ok) return failure(res, 'Could not book the leave');
-      return { ok: true, value: decodeAllocation(await res.json()) };
+      return { ok: true, value: decodeSaveResult(await res.json()) };
     },
 
     /**
@@ -222,7 +329,9 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
 
     /**
      * Every project, for the project filter (AC-02). The api leaves leave projects out for viewers
-     * without see-leave-reasons (AC-29).
+     * without see-leave-reasons (AC-29). Each comes with its close date and its members' ids, so
+     * the board by project lists the projects open in the window with their members
+     * (own-schedule-editing T12, AC-15).
      */
     listProjects(): Promise<ApiResult<ReadonlyArray<FilterOption>>> {
       return everyPage(async (after) => {
@@ -233,10 +342,61 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
           ok: true,
           value: {
             ...page,
-            items: page.items.map(({ id, name, type, status }) => ({ id, name, type, status })),
+            items: page.items.map(({ id, name, type, status, closeDate, memberIds }) => ({
+              id,
+              name,
+              type,
+              status,
+              closeDate,
+              memberIds,
+            })),
           },
         };
       });
     },
   };
+}
+
+const decodeMyDayView = Schema.decodeUnknownSync(MyDayViewByPerson);
+
+/**
+ * The signed-in user's own schedule by day for 1 to 4 weeks (schedule-daily-view AC-12, flow 8):
+ * their days, overbooked days and own leave type, read only. A login not linked to an employee
+ * record answers 404 `scheduling.not_a_resource` (AC-04); a window outside 1–4 weeks or the board's
+ * limits answers 400 `scheduling.window_out_of_range`.
+ */
+export async function getMyDayView(
+  api: Fetcher,
+  sessionToken: string | null,
+  window: { readonly from: string | null; readonly weeks: number },
+): Promise<ApiResult<MyDayViewByPerson>> {
+  const scheduling = hc<SchedulingRoutes>(API_BASE_URL, {
+    fetch: bindingFetch(api, sessionToken),
+  });
+  const res = await scheduling.scheduling['my-schedule']['day-view'].$get({
+    query: { ...(window.from ? { from: window.from } : {}), weeks: window.weeks },
+  });
+  if (!res.ok) return failure(res, 'Could not load your schedule');
+  return { ok: true, value: decodeMyDayView(await res.json()) };
+}
+
+const decodeMyTimeline = Schema.decodeUnknownSync(MyTimelineByPerson);
+
+/**
+ * The signed-in user's own day on the timeline (schedule-daily-view AC-30, flow 10 own branch):
+ * their working hours, blocks at their times, overlaps and overbooking, own leave type kept, read
+ * only. A login not linked to an employee record answers 404 `scheduling.not_a_resource`; a date
+ * past 12 months back or 52 weeks ahead answers 400 `scheduling.window_out_of_range`.
+ */
+export async function getMyTimeline(
+  api: Fetcher,
+  sessionToken: string | null,
+  date: string,
+): Promise<ApiResult<MyTimelineByPerson>> {
+  const scheduling = hc<SchedulingRoutes>(API_BASE_URL, {
+    fetch: bindingFetch(api, sessionToken),
+  });
+  const res = await scheduling.scheduling['my-schedule'].timeline.$get({ query: { date } });
+  if (!res.ok) return failure(res, 'Could not load your timeline');
+  return { ok: true, value: decodeMyTimeline(await res.json()) };
 }

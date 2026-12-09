@@ -8,7 +8,7 @@ files_hint: ["apps/web/app/features/scheduling/components/day-grid.tsx", "apps/w
 owner: "TBD lead"
 estimate: "M"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T10 — Open the existing forms from the day view: select a day range to prefill, click a bar to edit, read-only details for viewers

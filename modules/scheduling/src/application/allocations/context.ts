@@ -2,18 +2,15 @@ import { Actor, CurrentActor, type EmployeeId, type ProjectId, Unauthenticated }
 import { OrgApi, type ResourceTerms } from '@arv/org';
 import { type ProjectInfo, ProjectsApi } from '@arv/projects';
 import { Effect, Option } from 'effect';
-import type { AllocationId, BookingContext, IsoDate } from '../../domain/allocation';
-import { addDays, type EmploymentTerms, type Holidays, isoWeekStart } from '../../domain/capacity';
+import type { BookingContext, IsoDate } from '../../domain/allocation';
 import {
-  EmployeeRecordNotFound,
-  type OverbookedWeek,
-  OverbookingConfirmationRequired,
-  ProjectNotFound,
-  type WorkOnLeaveDays,
-} from '../../domain/errors';
-import type { AllocationImpact } from '../../domain/overbooking';
-import type { ResourceSchedule } from '../../domain/weekly-figures';
-import { type AllocationInWindow, AllocationRepository } from '../ports';
+  addDays,
+  type EmploymentTerms,
+  type Holidays,
+  isoWeekStart,
+  type ScheduleTerms,
+} from '../../domain/capacity';
+import { EmployeeRecordNotFound, ProjectNotFound } from '../../domain/errors';
 
 /** The signed-in user a write is stamped with («last changed by», AC-07). */
 export const changedBy = Effect.flatMap(
@@ -43,12 +40,16 @@ export const weeksAround = (dates: ReadonlyArray<IsoDate>) => {
   return { from: isoWeekStart(first), to: addDays(isoWeekStart(last), 6) };
 };
 
-/** The terms capacity is computed from, out of a resource the org facade handed over. */
-export const termsOf = (resource: ResourceTerms): EmploymentTerms => ({
+/**
+ * The terms capacity is computed from, out of a resource the org facade handed over, with the
+ * reserve overbooking is judged with (working-day-lunch ADR-0001 C2).
+ */
+export const termsOf = (resource: ResourceTerms): ScheduleTerms => ({
   contractMinutes: resource.contractMinutes,
   workingDays: resource.workingDays,
   employmentStart: resource.employmentStart,
   employmentEnd: resource.employmentEnd,
+  reserveMinutes: resource.reserveMinutes,
 });
 
 /** A resource as an allocation command checks it: its terms and the holidays of the window. */
@@ -84,61 +85,5 @@ export const bookingContext = (
 ): BookingContext => ({
   today,
   employment: { startsOn: facts.terms.employmentStart, endsOn: facts.terms.employmentEnd },
-  workingDaysPerWeek: new Set(facts.terms.workingDays).size,
   projectCloseDate: project.closeDate,
 });
-
-/** An allocation as the overbooking check sees it; `id` is null for one not created yet. */
-export interface PlannedAllocation {
-  readonly id: AllocationId | null;
-  readonly projectId: ProjectId;
-  readonly segments: AllocationInWindow['segments'];
-}
-
-/**
- * The resource's schedule over `window`: its terms and its allocations there, without `exceptId`
- * (the allocation being changed).
- */
-export const loadSchedule = (
-  employeeId: EmployeeId,
-  window: { from: IsoDate; to: IsoDate },
-  facts: ResourceFacts,
-  exceptId: AllocationId | null,
-) =>
-  Effect.gen(function* () {
-    const allocations = yield* AllocationRepository;
-    const inWindow = yield* allocations.listInWindow(window, { employeeIds: [employeeId] });
-    const schedule: ResourceSchedule<PlannedAllocation> = {
-      terms: facts.terms,
-      allocations: inWindow.filter((a) => a.id !== exceptId),
-    };
-    return schedule;
-  });
-
-/**
- * AC-10, AC-15: fails `OverbookingConfirmationRequired` when the impact is not empty, unless the
- * user confirmed. The confirmed request has recomputed it on fresh data (ADR-0010).
- */
-export const requireConfirmation = (
-  impact: AllocationImpact<PlannedAllocation>,
-  confirm: boolean | undefined,
-): Effect.Effect<void, OverbookingConfirmationRequired> => {
-  if (confirm === true) return Effect.void;
-  if (impact.overbookedWeeks.length === 0 && impact.workOnLeaveDays.length === 0) {
-    return Effect.void;
-  }
-  const overbookedWeeks: ReadonlyArray<OverbookedWeek> = impact.overbookedWeeks.map((week) => ({
-    weekStart: week.weekStart,
-    capacity: week.capacity,
-    allocated: week.allocated,
-    over: week.over,
-  }));
-  const workOnLeaveDays: ReadonlyArray<WorkOnLeaveDays> = impact.workOnLeaveDays.map(
-    ({ allocation, days }) => ({
-      allocationId: allocation.id,
-      projectId: allocation.projectId,
-      days: days as [IsoDate, ...IsoDate[]],
-    }),
-  );
-  return Effect.fail(new OverbookingConfirmationRequired({ overbookedWeeks, workOnLeaveDays }));
-};

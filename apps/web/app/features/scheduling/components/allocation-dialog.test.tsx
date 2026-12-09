@@ -1,13 +1,28 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRoutesStub } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ALLOCATION_MESSAGE, type AllocationActionResult } from '../allocation';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  ALLOCATION_MESSAGE,
+  type AllocationActionResult,
+  type MoveValues,
+  withEffort,
+} from '../allocation';
 import type { FilterOption } from '../board';
 import { ATLAS, allocation, COBALT, W47, W48 } from '../test-data';
 import { AllocationDialog, type AllocationDialogState, type Resource } from './allocation-dialog';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+// The form asks for its end before saving (T27); unless a test answers it, there is none.
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ ok: false })),
+  );
+});
 
 const TODAY = '2026-11-18';
 const OLENA: Resource = {
@@ -25,9 +40,11 @@ function renderDialog(
   state: AllocationDialogState,
   answers: AllocationActionResult[],
   projects: ReadonlyArray<FilterOption> = OPEN,
+  actions: Pick<React.ComponentProps<typeof AllocationDialog>, 'onHistory' | 'onRemove'> = {},
 ) {
   const forms: FormData[] = [];
   const onDone = vi.fn();
+  const onOpenChange = vi.fn();
   const Stub = createRoutesStub([
     {
       path: '/schedule',
@@ -37,8 +54,9 @@ function renderDialog(
           resources={[OLENA]}
           projects={projects}
           today={TODAY}
-          onOpenChange={() => {}}
+          onOpenChange={onOpenChange}
           onDone={onDone}
+          {...actions}
         />
       ),
     },
@@ -51,34 +69,81 @@ function renderDialog(
     },
   ]);
   render(<Stub initialEntries={['/schedule']} />);
-  return { forms, onDone };
+  return { forms, onDone, onOpenChange };
 }
 
-/** Atlas CRM for Olena: 8h a day from W47 (started before today, so its start is locked). */
+/**
+ * Atlas CRM for Olena: Mon 16 Nov 09:00 + 80h «Discovery», ending Fri 27 Nov 17:00 (started before
+ * today).
+ */
 const atlasForOlena = () => ({
-  allocation: {
-    ...allocation(ATLAS, [
-      [W47, 40],
-      [W48, 40],
-    ]),
-    version: 3,
-  },
+  allocation: withEffort(
+    {
+      ...allocation(ATLAS, [
+        [W47, 40],
+        [W48, 40],
+      ]),
+      version: 3,
+    },
+    {
+      startsOn: W47,
+      startsAtMinute: 540,
+      endsOn: '2026-11-27',
+      endsAtMinute: 1020,
+      estimateMinutes: 4800,
+      title: 'Discovery',
+    },
+  ),
   employeeName: OLENA.fullName,
   employmentEnd: null,
 });
 
-const overbooked: AllocationActionResult = {
-  ok: false,
-  kind: 'confirm',
-  weeks: [{ weekStart: W48, capacityMinutes: 2400, allocatedMinutes: 2880, overMinutes: 480 }],
-  onLeave: [],
+const span = (startsOn: string, startsAtMinute: number, endsOn: string, endsAtMinute: number) => ({
+  startsOn,
+  startsAtMinute,
+  endsOn,
+  endsAtMinute,
+});
+
+/** Cobalt pushed back by the save. */
+const cobaltShifted: MoveValues = {
+  allocationId: '01933b8e-0000-7000-8000-000000000799',
+  kind: 'shifted',
+  projectId: COBALT.id,
+  projectName: COBALT.name,
+  title: 'Invoices',
+  before: span('2026-11-25', 840, '2026-11-26', 780),
+  after: span('2026-11-26', 540, '2026-11-26', 1020),
+  touchesPast: false,
 };
 
-describe('AllocationDialog: create', () => {
-  it('sends the person, open project, dates and hours (AC-07)', async () => {
+/** AC-01: Mon 23 Nov 10:00 + 20h over 09:00–17:00 → Mon 10–17, Tue 09–17, Wed 09–14. */
+const createdMon10Plus20: AllocationActionResult = {
+  ok: true,
+  intent: 'create',
+  allocationId: 'a1',
+  saved: {
+    span: span(W48, 600, '2026-11-25', 840),
+    estimateMinutes: 1200,
+    title: 'Login page',
+    shifted: [cobaltShifted],
+  },
+};
+
+const chooseProject = async (
+  user: ReturnType<typeof userEvent.setup>,
+  dialog: HTMLElement,
+  name: string,
+) => {
+  await user.click(within(dialog).getByLabelText('Project'));
+  await user.click(await screen.findByRole('option', { name }));
+};
+
+describe('AllocationDialog: create (schedule-effort-allocations D-01)', () => {
+  it('saves Mon 10:00 + 20h with a title and shows the computed end «Wed 14:00» and what moved (AC-01, AC-16)', async () => {
     const { forms, onDone } = renderDialog(
-      { mode: 'create', employeeId: OLENA.id, startsOn: W48, endsOn: '2026-12-04' },
-      [{ ok: true, intent: 'create', allocationId: 'a1' }],
+      { mode: 'create', employeeId: OLENA.id, startsOn: W48, endsOn: null },
+      [createdMon10Plus20],
       [...OPEN, { id: 'closed', name: 'Old site', type: 'client', status: 'closed' }],
     );
     const user = userEvent.setup();
@@ -86,94 +151,326 @@ describe('AllocationDialog: create', () => {
     await user.click(within(dialog).getByLabelText('Project'));
     // Closed projects are not offered (AC-11).
     expect(screen.queryByRole('option', { name: 'Old site' })).toBeNull();
-    await user.click(await screen.findByRole('option', { name: 'Cobalt billing' }));
-    await user.type(within(dialog).getByLabelText('Rate'), '20');
+    await user.click(await screen.findByRole('option', { name: 'Atlas CRM' }));
+    expect((within(dialog).getByLabelText('Start date') as HTMLInputElement).value).toBe(W48);
+    await user.type(within(dialog).getByLabelText('Start time'), '10:00');
+    await user.type(within(dialog).getByLabelText('Estimate (hours)'), '20');
+    await user.type(within(dialog).getByLabelText('Title (optional)'), 'Login page');
     await user.click(within(dialog).getByRole('button', { name: 'Create allocation' }));
-    await waitFor(() =>
-      expect(onDone).toHaveBeenCalledWith('Allocated Olena Kovalenko to Cobalt billing.'),
+
+    const saved = await within(dialog).findByRole('status');
+    expect(within(saved).getByText('Allocation created')).toBeTruthy();
+    expect(within(saved).getByText('Wed 14:00')).toBeTruthy();
+    expect(within(saved).getByText('(25 Nov 2026)')).toBeTruthy();
+    expect(within(saved).getByText('20h')).toBeTruthy();
+    const moved = within(saved).getByRole('table', { name: 'Moved allocations' });
+    const cobalt = within(moved).getByRole('row', { name: /Cobalt billing/ });
+    expect(cobalt.textContent).toBe(
+      'Olena KovalenkoCobalt billing · InvoicesWed 25 Nov, 14:00 – Thu 26 Nov, 13:00 →  to Thu 26 Nov, 09:00 – Thu 26 Nov, 17:00',
     );
-    expect(Object.fromEntries(forms[0]!)).toMatchObject({
+    expect(onDone).not.toHaveBeenCalled();
+    await user.click(within(saved).getByRole('button', { name: 'Done' }));
+    expect(onDone).toHaveBeenCalledWith('Allocated Olena Kovalenko to Atlas CRM.');
+
+    expect(Object.fromEntries(forms[0]!)).toEqual({
       intent: 'create',
       employeeId: OLENA.id,
-      projectId: COBALT.id,
+      projectId: ATLAS.id,
+      projectName: ATLAS.name,
       startsOn: W48,
-      endsOn: '2026-12-04',
-      rate: '20',
-      ratePeriod: 'week',
+      startsAt: '10:00',
+      estimate: '20',
+      title: 'Login page',
     });
-    expect(forms[0]!.has('confirm')).toBe(false);
   });
 
-  it('shows the rules the input breaks before sending (AC-09)', async () => {
+  it('asks for no end date, daily interval, rate or overbooking confirmation (D-16, AC-18)', async () => {
+    renderDialog({ mode: 'create', employeeId: OLENA.id, startsOn: W48, endsOn: '2026-12-04' }, []);
+    const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
+    expect(within(dialog).queryByLabelText('End')).toBeNull();
+    expect(within(dialog).queryByLabelText('End time')).toBeNull();
+    expect(within(dialog).queryByLabelText('Time each working day')).toBeNull();
+    expect(dialog.textContent).not.toMatch(/per day|per week|\brate\b|overbook|booked twice/i);
+    const start = within(dialog).getByLabelText('Start time');
+    const steps = [
+      ...(document.getElementById(start.getAttribute('list') ?? '')?.querySelectorAll('option') ??
+        []),
+    ].map((o) => o.getAttribute('value'));
+    expect(steps).toHaveLength(96);
+    expect(steps.slice(0, 2)).toEqual(['00:00', '00:15']);
+  });
+
+  it('refuses a title over 200 characters before sending, under its field (AC-16)', async () => {
     const { forms } = renderDialog(
-      { mode: 'create', employeeId: OLENA.id, startsOn: '2027-01-04', endsOn: null },
+      { mode: 'create', employeeId: OLENA.id, startsOn: W48, endsOn: null },
       [],
     );
     const user = userEvent.setup();
     const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
-    await user.type(within(dialog).getByLabelText('End'), '2026-12-31');
-    await user.click(within(dialog).getByRole('button', { name: 'per day' }));
-    await user.type(within(dialog).getByLabelText('Rate'), '26.1');
+    await chooseProject(user, dialog, 'Atlas CRM');
+    await user.type(within(dialog).getByLabelText('Start time'), '09:00');
+    await user.type(within(dialog).getByLabelText('Estimate (hours)'), '6');
+    await user.click(within(dialog).getByLabelText('Title (optional)'));
+    await user.paste('x'.repeat(201));
     await user.click(within(dialog).getByRole('button', { name: 'Create allocation' }));
-    const text = within(dialog)
-      .getAllByRole('alert')
-      .map((a) => a.textContent);
-    expect(text).toEqual([
+    expect(within(dialog).getByRole('alert').textContent).toBe(ALLOCATION_MESSAGE.titleTooLong);
+    expect(within(dialog).getByLabelText('Title (optional)').getAttribute('aria-invalid')).toBe(
+      'true',
+    );
+    expect(forms).toHaveLength(0);
+  });
+
+  it('shows the rules the input breaks before sending (AC-09)', async () => {
+    const { forms } = renderDialog(
+      { mode: 'create', employeeId: OLENA.id, startsOn: W48, endsOn: null },
+      [],
+    );
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
+    await user.type(within(dialog).getByLabelText('Start time'), '13:10');
+    await user.type(within(dialog).getByLabelText('Estimate (hours)'), '6.1');
+    await user.click(within(dialog).getByRole('button', { name: 'Create allocation' }));
+    expect(
+      within(dialog)
+        .getAllByRole('alert')
+        .map((a) => a.textContent),
+    ).toEqual([
       ALLOCATION_MESSAGE.project,
-      'End date is before start date',
-      'Hours must be a multiple of 0.25More than 24h per day',
+      ALLOCATION_MESSAGE.startStep,
+      ALLOCATION_MESSAGE.estimateStep,
     ]);
-    expect(within(dialog).getByLabelText('Rate').getAttribute('aria-invalid')).toBe('true');
+    expect(within(dialog).getByLabelText('Start time').getAttribute('aria-invalid')).toBe('true');
     expect(forms).toHaveLength(0);
   });
 
   it('says the permission is missing and nothing changed (AC-12)', async () => {
-    renderDialog({ mode: 'create', employeeId: OLENA.id, startsOn: W48, endsOn: '2026-12-04' }, [
+    renderDialog({ mode: 'create', employeeId: OLENA.id, startsOn: W48, endsOn: null }, [
       { ok: false, kind: 'error', error: ALLOCATION_MESSAGE.forbidden },
     ]);
     const user = userEvent.setup();
     const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
-    await user.click(within(dialog).getByLabelText('Project'));
-    await user.click(await screen.findByRole('option', { name: 'Atlas CRM' }));
-    await user.type(within(dialog).getByLabelText('Rate'), '8');
+    await chooseProject(user, dialog, 'Atlas CRM');
+    await user.type(within(dialog).getByLabelText('Start time'), '09:00');
+    await user.type(within(dialog).getByLabelText('Estimate (hours)'), '8');
     await user.click(within(dialog).getByRole('button', { name: 'Create allocation' }));
     expect(await within(dialog).findByText(ALLOCATION_MESSAGE.forbidden)).toBeTruthy();
   });
 });
 
+/** AC-06: moving Atlas into the past moves it and pulls Cobalt along. */
+const pastChange: AllocationActionResult = {
+  ok: false,
+  kind: 'confirm-past',
+  affected: [
+    {
+      allocationId: 'a-atlas',
+      kind: 'changed',
+      projectId: ATLAS.id,
+      projectName: ATLAS.name,
+      title: 'Discovery',
+      before: span(W47, 540, '2026-11-27', 1020),
+      after: span('2026-11-13', 540, '2026-11-26', 1020),
+      touchesPast: true,
+    },
+    cobaltShifted,
+  ],
+};
+
+describe('AllocationDialog: the end before saving (AC-01; open question 13)', () => {
+  /** Answers the form's preview reads with `answer`, and records what they asked. */
+  const stubPreview = (answer: object) => {
+    const asked: URLSearchParams[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (href: string) => {
+        asked.push(new URL(href, 'http://web.test').searchParams);
+        return Response.json(answer);
+      }),
+    );
+    return asked;
+  };
+
+  it('shows «Ends Wed 14:00» and what would move once the terms are typed, before saving', async () => {
+    const asked = stubPreview({
+      ok: true,
+      endsOn: '2026-11-25',
+      endsAtMinute: 840,
+      shifted: [cobaltShifted],
+      touchesPast: false,
+    });
+    const { forms } = renderDialog(
+      { mode: 'create', employeeId: OLENA.id, startsOn: W48, endsOn: null },
+      [],
+    );
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
+    await user.click(within(dialog).getByLabelText('Project'));
+    await user.click(await screen.findByRole('option', { name: 'Atlas CRM' }));
+    await user.type(within(dialog).getByLabelText('Start time'), '10:00');
+    await user.type(within(dialog).getByLabelText('Estimate (hours)'), '20');
+
+    const end = await waitFor(() => {
+      const line = dialog.querySelector('[data-end-preview]');
+      expect(line?.textContent).toContain('Wed 14:00');
+      return line as HTMLElement;
+    });
+    expect(end.textContent).toBe('Ends Wed 14:00 (25 Nov 2026). 1 other allocation moves.');
+    expect(end.getAttribute('aria-live')).toBe('polite');
+    const last = asked.at(-1);
+    expect(Object.fromEntries(last ?? [])).toEqual({
+      preview: 'layout',
+      employeeId: OLENA.id,
+      projectId: ATLAS.id,
+      startsOn: W48,
+      startsAtMinute: '600',
+      estimateMinutes: '1200',
+    });
+    // Nothing was saved.
+    expect(forms).toHaveLength(0);
+  });
+
+  it('asks a change by its allocation, and says a change before today will ask to confirm', async () => {
+    const asked = stubPreview({
+      ok: true,
+      endsOn: '2026-11-30',
+      endsAtMinute: 1020,
+      shifted: [],
+      touchesPast: true,
+    });
+    const target = atlasForOlena();
+    renderDialog({ mode: 'edit', target }, []);
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'Edit allocation' });
+    const estimate = within(dialog).getByLabelText('Estimate (hours)');
+    await user.clear(estimate);
+    await user.type(estimate, '88');
+    await waitFor(() =>
+      expect(dialog.querySelector('[data-end-preview]')?.textContent).toBe(
+        'Ends Mon 17:00 (30 Nov 2026). Nothing else moves. Changes time before today: you will be asked to confirm.',
+      ),
+    );
+    const last = Object.fromEntries(asked.at(-1) ?? []);
+    expect(last).toMatchObject({
+      allocationId: target.allocation.id,
+      estimateMinutes: '5280',
+    });
+    expect(last).not.toHaveProperty('employeeId');
+  });
+
+  it('asks nothing while the terms are incomplete, and shows no end when the api gives none', async () => {
+    const asked = stubPreview({ ok: false });
+    renderDialog({ mode: 'create', employeeId: OLENA.id, startsOn: W48, endsOn: null }, []);
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
+    await user.type(within(dialog).getByLabelText('Estimate (hours)'), '20');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    // No project and no start time yet.
+    expect(asked).toHaveLength(0);
+    await user.click(within(dialog).getByLabelText('Project'));
+    await user.click(await screen.findByRole('option', { name: 'Atlas CRM' }));
+    await user.type(within(dialog).getByLabelText('Start time'), '10:00');
+    await waitFor(() => expect(asked.length).toBeGreaterThan(0));
+    expect(dialog.querySelector('[data-end-preview]')?.textContent).toBe('');
+  });
+});
+
 describe('AllocationDialog: edit', () => {
-  it('lists the weeks over capacity and saves only once confirmed (AC-10)', async () => {
+  it('opens with the start, estimate and title, and the current end', async () => {
+    renderDialog({ mode: 'edit', target: atlasForOlena() }, []);
+    const dialog = await screen.findByRole('dialog', { name: 'Edit allocation' });
+    const value = (label: string) =>
+      (within(dialog).getByLabelText(label) as HTMLInputElement).value;
+    expect(value('Start date')).toBe(W47);
+    expect(value('Start time')).toBe('09:00');
+    expect(value('Estimate (hours)')).toBe('80');
+    expect(value('Title (optional)')).toBe('Discovery');
+    // Started before today, and still editable (D-09).
+    expect(within(dialog).getByLabelText('Start date').hasAttribute('readonly')).toBe(false);
+    expect(within(dialog).getByText('Fri 17:00')).toBeTruthy();
+  });
+
+  it('lists every allocation a past change moves, then saves with confirmPast (AC-06, D-10)', async () => {
     const { forms, onDone } = renderDialog({ mode: 'edit', target: atlasForOlena() }, [
-      overbooked,
-      { ok: true, intent: 'change', allocationId: 'a1' },
+      pastChange,
+      {
+        ok: true,
+        intent: 'change',
+        allocationId: 'a-atlas',
+        saved: {
+          span: span('2026-11-13', 540, '2026-11-26', 1020),
+          estimateMinutes: 4800,
+          title: 'Discovery',
+          shifted: [cobaltShifted],
+        },
+      },
     ]);
     const user = userEvent.setup();
     const dialog = await screen.findByRole('dialog', { name: 'Edit allocation' });
-    // Started before today: the start is locked and the change applies from today (AC-09b).
-    expect(within(dialog).getByLabelText('Start').hasAttribute('readonly')).toBe(true);
-    expect(within(dialog).getByText(/Changes apply from today \(18 Nov\)/)).toBeTruthy();
-    const rate = within(dialog).getByLabelText('Rate');
-    await user.clear(rate);
-    await user.type(rate, '10');
+    const start = within(dialog).getByLabelText('Start date');
+    await user.clear(start);
+    await user.type(start, '2026-11-13');
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
 
-    const confirm = await screen.findByRole('alertdialog', {
-      name: 'Olena will be overbooked in 1 week',
-    });
-    const row = within(confirm).getByRole('row', { name: /W48/ });
-    expect(row.textContent).toBe('W48 · 23 Nov40h48h+8h');
+    const confirm = await screen.findByRole('alertdialog', { name: 'Change time before today?' });
+    expect(within(confirm).getByText(/moves 2 allocations/)).toBeTruthy();
+    const table = within(confirm).getByRole('table', { name: 'Allocations that move' });
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows.map((r) => r.textContent)).toEqual([
+      'Olena KovalenkoAtlas CRM · DiscoveryMon 16 Nov, 09:00 – Fri 27 Nov, 17:00 →  to Fri 13 Nov, 09:00 – Thu 26 Nov, 17:00',
+      'Olena KovalenkoCobalt billing · InvoicesWed 25 Nov, 14:00 – Thu 26 Nov, 13:00 →  to Thu 26 Nov, 09:00 – Thu 26 Nov, 17:00',
+    ]);
     expect(forms[0]!.get('confirm')).toBeNull();
-    expect(forms[0]!.has('startsOn')).toBe(false);
     expect(forms[0]!.get('version')).toBe('3');
 
-    await user.click(within(confirm).getByRole('button', { name: 'Save anyway' }));
-    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    await user.click(within(confirm).getByRole('button', { name: 'Save changes' }));
+    const saved = await within(dialog).findByRole('status');
+    expect(within(saved).getByText('Thu 17:00')).toBeTruthy();
     expect(forms[1]!.get('confirm')).toBe('true');
-    expect(forms[1]!.get('rate')).toBe('10');
-    expect(forms[1]!.get('ratePeriod')).toBe('day');
+    expect(Object.fromEntries(forms[1]!)).toMatchObject({
+      intent: 'change',
+      version: '3',
+      startsOn: '2026-11-13',
+      startsAt: '09:00',
+      estimate: '80',
+      title: 'Discovery',
+    });
+    await user.click(within(saved).getByRole('button', { name: 'Done' }));
+    expect(onDone).toHaveBeenCalledWith('Allocation saved for Olena Kovalenko on Atlas CRM.');
   });
 
-  it('shows the other user’s values and re-applies at their version (AC-07b)', async () => {
+  it('changes nothing when the past confirmation is cancelled (AC-06)', async () => {
+    const { forms, onDone, onOpenChange } = renderDialog(
+      { mode: 'edit', target: atlasForOlena() },
+      [pastChange],
+    );
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'Edit allocation' });
+    await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+    const confirm = await screen.findByRole('alertdialog', { name: 'Change time before today?' });
+    await user.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+    expect(onOpenChange.mock.calls[0]?.[0]).toBe(false);
+    expect(forms).toHaveLength(1);
+    expect(forms[0]!.get('confirm')).toBeNull();
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it('goes back to the form with the values kept', async () => {
+    const { forms } = renderDialog({ mode: 'edit', target: atlasForOlena() }, [pastChange]);
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'Edit allocation' });
+    const estimate = within(dialog).getByLabelText('Estimate (hours)');
+    await user.clear(estimate);
+    await user.type(estimate, '60');
+    await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+    const confirm = await screen.findByRole('alertdialog', { name: 'Change time before today?' });
+    await user.click(within(confirm).getByRole('button', { name: 'Back to edit' }));
+    expect((within(dialog).getByLabelText('Estimate (hours)') as HTMLInputElement).value).toBe(
+      '60',
+    );
+    expect(forms).toHaveLength(1);
+  });
+
+  it('shows the other user’s values and re-applies at their version (AC-07b, AC-17)', async () => {
     const { forms } = renderDialog({ mode: 'edit', target: atlasForOlena() }, [
       {
         ok: false,
@@ -185,9 +482,11 @@ describe('AllocationDialog: edit', () => {
         current: {
           projectName: 'Atlas CRM',
           startsOn: W47,
-          endsOn: '2027-01-15',
-          rateMinutes: 960,
-          ratePeriod: 'week',
+          endsOn: '2026-12-04',
+          startsAtMinute: 600,
+          endsAtMinute: 960,
+          estimateMinutes: 6000,
+          title: 'Discovery',
         },
       },
       { ok: true, intent: 'change', allocationId: 'a1' },
@@ -202,11 +501,16 @@ describe('AllocationDialog: edit', () => {
         'Marko Ivanov changed this allocation at 14:32 while you were editing.',
       ),
     ).toBeTruthy();
-    const end = within(conflict).getByRole('row', { name: /End/ });
-    expect(end.textContent).toBe('End2027-01-152026-11-29');
-    expect(end.getAttribute('data-differs')).toBe('true');
-    expect(within(conflict).getByRole('row', { name: /Rate/ }).textContent).toBe(
-      'Rate16h / week8h / day',
+    const estimate = within(conflict).getByRole('row', { name: /Estimate/ });
+    expect(estimate.textContent).toBe('Estimate100h80h');
+    expect(estimate.getAttribute('data-differs')).toBe('true');
+    const start = within(conflict).getByRole('row', { name: /Start/ });
+    expect(start.textContent).toBe('Start2026-11-16 10:002026-11-16 09:00');
+    expect(within(conflict).getByRole('row', { name: /Title/ }).hasAttribute('data-differs')).toBe(
+      false,
+    );
+    expect(within(conflict).getByRole('row', { name: /End/ }).textContent).toBe(
+      'End2026-12-04 16:00Computed on save',
     );
 
     await user.click(within(conflict).getByRole('button', { name: 'Re-apply my changes' }));
@@ -220,8 +524,8 @@ describe('AllocationDialog: edit', () => {
         ok: false,
         kind: 'invalid',
         fieldErrors: {
-          endsOn: [ALLOCATION_MESSAGE.outsideEmployment('2026-12-15')],
-          rate: [ALLOCATION_MESSAGE.rules.hours_over_24_per_working_day],
+          startsOn: [ALLOCATION_MESSAGE.startOutsideEmployment('2026-12-15')],
+          estimate: [ALLOCATION_MESSAGE.terms.estimate_off_quarter_hour],
         },
       },
     ]);
@@ -230,11 +534,13 @@ describe('AllocationDialog: edit', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
     expect(
       await within(dialog).findByText(
-        'The range ends after the employment period — the last date to allocate is 15 Dec 2026.',
+        'The start is outside the employment period — the last date to allocate is 15 Dec 2026.',
       ),
     ).toBeTruthy();
-    expect(within(dialog).getByLabelText('End').getAttribute('aria-invalid')).toBe('true');
-    expect(within(dialog).getByLabelText('Rate').getAttribute('aria-invalid')).toBe('true');
+    expect(within(dialog).getByLabelText('Start date').getAttribute('aria-invalid')).toBe('true');
+    expect(within(dialog).getByLabelText('Estimate (hours)').getAttribute('aria-invalid')).toBe(
+      'true',
+    );
   });
 
   it('refuses to edit an allocation of a closed project (AC-11)', async () => {
@@ -252,21 +558,21 @@ describe('AllocationDialog: edit', () => {
 });
 
 describe('AllocationDialog: remove', () => {
-  it('ends a started allocation yesterday, at the opened version (AC-07a, AC-09b)', async () => {
+  it('removes a started allocation whole, at the opened version (AC-05, AC-06)', async () => {
     const { forms, onDone } = renderDialog({ mode: 'remove', target: atlasForOlena() }, [
-      { ok: true, intent: 'remove', outcome: 'ended', endsOn: '2026-11-17' },
+      { ok: true, intent: 'remove', outcome: 'deleted', endsOn: null },
     ]);
     const user = userEvent.setup();
     const confirm = await screen.findByRole('alertdialog', { name: 'Remove allocation?' });
     expect(
       within(confirm).getByText(
-        'The allocation will end yesterday (17 Nov). Hours before today stay booked.',
+        'The allocation will be deleted, days before today included. You’ll confirm what moves.',
       ),
     ).toBeTruthy();
     expect(within(confirm).getByText('It stays in the allocation history.')).toBeTruthy();
     await user.click(within(confirm).getByRole('button', { name: 'Remove' }));
     await waitFor(() =>
-      expect(onDone).toHaveBeenCalledWith('Atlas CRM for Olena Kovalenko ends on 17 Nov 2026.'),
+      expect(onDone).toHaveBeenCalledWith('Atlas CRM for Olena Kovalenko removed.'),
     );
     expect(Object.fromEntries(forms[0]!)).toMatchObject({ intent: 'remove', version: '3' });
   });
@@ -281,8 +587,8 @@ describe('AllocationDialog: remove', () => {
           {
             startsOn: '2027-01-18',
             endsOn: '2027-01-29',
-            rateMinutes: 480,
-            ratePeriod: 'day' as const,
+            startsAtMinute: 540,
+            endsAtMinute: 1020,
           },
         ],
       },
@@ -290,7 +596,7 @@ describe('AllocationDialog: remove', () => {
     renderDialog({ mode: 'remove', target: future }, []);
     const confirm = await screen.findByRole('alertdialog', { name: 'Remove allocation?' });
     expect(within(confirm).getByText('The allocation will be deleted.')).toBeTruthy();
-    expect(within(confirm).getByText(/8h \/ day from 18 Jan 2027/)).toBeTruthy();
+    expect(within(confirm).getByText(/09:00–17:00 \(8h\/day\) from 18 Jan 2027/)).toBeTruthy();
   });
 
   it('says the permission is missing (AC-12)', async () => {
@@ -301,5 +607,45 @@ describe('AllocationDialog: remove', () => {
     const confirm = await screen.findByRole('alertdialog', { name: 'Remove allocation?' });
     await user.click(within(confirm).getByRole('button', { name: 'Remove' }));
     expect(await within(confirm).findByText(ALLOCATION_MESSAGE.forbidden)).toBeTruthy();
+  });
+
+  it('lists what removing past time moves, then removes with confirmPast (AC-06)', async () => {
+    const { forms } = renderDialog({ mode: 'remove', target: atlasForOlena() }, [
+      pastChange,
+      { ok: true, intent: 'remove', outcome: 'deleted', endsOn: null },
+    ]);
+    const user = userEvent.setup();
+    const remove = await screen.findByRole('alertdialog', { name: 'Remove allocation?' });
+    await user.click(within(remove).getByRole('button', { name: 'Remove' }));
+    const confirm = await screen.findByRole('alertdialog', { name: 'Change time before today?' });
+    expect(within(confirm).getAllByRole('row')).toHaveLength(3);
+    await user.click(within(confirm).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(forms).toHaveLength(2));
+    expect(forms[1]!.get('confirm')).toBe('true');
+  });
+});
+
+describe('History and Remove in the edit form (schedule-daily-view AC-10)', () => {
+  it('offers both for an allocation being edited and hands over its target', async () => {
+    const onHistory = vi.fn();
+    const onRemove = vi.fn();
+    const target = atlasForOlena();
+    renderDialog({ mode: 'edit', target }, [], OPEN, { onHistory, onRemove });
+    const dialog = await screen.findByRole('dialog', { name: 'Edit allocation' });
+    const user = userEvent.setup();
+    await user.click(within(dialog).getByRole('button', { name: 'History' }));
+    expect(onHistory).toHaveBeenCalledWith(target);
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    expect(onRemove).toHaveBeenCalledWith(target);
+  });
+
+  it('offers neither when creating', async () => {
+    renderDialog({ mode: 'create', employeeId: null, startsOn: null, endsOn: null }, [], OPEN, {
+      onHistory: vi.fn(),
+      onRemove: vi.fn(),
+    });
+    const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
+    expect(within(dialog).queryByRole('button', { name: 'History' })).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: 'Remove' })).toBeNull();
   });
 });

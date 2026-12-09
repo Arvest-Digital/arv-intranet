@@ -1,7 +1,13 @@
-import { ProjectId, Today, UnitOfWork, type UserId } from '@arv/kernel';
-import { Effect, Exit, Layer, Option } from 'effect';
+import { type EmployeeId, ProjectId, Today, UnitOfWork, type UserId } from '@arv/kernel';
+import { Effect, Either, Exit, Layer, Option } from 'effect';
+import { addMember, isMember, type ProjectMember, removeMember } from '../domain/membership';
 import { Project, type ProjectType, projectNameKey } from '../domain/project';
-import { type ClosingImpact, ProjectClosingHook, ProjectRepository } from './ports';
+import {
+  type ClosingImpact,
+  ProjectClosingHook,
+  ProjectMemberRepository,
+  ProjectRepository,
+} from './ports';
 
 /**
  * In-memory fakes of every projects port plus `Today`, for use-case unit tests. The fake
@@ -15,11 +21,16 @@ import { type ClosingImpact, ProjectClosingHook, ProjectRepository } from './por
 export const TODAY = '2026-11-16';
 const NOW = new Date('2026-11-16T09:00:00Z');
 
+const byAddedAt = (a: ProjectMember, b: ProjectMember) =>
+  a.addedAt.getTime() - b.addedAt.getTime() || a.employeeId.localeCompare(b.employeeId);
+
 const byName = (a: Project, b: Project) =>
   projectNameKey(a.name).localeCompare(projectNameKey(b.name)) || a.id.localeCompare(b.id);
 
 export const makeProjectsFakes = () => {
   let store = new Map<ProjectId, Project>();
+  /** Members of every project; the domain functions keep projects apart. */
+  let memberStore: ReadonlyArray<ProjectMember> = [];
   let sequence = 0;
   let openTransactions = 0;
   const nextId = () =>
@@ -75,6 +86,39 @@ export const makeProjectsFakes = () => {
       }),
   };
 
+  const members: ProjectMemberRepository['Type'] = {
+    add: (input) =>
+      Effect.sync(() => {
+        const added = addMember(memberStore, input, NOW);
+        if (added.changed) memberStore = [...memberStore, added.member];
+        return added;
+      }),
+    remove: (projectId, employeeId) =>
+      Effect.sync(() =>
+        Either.match(removeMember(memberStore, projectId, employeeId), {
+          onLeft: () => Option.none(),
+          onRight: (removed) => {
+            memberStore = memberStore.filter((m) => m !== removed);
+            return Option.some(removed);
+          },
+        }),
+      ),
+    listByProject: (projectId) =>
+      Effect.sync(() => memberStore.filter((m) => m.projectId === projectId).sort(byAddedAt)),
+    listByProjects: (projectIds) =>
+      Effect.sync(() =>
+        memberStore
+          .filter((m) => projectIds.includes(m.projectId))
+          .sort((a, b) => a.projectId.localeCompare(b.projectId) || byAddedAt(a, b)),
+      ),
+    isMember: (projectId, employeeId) =>
+      Effect.sync(() => isMember(memberStore, projectId, employeeId)),
+    listProjectsOf: (employeeId) =>
+      Effect.sync(() =>
+        memberStore.filter((m) => m.employeeId === employeeId).map((m) => m.projectId),
+      ),
+  };
+
   const closingHook: ProjectClosingHook['Type'] = {
     preview: (projectId, closeDate) =>
       Effect.sync(() => {
@@ -98,12 +142,16 @@ export const makeProjectsFakes = () => {
     transactional: (effect) =>
       Effect.suspend(() => {
         const before = new Map(store);
+        const membersBefore = memberStore;
         openTransactions += 1;
         return effect.pipe(
           Effect.onExit((exit) =>
             Effect.sync(() => {
               openTransactions -= 1;
-              if (Exit.isFailure(exit)) store = before;
+              if (Exit.isFailure(exit)) {
+                store = before;
+                memberStore = membersBefore;
+              }
             }),
           ),
         );
@@ -112,6 +160,7 @@ export const makeProjectsFakes = () => {
 
   const layer = Layer.mergeAll(
     Layer.succeed(ProjectRepository, projects),
+    Layer.succeed(ProjectMemberRepository, members),
     Layer.succeed(ProjectClosingHook, closingHook),
     Layer.succeed(UnitOfWork, unitOfWork),
     Layer.succeed(Today, { date: Effect.succeed(TODAY) }),
@@ -120,12 +169,18 @@ export const makeProjectsFakes = () => {
   return {
     layer,
     projects,
+    members,
     hook,
     seedProject: (name: string, type: ProjectType = 'client', closeDate: string | null = null) => {
       const project = new Project({ id: nextId(), name, type, closeDate, createdAt: NOW });
       store.set(project.id, project);
       return project;
     },
+    /** Adds `employeeId` to `projectId`'s members as `addedBy`, at the fakes' fixed time. */
+    seedMember: (projectId: ProjectId, employeeId: EmployeeId, addedBy: UserId) =>
+      Effect.runSync(members.add({ projectId, employeeId, addedBy })).member,
+    /** Every member of every project, as plain data. */
+    memberSnapshot: () => memberStore.map((m) => ({ ...m })),
     /** The current project, read straight from the store. */
     project: (id: ProjectId) => store.get(id),
     /** Every project, as plain data, so «nothing changed» is one deep comparison. */

@@ -1,5 +1,5 @@
 ---
-status: Accepted
+status: Superseded
 owner: "dmitro.b"
 reviewers: ["Tech Lead"]
 updated_at: "2026-11-22"
@@ -10,7 +10,8 @@ ticket: "BRIEFS B-01 (docs/features/resource-scheduling/BRIEFS.md)"
 
 # 0002 — Store the daily time interval as minutes from midnight on allocation segments and drop the rate
 
-- **Status:** Accepted
+- **Status:** Superseded
+- **Superseded by:** [schedule-effort-allocations ADR-0001](../../schedule-effort-allocations/adr/0001-lay-out-allocations-from-start-and-estimate-in-a-per-person-queue.md) (2026-11-28). A work allocation is a start + estimate laid out over working hours, not a daily interval (BRIEF D-01, D-02). The working-day start on the employee record and the removal of the rate stay: working hours now drive the layout.
 - **Date:** 2026-11-22
 - **Deciders:** dmitro.b (author / PM) with the architect during the architecture-design pass
 

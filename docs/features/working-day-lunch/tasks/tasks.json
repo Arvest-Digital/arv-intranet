@@ -1,0 +1,153 @@
+{
+  "slug": "working-day-lunch",
+  "tasks": [
+    {
+      "id": "T01",
+      "title": "Accept ADR-0001 (window = start + capacity + 60, owned by org; overbooking above the window); update ARCHITECTURE.md, CONTEXT.md and supersede pointers",
+      "layer": "docs",
+      "deps": [],
+      "acs": ["AC-01", "AC-03", "AC-04"],
+      "dod": "ADR-0001 Accepted with open question 1 ruled or the default confirmed. ARCHITECTURE.md describes the window and where it comes from; `pnpm check:modules` passes with the graph unchanged. CONTEXT.md «working hours» and «overbooking» amended. Supersede pointers on every item of BRIEF §4.",
+      "files_hint": [
+        "docs/features/working-day-lunch/adr/0001-widen-the-working-window-by-one-hour-capacity-unchanged.md",
+        "ARCHITECTURE.md",
+        "CONTEXT.md",
+        "docs/features/schedule-daily-view/PRD.md",
+        "docs/features/schedule-daily-view/BRIEF.md",
+        "docs/features/schedule-effort-allocations/BRIEF.md",
+        "docs/features/schedule-effort-allocations/adr/0001-lay-out-allocations-from-start-and-estimate-in-a-per-person-queue.md"
+      ],
+      "estimate": "S",
+      "stage": "S1",
+      "status": "done"
+    },
+    {
+      "id": "T02",
+      "title": "Org domain: WORKING_DAY_RESERVE_MINUTES, workingDayEnd = start + capacity + 60, midnight check with the hour, ResourceTerms.reserveMinutes",
+      "layer": "domain",
+      "deps": ["T01"],
+      "acs": ["AC-01", "AC-10", "AC-11"],
+      "dod": "Domain tests: 40h/5 from 09:00 ends 18:00, 20h/5 ends 14:00, start 15:15 + 8h refused (ends 24:15), start 15:00 + 8h accepted (ends 24:00), unchanged stored hours past the new limit still save. OrgApi terms carry `reserveMinutes: 60`. Integration: the record read gives `workingDayEndMinute: 1080`. `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean",
+      "files_hint": [
+        "modules/org/src/domain/employee-record.ts",
+        "modules/org/src/domain/employee-record.test.ts",
+        "modules/org/src/application/org-api.ts",
+        "modules/org/src/http/presenter.test.ts",
+        "packages/contracts/src/org/employee-records.ts",
+        "apps/api/test/integration/org/employee-records.test.ts"
+      ],
+      "estimate": "S",
+      "stage": "S1",
+      "status": "done"
+    },
+    {
+      "id": "T03",
+      "title": "Scheduling: work calendar and working hours = start + capacity + reserve from OrgApi terms (cut at 24:00) in every calendar; DayCell.workingHours on the wire",
+      "layer": "app",
+      "deps": ["T02"],
+      "acs": ["AC-01", "AC-02", "AC-05", "AC-06", "AC-07", "AC-08", "AC-09"],
+      "dod": "Domain tests: «Mon 09:00 + 10h» → Mon 09:00–18:00, Tue 09:00–10:00; BRIEF §4 D-02 example (Mon 10–18, Tue 09–18, Wed 09–12); 20h/5 full day 09:00–14:00; window cut at 24:00; `estimateUntil(layout(...).end) === estimate`; a gesture end at 18:00 gives 9h. Integration: timeline band 09:00–18:00, leave fills it, a day booked 09:00–17:00 shows 17:00–18:00 free; day view cells carry `workingHours`. Contracts additive, openapi delta written. Existing scheduling tests updated from 17:00 to 18:00 where they assert a full day. `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean",
+      "files_hint": [
+        "modules/scheduling/src/domain/work-calendar.ts",
+        "modules/scheduling/src/domain/work-calendar.test.ts",
+        "modules/scheduling/src/domain/working-hours.ts",
+        "modules/scheduling/src/domain/working-hours.test.ts",
+        "modules/scheduling/src/domain/layout.test.ts",
+        "modules/scheduling/src/application/allocations/queue.ts",
+        "modules/scheduling/src/application/allocations/events.ts",
+        "modules/scheduling/src/application/schedule-reflow-hook.ts",
+        "modules/scheduling/src/application/import-preview.ts",
+        "modules/scheduling/src/application/timeline.ts",
+        "modules/scheduling/src/application/day-view.ts",
+        "modules/scheduling/src/http/day-view-presenter.ts",
+        "packages/contracts/src/scheduling/reads.ts",
+        "apps/api/test/integration/scheduling/timeline.test.ts",
+        "apps/api/test/integration/scheduling/day-view.test.ts",
+        "docs/features/working-day-lunch/contracts/openapi.yaml"
+      ],
+      "estimate": "M",
+      "stage": "S1",
+      "status": "done"
+    },
+    {
+      "id": "T04",
+      "title": "Scheduling domain: a day is overbooked above its window (capacity + reserve), a week above capacity + reserve per day with capacity (open question 1, ruled C2)",
+      "layer": "domain",
+      "deps": ["T02"],
+      "acs": ["AC-04"],
+      "dod": "Domain tests: 9/8 day partly booked (not overbooked); 9h15/8 overbooked by 15 min; leave day + 1h work overbooked; holiday + work overbooked; 45/40 week of five 9h days not overbooked; a week with one 10h day overbooked naming it; free list unchanged (a 40h allocation from Monday leaves 4h free on Friday). `pnpm lint && pnpm typecheck && pnpm test` clean",
+      "files_hint": [
+        "modules/scheduling/src/domain/overbooking.ts",
+        "modules/scheduling/src/domain/overbooking.test.ts",
+        "modules/scheduling/src/domain/daily-figures.ts",
+        "modules/scheduling/src/domain/daily-figures.test.ts",
+        "modules/scheduling/src/domain/weekly-figures.ts",
+        "modules/scheduling/src/domain/weekly-figures.test.ts",
+        "modules/scheduling/src/domain/free-list.test.ts"
+      ],
+      "estimate": "S",
+      "stage": "S1",
+      "status": "done"
+    },
+    {
+      "id": "T05",
+      "title": "Web: day view reads the window from DayCell.workingHours; org form hint shows the window; overbooking texts and popover follow the rule",
+      "layer": "ui",
+      "deps": ["T03", "T04"],
+      "acs": ["AC-01", "AC-02", "AC-04", "AC-08", "AC-11"],
+      "dod": "Web tests: 14:00 lies 5/9 into an 09:00–18:00 cell; a pointer at the cell end reads 18:00; a 9h day cell reads «Fully booked · 9/8» (C2) and a 10h day «+1h over»; popover never reads «0h over»; org hint and record show 09:00–18:00 for 40h/5 and 09:00–14:00 for 20h/5; no reserve field. Light and dark, 1280 and 1920 px. `pnpm lint && pnpm typecheck && pnpm test` clean",
+      "files_hint": [
+        "apps/web/app/features/scheduling/day-view.ts",
+        "apps/web/app/features/scheduling/day-view.test.ts",
+        "apps/web/app/features/scheduling/board.ts",
+        "apps/web/app/features/scheduling/board.test.ts",
+        "apps/web/app/features/scheduling/components/allocation-popover.tsx",
+        "apps/web/app/features/scheduling/components/day-grid.test.tsx",
+        "apps/web/app/features/scheduling/test-data.ts",
+        "apps/web/app/features/org/employee-record.ts",
+        "apps/web/app/features/org/employee-record.test.ts",
+        "apps/web/app/features/org/components/employee-record-dialog.tsx",
+        "apps/web/app/features/org/components/employee-record-dialog.test.tsx"
+      ],
+      "estimate": "M",
+      "stage": "S2",
+      "status": "done"
+    },
+    {
+      "id": "T06",
+      "title": "E2E: full day to 18:00, 9h day display, leave and free time on the timeline, gestures to the window end, org working hours",
+      "layer": "tests",
+      "deps": ["T05"],
+      "acs": ["AC-01", "AC-02", "AC-04", "AC-05", "AC-07", "AC-08", "AC-10"],
+      "dod": "`pnpm test:e2e` clean with the 17:00 assertions updated. `pnpm test:all` clean",
+      "files_hint": [
+        "e2e/tests/scheduling/support.ts",
+        "e2e/tests/scheduling/timeline.spec.ts",
+        "e2e/tests/scheduling/day-view.spec.ts",
+        "e2e/tests/scheduling/board.spec.ts",
+        "e2e/tests/scheduling/effort-allocations.spec.ts",
+        "e2e/tests/scheduling/gestures.spec.ts",
+        "e2e/tests/scheduling/gestures-perf.spec.ts"
+      ],
+      "estimate": "M",
+      "stage": "S3",
+      "status": "done"
+    },
+    {
+      "id": "T07",
+      "title": "Release notes and runbook (deploy order, count of records past 24:00), fold the openapi delta and ARCHITECTURE.md",
+      "layer": "docs",
+      "deps": ["T06"],
+      "acs": [],
+      "dod": "Runbook lists the deploy order and the count of records past 24:00. Release notes reviewed by the owner. Openapi delta folded; `info.version` bumped.",
+      "files_hint": [
+        "docs/features/working-day-lunch/release.md",
+        "docs/features/resource-scheduling/contracts/openapi.yaml",
+        "ARCHITECTURE.md"
+      ],
+      "estimate": "S",
+      "stage": "S3",
+      "status": "done"
+    }
+  ]
+}

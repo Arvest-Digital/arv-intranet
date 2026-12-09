@@ -57,8 +57,10 @@ const validate = (query: FreeListQuery): Effect.Effect<void, FreeListQueryInvali
  *
  * - Neither view-whole-board nor edit-allocations → `PermissionDenied`, nothing read.
  * - Weeks outside 1 to 12, or free hours negative or not a number → `FreeListQueryInvalid`.
- * - Overbooked weeks and weeks needing attention count zero; incomplete records are left out and
- *   listed apart (AC-06). Past an employment end the viewer may not see, only zero capacity
+ * - A week's free hours are the sum of each day's capacity minus its allocated hours where that is
+ *   above zero, so one overbooked day does not hide the free hours of the other days
+ *   (schedule-daily-view AC-07, amending AC-04). A week whose total exceeds its capacity, or
+ *   needing attention, counts zero; incomplete records are left out and listed apart (AC-06). Past an employment end the viewer may not see, only zero capacity
  *   counts, so the end does not leak through the figures (AC-22).
  */
 export const getFreeList = (query: FreeListQuery) =>

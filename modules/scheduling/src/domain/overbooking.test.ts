@@ -1,33 +1,34 @@
+import { Option } from 'effect';
 import { describe, expect, it } from 'vitest';
-import type { EmploymentTerms, Holidays, RateSegment } from './capacity';
-import { allocationImpact, overbookedWeeks, workOnLeaveDays } from './overbooking';
-import { hoursToTicks } from './ticks';
-import { weeklyFigures } from './weekly-figures';
+import { type BookedSegment, type Holidays, isoWeeksInRange, type ScheduleTerms } from './capacity';
+import { overbookedDays, overbookedWeeks } from './overbooking';
+import { hoursToTicks, minutesToTicks } from './ticks';
+import {
+  dailyFigures,
+  type ResourceSchedule,
+  summariseWeek,
+  weeklyFigures,
+} from './weekly-figures';
 
 const MON = '2026-11-16';
+const TUE = '2026-11-17';
 const WED = '2026-11-18';
 const THU = '2026-11-19';
 const FRI = '2026-11-20';
 const SUN = '2026-11-22';
-const MON2 = '2026-11-23';
 const SUN2 = '2026-11-29';
 
 const NO_HOLIDAYS: Holidays = new Set();
 const h = hoursToTicks;
 
-type Alloc = { readonly id: string; readonly segments: ReadonlyArray<RateSegment> };
+type Alloc = { readonly id: string; readonly segments: ReadonlyArray<BookedSegment> };
 
-const fullTime: EmploymentTerms = {
+const fullTime: ScheduleTerms = {
   contractMinutes: 40 * 60,
   workingDays: [1, 2, 3, 4, 5],
   employmentStart: '2020-01-01',
   employmentEnd: null,
-};
-// AC-10: 32 hours of capacity a week, 8 hours a day Monday to Thursday.
-const thirtyTwo: EmploymentTerms = {
-  ...fullTime,
-  contractMinutes: 32 * 60,
-  workingDays: [1, 2, 3, 4],
+  reserveMinutes: 60,
 };
 
 const work = (
@@ -38,72 +39,34 @@ const work = (
   endsOn: string,
 ): Alloc => ({
   id,
-  segments: [{ startsOn, endsOn, rateMinutes: hours * 60, ratePeriod: period }],
+  segments: [
+    {
+      startsOn,
+      endsOn,
+      startsAtMinute: 540,
+      endsAtMinute: 540 + (period === 'week' ? (hours * 60) / 5 : hours * 60),
+    },
+  ],
 });
-const leave = (id: string, startsOn: string, endsOn: string): Alloc => ({
-  id,
-  segments: [{ startsOn, endsOn, rateMinutes: null, ratePeriod: 'full-day' }],
-});
 
-describe('AC-10: overbooking warning', () => {
-  it('32 h capacity, 24 h allocated, a 16 h allocation → 8 h over in that week only', () => {
-    const existing = work('a', 'week', 24, MON, SUN);
-    const proposed = work('new', 'week', 16, MON, SUN2);
-    const impact = allocationImpact(
-      { terms: thirtyTwo, allocations: [existing] },
-      proposed,
-      NO_HOLIDAYS,
-      MON,
-    );
-    expect(impact.overbookedWeeks).toEqual([
-      { weekStart: MON, capacity: h(32), allocated: h(40), over: h(8) },
-    ]);
-    expect(impact.workOnLeaveDays).toEqual([]);
-  });
+/** The overbooked days and weeks of `schedule` over whole ISO weeks `from`…`to`, as the board reads them. */
+const overbookingOf = (
+  schedule: ResourceSchedule,
+  holidays: Holidays,
+  from: string,
+  to: string,
+) => {
+  const days = dailyFigures(schedule, holidays, from, to);
+  const weeks = isoWeeksInRange(from, to).map((week) =>
+    summariseWeek(
+      week,
+      days.filter((day) => day.date >= week.from && day.date <= week.to),
+    ),
+  );
+  return { overbookedDays: overbookedDays(days), overbookedWeeks: overbookedWeeks(weeks, days) };
+};
 
-  it('judges an allocation starting mid-week on its whole week', () => {
-    const existing = work('a', 'week', 32, MON, SUN);
-    const proposed = work('new', 'day', 2, WED, THU);
-    const impact = allocationImpact(
-      { terms: thirtyTwo, allocations: [existing] },
-      proposed,
-      NO_HOLIDAYS,
-      MON,
-    );
-    expect(impact.overbookedWeeks).toEqual([
-      { weekStart: MON, capacity: h(32), allocated: h(36), over: h(4) },
-    ]);
-  });
-
-  it('does not warn about weeks before today (AC-09b) or when it fits', () => {
-    const existing = work('a', 'week', 24, MON, SUN);
-    const proposed: Alloc = {
-      id: 'x',
-      segments: [
-        { startsOn: MON, endsOn: SUN, rateMinutes: 16 * 60, ratePeriod: 'week' },
-        { startsOn: MON2, endsOn: SUN2, rateMinutes: 8 * 60, ratePeriod: 'week' },
-      ],
-    };
-    const impact = allocationImpact(
-      { terms: thirtyTwo, allocations: [existing] },
-      proposed,
-      NO_HOLIDAYS,
-      MON2,
-    );
-    expect(impact.overbookedWeeks).toEqual([]);
-  });
-
-  it('cannot overbook an incomplete record (AC-06)', () => {
-    const incomplete = { ...fullTime, contractMinutes: null };
-    const impact = allocationImpact(
-      { terms: incomplete, allocations: [work('a', 'week', 40, MON, SUN)] },
-      work('new', 'week', 40, MON, SUN),
-      NO_HOLIDAYS,
-      MON,
-    );
-    expect(impact.overbookedWeeks).toEqual([]);
-  });
-
+describe('AC-10: overbooked weeks', () => {
   it('lists only overbooked weeks, never weeks needing attention (AC-21b)', () => {
     const weeks = weeklyFigures(
       {
@@ -118,66 +81,198 @@ describe('AC-10: overbooking warning', () => {
   });
 });
 
-describe('AC-15: work on leave days', () => {
-  const twentyHours = work('w', 'week', 20, MON, SUN2);
+describe('schedule-daily-view AC-06: a day over its daily capacity and reserve is overbooked', () => {
+  // 8 h of daily capacity Monday to Friday, 8 h per day booked Monday to Wednesday.
+  const monToWed = work('a', 'day', 8, MON, WED);
 
-  it('names the work on the leave days even when the week stays within capacity', () => {
-    const impact = allocationImpact(
-      { terms: fullTime, allocations: [twentyHours] },
-      leave('l', THU, FRI),
+  it('the same rule reads a saved schedule: Wednesday over, week overbooked at 40/40', () => {
+    const judged = overbookingOf(
+      { terms: fullTime, allocations: [monToWed, work('b', 'day', 8, WED, THU)] },
       NO_HOLIDAYS,
       MON,
+      SUN,
     );
-    // 20 h work + 2 leave days × 8 h = 36 h ≤ 40 h.
-    expect(impact.overbookedWeeks).toEqual([]);
-    expect(impact.workOnLeaveDays).toEqual([{ allocation: twentyHours, days: [THU, FRI] }]);
-  });
-
-  it('a leave day takes the full daily share, so a full week of work overbooks', () => {
-    const impact = allocationImpact(
-      { terms: fullTime, allocations: [work('w', 'week', 40, MON, SUN)] },
-      leave('l', THU, FRI),
-      NO_HOLIDAYS,
-      MON,
-    );
-    expect(impact.overbookedWeeks).toEqual([
-      { weekStart: MON, capacity: h(40), allocated: h(56), over: h(16) },
-    ]);
-    expect(impact.workOnLeaveDays.map((c) => [c.allocation.id, c.days])).toEqual([
-      ['w', [THU, FRI]],
+    // 16 h on Wednesday against 8 h of capacity and the 1 h reserve: 7 h over.
+    expect(judged.overbookedDays.map((d) => [d.date, d.over])).toEqual([[WED, h(7)]]);
+    expect(judged.overbookedWeeks).toEqual([
+      { weekStart: MON, capacity: h(40), allocated: h(40), over: h(0), overbookedDays: [WED] },
     ]);
   });
 
-  it('does not count a public holiday inside the leave as a conflict', () => {
-    const impact = allocationImpact(
-      { terms: fullTime, allocations: [twentyHours] },
-      leave('l', THU, FRI),
-      new Set([FRI]),
-      MON,
-    );
-    expect(impact.workOnLeaveDays).toEqual([{ allocation: twentyHours, days: [THU] }]);
-  });
-
-  it('names a new work allocation that falls on existing leave', () => {
-    const impact = allocationImpact(
-      { terms: fullTime, allocations: [leave('l', THU, FRI), work('other', 'week', 8, MON, SUN)] },
-      twentyHours,
+  it('judges exact ticks: a sliver over a day is overbooked, a day exactly full is not', () => {
+    const sliver: Alloc = {
+      id: 's',
+      segments: [{ startsOn: THU, endsOn: THU, startsAtMinute: 540, endsAtMinute: 540 + 1 }],
+    };
+    const judged = overbookingOf(
+      { terms: fullTime, allocations: [work('a', 'day', 9, MON, FRI), sliver] },
       NO_HOLIDAYS,
       MON,
+      SUN,
     );
-    expect(impact.workOnLeaveDays).toEqual([{ allocation: twentyHours, days: [THU, FRI] }]);
+    expect(judged.overbookedDays).toEqual([
+      { date: THU, capacity: h(8), allocated: minutesToTicks(9 * 60 + 1), over: minutesToTicks(1) },
+    ]);
+    expect(judged.overbookedWeeks.map((w) => [w.over, w.overbookedDays])).toEqual([
+      [minutesToTicks(1), [THU]],
+    ]);
   });
 
-  it('ignores work outside the range and leave-only overlaps', () => {
-    expect(
-      workOnLeaveDays(
-        [work('w', 'day', 4, MON, WED), leave('l2', THU, FRI)],
-        [leave('l', THU, FRI)],
-        fullTime,
-        NO_HOLIDAYS,
-        MON,
-        SUN,
-      ),
-    ).toEqual([]);
+  it('an incomplete record has no overbooked days (capacity unknown)', () => {
+    const judged = overbookingOf(
+      {
+        terms: { ...fullTime, contractMinutes: null },
+        allocations: [monToWed, work('b', 'day', 8, WED, THU)],
+      },
+      NO_HOLIDAYS,
+      MON,
+      SUN,
+    );
+    expect(judged).toEqual({ overbookedDays: [], overbookedWeeks: [] });
+  });
+
+  it('a week needing attention is not overbooked, nor are its days past the employment end', () => {
+    const judged = overbookingOf(
+      {
+        terms: { ...fullTime, employmentEnd: WED },
+        allocations: [work('a', 'day', 16, MON, FRI)],
+      },
+      NO_HOLIDAYS,
+      MON,
+      SUN,
+    );
+    // Monday to Wednesday are within employment and over; Thursday and Friday need attention.
+    expect(judged.overbookedDays.map((d) => d.date)).toEqual([MON, TUE, WED]);
+    expect(judged.overbookedWeeks).toEqual([]);
+  });
+});
+
+describe('working-day-lunch AC-04: overbooked above the working window (ADR-0001 C2)', () => {
+  const leave = (from: string, to: string): Alloc => ({
+    id: 'leave',
+    segments: [{ startsOn: from, endsOn: to, startsAtMinute: null, endsAtMinute: null }],
+  });
+  const minutes = (id: string, on: string, length: number): Alloc => ({
+    id,
+    segments: [{ startsOn: on, endsOn: on, startsAtMinute: 540, endsAtMinute: 540 + length }],
+  });
+
+  it('a 9-hour day against 8 of capacity is fully booked, not overbooked; its figures stay 9/8', () => {
+    const days = dailyFigures(
+      { terms: fullTime, allocations: [minutes('a', MON, 9 * 60)] },
+      NO_HOLIDAYS,
+      MON,
+      MON,
+    );
+    expect(days.map((d) => [d.allocated, d.capacity, d.reserve])).toEqual([
+      [h(9), Option.some(h(8)), h(1)],
+    ]);
+    expect(overbookedDays(days)).toEqual([]);
+  });
+
+  it('9 h 15 against 8 of capacity is overbooked by 15 minutes', () => {
+    const judged = overbookingOf(
+      { terms: fullTime, allocations: [minutes('a', MON, 9 * 60 + 15)] },
+      NO_HOLIDAYS,
+      MON,
+      SUN,
+    );
+    expect(judged.overbookedDays).toEqual([
+      {
+        date: MON,
+        capacity: h(8),
+        allocated: minutesToTicks(9 * 60 + 15),
+        over: minutesToTicks(15),
+      },
+    ]);
+    expect(judged.overbookedWeeks).toEqual([
+      {
+        weekStart: MON,
+        capacity: h(40),
+        allocated: minutesToTicks(9 * 60 + 15),
+        over: h(0),
+        overbookedDays: [MON],
+      },
+    ]);
+  });
+
+  it('a leave day carrying one hour of work is overbooked by that hour (no reserve on leave)', () => {
+    const judged = overbookingOf(
+      { terms: fullTime, allocations: [leave(TUE, TUE), minutes('a', TUE, 60)] },
+      NO_HOLIDAYS,
+      MON,
+      SUN,
+    );
+    expect(judged.overbookedDays).toEqual([
+      { date: TUE, capacity: h(8), allocated: h(9), over: h(1) },
+    ]);
+    expect(judged.overbookedWeeks.map((w) => w.overbookedDays)).toEqual([[TUE]]);
+  });
+
+  it('a day without capacity is overbooked by anything allocated on it (no reserve)', () => {
+    // After the employment end, for a viewer who may not see that mark (AC-22): capacity zero,
+    // the work still counted, so the day is judged without a reserve.
+    const days = dailyFigures(
+      { terms: { ...fullTime, employmentEnd: TUE }, allocations: [minutes('a', WED, 60)] },
+      NO_HOLIDAYS,
+      MON,
+      SUN,
+      { allocationsUntil: null, needingAttention: false },
+    );
+    expect(overbookedDays(days)).toEqual([
+      { date: WED, capacity: h(0), allocated: h(1), over: h(1) },
+    ]);
+  });
+
+  it('a public holiday carries no work in the figures, so it is never overbooked (AC-08)', () => {
+    // `allocatedOn` gives a public holiday nothing; the threshold there is zero all the same.
+    const days = dailyFigures(
+      { terms: fullTime, allocations: [minutes('a', WED, 60)] },
+      new Set([WED]),
+      MON,
+      SUN,
+    );
+    expect(days.find((d) => d.date === WED)).toMatchObject({ allocated: h(0), reserve: h(0) });
+    expect(overbookedDays(days)).toEqual([]);
+  });
+
+  it('a 45/40 week of five 9-hour days is not overbooked and reads partly booked', () => {
+    const days = dailyFigures(
+      { terms: fullTime, allocations: [work('a', 'day', 9, MON, FRI)] },
+      NO_HOLIDAYS,
+      MON,
+      SUN,
+    );
+    const [week] = isoWeeksInRange(MON, SUN).map((slice) => summariseWeek(slice, days));
+    expect(week).toMatchObject({ allocated: h(45), reserve: h(5), state: 'partly-booked' });
+    expect(overbookedDays(days)).toEqual([]);
+    expect(overbookedWeeks(week === undefined ? [] : [week], days)).toEqual([]);
+  });
+
+  it('a week with one 10-hour day is overbooked and names that day', () => {
+    const judged = overbookingOf(
+      {
+        terms: fullTime,
+        allocations: [work('a', 'day', 9, MON, TUE), minutes('b', WED, 10 * 60)],
+      },
+      NO_HOLIDAYS,
+      MON,
+      SUN,
+    );
+    expect(judged.overbookedDays.map((d) => [d.date, d.over])).toEqual([[WED, h(1)]]);
+    expect(judged.overbookedWeeks).toEqual([
+      { weekStart: MON, capacity: h(40), allocated: h(28), over: h(0), overbookedDays: [WED] },
+    ]);
+  });
+
+  it('a week above capacity plus the reserve of each day with capacity has hours over of its own', () => {
+    // 46 h on the five days of a 40-hour week with a 1-hour reserve each: 1 h over the week's 45.
+    const weeks = weeklyFigures(
+      { terms: fullTime, allocations: [work('a', 'week', 46, MON, FRI)] },
+      NO_HOLIDAYS,
+      MON,
+      SUN,
+    );
+    expect(overbookedWeeks(weeks).map((w) => [w.allocated, w.over])).toEqual([[h(46), h(1)]]);
   });
 });

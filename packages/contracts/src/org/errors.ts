@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { EmployeeRecord } from './employee-records';
-import { EmployeeRef, IsoDate } from './values';
+import { EmployeeRef } from './values';
 
 /** Every `org.*` error code the contract advertises (OpenAPI `ApiError.code`). */
 export const OrgErrorCode = Schema.Literal(
@@ -37,9 +37,20 @@ export const OrgErrorCodes = {
   holidayNotFound: 'org.holiday_not_found',
 } as const satisfies Record<string, OrgErrorCode>;
 
-/** `details` of `org.invalid_employee_record` (OpenAPI `RuleViolations`, AC-20). */
+/**
+ * A rule `org.invalid_employee_record` names: the employment end before its start (AC-20), or a
+ * working-day start off its 15-minute step / ending after 24:00 (schedule-daily-view AC-27b).
+ */
+export const EmployeeRecordRule = Schema.Literal(
+  'end_before_start',
+  'working_day_start_off_quarter_hour',
+  'working_day_ends_after_midnight',
+);
+export type EmployeeRecordRule = typeof EmployeeRecordRule.Type;
+
+/** `details` of `org.invalid_employee_record` (OpenAPI `RuleViolations`, AC-20, AC-27b). */
 export const EmployeeRecordRuleViolations = Schema.Struct({
-  rules: Schema.NonEmptyArray(Schema.Literal('end_before_start')),
+  rules: Schema.NonEmptyArray(EmployeeRecordRule),
 });
 export type EmployeeRecordRuleViolations = typeof EmployeeRecordRuleViolations.Type;
 
@@ -52,16 +63,24 @@ export const EmployeeRecordConflictDetails = Schema.Struct({ current: EmployeeRe
 export type EmployeeRecordConflictDetails = typeof EmployeeRecordConflictDetails.Type;
 export type EmployeeRecordConflictDetailsEncoded = typeof EmployeeRecordConflictDetails.Encoded;
 
-/** OpenAPI `ResourceWeekOver`: a resource's week and how many minutes it would be over. */
-export const ResourceWeekOver = Schema.Struct({
-  employee: EmployeeRef,
-  /** Monday of the ISO week. */
-  weekStart: IsoDate,
-  overMinutes: Schema.Number.pipe(Schema.nonNegative()),
+/**
+ * What a holiday or terms change would move (schedule-effort-allocations D-07, T09): «N
+ * allocations of M people will move». Counts only, so nothing reveals an employment end (QG-2).
+ */
+export const ReflowPreview = Schema.Struct({
+  allocations: Schema.Int.pipe(Schema.positive()),
+  people: Schema.Int.pipe(Schema.positive()),
 });
+export type ReflowPreview = typeof ReflowPreview.Type;
 
-/** `details` of `org.capacity_confirmation_required` (OpenAPI `CapacityImpact`; AC-19c, AC-27). */
-export const CapacityImpact = Schema.Struct({ overbookedWeeks: Schema.Array(ResourceWeekOver) });
+/**
+ * `details` of `org.capacity_confirmation_required` (OpenAPI `CapacityImpact`; AC-19c, AC-27).
+ * Since schedule-effort-allocations the overbooking warning is gone (D-16): the holiday and
+ * employee-record dialogs show what the change would move instead (T09, T21).
+ */
+export const CapacityImpact = Schema.Struct({
+  reflow: ReflowPreview,
+});
 export type CapacityImpact = typeof CapacityImpact.Type;
 
 /** `details` of `org.team_has_members` (AC-19d). */

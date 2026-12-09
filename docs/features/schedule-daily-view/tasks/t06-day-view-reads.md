@@ -8,7 +8,7 @@ files_hint: ["modules/scheduling/src/application/day-view.ts", "modules/scheduli
 owner: "TBD lead"
 estimate: "L"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T06 — Serve GET /scheduling/day-view and /scheduling/my-schedule/day-view with redaction applied before the DTO

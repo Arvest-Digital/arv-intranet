@@ -4,7 +4,7 @@ import { createRoutesStub } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ALLOCATION_MESSAGE, type AllocationActionResult } from '../allocation';
 import type { FilterOption } from '../board';
-import { ATLAS, COBALT, SICK } from '../test-data';
+import { ATLAS, SICK } from '../test-data';
 import type { Resource } from './allocation-dialog';
 import { LeaveDialog, type LeaveDialogState, leaveDays } from './leave-dialog';
 
@@ -73,18 +73,6 @@ async function book(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElemen
   await user.click(within(dialog).getByRole('button', { name: 'Book leave' }));
 }
 
-const workOnLeave: AllocationActionResult = {
-  ok: false,
-  kind: 'confirm',
-  weeks: [
-    { weekStart: '2026-11-30', capacityMinutes: 2400, allocatedMinutes: 3360, overMinutes: 960 },
-  ],
-  onLeave: [
-    { projectId: ATLAS.id, projectName: 'Atlas CRM', days: ['2026-11-30', '2026-12-01'] },
-    { projectId: COBALT.id, projectName: 'Cobalt billing', days: ['2026-12-02'] },
-  ],
-};
-
 describe('LeaveDialog (AC-15)', () => {
   it('books whole days of an open leave type, with no hours input', async () => {
     const { forms, onDone } = renderDialog({ employeeId: SOFIA.id }, [
@@ -92,7 +80,10 @@ describe('LeaveDialog (AC-15)', () => {
     ]);
     const user = userEvent.setup();
     const dialog = await screen.findByRole('dialog', { name: 'Book leave' });
-    expect(within(dialog).queryByLabelText('Rate')).toBeNull();
+    // No times of day for leave (schedule-daily-view AC-23).
+    expect(within(dialog).queryByLabelText('Start time')).toBeNull();
+    expect(within(dialog).queryByLabelText('End time')).toBeNull();
+    expect(within(dialog).queryByText(/per day/)).toBeNull();
 
     await user.click(within(dialog).getByLabelText('Leave type'));
     // Only open leave projects: no work project, no closed leave type.
@@ -114,41 +105,95 @@ describe('LeaveDialog (AC-15)', () => {
     });
   });
 
-  it('names the work allocations on the leave days, then books anyway with confirm', async () => {
+  it('lists what leave before today moves, then books it with confirm (ADR-0003 «Drop»)', async () => {
+    const pastLeave: AllocationActionResult = {
+      ok: false,
+      kind: 'confirm-past',
+      affected: [
+        {
+          allocationId: null,
+          kind: 'created',
+          projectId: SICK.id,
+          projectName: 'Sick leave',
+          title: null,
+          before: null,
+          after: {
+            startsOn: '2026-11-30',
+            startsAtMinute: 0,
+            endsOn: '2026-12-02',
+            endsAtMinute: 1440,
+          },
+          touchesPast: true,
+        },
+        {
+          allocationId: 'a-atlas',
+          kind: 'shifted',
+          projectId: ATLAS.id,
+          projectName: 'Atlas CRM',
+          title: null,
+          before: {
+            startsOn: '2026-11-30',
+            startsAtMinute: 540,
+            endsOn: '2026-11-30',
+            endsAtMinute: 1020,
+          },
+          after: {
+            startsOn: '2026-12-03',
+            startsAtMinute: 540,
+            endsOn: '2026-12-03',
+            endsAtMinute: 1020,
+          },
+          touchesPast: false,
+        },
+      ],
+    };
     const { forms, onDone } = renderDialog({ employeeId: SOFIA.id }, [
-      workOnLeave,
+      pastLeave,
       { ok: true, intent: 'leave', allocationId: 'a1' },
     ]);
     const user = userEvent.setup();
     const dialog = await screen.findByRole('dialog', { name: 'Book leave' });
     await book(user, dialog);
 
-    const confirm = await screen.findByRole('alertdialog', {
-      name: 'Sofia has work planned on the leave days',
-    });
-    const work = within(confirm).getByRole('list', { name: 'Work on leave days' });
-    expect(
-      within(work)
-        .getAllByRole('listitem')
-        .map((li) => li.textContent),
-    ).toEqual(['Atlas CRM — Mon 30 Nov, Tue 1 Dec', 'Cobalt billing — Wed 2 Dec']);
-    expect(within(confirm).getByText('W49 · 30 Nov')).toBeTruthy();
-    expect(within(confirm).getByText('+16h')).toBeTruthy();
+    const confirm = await screen.findByRole('alertdialog', { name: 'Change time before today?' });
+    const table = within(confirm).getByRole('table', { name: 'Allocations that move' });
+    expect(within(table).getAllByRole('row')).toHaveLength(3);
     expect(forms[0]!.has('confirm')).toBe(false);
 
-    await user.click(within(confirm).getByRole('button', { name: 'Book anyway' }));
+    await user.click(within(confirm).getByRole('button', { name: 'Book leave' }));
     await waitFor(() => expect(onDone).toHaveBeenCalled());
     expect(forms[1]!.get('confirm')).toBe('true');
-    expect(forms[1]!.get('projectId')).toBe(ANNUAL.id);
   });
 
   it('goes back to the form from the confirm, keeping the values', async () => {
-    renderDialog({ employeeId: SOFIA.id }, [workOnLeave]);
+    renderDialog({ employeeId: SOFIA.id }, [
+      {
+        ok: false,
+        kind: 'confirm-past',
+        affected: [
+          {
+            allocationId: null,
+            kind: 'created',
+            projectId: SICK.id,
+            projectName: 'Sick leave',
+            title: null,
+            before: null,
+            after: {
+              startsOn: '2026-11-30',
+              startsAtMinute: 0,
+              endsOn: '2026-12-02',
+              endsAtMinute: 1440,
+            },
+            touchesPast: true,
+          },
+        ],
+      },
+    ]);
     const user = userEvent.setup();
     const dialog = await screen.findByRole('dialog', { name: 'Book leave' });
     await book(user, dialog);
     const confirm = await screen.findByRole('alertdialog');
-    await user.click(within(confirm).getByRole('button', { name: 'Back' }));
+    await user.click(within(confirm).getByRole('button', { name: 'Back to edit' }));
     expect((within(dialog).getByLabelText('End') as HTMLInputElement).value).toBe('2026-12-02');
   });
 
@@ -186,5 +231,23 @@ describe('LeaveDialog (AC-15)', () => {
       weekends: [{ from: '2026-12-26', to: '2026-12-27' }],
     });
     expect(leaveDays('2026-12-28', '2026-12-23')).toBeNull();
+  });
+});
+
+describe('prefilled dates', () => {
+  it('keeps a past start from the selection and says the save asks to confirm (D-09, owner ruling 2026-12-04)', async () => {
+    renderDialog({ employeeId: SOFIA.id, startsOn: '2026-11-16', endsOn: '2026-11-17' }, []);
+    const dialog = await screen.findByRole('dialog');
+    expect((within(dialog).getByLabelText('Start') as HTMLInputElement).value).toBe('2026-11-16');
+    expect((within(dialog).getByLabelText('End') as HTMLInputElement).value).toBe('2026-11-17');
+    expect(within(dialog).getByText('Before today · you’ll confirm what moves')).toBeTruthy();
+  });
+
+  it('drops a prefilled end before the start', async () => {
+    renderDialog({ employeeId: SOFIA.id, startsOn: '2026-11-20', endsOn: '2026-11-16' }, []);
+    const dialog = await screen.findByRole('dialog');
+    expect((within(dialog).getByLabelText('Start') as HTMLInputElement).value).toBe('2026-11-20');
+    expect((within(dialog).getByLabelText('End') as HTMLInputElement).value).toBe('');
+    expect(within(dialog).queryByText(/Before today/)).toBeNull();
   });
 });

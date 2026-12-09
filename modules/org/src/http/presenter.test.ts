@@ -13,15 +13,17 @@ import {
   InvalidEmployeeRecord,
   NoWorkingDay,
   PublicHolidayNotFound,
+  ReflowConfirmationRequired,
   TeamHasMembers,
   TeamLeadNotFound,
   TeamNotFound,
   UserNotFound,
+  WorkingDayEndsAfterMidnight,
+  WorkingDayStartOffQuarterHour,
 } from '../domain/errors';
 import { PublicHoliday, PublicHolidayId } from '../domain/public-holiday';
 import { Team, TeamId } from '../domain/team';
 import {
-  capacityConfirmationRequired,
   employeeRecordVersionConflict,
   loginAlreadyLinked,
   presentEmployeeRecord,
@@ -47,6 +49,7 @@ const record = new EmployeeRecord({
   workingDays: [1, 2, 3, 4, 5],
   employmentStart: '2026-11-02',
   employmentEnd: '2027-03-31',
+  workingDayStart: 540,
   version: 1,
   lastChangedBy: ids.changer,
   lastChangedAt: new Date('2026-10-31T09:00:00Z'),
@@ -74,6 +77,9 @@ describe('presentEmployeeRecord', () => {
       team: { id: ids.team, name: 'Platform' },
       contractMinutes: 2400,
       workingDays: [1, 2, 3, 4, 5],
+      workingDayStartMinute: 540,
+      // The window end: 09:00 + 8 h + the reserve hour (working-day-lunch ADR-0001).
+      workingDayEndMinute: 1080,
       employmentStart: '2026-11-02',
       employmentEnd: '2027-03-31',
       incomplete: false,
@@ -92,7 +98,19 @@ describe('presentEmployeeRecord', () => {
         record: incomplete,
         lastChangedBy: { id: ids.changer, name: null },
       }),
-    ).toMatchObject({ incomplete: true, lastChangedBy: { name: 'Former user' } });
+    ).toMatchObject({
+      incomplete: true,
+      workingDayEndMinute: null,
+      lastChangedBy: { name: 'Former user' },
+    });
+  });
+
+  it('shows an end off a 15-minute step exactly: 09:00 + 6 h 24 min + 1 h ends at 16:24 (AC-27b)', () => {
+    const partTimer = new EmployeeRecord({ ...record, contractMinutes: 1920 });
+    expect(presentEmployeeRecord({ ...view, record: partTimer })).toMatchObject({
+      workingDayStartMinute: 540,
+      workingDayEndMinute: 984,
+    });
   });
 });
 
@@ -114,6 +132,39 @@ describe('employee-record errors', () => {
         message: 'The end date is before the start date',
         details: { rules: ['end_before_start'] },
       },
+    });
+  });
+
+  it('a working day ending after 24:00 → 400 org.invalid_employee_record with the AC-27b sentence', () => {
+    const error = new InvalidEmployeeRecord({
+      violations: [new WorkingDayEndsAfterMidnight({ workingDayStart: 1020, workingDayEnd: 1560 })],
+    });
+    expect(body(toOrgContractError(error))).toEqual({
+      status: 400,
+      error: {
+        _tag: 'ValidationError',
+        code: 'org.invalid_employee_record',
+        message: 'The working day starts on a 15-minute step and must end by 24:00',
+        details: { rules: ['working_day_ends_after_midnight'] },
+      },
+    });
+  });
+
+  it('a start of 24:00 and an end before start name both rules, each sentence once', () => {
+    const error = new InvalidEmployeeRecord({
+      violations: [
+        new EmploymentEndsBeforeStart({
+          employmentStart: '2026-11-02',
+          employmentEnd: '2026-11-01',
+        }),
+        new WorkingDayStartOffQuarterHour({ workingDayStart: 1440 }),
+      ],
+    });
+    expect(body(toOrgContractError(error)).error).toMatchObject({
+      code: 'org.invalid_employee_record',
+      message:
+        'The end date is before the start date\nThe working day starts on a 15-minute step and must end by 24:00',
+      details: { rules: ['end_before_start', 'working_day_start_off_quarter_hour'] },
     });
   });
 
@@ -170,20 +221,25 @@ describe('employee-record errors', () => {
     });
   });
 
-  it('new overbooked weeks → 409 ConfirmationRequired listing each resource-week (AC-19c)', () => {
-    const ref = { id: ids.record, fullName: 'Test User 1', team: null };
-    const weeks = [{ employeeId: ids.record, weekStart: '2026-11-09', overMinutes: 480 }];
-    expect(body(capacityConfirmationRequired(weeks, new Map([[ids.record, ref]])))).toEqual({
+  it('a change that moves work → 409 ConfirmationRequired naming how many (T09)', () => {
+    expect(
+      body(toOrgContractError(new ReflowConfirmationRequired({ allocations: 5, people: 2 }))),
+    ).toEqual({
       status: 409,
       error: {
         _tag: 'ConfirmationRequired',
         code: 'org.capacity_confirmation_required',
-        message: '1 resource-week would become overbooked',
-        details: {
-          overbookedWeeks: [{ employee: ref, weekStart: '2026-11-09', overMinutes: 480 }],
-        },
+        message: '5 allocations of 2 people will move',
+        details: { reflow: { allocations: 5, people: 2 } },
       },
     });
+  });
+
+  it('one allocation of one person reads in the singular', () => {
+    expect(
+      body(toOrgContractError(new ReflowConfirmationRequired({ allocations: 1, people: 1 }))).error
+        .message,
+    ).toBe('1 allocation of 1 person will move');
   });
 });
 

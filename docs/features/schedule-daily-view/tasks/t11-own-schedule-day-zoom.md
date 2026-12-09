@@ -8,7 +8,7 @@ files_hint: ["apps/web/app/features/scheduling/routes/my-schedule.tsx", "apps/we
 owner: "TBD lead"
 estimate: "M"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T11 — Add the day zoom to the own schedule (1–4 weeks, two by default, one on a phone, own leave type, read-only)

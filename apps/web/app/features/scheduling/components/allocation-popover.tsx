@@ -18,8 +18,18 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '~/shared/ui/popover';
-import { allocationTerms, changedAtText, firstName, rateText } from '../allocation';
-import { allocationName, hours, mondayOf, TYPE_LABEL, weekName } from '../board';
+import {
+  allocationTerms,
+  changedAtText,
+  clockText,
+  effortOf,
+  estimateText,
+  firstName,
+  timeText,
+  weekdayDate,
+} from '../allocation';
+import { allocationName, daysOverText, hours, mondayOf, TYPE_LABEL, weekName } from '../board';
+import type { Notice } from '../gesture';
 import type { AllocationDialogState } from './allocation-dialog';
 import { TypeChip } from './board-cell';
 import type { HistoryTarget } from './history-panel';
@@ -34,6 +44,43 @@ export type AllocationEditing = {
   readonly today: string;
   readonly open: (state: AllocationDialogState) => void;
   readonly openHistory: (target: HistoryTarget) => void;
+  /**
+   * Opens «New allocation» or «Book leave» for days selected on the day view (schedule-daily-view
+   * AC-09). Absent where the grid offers no selection.
+   */
+  readonly startFromDays?: (kind: 'allocation' | 'leave', days: DayRange) => void;
+  /**
+   * Dragging bars (schedule-effort-allocations ADR-0003): where the board tells the user how a
+   * gesture ended. Absent where the board offers no gestures; the grid's time scale gives the
+   * window and the step.
+   */
+  readonly gestures?: GestureSettings;
+  /**
+   * Leave stays as it is here (own-schedule-editing AC-08): leave bars are not dragged, their
+   * details offer only «History», and selected days offer no «Book leave». Absent on the board,
+   * where editors change leave too.
+   */
+  readonly leaveStatic?: boolean;
+};
+
+/** The board's message slot, for the gesture layer. */
+export type GestureSettings = {
+  /** Saved, or why the allocation went back (AC-06, AC-17). */
+  readonly report: (notice: Notice) => void;
+};
+
+/** One continuous range of days in one resource's row; the project of a by-project row. */
+export type DayRange = {
+  readonly employeeId: string;
+  readonly projectId: string | null;
+  readonly from: string;
+  readonly to: string;
+  /**
+   * The first day's working-day start and the selection's working hours, for «New allocation»
+   * (schedule-effort-allocations AC-13); absent or null where the row cannot tell.
+   */
+  readonly startsAtMinute?: number | null;
+  readonly estimateMinutes?: number | null;
 };
 
 export const AllocationEditingContext = createContext<AllocationEditing | null>(null);
@@ -42,7 +89,7 @@ export const useAllocationEditing = () => useContext(AllocationEditingContext);
 
 /**
  * «New allocation» over an empty part of a week cell: opens the dialog for this person from this
- * week (US-03). Only for editors, and only from the current week on (past weeks are view only).
+ * week (US-03). Only for editors; a save that touches the past asks to confirm (D-09, AC-06).
  */
 export function NewAllocationCellButton({
   employeeId,
@@ -71,8 +118,13 @@ export function NewAllocationCellButton({
   );
 }
 
+/** «Mon 16 Nov, 10:00». */
+const instantLine = (date: string, minute: number) =>
+  `${weekdayDate(date)}, ${clockText(Math.round(minute))}`;
+
 /**
- * An allocation's block as a button that opens its details (US-03): dates, rate, last changed by
+ * An allocation's block as a button that opens its details (US-03): work by its title, start,
+ * computed end and estimate (schedule-effort-allocations D-01, AC-16), leave by its days; last changed by
  * (AC-07), the week's overbooking, «History» for everyone (US-05) and — for editors — «Edit» and
  * «Remove». Leave is changed with «Book leave», so a leave allocation offers no «Edit».
  */
@@ -84,6 +136,7 @@ export function AllocationPopover({
   cell,
   label,
   triggerClassName,
+  triggerProps,
   children,
 }: {
   allocation: BoardAllocation;
@@ -95,6 +148,13 @@ export function AllocationPopover({
   /** The trigger's accessible name. */
   label: string;
   triggerClassName?: string;
+  /** Extra ARIA for the trigger, such as a bar's keyboard gesture description. */
+  triggerProps?: {
+    readonly 'aria-describedby'?: string;
+    readonly 'aria-keyshortcuts'?: string;
+    readonly onKeyDown?: (event: React.KeyboardEvent<HTMLElement>) => void;
+    readonly onBlur?: (event: React.FocusEvent<HTMLElement>) => void;
+  };
   /** The block the trigger shows. */
   children: React.ReactNode;
 }) {
@@ -103,15 +163,23 @@ export function AllocationPopover({
   const terms = allocationTerms(allocation, editing.today);
   const name = allocationName(allocation);
   const pastWeek = week < mondayOf(editing.today);
-  const mayEdit = editing.canEdit && !terms.ended;
+  // An ended allocation is still editable and removable: a change before today asks to confirm
+  // (D-09, AC-06; owner rulings 2026-12-03 and 2026-12-04).
+  const mayChange = editing.canEdit && !(allocation.away && editing.leaveStatic);
   const target = { allocation, employeeName, employmentEnd };
+  // Work is a start plus an estimate laid out to a computed end (D-01); leave stays whole days.
+  const effort = allocation.away ? null : effortOf(allocation);
+  // Names the days over their window (working-day-lunch C2), never allocated − capacity: a week
+  // over only by its days would read «0h over capacity».
+  const overDays = cell ? daysOverText(cell) : null;
   const over =
     cell?.state === 'overbooked' && cell.capacityMinutes !== null
-      ? `${firstName(employeeName)} is ${hours(cell.allocatedMinutes - cell.capacityMinutes)}h over capacity in ${weekName(week)} (${hours(cell.allocatedMinutes)}/${hours(cell.capacityMinutes)}).`
+      ? `${firstName(employeeName)} is overbooked in ${weekName(week)} (${hours(cell.allocatedMinutes)}/${hours(cell.capacityMinutes)})${overDays ? `: ${overDays}` : ''}.`
       : null;
   return (
     <Popover>
       <PopoverTrigger
+        {...triggerProps}
         aria-label={label}
         className={cn(
           'min-w-0 cursor-pointer rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/30',
@@ -150,14 +218,39 @@ export function AllocationPopover({
           {employeeName} · {weekName(week)}
         </p>
         <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-          <dt className="text-xs leading-5 text-muted-foreground">Dates</dt>
-          <dd className="num text-right text-[13px] leading-5">
-            {terms.startsOn} – {terms.endsOn}
-          </dd>
-          <dt className="text-xs leading-5 text-muted-foreground">Rate</dt>
-          <dd className="num text-right text-[13px] leading-5">
-            {rateText(terms.rateMinutes, terms.ratePeriod)}
-          </dd>
+          {effort ? (
+            <>
+              {effort.title ? (
+                <>
+                  <dt className="text-xs leading-5 text-muted-foreground">Title</dt>
+                  <dd className="text-right text-[13px] leading-5 break-words">{effort.title}</dd>
+                </>
+              ) : null}
+              <dt className="text-xs leading-5 text-muted-foreground">Start</dt>
+              <dd className="num text-right text-[13px] leading-5">
+                {instantLine(effort.startsOn, effort.startsAtMinute)}
+              </dd>
+              <dt className="text-xs leading-5 text-muted-foreground">End</dt>
+              <dd className="num text-right text-[13px] leading-5">
+                {instantLine(effort.endsOn, effort.endsAtMinute)}
+              </dd>
+              <dt className="text-xs leading-5 text-muted-foreground">Estimate</dt>
+              <dd className="num text-right text-[13px] leading-5">
+                {estimateText(effort.estimateMinutes)}
+              </dd>
+            </>
+          ) : (
+            <>
+              <dt className="text-xs leading-5 text-muted-foreground">Dates</dt>
+              <dd className="num text-right text-[13px] leading-5">
+                {terms.startsOn} – {terms.endsOn}
+              </dd>
+              <dt className="text-xs leading-5 text-muted-foreground">Time</dt>
+              <dd className="num text-right text-[13px] leading-5">
+                {timeText(terms.startsAtMinute, terms.endsAtMinute)}
+              </dd>
+            </>
+          )}
           <dt className="text-xs leading-5 text-muted-foreground">This week</dt>
           <dd className="num text-right text-[13px] leading-5">
             {hours(allocation.minutesPerWeek.find((w) => w.weekStart === week)?.minutes ?? 0)}h
@@ -176,13 +269,13 @@ export function AllocationPopover({
             <span>{over}</span>
           </div>
         ) : null}
-        {pastWeek ? (
+        {pastWeek && mayChange ? (
           <p className="mt-3 text-xs text-muted-foreground">
-            This week is in the past. Past weeks are view only.
+            This week is in the past. Changes here ask you to confirm what moves.
           </p>
         ) : null}
         <div className="mt-3 flex items-center gap-1 border-t border-border pt-3">
-          {mayEdit && !allocation.away ? (
+          {mayChange && !allocation.away ? (
             <PopoverClose
               render={<Button variant="outline" size="sm" />}
               onClick={() => editing.open({ mode: 'edit', target })}
@@ -199,7 +292,7 @@ export function AllocationPopover({
             History
           </PopoverClose>
           <span className="grow" />
-          {mayEdit ? (
+          {mayChange ? (
             <PopoverClose
               render={
                 <Button

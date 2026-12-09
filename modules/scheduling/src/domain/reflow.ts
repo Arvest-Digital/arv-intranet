@@ -1,0 +1,690 @@
+import { Option } from 'effect';
+import { addDays, type IsoDate } from './capacity';
+import { type DayPiece, type FlaggedPiece, flagPiece, type Instant, layout } from './layout';
+import { type WorkCalendar, withoutEmploymentEnd, workingSlotOn } from './work-calendar';
+import { freeSpans } from './working-hours';
+
+/**
+ * Reflow of one person's queue (schedule-effort-allocations ADR-0001, BRIEF D-04–D-08, D-10, D-17;
+ * AC-03–AC-05, AC-07, AC-08, AC-10). Pure and synchronous: the gesture outcome table calls it once
+ * per step (T10). Rules fixed here, beyond the ADR (T04 notes, ADR-0001 «Rulings after acceptance»):
+ *
+ * - **Gap** (D-05): two neighbours are contiguous when no free working time lies between the end of
+ *   one and the start of the next. Nights, non-working days, holidays, leave and fixed blocks are
+ *   not working time, so they never make a gap; one free working minute does.
+ * - **Push** (insert, move, growth): each allocation behind the change that the new layout now
+ *   overlaps is laid out again from the previous one's new end; the first one it does not overlap
+ *   stops the ripple, so a gap absorbs growth first.
+ * - **Pull** (shrink, remove, a freed working day): each allocation contiguous with the previous
+ *   one's old end follows its new end; the first one after a gap stops the ripple.
+ * - **Move** changes only the start (AC-09): the allocation leaves its old place without a pull (its
+ *   old slot stays free) and is inserted at the new start, splitting what it lands inside (D-06)
+ *   and pushing the chain behind it.
+ * - **Split** (D-06): an insert or move whose start falls inside another allocation (working time of
+ *   it both before and after the start) cuts it there. A start at an allocation's own start puts the
+ *   new one before it, which is then pushed.
+ * - **Closed projects** (ruling 2026-11-28): allocations of a project closed before today are fixed
+ *   blocks. They never move; reflow treats their pieces like non-working time, and an allocation
+ *   that would run through one is split around it (the part after it is `createdBySplit`).
+ * - **Limits** (ruling 2026-11-28, option B on D-17): layouts keep going past the employment end over
+ *   the usual weekly pattern; pieces past it or past the project close date are flagged.
+ * - **Floor** (D-08): only `recalculate` has one, a date: no piece before it ever changes.
+ */
+
+/** A stored work allocation of the person, as the repository loads it. */
+export interface QueuedAllocation {
+  readonly id: string;
+  readonly projectId: string;
+  readonly title: string | null;
+  readonly start: Instant;
+  readonly estimateMinutes: number;
+  /** The stored layout (D-03): kept as saved unless this reflow moves the allocation. */
+  readonly pieces: ReadonlyArray<DayPiece>;
+  /** Last day the project accepts work; a date before `today` makes the allocation a fixed block. */
+  readonly projectCloseDate: IsoDate | null;
+}
+
+/** A new allocation to insert: no layout yet. */
+export type NewAllocation = Omit<QueuedAllocation, 'pieces'>;
+
+export type ReflowOperation =
+  | { readonly kind: 'insert'; readonly allocation: NewAllocation }
+  | { readonly kind: 'move'; readonly id: string; readonly start: Instant }
+  | { readonly kind: 'resizeEnd'; readonly id: string; readonly estimateMinutes: number }
+  | { readonly kind: 'remove'; readonly id: string }
+  /**
+   * A change to the work calendar (D-07): `before` is the calendar the stored layouts were made on,
+   * the context's calendar is the new one. Nothing before `floor` (today, D-08) moves.
+   */
+  | { readonly kind: 'recalculate'; readonly before: WorkCalendar; readonly floor: IsoDate };
+
+export interface ReflowContext {
+  /** The person's work calendar now (after the change, for `recalculate`). */
+  readonly calendar: WorkCalendar;
+  readonly today: IsoDate;
+  /** Ids for parts created by a split. */
+  readonly newId: () => string;
+}
+
+/**
+ * What happened to an allocation. `inserted` / `edited`: the operation's own allocation.
+ * `shifted` (manual change) / `reflowed` (`recalculate`): moved by the change, estimate kept.
+ * `split`: cut, the rest went to `createdBySplit` parts (`splitOf` names it).
+ */
+export type ReflowChange =
+  | 'unchanged'
+  | 'inserted'
+  | 'edited'
+  | 'shifted'
+  | 'reflowed'
+  | 'split'
+  | 'createdBySplit';
+
+export interface ReflowedAllocation {
+  readonly id: string;
+  readonly projectId: string;
+  readonly title: string | null;
+  readonly start: Instant;
+  readonly estimateMinutes: number;
+  readonly pieces: ReadonlyArray<FlaggedPiece>;
+  /** The end of the last piece; the start when there is none. */
+  readonly end: Instant;
+  /** Estimate no working time could take (incomplete record): needs attention like overflow. */
+  readonly unplacedMinutes: number;
+  readonly change: ReflowChange;
+  /** For a `createdBySplit` part: the allocation it was cut from. */
+  readonly splitOf: string | null;
+  /** A closed project's allocation: a fixed block. */
+  readonly fixed: boolean;
+  /** The change touches days before today (D-09: confirm before saving). */
+  readonly touchesPast: boolean;
+  /** Any piece past a limit (D-17, AC-08: needs attention). */
+  readonly overflow: { readonly pastEmploymentEnd: boolean; readonly pastProjectClose: boolean };
+}
+
+export interface ReflowResult {
+  /** Every work allocation of the person after the change, in time order. */
+  readonly queue: ReadonlyArray<ReflowedAllocation>;
+  /** The removed allocation of a `remove`. */
+  readonly removed: { readonly id: string; readonly touchesPast: boolean } | null;
+  readonly touchesPast: boolean;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Instants and pieces
+
+const cmp = (a: Instant, b: Instant): number =>
+  a.date < b.date ? -1 : a.date > b.date ? 1 : a.minute - b.minute;
+const later = (a: Instant, b: Instant): Instant => (cmp(a, b) >= 0 ? a : b);
+
+const minutesOf = (pieces: ReadonlyArray<DayPiece>): number =>
+  pieces.reduce((sum, p) => sum + p.endsAtMinute - p.startsAtMinute, 0);
+
+/** The parts of `pieces` before `at`. */
+const cutBefore = (pieces: ReadonlyArray<DayPiece>, at: Instant): DayPiece[] => {
+  const kept: DayPiece[] = [];
+  for (const p of pieces) {
+    if (p.date < at.date) kept.push(p);
+    else if (p.date === at.date && p.startsAtMinute < at.minute) {
+      kept.push({ ...p, endsAtMinute: Math.min(p.endsAtMinute, at.minute) });
+    }
+  }
+  return kept;
+};
+
+/** The first `minutes` of `pieces`. */
+const firstMinutes = (pieces: ReadonlyArray<DayPiece>, minutes: number): DayPiece[] => {
+  const kept: DayPiece[] = [];
+  let left = minutes;
+  for (const p of pieces) {
+    if (left <= 0) break;
+    const take = Math.min(left, p.endsAtMinute - p.startsAtMinute);
+    kept.push({ ...p, endsAtMinute: p.startsAtMinute + take });
+    left -= take;
+  }
+  return kept;
+};
+
+/** `a` then `b`, joining a last and first piece that meet on the same day. */
+const joinPieces = (a: ReadonlyArray<DayPiece>, b: ReadonlyArray<DayPiece>): DayPiece[] => {
+  const last = a[a.length - 1];
+  const first = b[0];
+  if (last && first && last.date === first.date && last.endsAtMinute === first.startsAtMinute) {
+    return [...a.slice(0, -1), { ...last, endsAtMinute: first.endsAtMinute }, ...b.slice(1)];
+  }
+  return [...a, ...b];
+};
+
+const samePieces = (a: ReadonlyArray<DayPiece>, b: ReadonlyArray<DayPiece>): boolean =>
+  a.length === b.length &&
+  a.every(
+    (p, i) =>
+      p.date === b[i]?.date &&
+      p.startsAtMinute === b[i]?.startsAtMinute &&
+      p.endsAtMinute === b[i]?.endsAtMinute,
+  );
+
+// ---------------------------------------------------------------------------------------------
+// Working entries
+
+interface Entry {
+  readonly id: string;
+  readonly projectId: string;
+  readonly title: string | null;
+  readonly start: Instant;
+  readonly estimateMinutes: number;
+  readonly pieces: ReadonlyArray<DayPiece>;
+  readonly projectCloseDate: IsoDate | null;
+  readonly change: ReflowChange;
+  readonly splitOf: string | null;
+  readonly fixed: boolean;
+  /** The stored allocation it continues (same id), null for a new one. */
+  readonly stored: QueuedAllocation | null;
+}
+
+const firstStart = (e: Pick<Entry, 'start' | 'pieces'>): Instant => {
+  const first = e.pieces[0];
+  return first ? { date: first.date, minute: first.startsAtMinute } : e.start;
+};
+
+const lastEnd = (e: Pick<Entry, 'start' | 'pieces'>): Instant => {
+  const last = e.pieces[e.pieces.length - 1];
+  return last ? { date: last.date, minute: last.endsAtMinute } : e.start;
+};
+
+const fromStored = (q: QueuedAllocation, today: IsoDate, targetId: string | null): Entry => ({
+  ...q,
+  change: 'unchanged',
+  splitOf: null,
+  fixed: q.id !== targetId && q.projectCloseDate !== null && q.projectCloseDate < today,
+  stored: q,
+});
+
+// ---------------------------------------------------------------------------------------------
+// Laying out around fixed blocks
+
+interface Timeline {
+  /** The calendar layouts use: the context's, without the employment end (option B). */
+  readonly calendar: WorkCalendar;
+  /** Fixed blocks' pieces per date, by start. */
+  readonly obstacles: ReadonlyMap<IsoDate, ReadonlyArray<DayPiece>>;
+}
+
+const indexObstacles = (fixed: ReadonlyArray<Entry>): Map<IsoDate, DayPiece[]> => {
+  const byDate = new Map<IsoDate, DayPiece[]>();
+  for (const p of fixed.flatMap((e) => e.pieces)) {
+    byDate.set(p.date, [...(byDate.get(p.date) ?? []), p]);
+  }
+  for (const list of byDate.values()) list.sort((a, b) => a.startsAtMinute - b.startsAtMinute);
+  return byDate;
+};
+
+/** `at`, or the end of the fixed block it falls inside. */
+const escapeObstacles = (tl: Timeline, at: Instant): Instant => {
+  let current = at;
+  for (const o of tl.obstacles.get(at.date) ?? []) {
+    if (o.startsAtMinute <= current.minute && current.minute < o.endsAtMinute) {
+      current = { date: at.date, minute: o.endsAtMinute };
+    }
+  }
+  return current;
+};
+
+/** The first fixed block piece any of `pieces` runs into. */
+const firstHit = (tl: Timeline, pieces: ReadonlyArray<DayPiece>): DayPiece | undefined => {
+  for (const p of pieces) {
+    const hit = (tl.obstacles.get(p.date) ?? []).find(
+      (o) => o.startsAtMinute < p.endsAtMinute && o.endsAtMinute > p.startsAtMinute,
+    );
+    if (hit) return hit;
+  }
+  return undefined;
+};
+
+interface Part {
+  readonly start: Instant;
+  readonly pieces: ReadonlyArray<DayPiece>;
+  readonly minutes: number;
+  /** A fixed block came between the requested start and this part. */
+  readonly afterObstacle: boolean;
+}
+
+/**
+ * Lays `minutes` out from `start`, stopping at each fixed block and going on after it: one part per
+ * uninterrupted stretch (each becomes its own allocation). Always at least one part.
+ */
+const layAround = (
+  tl: Timeline,
+  start: Instant,
+  minutes: number,
+): { readonly parts: ReadonlyArray<Part>; readonly unplaced: number } => {
+  const parts: Part[] = [];
+  let cursor = start;
+  let remaining = minutes;
+  let skipped = false;
+  // Terminates: each turn either finishes or passes one of the finitely many fixed pieces.
+  for (;;) {
+    const escaped = escapeObstacles(tl, cursor);
+    if (cmp(escaped, cursor) !== 0) skipped = true;
+    cursor = escaped;
+    const laid = layout(cursor, remaining, tl.calendar);
+    const hit = firstHit(tl, laid.pieces);
+    if (hit === undefined) {
+      parts.push({
+        start: cursor,
+        pieces: laid.pieces,
+        minutes: remaining - laid.overflowMinutes,
+        afterObstacle: skipped,
+      });
+      return { parts, unplaced: laid.overflowMinutes };
+    }
+    const cut = cutBefore(laid.pieces, { date: hit.date, minute: hit.startsAtMinute });
+    const taken = minutesOf(cut);
+    if (taken > 0) {
+      parts.push({ start: cursor, pieces: cut, minutes: taken, afterObstacle: skipped });
+      remaining -= taken;
+    }
+    cursor = { date: hit.date, minute: hit.endsAtMinute };
+    skipped = true;
+  }
+};
+
+/** Free working minutes from `from` to `to` over `calendar`, fixed blocks not counted. */
+const hasFreeTimeBetween = (
+  calendar: WorkCalendar,
+  tl: Timeline,
+  from: Instant,
+  to: Instant,
+): boolean => {
+  for (let date = from.date; date <= to.date; date = addDays(date, 1)) {
+    const slot = workingSlotOn(calendar, date);
+    if (Option.isNone(slot)) continue;
+    const within = {
+      startMinute: Math.max(slot.value.startMinute, date === from.date ? from.minute : 0),
+      endMinute: Math.min(slot.value.endMinute, date === to.date ? to.minute : 1440),
+    };
+    if (within.endMinute <= within.startMinute) continue;
+    const busy = (tl.obstacles.get(date) ?? []).map((o) => ({
+      startMinute: o.startsAtMinute,
+      endMinute: o.endsAtMinute,
+    }));
+    if (freeSpans(within, busy).length > 0) return true;
+  }
+  return false;
+};
+
+/**
+ * `base` with its layout replaced by `parts`: the first part keeps the id, later ones are new
+ * `createdBySplit` allocations. A stored entry that comes out the same stays `unchanged`.
+ * `head.pieces` is a head kept as stored (resize growth, a recalculate's past), joined to the first
+ * part unless a fixed block came between; `head.start` overrides the start (the operation's own).
+ */
+const fromParts = (
+  base: Entry,
+  laid: { readonly parts: ReadonlyArray<Part>; readonly unplaced: number },
+  change: ReflowChange,
+  ctx: ReflowContext,
+  head: { readonly pieces: ReadonlyArray<DayPiece>; readonly start: Instant | null } = {
+    pieces: [],
+    start: null,
+  },
+): Entry[] => {
+  const first = laid.parts[0];
+  const takesFirst = first !== undefined && (!first.afterObstacle || head.pieces.length === 0);
+  const parts = takesFirst ? laid.parts.slice(1) : laid.parts;
+  const ownPieces =
+    takesFirst && first !== undefined ? joinPieces(head.pieces, first.pieces) : [...head.pieces];
+  const ownMinutes = minutesOf(ownPieces);
+  const extras = parts.map((part, i) => ({ part, unplaced: i === parts.length - 1 }));
+  const own: Entry = {
+    ...base,
+    start:
+      head.start ??
+      (ownPieces.length > 0
+        ? firstStart({ start: base.start, pieces: ownPieces })
+        : (first?.start ?? base.start)),
+    pieces: ownPieces,
+    estimateMinutes: ownMinutes + (extras.length === 0 ? laid.unplaced : 0),
+    change: extras.length > 0 && change !== 'inserted' && change !== 'edited' ? 'split' : change,
+  };
+  const splitOf = base.splitOf ?? base.id;
+  const created: Entry[] = extras.map(({ part, unplaced }) => ({
+    ...base,
+    id: ctx.newId(),
+    start: firstStart({ start: part.start, pieces: part.pieces }),
+    pieces: part.pieces,
+    estimateMinutes: part.minutes + (unplaced ? laid.unplaced : 0),
+    change: 'createdBySplit',
+    splitOf,
+    stored: null,
+  }));
+  const s = base.stored;
+  if (
+    created.length === 0 &&
+    base.change === 'unchanged' &&
+    s !== null &&
+    own.estimateMinutes === s.estimateMinutes &&
+    samePieces(own.pieces, s.pieces)
+  ) {
+    return [base];
+  }
+  return [own, ...created];
+};
+
+// ---------------------------------------------------------------------------------------------
+// The ripple
+
+interface RippleMode {
+  readonly pull: boolean;
+  /** `recalculate`: lay every allocation out again over the new calendar, never stop early. */
+  readonly relayoutAll: boolean;
+  readonly floor: Instant | null;
+  /** The calendar contiguity is judged on: the one the stored layouts were made on. */
+  readonly contiguity: WorkCalendar;
+  readonly moved: 'shifted' | 'reflowed';
+}
+
+/** Pushes or pulls `rest` (time order) behind a change whose new end is `cursor`. */
+const ripple = (
+  tl: Timeline,
+  rest: ReadonlyArray<Entry>,
+  start: { readonly cursor: Instant; readonly oldEnd: Instant | null },
+  mode: RippleMode,
+  ctx: ReflowContext,
+): Entry[] => {
+  const out: Entry[] = [];
+  let { cursor, oldEnd } = start;
+  for (let i = 0; i < rest.length; i++) {
+    const b = rest[i] as Entry;
+    if (b.fixed) {
+      out.push(b);
+      continue;
+    }
+    const bStart = firstStart(b);
+    const overlapped = cmp(cursor, bStart) > 0;
+    const contiguous =
+      mode.pull && oldEnd !== null && !hasFreeTimeBetween(mode.contiguity, tl, oldEnd, bStart);
+    let from: Instant;
+    if (overlapped || contiguous) from = cursor;
+    else if (mode.relayoutAll) from = later(b.start, cursor);
+    else {
+      out.push(...rest.slice(i));
+      break;
+    }
+    if (mode.floor !== null) from = later(from, mode.floor);
+    const moved = fromParts(b, layAround(tl, from, b.estimateMinutes), mode.moved, ctx);
+    out.push(...moved);
+    oldEnd = lastEnd(b);
+    cursor = lastEnd(moved[moved.length - 1] as Entry);
+  }
+  return out;
+};
+
+const manual = (calendar: WorkCalendar, pull: boolean): RippleMode => ({
+  pull,
+  relayoutAll: false,
+  floor: null,
+  contiguity: calendar,
+  moved: 'shifted',
+});
+
+// ---------------------------------------------------------------------------------------------
+// Operations
+
+/** Puts `x` (no layout yet) at its start: split what it lands inside, push what follows. */
+const insertAt = (
+  tl: Timeline,
+  entries: ReadonlyArray<Entry>,
+  x: Entry,
+  ctx: ReflowContext,
+): Entry[] => {
+  const at = x.start;
+  const inside = entries.find((e) => {
+    if (e.fixed) return false;
+    const before = minutesOf(cutBefore(e.pieces, at));
+    return before > 0 && before < minutesOf(e.pieces);
+  });
+  const before: Entry[] = [];
+  const after: Entry[] = [];
+  for (const e of entries) {
+    if (e === inside) continue;
+    const isBefore = e.pieces.length > 0 ? cmp(lastEnd(e), at) <= 0 : cmp(e.start, at) < 0;
+    (isBefore ? before : after).push(e);
+  }
+  const placed = fromParts(x, layAround(tl, at, x.estimateMinutes), x.change, ctx, {
+    pieces: [],
+    start: at,
+  });
+  let cursor = lastEnd(placed[placed.length - 1] as Entry);
+  const out = [...before, ...placed];
+  if (inside !== undefined) {
+    const head = cutBefore(inside.pieces, at);
+    const headMinutes = minutesOf(head);
+    out.push({ ...inside, pieces: head, estimateMinutes: headMinutes, change: 'split' });
+    const tailBase: Entry = {
+      ...inside,
+      id: ctx.newId(),
+      pieces: [],
+      estimateMinutes: inside.estimateMinutes - headMinutes,
+      change: 'createdBySplit',
+      splitOf: inside.id,
+      stored: null,
+    };
+    const tail = fromParts(
+      tailBase,
+      layAround(tl, cursor, tailBase.estimateMinutes),
+      'createdBySplit',
+      ctx,
+    );
+    out.push(...tail);
+    cursor = lastEnd(tail[tail.length - 1] as Entry);
+  }
+  out.push(...ripple(tl, after, { cursor, oldEnd: null }, manual(tl.calendar, false), ctx));
+  return out;
+};
+
+const resizeEnd = (
+  tl: Timeline,
+  entries: ReadonlyArray<Entry>,
+  index: number,
+  estimateMinutes: number,
+  ctx: ReflowContext,
+): Entry[] => {
+  const x = entries[index] as Entry;
+  const laidMinutes = minutesOf(x.pieces);
+  let edited: Entry[];
+  if (estimateMinutes <= laidMinutes) {
+    edited = [
+      { ...x, pieces: firstMinutes(x.pieces, estimateMinutes), estimateMinutes, change: 'edited' },
+    ];
+  } else {
+    const grown = layAround(tl, lastEnd(x), estimateMinutes - laidMinutes);
+    edited = fromParts(x, grown, 'edited', ctx, { pieces: x.pieces, start: x.start });
+  }
+  const cursor = lastEnd(edited[edited.length - 1] as Entry);
+  return [
+    ...entries.slice(0, index),
+    ...edited,
+    ...ripple(
+      tl,
+      entries.slice(index + 1),
+      { cursor, oldEnd: lastEnd(x) },
+      manual(tl.calendar, true),
+      ctx,
+    ),
+  ];
+};
+
+const remove = (
+  tl: Timeline,
+  entries: ReadonlyArray<Entry>,
+  index: number,
+  ctx: ReflowContext,
+): Entry[] => {
+  const x = entries[index] as Entry;
+  return [
+    ...entries.slice(0, index),
+    ...ripple(
+      tl,
+      entries.slice(index + 1),
+      { cursor: firstStart(x), oldEnd: lastEnd(x) },
+      manual(tl.calendar, true),
+      ctx,
+    ),
+  ];
+};
+
+const recalculate = (
+  tl: Timeline,
+  entries: ReadonlyArray<Entry>,
+  before: WorkCalendar,
+  floorDate: IsoDate,
+  ctx: ReflowContext,
+): Entry[] => {
+  const floor: Instant = { date: floorDate, minute: 0 };
+  const out: Entry[] = [];
+  let cursor = floor;
+  let oldEnd: Instant | null = null;
+  let i = 0;
+  for (; i < entries.length; i++) {
+    const e = entries[i] as Entry;
+    if (e.fixed) {
+      out.push(e);
+      continue;
+    }
+    const past = e.pieces.filter((p) => p.date < floorDate);
+    const wholePast =
+      e.pieces.length > 0 ? past.length === e.pieces.length : e.start.date < floorDate;
+    if (wholePast) {
+      out.push(e);
+    } else if (past.length > 0) {
+      // Straddles the floor: the past part is kept as stored, the rest laid out from the floor.
+      const rest = layAround(tl, floor, e.estimateMinutes - minutesOf(past));
+      out.push(...fromParts(e, rest, 'reflowed', ctx, { pieces: past, start: e.start }));
+    } else break;
+    oldEnd = lastEnd(e);
+    cursor = lastEnd(out[out.length - 1] as Entry);
+  }
+  const mode: RippleMode = {
+    pull: true,
+    relayoutAll: true,
+    floor,
+    contiguity: withoutEmploymentEnd(before),
+    moved: 'reflowed',
+  };
+  return [...out, ...ripple(tl, entries.slice(i), { cursor, oldEnd }, mode, ctx)];
+};
+
+// ---------------------------------------------------------------------------------------------
+// Report
+
+const touchesPast = (e: Entry, today: IsoDate): boolean => {
+  if (e.change === 'unchanged') return false;
+  const pastOf = (pieces: ReadonlyArray<DayPiece>) => pieces.filter((p) => p.date < today);
+  const s = e.stored;
+  if (s === null) return e.start.date < today || pastOf(e.pieces).length > 0;
+  const startMoved = cmp(s.start, e.start) !== 0;
+  return (
+    !samePieces(pastOf(s.pieces), pastOf(e.pieces)) ||
+    (startMoved && (s.start.date < today || e.start.date < today))
+  );
+};
+
+const report = (e: Entry, ctx: ReflowContext): ReflowedAllocation => {
+  const limits = {
+    employmentEnd: ctx.calendar.terms.employmentEnd,
+    projectCloseDate: e.projectCloseDate,
+  };
+  const pieces = e.pieces.map((p) => flagPiece(p, limits));
+  return {
+    id: e.id,
+    projectId: e.projectId,
+    title: e.title,
+    start: e.start,
+    estimateMinutes: e.estimateMinutes,
+    pieces,
+    end: lastEnd(e),
+    unplacedMinutes: Math.max(0, e.estimateMinutes - minutesOf(e.pieces)),
+    change: e.change,
+    splitOf: e.splitOf,
+    fixed: e.fixed,
+    touchesPast: touchesPast(e, ctx.today),
+    overflow: {
+      pastEmploymentEnd: pieces.some((p) => p.pastEmploymentEnd),
+      pastProjectClose: pieces.some((p) => p.pastProjectClose),
+    },
+  };
+};
+
+const targetOf = (op: ReflowOperation): string | null =>
+  op.kind === 'move' || op.kind === 'resizeEnd' || op.kind === 'remove' ? op.id : null;
+
+/**
+ * Applies `operation` to the person's work allocations `queue` (non-overlapping, any order) and
+ * returns the whole queue after it, each allocation reporting what happened to it. An id the queue
+ * does not hold is a defect (RangeError). Whether the operation is allowed at all (project open at
+ * the start, permissions, steps of 15 minutes) is the aggregate's to decide before calling this.
+ */
+export const reflow = (
+  queue: ReadonlyArray<QueuedAllocation>,
+  operation: ReflowOperation,
+  ctx: ReflowContext,
+): ReflowResult => {
+  const targetId = targetOf(operation);
+  const entries = queue
+    .map((q) => fromStored(q, ctx.today, targetId))
+    .sort((a, b) => cmp(firstStart(a), firstStart(b)));
+  const index = targetId === null ? -1 : entries.findIndex((e) => e.id === targetId);
+  if (targetId !== null && index < 0) {
+    throw new RangeError(`allocation ${targetId} is not in the queue`);
+  }
+  const tl: Timeline = {
+    calendar: withoutEmploymentEnd(ctx.calendar),
+    obstacles: indexObstacles(entries.filter((e) => e.fixed)),
+  };
+
+  let next: Entry[];
+  let removed: ReflowResult['removed'] = null;
+  switch (operation.kind) {
+    case 'insert': {
+      const x: Entry = {
+        ...operation.allocation,
+        pieces: [],
+        change: 'inserted',
+        splitOf: null,
+        fixed: false,
+        stored: null,
+      };
+      next = insertAt(tl, entries, x, ctx);
+      break;
+    }
+    case 'move': {
+      const x = entries[index] as Entry;
+      const moved: Entry = { ...x, start: operation.start, pieces: [], change: 'edited' };
+      next = insertAt(tl, [...entries.slice(0, index), ...entries.slice(index + 1)], moved, ctx);
+      break;
+    }
+    case 'resizeEnd':
+      next = resizeEnd(tl, entries, index, operation.estimateMinutes, ctx);
+      break;
+    case 'remove': {
+      const x = entries[index] as Entry;
+      removed = {
+        id: x.id,
+        touchesPast: x.start.date < ctx.today || x.pieces.some((p) => p.date < ctx.today),
+      };
+      next = remove(tl, entries, index, ctx);
+      break;
+    }
+    case 'recalculate':
+      next = recalculate(tl, entries, operation.before, operation.floor, ctx);
+      break;
+  }
+
+  const result = next.sort((a, b) => cmp(firstStart(a), firstStart(b))).map((e) => report(e, ctx));
+  return {
+    queue: result,
+    removed,
+    touchesPast: result.some((a) => a.touchesPast) || (removed?.touchesPast ?? false),
+  };
+};

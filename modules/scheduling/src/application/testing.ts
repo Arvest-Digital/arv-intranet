@@ -12,16 +12,22 @@ import {
 import { type Holiday, OrgApi, type ResourceTerms, TeamId, type TeamRef } from '@arv/org';
 import { isOpenOn, type ProjectInfo, ProjectsApi, type ProjectType } from '@arv/projects';
 import { Effect, Exit, Layer, Option } from 'effect';
-import { Allocation, AllocationId, type Segment } from '../domain/allocation';
+import { Allocation, AllocationId, Segment } from '../domain/allocation';
+import { type LayoutPiece, LeaveAllocation, WorkAllocation } from '../domain/effort-allocation';
 import { AllocationNotFound, AllocationVersionConflict } from '../domain/errors';
 import {
   AllocationHistoryRepository,
+  type AllocationInWindow,
   AllocationRepository,
+  type DateWindow,
   ImportRunRepository,
   type NewHistoryEntry,
+  type NewTermsHistoryEntry,
   type StoredAllocation,
+  type StoredEffortAllocation,
   type StoredHistoryEntry,
   type StoredImportRun,
+  type StoredTermsHistoryEntry,
 } from './ports';
 
 /**
@@ -39,6 +45,9 @@ const NOW = new Date('2026-10-28T09:00:00Z');
 interface Store {
   allocations: Map<AllocationId, StoredAllocation>;
   history: Array<StoredHistoryEntry>;
+  /** Start + estimate allocations and their history (T06); the use cases move onto them in T08. */
+  effortAllocations: Map<AllocationId, StoredEffortAllocation>;
+  termsHistory: Array<StoredTermsHistoryEntry>;
   resources: Map<EmployeeId, ResourceTerms>;
   projects: Map<ProjectId, ProjectInfo>;
   holidays: Array<Holiday>;
@@ -50,6 +59,8 @@ interface Store {
 const cloneStore = (store: Store): Store => ({
   allocations: new Map(store.allocations),
   history: [...store.history],
+  effortAllocations: new Map(store.effortAllocations),
+  termsHistory: [...store.termsHistory],
   resources: new Map(store.resources),
   projects: new Map(store.projects),
   holidays: [...store.holidays],
@@ -58,10 +69,57 @@ const cloneStore = (store: Store): Store => ({
   importRun: store.importRun,
 });
 
+/** A start + estimate allocation as `listInWindow` returns it (T12). */
+const effortInWindow =
+  (window: DateWindow) =>
+  ({ allocation: a, lastChangedBy, lastChangedAt }: StoredEffortAllocation): AllocationInWindow => {
+    const segments =
+      a.kind === 'work'
+        ? a.pieces.map(
+            (p) =>
+              new Segment({
+                startsOn: p.date,
+                endsOn: p.date,
+                startsAtMinute: p.startsAtMinute,
+                endsAtMinute: p.endsAtMinute,
+              }),
+          )
+        : [
+            new Segment({
+              startsOn: a.startsOn,
+              endsOn: a.endsOn,
+              startsAtMinute: null,
+              endsAtMinute: null,
+            }),
+          ];
+    return {
+      id: a.id,
+      employeeId: a.employeeId,
+      projectId: a.projectId,
+      version: a.version,
+      lastChangedBy,
+      lastChangedAt,
+      segments: segments.filter((s) => s.endsOn >= window.from && s.startsOn <= window.to),
+      ...(a.kind === 'work'
+        ? {
+            work: {
+              startsOn: a.startsOn,
+              startsAtMinute: a.startsAtMinute,
+              estimateMinutes: a.estimateMinutes,
+              title: a.title,
+              layout: a.pieces,
+            },
+          }
+        : {}),
+    };
+  };
+
 export const makeSchedulingFakes = () => {
   let store: Store = {
     allocations: new Map(),
     history: [],
+    effortAllocations: new Map(),
+    termsHistory: [],
     resources: new Map(),
     projects: new Map(),
     holidays: [],
@@ -72,6 +130,10 @@ export const makeSchedulingFakes = () => {
   let sequence = 0;
   const nextUuid = () => `00000000-0000-7000-8000-${String(++sequence).padStart(12, '0')}`;
   const clock = { today: TODAY };
+  /** Project memberships as `projectId:employeeId` (own-schedule-editing D-04). */
+  const members = new Set<string>();
+  /** Every person a save locked, in order (BRIEF §3 «Concurrency»). */
+  const locks: EmployeeId[] = [];
   /** Runs just before a guarded write: simulate another user's save in between (AC-07b). */
   const hooks = {
     beforeWrite: (): void => undefined,
@@ -106,21 +168,103 @@ export const makeSchedulingFakes = () => {
   };
 
   const allocations: AllocationRepository['Type'] = {
+    // One store and one fiber per test: there is nothing to wait for. Records the call (AC-17).
+    lockEmployee: (employeeId) =>
+      Effect.sync(() => {
+        locks.push(employeeId);
+      }),
+    lockEmployees: (employeeIds) =>
+      Effect.sync(() => {
+        locks.push(...[...new Set(employeeIds)].sort());
+      }),
+    employeesWithWorkFrom: (from, filter = {}) =>
+      Effect.sync(() =>
+        [
+          ...new Set(
+            [...store.effortAllocations.values()]
+              .map(({ allocation }) => allocation)
+              .filter(
+                (a) =>
+                  a.kind === 'work' &&
+                  (filter.projectId === undefined || a.projectId === filter.projectId) &&
+                  a.pieces.some((p) => p.date >= from),
+              )
+              .map((a) => a.employeeId),
+          ),
+        ].sort(),
+      ),
+    listForEmployees: (employeeIds) =>
+      Effect.flatMap(
+        Effect.forEach([...new Set(employeeIds)], (id) => allocations.listForEmployee(id)),
+        (queues) => Effect.succeed(queues.flat()),
+      ),
+    findAllocation: (id) => Effect.sync(() => Option.fromNullable(store.effortAllocations.get(id))),
+    listForEmployee: (employeeId) =>
+      Effect.sync(() =>
+        [...store.effortAllocations.values()]
+          .map(({ allocation }) => allocation)
+          .filter((a) => a.employeeId === employeeId)
+          // Same order as the Drizzle adapter: start date, then minute (leave first), then id.
+          .sort(
+            (a, b) =>
+              a.startsOn.localeCompare(b.startsOn) ||
+              (a.kind === 'work' ? a.startsAtMinute : -1) -
+                (b.kind === 'work' ? b.startsAtMinute : -1) ||
+              a.id.localeCompare(b.id),
+          ),
+      ),
+    applyWrites: (writes, changedBy) =>
+      Effect.suspend((): Effect.Effect<void, AllocationVersionConflict | AllocationNotFound> => {
+        hooks.beforeWrite();
+        for (const w of writes) {
+          if (w.before === null) continue;
+          const current = store.effortAllocations.get(w.before.id);
+          if (current === undefined)
+            return Effect.fail(new AllocationNotFound({ allocationId: w.before.id }));
+          if (current.allocation.version !== w.before.version)
+            return Effect.fail(
+              new AllocationVersionConflict({
+                allocationId: w.before.id,
+                expectedVersion: w.before.version,
+                currentVersion: current.allocation.version,
+              }),
+            );
+        }
+        for (const w of writes) {
+          if (w.after === null) {
+            store.effortAllocations.delete(w.allocationId);
+            continue;
+          }
+          const createdAt = store.effortAllocations.get(w.after.id)?.createdAt ?? NOW;
+          store.effortAllocations.set(w.after.id, {
+            allocation: w.after,
+            lastChangedBy: changedBy,
+            lastChangedAt: NOW,
+            createdAt,
+          });
+        }
+        return Effect.void;
+      }),
     findById: (id) => Effect.sync(() => Option.fromNullable(store.allocations.get(id))),
     listInWindow: (window, filter = {}) =>
       Effect.sync(() =>
         [...store.allocations.values()]
-          .map(({ allocation, lastChangedBy, lastChangedAt }) => ({
-            id: allocation.id,
-            employeeId: allocation.employeeId,
-            projectId: allocation.projectId,
-            version: allocation.version,
-            lastChangedBy,
-            lastChangedAt,
-            segments: allocation.segments.filter(
-              (s) => s.endsOn >= window.from && s.startsOn <= window.to,
-            ),
-          }))
+          .map(
+            ({ allocation, lastChangedBy, lastChangedAt }): AllocationInWindow => ({
+              id: allocation.id,
+              employeeId: allocation.employeeId,
+              projectId: allocation.projectId,
+              version: allocation.version,
+              lastChangedBy,
+              lastChangedAt,
+              segments: allocation.segments.filter(
+                (s) => s.endsOn >= window.from && s.startsOn <= window.to,
+              ),
+            }),
+          )
+          // Start + estimate allocations (T06) as the adapter reads them: work as one-day
+          // segments with its terms and whole layout, leave as its whole-day segment (T12).
+          .concat([...store.effortAllocations.values()].map(effortInWindow(window)))
           .filter(
             (a) =>
               a.segments.length > 0 &&
@@ -134,19 +278,6 @@ export const makeSchedulingFakes = () => {
               a.projectId.localeCompare(b.projectId) ||
               a.id.localeCompare(b.id),
           ),
-      ),
-    insert: (input, changedBy) =>
-      Effect.sync(() =>
-        store_(
-          new Allocation({
-            id: AllocationId.make(nextUuid()),
-            employeeId: input.employeeId,
-            projectId: input.projectId,
-            version: 1,
-            segments: input.segments,
-          }),
-          changedBy,
-        ),
       ),
     insertMany: (inputs, changedBy) =>
       Effect.sync(() =>
@@ -184,6 +315,15 @@ export const makeSchedulingFakes = () => {
   };
 
   const history: AllocationHistoryRepository['Type'] = {
+    appendTerms: (entries) =>
+      Effect.sync(() => {
+        for (const entry of entries)
+          store.termsHistory.push({ ...entry, id: nextUuid(), createdAt: NOW });
+      }),
+    listTermsForAllocation: (allocationId, since) =>
+      Effect.sync(() =>
+        store.termsHistory.filter((h) => h.allocationId === allocationId && h.createdAt >= since),
+      ),
     append: (entry) =>
       Effect.sync(() => {
         store.history.push({ ...entry, id: nextUuid(), createdAt: NOW });
@@ -193,19 +333,17 @@ export const makeSchedulingFakes = () => {
         for (const entry of entries)
           store.history.push({ ...entry, id: nextUuid(), createdAt: NOW });
       }),
-    listForAllocation: (allocationId, since) =>
-      Effect.sync(() =>
-        store.history.filter((h) => h.allocationId === allocationId && h.createdAt >= since),
-      ),
     deleteBefore: (cutOff) =>
       Effect.sync(() => {
-        const before = store.history.length;
+        // One table in Postgres: both kinds of entries go.
+        const before = store.history.length + store.termsHistory.length;
         store.history = store.history.filter((h) => h.createdAt >= cutOff);
-        return before - store.history.length;
+        store.termsHistory = store.termsHistory.filter((h) => h.createdAt >= cutOff);
+        return before - store.history.length - store.termsHistory.length;
       }),
     oldestCreatedAt: () =>
       Effect.sync(() =>
-        store.history.reduce<Date | null>(
+        [...store.history, ...store.termsHistory].reduce<Date | null>(
           (oldest, h) => (oldest === null || h.createdAt < oldest ? h.createdAt : oldest),
           null,
         ),
@@ -291,6 +429,8 @@ export const makeSchedulingFakes = () => {
             workingDays: record.workingDays ?? [1, 2, 3, 4, 5],
             employmentStart: record.employmentStart,
             employmentEnd: record.employmentEnd,
+            workingDayStart: record.workingDayStart ?? 9 * 60,
+            reserveMinutes: 60,
           };
           store.resources.set(resource.employeeId, resource);
           return resource;
@@ -337,6 +477,14 @@ export const makeSchedulingFakes = () => {
         }
         return [...results.values()];
       }),
+    isMember: (projectId, employeeId) =>
+      Effect.sync(() => members.has(`${projectId}:${employeeId}`)),
+    listMemberProjects: (employeeId) =>
+      Effect.sync(() =>
+        [...store.projects.values()]
+          .filter((p) => members.has(`${p.id}:${employeeId}`))
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      ),
   };
 
   const identity: IdentityApi['Type'] = {
@@ -395,6 +543,8 @@ export const makeSchedulingFakes = () => {
         workingDays: [1, 2, 3, 4, 5],
         employmentStart: '2025-01-06',
         employmentEnd: null,
+        workingDayStart: 9 * 60,
+        reserveMinutes: 60,
         ...input,
       };
       store.resources.set(resource.employeeId, resource);
@@ -411,6 +561,10 @@ export const makeSchedulingFakes = () => {
       };
       store.projects.set(project.id, project);
       return project;
+    },
+    /** `employeeId` becomes a member of `projectId` (own-schedule-editing D-04). */
+    seedMember: (projectId: ProjectId, employeeId: EmployeeId) => {
+      members.add(`${projectId}:${employeeId}`);
     },
     seedTeam: (name: string): TeamRef => {
       const team: TeamRef = { id: TeamId.make(nextUuid()), name };
@@ -441,6 +595,83 @@ export const makeSchedulingFakes = () => {
         }),
         changedBy,
       ),
+    /**
+     * A start + estimate work allocation as stored (schedule-effort-allocations, T08): `pieces`
+     * is its stored layout, taken as given.
+     */
+    seedWorkAllocation: (
+      input: {
+        employeeId: EmployeeId;
+        projectId: ProjectId;
+        startsOn: string;
+        startsAtMinute: number;
+        estimateMinutes: number;
+        pieces: ReadonlyArray<LayoutPiece>;
+        title?: string | null;
+        version?: number;
+      },
+      changedBy: UserId,
+    ): StoredEffortAllocation => {
+      const stored: StoredEffortAllocation = {
+        allocation: new WorkAllocation({
+          id: AllocationId.make(nextUuid()),
+          employeeId: input.employeeId,
+          projectId: input.projectId,
+          version: input.version ?? 1,
+          startsOn: input.startsOn,
+          startsAtMinute: input.startsAtMinute,
+          estimateMinutes: input.estimateMinutes,
+          title: input.title ?? null,
+          pieces: input.pieces,
+        }),
+        lastChangedBy: changedBy,
+        lastChangedAt: NOW,
+        createdAt: NOW,
+      };
+      store.effortAllocations.set(stored.allocation.id, stored);
+      return stored;
+    },
+    /** Leave by whole days as stored (D-11). */
+    seedLeaveAllocation: (
+      input: { employeeId: EmployeeId; projectId: ProjectId; startsOn: string; endsOn: string },
+      changedBy: UserId,
+    ): StoredEffortAllocation => {
+      const stored: StoredEffortAllocation = {
+        allocation: new LeaveAllocation({
+          id: AllocationId.make(nextUuid()),
+          version: 1,
+          ...input,
+        }),
+        lastChangedBy: changedBy,
+        lastChangedAt: NOW,
+        createdAt: NOW,
+      };
+      store.effortAllocations.set(stored.allocation.id, stored);
+      return stored;
+    },
+    /** A start + estimate allocation, read straight from the store. */
+    effortAllocation: (id: AllocationId) => store.effortAllocations.get(id),
+    effortAllocations: () => [...store.effortAllocations.values()],
+    termsHistory: () => [...store.termsHistory],
+    /** A start + estimate history entry recorded at `createdAt`. */
+    seedTermsHistory: (entry: NewTermsHistoryEntry, createdAt: Date) => {
+      store.termsHistory.push({ ...entry, id: nextUuid(), createdAt });
+    },
+    /** Another user's save of a start + estimate allocation (AC-17): bumps its version. */
+    saveEffortAsOther: (id: AllocationId, changedBy: UserId) => {
+      const current = store.effortAllocations.get(id);
+      if (current === undefined) return;
+      const a = current.allocation;
+      store.effortAllocations.set(id, {
+        ...current,
+        allocation:
+          a.kind === 'work'
+            ? new WorkAllocation({ ...a, version: a.version + 1 })
+            : new LeaveAllocation({ ...a, version: a.version + 1 }),
+        lastChangedBy: changedBy,
+      });
+    },
+    locks: () => [...locks],
     /** A completed import run (AC-32). */
     seedImportRun: (importedBy: UserId, createdAt = NOW): StoredImportRun => {
       store.importRun = {

@@ -45,6 +45,9 @@ export async function seedTeams(db: Executor, rows: ReadonlyArray<TeamSeed>) {
 // ---------------------------------------------------------------------------------------------
 // org.employee_records
 
+/** 09:00, the org domain's default working-day start (AC-27); the column has no DB default. */
+const DEFAULT_WORKING_DAY_START_MINUTE = 540;
+
 export type EmployeeRecordSeed = {
   id?: string;
   fullName: string;
@@ -57,6 +60,11 @@ export type EmployeeRecordSeed = {
   /** `YYYY-MM-DD`; `null` for an incomplete record (AC-06). */
   employmentStart: string | null;
   employmentEnd: string | null;
+  /**
+   * Minutes from midnight; defaults to 540 (09:00) here, because the column has no DB default
+   * (the org domain sets 09:00 for a new record, AC-27).
+   */
+  workingDayStartMinute?: number;
   version: number;
   /** The identity user id stamped as «last changed by»; no FK, any UUID will do. */
   lastChangedBy: string;
@@ -97,6 +105,7 @@ export async function seedEmployeeRecords(db: Executor, rows: ReadonlyArray<Empl
         ${`{${row.workingDays.join(',')}}`}::smallint[],
         ${row.employmentStart}::date,
         ${row.employmentEnd}::date,
+        ${row.workingDayStartMinute ?? DEFAULT_WORKING_DAY_START_MINUTE}::integer,
         ${row.version}::integer,
         ${row.lastChangedBy}::uuid,
         coalesce(${row.lastChangedAt?.toISOString() ?? null}::timestamptz, now()),
@@ -108,12 +117,12 @@ export async function seedEmployeeRecords(db: Executor, rows: ReadonlyArray<Empl
   const { rows: seeded } = await db.execute<SeededEmployeeRecord>(sql`
     INSERT INTO org.employee_records (
       id, full_name, user_id, team_id, contract_minutes, working_days, employment_start,
-      employment_end, version, last_changed_by, last_changed_at, created_at
+      employment_end, working_day_start_minute, version, last_changed_by, last_changed_at, created_at
     ) VALUES ${values}
     RETURNING id, full_name AS "fullName", user_id AS "userId", team_id AS "teamId",
       contract_minutes AS "contractMinutes", working_days AS "workingDays",
       employment_start::text AS "employmentStart", employment_end::text AS "employmentEnd",
-      version, last_changed_by AS "lastChangedBy", last_changed_at AS "lastChangedAt",
+      working_day_start_minute AS "workingDayStartMinute", version, last_changed_by AS "lastChangedBy", last_changed_at AS "lastChangedAt",
       created_at AS "createdAt"
   `);
   return seeded;

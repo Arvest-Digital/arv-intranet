@@ -1,4 +1,4 @@
-import type { Project } from '@arv/contracts/projects';
+import type { ProjectListItem as Project } from '@arv/contracts/projects';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRoutesStub } from 'react-router';
@@ -16,23 +16,30 @@ const project = (n: number, extra: Partial<Project>): Project => ({
   closeDate: null,
   status: 'open',
   createdAt: new Date('2026-10-31T09:00:00Z'),
+  memberIds: [],
   ...extra,
 });
 
 const projects = [
-  project(1, { name: 'Atlas CRM' }),
+  project(1, { name: 'Atlas CRM', memberIds: ['01933b8e-0000-7000-8000-000000000301'] }),
   project(2, { name: 'Cobalt billing', closeDate: '2026-11-17', status: 'closed' }),
   project(3, { name: 'Delta portal', closeDate: '2026-12-15' }),
   project(4, { name: 'Bench', type: 'bench' }),
   project(5, { name: 'Annual leave', type: 'leave' }),
 ];
 
-function renderList(canManage: boolean, onClose = vi.fn()) {
+function renderList(canManage: boolean, onClose = vi.fn(), onMembers?: (project: Project) => void) {
   const Stub = createRoutesStub([
     {
       path: PATHS.projects,
       Component: () => (
-        <ProjectList projects={projects} canManage={canManage} action={null} onClose={onClose} />
+        <ProjectList
+          projects={projects}
+          canManage={canManage}
+          action={null}
+          onClose={onClose}
+          onMembers={onMembers}
+        />
       ),
     },
   ]);
@@ -53,8 +60,8 @@ describe('ProjectList', () => {
   it('offers «Close project» on open projects only', async () => {
     const onClose = renderList(true);
     await screen.findByRole('table', { name: 'Projects' });
-    expect(screen.queryByRole('button', { name: 'Close Cobalt billing' })).toBeNull();
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Close Atlas CRM' }));
+    expect(screen.queryByRole('button', { name: 'Close project Cobalt billing' })).toBeNull();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Close project Atlas CRM' }));
     expect(onClose).toHaveBeenCalledWith(projects[0]);
   });
 
@@ -81,6 +88,26 @@ describe('ProjectList', () => {
       screen.getByText(/Closed projects accept no new, changed or removed allocations\./),
     ).toBeTruthy();
     expect(screen.getByText(/needs the manage projects permission/)).toBeTruthy();
+  });
+});
+
+describe('members action (own-schedule-editing AC-11)', () => {
+  it('opens a project’s members with their count, on every project but leave', async () => {
+    const onMembers = vi.fn();
+    renderList(false, vi.fn(), onMembers);
+    await screen.findByRole('table', { name: 'Projects' });
+    const atlas = screen.getByRole('button', { name: 'Members of Atlas CRM, 1 member' });
+    // Closed projects keep their members; leave projects have none.
+    expect(screen.getByRole('button', { name: /^Members of Cobalt billing,/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Members of Annual leave/ })).toBeNull();
+    await userEvent.setup().click(atlas);
+    expect(onMembers).toHaveBeenCalledWith(projects[0]);
+  });
+
+  it('is hidden without a members reader', async () => {
+    renderList(true);
+    await screen.findByRole('table', { name: 'Projects' });
+    expect(screen.queryByRole('button', { name: /^Members of / })).toBeNull();
   });
 });
 

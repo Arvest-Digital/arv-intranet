@@ -1,13 +1,16 @@
 import {
+  AddProjectMember,
   ProjectClose,
   ProjectCreate,
   ProjectIdPath,
   ProjectListQuery,
+  ProjectMemberPath,
 } from '@arv/contracts/projects';
-import { ProjectId } from '@arv/kernel';
+import { EmployeeId, ProjectId } from '@arv/kernel';
 import { type HttpEnv, runEffect, validate } from '@arv/platform/http';
 import { Effect, Schema } from 'effect';
 import { Hono } from 'hono';
+import { addMember, listMembers, removeMember } from '../application/members';
 import {
   closeProject,
   createProject,
@@ -15,7 +18,13 @@ import {
   listProjects,
 } from '../application/projects';
 import { ProjectName } from '../domain/project';
-import { mapProjectsErrors, presentProject, presentProjectPage } from './presenter';
+import {
+  mapProjectsErrors,
+  presentMember,
+  presentMembers,
+  presentProject,
+  presentProjectPage,
+} from './presenter';
 
 /** The contract already trimmed the name and bounded it, so this never fails. */
 const toProjectName = (name: string) => Schema.decode(ProjectName)(name).pipe(Effect.orDie);
@@ -25,6 +34,11 @@ const toProjectName = (name: string) => Schema.decode(ProjectName)(name).pipe(Ef
  * `projects:manage-projects` (AC-26); listing also accepts the board's scheduling permissions and
  * leaves leave-type projects out for viewers who may not see leave reasons (AC-29). Each use case
  * checks access first.
+ *
+ * Members (own-schedule-editing AC-11, `contracts/openapi.yaml` of that feature): adding and
+ * removing require manage-projects; listing also accepts `scheduling:edit-allocations`
+ * (read-only). Adding answers 201 with the stored member, also when the employee already was one
+ * (the original `addedAt` / `addedBy`, nothing written twice).
  *
  * Mounted at `/` by the host, so paths here are the public paths.
  */
@@ -61,7 +75,43 @@ export const projectsRoutes = new Hono<HttpEnv>()
           mapProjectsErrors,
         ),
       ),
-  );
+  )
+  .get('/projects/:projectId/members', validate('param', ProjectIdPath), (c) =>
+    runEffect(
+      c,
+      listMembers(ProjectId.make(c.req.valid('param').projectId)).pipe(
+        Effect.map(presentMembers),
+        mapProjectsErrors,
+      ),
+    ),
+  )
+  .post(
+    '/projects/:projectId/members',
+    validate('param', ProjectIdPath),
+    validate('json', AddProjectMember),
+    (c) =>
+      runEffect(
+        c,
+        addMember(
+          ProjectId.make(c.req.valid('param').projectId),
+          EmployeeId.make(c.req.valid('json').employeeId),
+        ).pipe(
+          Effect.map(({ member }) => presentMember(member)),
+          mapProjectsErrors,
+        ),
+        201,
+      ),
+  )
+  .delete('/projects/:projectId/members/:employeeId', validate('param', ProjectMemberPath), (c) => {
+    const { projectId, employeeId } = c.req.valid('param');
+    return runEffect(
+      c,
+      removeMember(ProjectId.make(projectId), EmployeeId.make(employeeId)).pipe(
+        Effect.map(presentMember),
+        mapProjectsErrors,
+      ),
+    );
+  });
 
 /** Route types for the projects client in apps/web (`hc<ProjectsRoutes>`). */
 export type ProjectsRoutes = typeof projectsRoutes;

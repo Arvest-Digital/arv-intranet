@@ -1,5 +1,14 @@
 import type { ProjectStatus, ProjectType } from '@arv/contracts/projects';
-import type { Board, BoardAllocation, BoardCell, BoardRow } from '@arv/contracts/scheduling';
+import type {
+  AllocationBar,
+  Board,
+  BoardAllocation,
+  BoardCell,
+  BoardPersonRow,
+  BoardRow,
+  LeaveBar,
+  ProjectRef,
+} from '@arv/contracts/scheduling';
 
 /** Sees every resource's schedule (AC-01). */
 export const VIEW_WHOLE_BOARD = 'scheduling:view-whole-board';
@@ -25,6 +34,22 @@ export const WEEKS_AHEAD = 52;
 export type BoardView = 'people' | 'project';
 
 /**
+ * The board's zoom (schedule-daily-view ADR-0001): week columns, or day columns over 1 to 4 weeks
+ * (`zoom=day`). Both read the same `from`, `weeks`, `team`, `project` and `view`.
+ */
+export type BoardZoom = 'week' | 'day';
+/** The day view's window: 2 weeks by default, 1 to 4 (schedule-daily-view AC-02). */
+export const DAY_WEEKS = 2;
+export const DAY_ZOOMS: ReadonlyArray<readonly [number, string]> = [
+  [1, '1 week'],
+  [2, '2 weeks'],
+  [3, '3 weeks'],
+  [4, '4 weeks'],
+];
+/** The number of weeks a zoom opens on. */
+export const defaultWeeks = (zoom: BoardZoom) => (zoom === 'day' ? DAY_WEEKS : MAX_WEEKS);
+
+/**
  * The «who's free» drawer's query (`freeWeeks`, `minFreeHours`). Kept as the raw strings from the
  * URL: the api checks them and answers every bad value with the one AC-05 message.
  */
@@ -41,6 +66,8 @@ export type BoardParams = {
   readonly team: string | null;
   readonly project: string | null;
   readonly view: BoardView;
+  /** Week or day columns; `weeks` counts weeks either way. */
+  readonly zoom: BoardZoom;
   /** The «who's free» drawer, open when set (`free=1`); it ignores the window and filters. */
   readonly free: FreeParams | null;
 };
@@ -51,6 +78,16 @@ export type FilterOption = {
   readonly name: string;
   readonly type?: ProjectType;
   readonly status?: ProjectStatus;
+  /**
+   * The last day the project takes work, when known (own-schedule-editing `ProjectOption`): the
+   * form offers it only for a start on or before it. Undefined or null: no close date to check.
+   */
+  readonly closeDate?: string | null;
+  /**
+   * The project's members' employee ids (own-schedule-editing T12, AC-15), from the project list;
+   * none for leave projects. The board by project lists them, on empty rows when they have no work.
+   */
+  readonly memberIds?: ReadonlyArray<string>;
 };
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -63,18 +100,30 @@ export const isIsoDate = (value: string) =>
 /**
  * Reads the board's search params. A value that can't be right (a malformed date, a weeks count
  * outside 1–12, a filter that is not an id) is dropped, so the board falls back to its default.
+ * On the day zoom any whole number of weeks is kept: one outside 1–4 is a link the api refuses
+ * with the allowed range (schedule-daily-view AC-03), not one to quietly correct.
  */
 export function parseBoardParams(search: URLSearchParams): BoardParams {
   const from = search.get('from') ?? '';
-  const weeks = Number(search.get('weeks'));
+  const rawWeeks = search.get('weeks')?.trim() ?? '';
+  const weeks = rawWeeks === '' ? Number.NaN : Number(rawWeeks);
   const team = search.get('team') ?? '';
   const project = search.get('project') ?? '';
+  const zoom: BoardZoom = search.get('zoom') === 'day' ? 'day' : 'week';
   return {
     from: isIsoDate(from) ? mondayOf(from) : null,
-    weeks: Number.isInteger(weeks) && weeks >= 1 && weeks <= MAX_WEEKS ? weeks : MAX_WEEKS,
+    weeks:
+      zoom === 'day'
+        ? Number.isInteger(weeks)
+          ? weeks
+          : DAY_WEEKS
+        : Number.isInteger(weeks) && weeks >= 1 && weeks <= MAX_WEEKS
+          ? weeks
+          : MAX_WEEKS,
     team: UUID.test(team) ? team : null,
     project: UUID.test(project) ? project : null,
     view: search.get('view') === 'project' ? 'project' : 'people',
+    zoom,
     free: search.has('free')
       ? {
           weeks: search.get('freeWeeks') ?? FREE_DEFAULTS.weeks,
@@ -88,8 +137,9 @@ export function parseBoardParams(search: URLSearchParams): BoardParams {
 export function boardHref(params: BoardParams, patch: Partial<BoardParams> = {}): string {
   const next = { ...params, ...patch };
   const search = new URLSearchParams();
+  if (next.zoom === 'day') search.set('zoom', 'day');
   if (next.from) search.set('from', next.from);
-  if (next.weeks !== MAX_WEEKS) search.set('weeks', String(next.weeks));
+  if (next.weeks !== defaultWeeks(next.zoom)) search.set('weeks', String(next.weeks));
   if (next.team) search.set('team', next.team);
   if (next.project) search.set('project', next.project);
   if (next.view !== 'people') search.set('view', next.view);
@@ -138,6 +188,14 @@ export function isoWeek(iso: string): number {
 export const dayMonth = (iso: string) =>
   `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]}`;
 
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/** 0 = Monday … 6 = Sunday. */
+export const weekdayIndex = (iso: string) => (new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7;
+
+/** «Mon». */
+export const weekdayShort = (iso: string) => WEEKDAYS[weekdayIndex(iso)] ?? '';
+
 /** «16–22 Nov», or «30 Nov – 6 Dec» across a month. */
 export function weekRange(monday: string): string {
   const sunday = addDays(monday, 6);
@@ -167,6 +225,15 @@ export function windowLimits(today: string, weeks: number) {
   };
 }
 
+/**
+ * `from` moved back to the latest first week a window of `weeks` may start on, so a link that
+ * changes the zoom or the window's size never points past 52 weeks ahead (AC-01, AC-03).
+ */
+export function clampFrom(today: string, from: string, weeks: number): string {
+  const { latest } = windowLimits(today, weeks);
+  return from > latest ? latest : from;
+}
+
 /** Prev / today / next targets: a week at a time, kept inside the limits; null when disabled. */
 export function windowNav(today: string, from: string, weeks: number) {
   const { earliest, latest } = windowLimits(today, weeks);
@@ -191,6 +258,24 @@ export function windowLabel(weeks: ReadonlyArray<string>): string {
   return `${weekName(first)} – ${weekName(last)}`;
 }
 
+/**
+ * The day view's window: «W47–W48 · 16–29 Nov 2026», one week «W48 · 23–29 Nov 2026», across a
+ * month «W49–W1 · 30 Nov – 10 Jan 2027» (the year of the last day).
+ */
+export function dayWindowLabel(weeks: ReadonlyArray<string>): string {
+  const first = weeks[0];
+  const last = weeks[weeks.length - 1];
+  if (!first || !last) return '';
+  const end = addDays(last, 6);
+  const range =
+    first.slice(0, 7) === end.slice(0, 7)
+      ? `${Number(first.slice(8, 10))}–${dayMonth(end)}`
+      : `${dayMonth(first)} – ${dayMonth(end)}`;
+  const w0 = isoWeek(first);
+  const w1 = isoWeek(last);
+  return `${w0 === w1 ? `W${w0}` : `W${w0}–W${w1}`} · ${range} ${end.slice(0, 4)}`;
+}
+
 // ---------- figures ----------
 
 /** Hours for display: minutes are exact (ADR-0009), shown to one decimal, «7.5», «40». */
@@ -208,8 +293,11 @@ export type CellKind =
   | 'incomplete-record'
   | 'needs-attention';
 
+/** A cell's kind, plus «away»: a leave day on the day view (schedule-daily-view AC-01). */
+export type StateKind = CellKind | 'away';
+
 /** The text label of each state: never colour alone (sad §8 Accessibility, QS-7). */
-export const STATE_LABEL: Record<CellKind, string> = {
+export const STATE_LABEL: Record<StateKind, string> = {
   free: 'Free',
   'partly-booked': 'Partly booked',
   'fully-booked': 'Fully booked',
@@ -217,6 +305,7 @@ export const STATE_LABEL: Record<CellKind, string> = {
   'non-working': 'Non-working',
   'incomplete-record': 'Incomplete record',
   'needs-attention': 'Needs attention',
+  away: 'Away',
 };
 
 /** What one week cell shows: the state, «allocated/capacity» and the notes under it. */
@@ -225,7 +314,7 @@ export type CellView = {
   readonly label: string;
   /** «24/40», «0/40», «—» (non-working) or «?» (capacity unknown). */
   readonly figure: string;
-  /** «+8h over», «Capacity unknown», «Past end date». */
+  /** «Wed +1h», «Wed +1h, Fri +2h», «Over on 3 days», «Capacity unknown», «Past end date». */
   readonly note: string | null;
   /** «Away · 3d». */
   readonly away: string | null;
@@ -233,6 +322,42 @@ export type CellView = {
   readonly fill: number;
   /** The whole cell in words, for the accessible name and tooltip. */
   readonly description: string;
+};
+
+/** A day's hours over, rounded up to the tenth so a sliver over never reads «+0h». */
+const hoursOverText = (minutes: number) => hours(Math.ceil(minutes / 6) * 6);
+
+/**
+ * A week's overbooked days and the hours each lies above its window, as the api judges them
+ * (`daysOver[].overMinutes`, working-day-lunch ADR-0001 C2): «Wed +1h, Fri +2h». Without the days'
+ * hours (an older read) the days alone: «Wed, Fri». Null when the read names no day.
+ */
+export const daysOverText = (cell: BoardCell): string | null => {
+  const days = cell.overbookedDays ?? [];
+  if (days.length === 0) return null;
+  const over = new Map((cell.daysOver ?? []).map((day) => [day.date, day.overMinutes]));
+  if (days.every((day) => over.has(day))) {
+    return days
+      .map((day) => `${weekdayShort(day)} +${hoursOverText(over.get(day) ?? 0)}h`)
+      .join(', ');
+  }
+  return days.map(weekdayShort).join(', ');
+};
+
+/**
+ * The note of an overbooked week (schedule-daily-view AC-06, design V3; working-day-lunch C2):
+ * the days over their window and by how much, «Wed +1h», «Wed +1h, Fri +2h», or «Over on 3 days»
+ * past two. Under C2 a week is above its threshold (capacity + the reserve hour per day with
+ * capacity) only when one of its days is above its window, so the days carry the whole story;
+ * allocated − capacity is not the hours over (a full 45/40 week is not overbooked at all). Without
+ * the days' hours (an older read): «Over on Wed».
+ */
+const overOnDays = (cell: BoardCell): string | null => {
+  const days = cell.overbookedDays ?? [];
+  if (days.length === 0) return null;
+  if (days.length > 2) return `Over on ${days.length} days`;
+  const text = daysOverText(cell) ?? '';
+  return text.includes('+') ? text : `Over on ${text}`;
 };
 
 export function cellView(cell: BoardCell): CellView {
@@ -253,9 +378,7 @@ export function cellView(cell: BoardCell): CellView {
     figure = '?';
     note = 'Capacity unknown';
   }
-  if (kind === 'overbooked' && cell.capacityMinutes !== null) {
-    note = `+${hours(cell.allocatedMinutes - cell.capacityMinutes)}h over`;
-  }
+  if (kind === 'overbooked' && cell.capacityMinutes !== null) note = overOnDays(cell);
   if (kind === 'needs-attention') note = 'Past end date';
   const fill =
     cell.capacityMinutes && cell.capacityMinutes > 0
@@ -293,15 +416,21 @@ export const NO_TEAM = 'No team';
 /** A team's total in one week: «120/160», and how many people are overbooked. */
 export type GroupTotal = { readonly figure: string; readonly over: number; readonly title: string };
 
-export type TeamGroup = {
+/** What grouping by team reads of a person row: the person and their week cells. */
+type TeamRow = Pick<BoardRow, 'employee' | 'cells'>;
+
+export type TeamGroup<R extends TeamRow = BoardRow> = {
   readonly name: string;
-  readonly rows: ReadonlyArray<BoardRow>;
+  readonly rows: ReadonlyArray<R>;
   readonly totals: ReadonlyArray<GroupTotal>;
 };
 
 /** Rows by team, teams by name, «No team» last (AC-06: the team is optional). */
-export function groupByTeam(board: Board): ReadonlyArray<TeamGroup> {
-  const byTeam = new Map<string, BoardRow[]>();
+export function groupByTeam<R extends TeamRow>(board: {
+  readonly weeks: ReadonlyArray<string>;
+  readonly rows: ReadonlyArray<R>;
+}): ReadonlyArray<TeamGroup<R>> {
+  const byTeam = new Map<string, R[]>();
   for (const row of board.rows) {
     const name = row.employee.team?.name ?? NO_TEAM;
     byTeam.set(name, [...(byTeam.get(name) ?? []), row]);
@@ -339,7 +468,13 @@ export function groupByTeam(board: Board): ReadonlyArray<TeamGroup> {
 
 // ---------- by project (AC-02b) ----------
 
-const TYPE_ORDER: ReadonlyArray<ProjectType> = ['client', 'internal', 'bench', 'training', 'leave'];
+export const TYPE_ORDER: ReadonlyArray<ProjectType> = [
+  'client',
+  'internal',
+  'bench',
+  'training',
+  'leave',
+];
 
 export const TYPE_LABEL: Record<ProjectType, string> = {
   client: 'Client',
@@ -349,132 +484,220 @@ export const TYPE_LABEL: Record<ProjectType, string> = {
   leave: 'Leave',
 };
 
-/** One resource's week in a project group: hours on the project beside the whole-week state. */
-export type ProjectCell = {
-  /** Hours on this project, or null when none this week. */
-  readonly hours: string | null;
-  /** For leave groups: «Away · 2d» (or hours when the days can't be told apart). */
-  readonly away: string | null;
-  readonly week: CellView;
+/** What grouping by project reads of a person row, on any zoom: the person and their rows (D-15). */
+export type ProjectsRow = Pick<BoardPersonRow, 'employee' | 'projects' | 'leave'>;
+
+/** A person under a project: their bars on it share one row (T19). */
+export type ProjectGroupRow<R extends ProjectsRow> = {
+  readonly row: R;
+  /** Work bars on this project (none in a leave group). */
+  readonly bars: ReadonlyArray<AllocationBar>;
+  /** Leave bars of this type, or all leave the viewer may not name (none in a work group). */
+  readonly leave: ReadonlyArray<LeaveBar>;
 };
 
-export type ProjectGroupRow = {
-  readonly row: BoardRow;
-  readonly cells: ReadonlyArray<ProjectCell>;
-};
-
-export type ProjectGroup = {
+export type ProjectGroup<R extends ProjectsRow = BoardPersonRow> = {
   /** A project id, or «away» for the one group of leave the viewer may not name. */
   readonly key: string;
   readonly name: string;
   readonly type: ProjectType | null;
   readonly leave: boolean;
-  readonly rows: ReadonlyArray<ProjectGroupRow>;
-  /** Hours per week (leave excluded: leave groups show days away instead). */
-  readonly totals: ReadonlyArray<string>;
+  readonly rows: ReadonlyArray<ProjectGroupRow<R>>;
 };
 
 const AWAY_KEY = 'away';
 
+/** A project with its members, as the board by project reads it from the project list (T12). */
+export type ProjectMembers = Pick<FilterOption, 'id' | 'name' | 'type' | 'closeDate' | 'memberIds'>;
+
+/** Who is on which project, for the board by project (own-schedule-editing T12, AC-15). */
+export type Membership = {
+  readonly projects: ReadonlyArray<ProjectMembers>;
+  /** The window's first day: a project closed before it is not open in the window. */
+  readonly from: string;
+  /** The project filter: when set, only that project's members are added. */
+  readonly project?: string | null;
+};
+
 /**
- * The same board response regrouped by project (AC-02b): work projects by type then name, leave
- * after them; leave the viewer may not name (`project: null`) all goes into one «Away» group
- * (AC-29). Grouping is a view of the board's data, not another query.
+ * The person rows regrouped by project (AC-02b; schedule-effort-allocations D-12, T19): work
+ * projects by type then name, leave after them, each with one row per person holding their bars on
+ * it. Leave the viewer may not name (`project: null`) all goes into one «Away» group with no type
+ * (AC-21, AC-29). A view of the read's data, not another query; the same on weeks and week zoom.
+ *
+ * With `membership` (own-schedule-editing T12, AC-15), every work project open in the window also
+ * lists its members, on a row without bars when they have no work on it. A member is drawn only
+ * when they are a row of the read, so its redaction, employment window and team filter apply; a
+ * project none of whose members is a row and with no work gets no group. Totals are unchanged.
  */
-export function groupByProject(board: Board): ReadonlyArray<ProjectGroup> {
+export function groupByProject<R extends ProjectsRow>(
+  rows: ReadonlyArray<R>,
+  membership?: Membership,
+): ReadonlyArray<ProjectGroup<R>> {
   type Acc = {
     key: string;
     name: string;
     type: ProjectType | null;
     leave: boolean;
-    byRow: Map<BoardRow, BoardAllocation[]>;
+    byRow: Map<R, { bars: AllocationBar[]; leave: LeaveBar[] }>;
   };
   const groups = new Map<string, Acc>();
-  for (const row of board.rows) {
-    for (const allocation of row.allocations) {
-      const key = allocation.project?.id ?? AWAY_KEY;
-      let group = groups.get(key);
-      if (!group) {
-        group = {
-          key,
-          name: allocationName(allocation),
-          type: allocation.project?.type ?? null,
-          leave: allocation.away,
-          byRow: new Map(),
-        };
-        groups.set(key, group);
+  const entry = (row: R, project: ProjectRef | null, leave: boolean) => {
+    const key = project?.id ?? AWAY_KEY;
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        key,
+        name: project?.name ?? 'Away',
+        type: project?.type ?? null,
+        leave,
+        byRow: new Map(),
+      };
+      groups.set(key, group);
+    }
+    let bars = group.byRow.get(row);
+    if (!bars) {
+      bars = { bars: [], leave: [] };
+      group.byRow.set(row, bars);
+    }
+    return bars;
+  };
+  for (const row of rows) {
+    for (const projectRow of row.projects) {
+      entry(row, projectRow.project, false).bars.push(...projectRow.allocations);
+    }
+    for (const l of row.leave) entry(row, l.project, true).leave.push(l);
+  }
+  if (membership) {
+    const byEmployee = new Map(rows.map((row) => [row.employee.id, row]));
+    for (const project of membership.projects) {
+      if (project.type === undefined || project.type === 'leave') continue;
+      if (project.closeDate != null && project.closeDate < membership.from) continue;
+      if (membership.project != null && membership.project !== project.id) continue;
+      for (const id of project.memberIds ?? []) {
+        const row = byEmployee.get(id);
+        if (row) entry(row, { id: project.id, name: project.name, type: project.type }, false);
       }
-      group.byRow.set(row, [...(group.byRow.get(row) ?? []), allocation]);
     }
   }
-
-  // Leave groups a resource has in each week: when more than one, days can't be split by type.
-  const leaveGroupsIn = (row: BoardRow, week: string) =>
-    [...groups.values()].filter(
-      (g) => g.leave && (g.byRow.get(row) ?? []).some((a) => minutesIn(a, week) > 0),
-    ).length;
-
   const rank = (g: Acc) => (g.type === null ? TYPE_ORDER.length : TYPE_ORDER.indexOf(g.type));
   return [...groups.values()]
     .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, 'en'))
-    .map((group) => {
-      const rows = [...group.byRow.entries()]
+    .map(({ byRow, ...group }) => ({
+      ...group,
+      rows: [...byRow.entries()]
         .sort(([a], [b]) => a.employee.fullName.localeCompare(b.employee.fullName, 'en'))
-        .map(([row, allocations]) => ({
-          row,
-          cells: board.weeks.map((week, i): ProjectCell => {
-            const cell = row.cells[i];
-            const minutes = allocations.reduce((sum, a) => sum + minutesIn(a, week), 0);
-            const weekView = cell ? cellView(cell) : cellView(emptyCell(week));
-            if (!group.leave) {
-              return {
-                hours: minutes > 0 ? `${hours(minutes)}h` : null,
-                away: null,
-                week: weekView,
-              };
-            }
-            const days = cell?.leaveDays ?? 0;
-            const away =
-              minutes <= 0 && days === 0
-                ? null
-                : days > 0 && leaveGroupsIn(row, week) <= 1
-                  ? `Away · ${days}d`
-                  : `Away · ${hours(minutes)}h`;
-            return { hours: null, away, week: weekView };
-          }),
-        }));
-      const totals = board.weeks.map((week, i) => {
-        if (group.leave) {
-          const days = rows.reduce(
-            (sum, r) => sum + (r.cells[i]?.away ? (r.row.cells[i]?.leaveDays ?? 0) : 0),
-            0,
-          );
-          return days > 0 ? `${days}d away` : '';
-        }
-        const minutes = [...group.byRow.values()]
-          .flat()
-          .reduce((sum, a) => sum + minutesIn(a, week), 0);
-        return minutes > 0 ? `${hours(minutes)}h` : '';
-      });
-      return {
-        key: group.key,
-        name: group.name,
-        type: group.type,
-        leave: group.leave,
-        rows,
-        totals,
-      };
-    });
+        .map(([row, { bars, leave }]) => ({ row, bars, leave })),
+    }));
 }
 
-const emptyCell = (weekStart: string): BoardCell => ({
-  weekStart,
-  state: 'non-working',
-  allocatedMinutes: 0,
-  capacityMinutes: 0,
-  leaveDays: 0,
-});
+/** Minutes of a bar in one week. */
+const weekMinutes = (bar: Pick<AllocationBar, 'minutesPerWeek'>, weekStart: string) =>
+  bar.minutesPerWeek.find((w) => w.weekStart === weekStart)?.minutes ?? 0;
+
+/**
+ * A project group's figure per week on the weeks board: the hours booked on it, or for leave the
+ * days away (leave is not work hours); empty when none.
+ */
+export function projectWeekTotals(
+  group: ProjectGroup<BoardPersonRow>,
+  weeks: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  return weeks.map((week, i) => {
+    if (group.leave) {
+      const days = group.rows.reduce(
+        (sum, r) =>
+          sum +
+          (r.leave.some((l) => weekMinutes(l, week) > 0) ? (r.row.cells[i]?.leaveDays ?? 0) : 0),
+        0,
+      );
+      return days > 0 ? `${days}d away` : '';
+    }
+    const minutes = group.rows.reduce(
+      (sum, r) => sum + r.bars.reduce((s, bar) => s + weekMinutes(bar, week), 0),
+      0,
+    );
+    return minutes > 0 ? `${hours(minutes)}h` : '';
+  });
+}
+
+// ---------- project rows on the weeks board (schedule-effort-allocations D-15, AC-14) ----------
+
+/** Every day of the window, the first week's Monday to the last week's Sunday: 7 per week column. */
+export const windowDays = (weeks: ReadonlyArray<string>): ReadonlyArray<string> =>
+  weeks.flatMap((monday) => Array.from({ length: 7 }, (_, i) => addDays(monday, i)));
+
+/** Where a bar lies on the window's days: the first day's index and how many days it covers. */
+export type DayPlace = { readonly start: number; readonly span: number };
+
+/** The last day a span works on: an end at midnight belongs to the day before. */
+export const lastWorkDay = (span: Pick<AllocationBar, 'startsAt' | 'endsAt'>) =>
+  span.endsAt.minute === 0 && span.endsAt.date > span.startsAt.date
+    ? addDays(span.endsAt.date, -1)
+    : span.endsAt.date;
+
+/** Days `first` … `last` clipped to the window; null when none of them is in it. */
+export function placeDays(
+  days: ReadonlyArray<string>,
+  first: string,
+  last: string,
+): DayPlace | null {
+  const from = days[0];
+  const to = days[days.length - 1];
+  if (from === undefined || to === undefined || last < from || first > to) return null;
+  const start = days.indexOf(first < from ? from : first);
+  const end = days.indexOf(last > to ? to : last);
+  return start < 0 || end < start ? null : { start, span: end - start + 1 };
+}
+
+/**
+ * A work bar on the weeks board: from its start's day to its last working day, clipped to the
+ * window. Positions count days, so a bar from Wednesday to the next Tuesday starts 2/7 into its
+ * first week and ends 2/7 into the next; the gesture layer steps it by working days (D-13).
+ */
+export const workPlace = (days: ReadonlyArray<string>, bar: AllocationBar) =>
+  placeDays(days, bar.startsAt.date, lastWorkDay(bar));
+
+/** A leave bar on the weeks board: its whole days, clipped to the window (D-11). */
+export const leavePlace = (days: ReadonlyArray<string>, leave: LeaveBar) =>
+  placeDays(days, leave.startsOn, leave.endsOn);
+
+/**
+ * The part of a work bar past the employment end or the project close date (D-17, AC-08): from its
+ * first marked piece in the window to the bar's end, as a share of the bar (0–1 from its left
+ * edge). Null when no piece in the window is marked, or the viewer may not see the mark (AC-22).
+ */
+export function overflowShare(
+  days: ReadonlyArray<string>,
+  bar: AllocationBar,
+): { readonly left: number } | null {
+  const place = workPlace(days, bar);
+  const first = bar.pieces.find((p) => p.needsAttention === true);
+  if (!place || !first) return null;
+  const index = days.indexOf(first.date);
+  if (index < 0) return null;
+  return { left: Math.min(1, Math.max(0, (index - place.start) / place.span)) };
+}
+
+/** Placed items in lanes: an item takes the first lane free on all its days (old date-range rows can overlap). */
+export function dayLanes<T>(
+  placed: ReadonlyArray<{ readonly item: T; readonly place: DayPlace }>,
+): ReadonlyArray<ReadonlyArray<{ readonly item: T; readonly place: DayPlace }>> {
+  const sorted = [...placed].sort(
+    (a, b) => a.place.start - b.place.start || b.place.span - a.place.span,
+  );
+  const lanes: Array<Array<{ readonly item: T; readonly place: DayPlace }>> = [];
+  for (const p of sorted) {
+    const lane = lanes.find((l) => {
+      const last = l[l.length - 1];
+      return last !== undefined && last.place.start + last.place.span <= p.place.start;
+    });
+    if (lane) lane.push(p);
+    else lanes.push([p]);
+  }
+  return lanes;
+}
 
 /** «16 Nov» chip on a row whose employment ends in or before the window's end (AC-21). */
-export const endsWithin = (row: BoardRow, board: Board) =>
+export const endsWithin = (row: Pick<BoardRow, 'employmentEnd'>, board: Pick<Board, 'to'>) =>
   row.employmentEnd !== null && row.employmentEnd <= board.to ? row.employmentEnd : null;

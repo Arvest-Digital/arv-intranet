@@ -34,5 +34,6 @@
 | T27 | [Add the identity end-to-end tests over seeded sessions](./t27-e2e-identity.md) | tests | TBD (backend lead) | M | T23, T25, T26 | done |
 | T28 | [Add the seeded k6 load test and its CI job for the three latency targets](./t28-k6-load-test-ci.md) | tests | TBD (backend lead) | L | T20, T23 | review |
 | T29 | [Update ARCHITECTURE.md and repo ADR 0001, and add the deploy checklist and the first-admin recovery runbook](./t29-docs-deploy-runbook.md) | docs | dmitro.b | M | T20 | review |
+| T30 | [Report dbConnect as 0 when no token is given, so the Server-Timing header no longer reads dur=1](./t30-db-connect-zero-without-token.md) | app | TBD lead | S | T28 | todo |
 
-**Total:** 29 tasks, ~19.25 person-days (S = 2 h, M = half-day, L = 1 day).
+**Total:** 30 tasks, ~19.5 person-days (S = 2 h, M = half-day, L = 1 day).

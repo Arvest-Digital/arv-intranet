@@ -1,7 +1,14 @@
+import type { EmployeeRef } from '@arv/contracts/org';
 import type { ProjectType } from '@arv/contracts/projects';
 
 /** Creates and closes projects (AC-23–AC-26). */
 export const MANAGE_PROJECTS = 'projects:manage-projects';
+
+/** Planners see a project's members read-only (own-schedule-editing open question 1). */
+export const EDIT_ALLOCATIONS = 'scheduling:edit-allocations';
+
+/** An employee as the members dialog names them (org's directory, open question 8). */
+export type Employee = EmployeeRef;
 
 /** The permission named on the refusal screen (AC-26). */
 export const MANAGE_PROJECTS_LABEL = 'manage projects';
@@ -48,6 +55,13 @@ export type ProjectActionResult =
       readonly projectId: string;
       readonly closeDate: string;
     }
+  /** A member added or removed (own-schedule-editing AC-11). */
+  | {
+      readonly ok: true;
+      readonly intent: 'add-member' | 'remove-member';
+      readonly projectId: string;
+      readonly employeeId: string;
+    }
   | {
       readonly ok: false;
       readonly kind: 'invalid';
@@ -73,6 +87,10 @@ export const PROJECT_MESSAGE = {
   closeDateInPast: 'Close date can’t be in the past',
   closed: 'This project is already closed and can’t be reopened.',
   gone: 'This project no longer exists.',
+  /** own-schedule-editing AC-11: a member gone meanwhile (removed in another tab). */
+  memberGone: 'This person is no longer a member of the project.',
+  /** A member id the directory doesn't know (ADR-0002: ids aren't checked against org). */
+  unknownEmployee: 'Unknown employee',
   /** AC-11. */
   closedRule: 'Closed projects accept no new, changed or removed allocations.',
 } as const;

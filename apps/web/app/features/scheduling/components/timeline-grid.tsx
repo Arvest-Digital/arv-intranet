@@ -1,0 +1,637 @@
+import type {
+  ProjectRef,
+  TimelineByPerson,
+  TimelinePersonRow,
+  TimeSpan,
+} from '@arv/contracts/scheduling';
+import {
+  BanIcon,
+  ChevronsRightIcon,
+  CircleIcon,
+  CircleQuestionMarkIcon,
+  ClockFadingIcon,
+  ClockIcon,
+  Layers2Icon,
+  type LucideIcon,
+  PlaneIcon,
+  TriangleAlertIcon,
+} from 'lucide-react';
+import { Fragment, useCallback, useMemo, useRef, useState } from 'react';
+import { projectColorStyle } from '~/shared/lib/project-color';
+import { cn } from '~/shared/lib/utils';
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
+import { dayCellView } from '../day-view';
+import {
+  blockLanes,
+  clockOf,
+  type DayBlock,
+  daySpans,
+  placeIn,
+  selectionRange,
+  type TimelineAxis,
+  type TimelineDay,
+  type TimeSelection,
+  timelineAxis,
+  timelineDay,
+  timelineDayName,
+  timelineLeaveScale,
+  timelineScale,
+  timeSpanText,
+} from '../timeline';
+import { cellTone } from './board-cell';
+import { nameCellClass, PersonName, rowClass, weekCellClass } from './board-grid';
+import { DayCellContent } from './day-cell';
+import { useIsPhone } from './day-selection';
+import { GestureScope } from './gesture-island';
+import { type BarScales, LANE, LANE_GAP, TimelineBlockView } from './timeline-block';
+
+/** What the timeline marks, each with a text label and an icon, never colour alone (sad §8). */
+export type TimelineMark =
+  | 'working-hours'
+  | 'free'
+  | 'away'
+  | 'non-working'
+  | 'incomplete-record'
+  | 'overbooked'
+  | 'booked-twice'
+  | 'outside-working-hours'
+  | 'continues';
+
+export const TIMELINE_MARK_LABEL: Record<TimelineMark, string> = {
+  'working-hours': 'Working hours',
+  free: 'Free',
+  away: 'Away',
+  'non-working': 'Non-working all day',
+  'incomplete-record': 'Capacity unknown',
+  overbooked: 'Overbooked',
+  'booked-twice': 'Booked twice',
+  'outside-working-hours': 'Outside working hours',
+  continues: 'Continues',
+};
+
+export const TIMELINE_MARK_ICON: Record<TimelineMark, LucideIcon> = {
+  'working-hours': ClockIcon,
+  free: CircleIcon,
+  away: PlaneIcon,
+  'non-working': BanIcon,
+  'incomplete-record': CircleQuestionMarkIcon,
+  overbooked: TriangleAlertIcon,
+  'booked-twice': Layers2Icon,
+  'outside-working-hours': ClockFadingIcon,
+  continues: ChevronsRightIcon,
+};
+
+export function MarkIcon({ mark, className }: { mark: TimelineMark; className?: string }) {
+  const Icon = TIMELINE_MARK_ICON[mark];
+  return (
+    <Icon
+      aria-hidden="true"
+      className={cn('size-3.5 shrink-0', mark === 'overbooked' && 'text-overload', className)}
+    />
+  );
+}
+
+/**
+ * The narrowest an hour gets, in px: 15-minute steps stay 12px, on the 4px grid, and «08:00» still
+ * fits. The axis takes whatever width is left beside the name and day columns, so on a desktop the
+ * whole day fits without sideways scrolling; below this the table scrolls (a phone).
+ */
+const MIN_HOUR_WIDTH = 48;
+/** The day-figure column at the row end, sticky on the right from `sm` up like the name column. */
+const FIGURE_WIDTH = 96;
+
+const placeOf = (span: TimeSpan, axis: TimelineAxis) => placeIn(span, axis);
+
+/** Hour lines across a track; quarter-hour ticks too on the axis. */
+const gridLines = (axis: TimelineAxis, quarters: boolean): React.CSSProperties => {
+  const hourCount = (axis.endMinute - axis.startMinute) / 60;
+  const hour = `linear-gradient(to right, var(--border) 1px, transparent 1px)`;
+  const quarter = `linear-gradient(to right, color-mix(in oklch, var(--border) 60%, transparent) 1px, transparent 1px)`;
+  return quarters
+    ? {
+        backgroundImage: `${hour}, ${quarter}`,
+        backgroundSize: `${100 / hourCount}% 100%, ${100 / (hourCount * 4)}% 6px`,
+        backgroundPosition: 'left top, left bottom',
+        backgroundRepeat: 'repeat-x',
+      }
+    : { backgroundImage: hour, backgroundSize: `${100 / hourCount}% 100%` };
+};
+
+/** A track's height for `lanes` lanes of blocks. */
+const laneHeight = (lanes: number) => LANE_GAP + Math.max(1, lanes) * (LANE + LANE_GAP);
+
+/**
+ * The one-day timeline (AC-21; schedule-effort-allocations D-15, AC-14): a sticky name column and a
+ * time axis of at least 08:00–18:00 widened to fit. Per person: the summary row (working hours in
+ * the name column and as a quiet band, free time, overlaps, the day's figure «6/8» at the row end),
+ * one row per project with its bars at their times, then the leave row. For editors (the board's
+ * editing context) the rows sit in the shared gesture layer at 15 minutes (ADR-0003): a press on a
+ * bar drags it, or its right edge. With `onSelect`, a press and drag on empty space in a person's
+ * summary or project row selects a time range on the 15-minute grid (AC-12); viewers and phones get
+ * none. The own timeline (AC-30) draws its one row under its own `label`: read only, or with
+ * `canEdit` in the own schedule's editing context and selection (own-schedule-editing AC-01).
+ */
+export function TimelineGrid({
+  data,
+  label,
+  onSelect,
+}: {
+  data: TimelineByPerson;
+  label?: string;
+  /** A time range selected on empty space: «New allocation» with it (editors only). */
+  onSelect?: (selection: TimeSelection) => void;
+}) {
+  const { date } = data;
+  const days = useMemo(
+    () => data.rows.map((row) => ({ row, day: timelineDay(row, date) })),
+    [data.rows, date],
+  );
+  const axis = useMemo(
+    () => timelineAxis(days.flatMap(({ row, day }) => daySpans(row, day))),
+    [days],
+  );
+  const table = useRef<HTMLTableElement>(null);
+  const track = useCallback(() => {
+    const rect = table.current?.querySelector('thead th[data-axis]')?.getBoundingClientRect();
+    return rect ? { left: rect.left, width: rect.width } : null;
+  }, []);
+  const scale = useMemo(() => timelineScale({ date, axis, track }), [date, axis, track]);
+  // Each person's bars: drawn against their own working hours (open questions 4 and 5).
+  const scalesOf = useMemo(() => {
+    const byPerson = new Map<string, BarScales>();
+    for (const { row } of days) {
+      const hours = row.workingHours;
+      byPerson.set(row.employee.id, {
+        work: timelineScale({ date, axis, track, hours }),
+        leave: timelineLeaveScale({ date, axis, track, hours }),
+      });
+    }
+    return byPerson;
+  }, [days, date, axis, track]);
+  const phone = useIsPhone();
+  const select = phone ? undefined : onSelect;
+  const trackWidth = ((axis.endMinute - axis.startMinute) / 60) * MIN_HOUR_WIDTH;
+  const range = `${clockOf(axis.startMinute)}–${clockOf(axis.endMinute)}`;
+  return (
+    <table
+      ref={table}
+      aria-label={label ?? `Timeline for ${timelineDayName(date)}, one row per person`}
+      className="w-full table-fixed border-separate border-spacing-0 text-sm"
+      style={{ minWidth: `calc(var(--namew) + ${trackWidth + FIGURE_WIDTH}px)` }}
+    >
+      <colgroup>
+        <col style={{ width: 'var(--namew)' }} />
+        <col />
+        <col style={{ width: FIGURE_WIDTH }} />
+      </colgroup>
+      <TableHeader className="[&_tr]:border-b-0">
+        <TableRow className={rowClass}>
+          <TableHead className="sticky top-0 left-0 z-20 h-10 border-r border-b border-border bg-background px-3 text-xs font-normal text-muted-foreground">
+            <span className="flex items-center justify-between">
+              <span>People</span>
+              <span className="num">{data.rows.length}</span>
+            </span>
+          </TableHead>
+          <TableHead
+            scope="col"
+            data-axis
+            className="sticky top-0 z-10 h-10 border-b border-l border-border bg-background p-0 text-xs font-normal"
+          >
+            <span className="sr-only">Time of day {range}</span>
+            <div aria-hidden="true" className="relative h-full" style={gridLines(axis, true)}>
+              {axis.hours.map((minute) => (
+                <span
+                  key={minute}
+                  className="num absolute top-1.5 pl-1 text-muted-foreground"
+                  style={{ left: placeOf({ startMinute: minute, endMinute: minute }, axis).left }}
+                >
+                  {clockOf(minute)}
+                </span>
+              ))}
+            </div>
+          </TableHead>
+          <TableHead
+            scope="col"
+            data-day-figure
+            className="sticky top-0 z-10 h-10 border-b border-l border-border bg-background px-1.5 text-xs font-normal text-muted-foreground sm:right-0 sm:z-20"
+          >
+            Day
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <GestureScope scale={scale}>
+        {days.map(({ row, day }) => (
+          <TimelinePerson
+            key={row.employee.id}
+            row={row}
+            day={day}
+            date={date}
+            axis={axis}
+            scales={scalesOf.get(row.employee.id)}
+            onSelect={select}
+          />
+        ))}
+      </GestureScope>
+    </table>
+  );
+}
+
+/**
+ * A track across the axis. With `select`, a press on its empty space (not on a block) and a drag
+ * selects a range on the 15-minute grid, shown while the pointer is down; on release a range of at
+ * least 15 minutes is handed on. A press on a bar is the gesture layer's (AC-12 Notes).
+ */
+function Track({
+  axis,
+  height,
+  select,
+  className,
+  children,
+}: {
+  axis: TimelineAxis;
+  height: number;
+  select: ((range: TimeSpan) => void) | null;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const press = useRef<{ readonly pointerId: number; readonly anchor: number } | null>(null);
+  const [selected, setSelected] = useState<TimeSpan | null>(null);
+  const minuteAt = (el: Element, clientX: number) => {
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return null;
+    const share = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    return axis.startMinute + share * (axis.endMinute - axis.startMinute);
+  };
+  const end = () => {
+    press.current = null;
+    setSelected(null);
+  };
+  const handlers = select
+    ? {
+        onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => {
+          if (press.current || event.button !== 0) return;
+          if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          if (
+            event.target instanceof Element &&
+            event.target.closest('[data-block],button,a,[role="button"]')
+          ) {
+            return;
+          }
+          const minute = minuteAt(event.currentTarget, event.clientX);
+          if (minute === null) return;
+          event.preventDefault();
+          press.current = { pointerId: event.pointerId, anchor: minute };
+          try {
+            event.currentTarget.setPointerCapture?.(event.pointerId);
+          } catch {
+            // The pointer may already be gone: the next move or release still ends the press.
+          }
+          setSelected(selectionRange(axis, minute, minute));
+        },
+        onPointerMove: (event: React.PointerEvent<HTMLDivElement>) => {
+          const p = press.current;
+          if (!p || event.pointerId !== p.pointerId) return;
+          const minute = minuteAt(event.currentTarget, event.clientX) ?? p.anchor;
+          setSelected(selectionRange(axis, p.anchor, minute));
+        },
+        onPointerUp: (event: React.PointerEvent<HTMLDivElement>) => {
+          const p = press.current;
+          if (!p || event.pointerId !== p.pointerId) return;
+          const minute = minuteAt(event.currentTarget, event.clientX) ?? p.anchor;
+          const range = selectionRange(axis, p.anchor, minute);
+          end();
+          if (range.endMinute > range.startMinute) select(range);
+        },
+        onPointerCancel: end,
+        onLostPointerCapture: () => {
+          if (press.current) end();
+        },
+      }
+    : {};
+  return (
+    <div
+      data-track
+      className={cn('relative', select && 'cursor-cell select-none', className)}
+      style={{ height, ...gridLines(axis, false) }}
+      {...handlers}
+    >
+      {children}
+      {selected && selected.endMinute > selected.startMinute ? (
+        <span
+          data-selection
+          className="pointer-events-none absolute inset-y-0 z-[6] flex items-start overflow-hidden rounded-sm border border-ring bg-ring/15 px-1 text-xs"
+          style={placeOf(selected, axis)}
+        >
+          <span className="num whitespace-nowrap">{timeSpanText(selected)}</span>
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** The day-figure cell at the row end, opaque and sticky on the right from `sm` up. */
+const figureClass = cn(weekCellClass, 'bg-background align-top sm:sticky sm:right-0 sm:z-[5]');
+
+/** A project's colour square. */
+function ProjectSwatch({ project }: { project: ProjectRef }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="project-block size-3 shrink-0 rounded-[2px]"
+      style={projectColorStyle(project.id)}
+    />
+  );
+}
+
+/**
+ * One row under a person (D-15): its header and a track with its blocks, stacked in lanes where
+ * they share time (old date-range rows).
+ */
+function BlockRow({
+  label,
+  header,
+  blocks,
+  row,
+  day,
+  date,
+  axis,
+  scales,
+  select,
+}: {
+  label: string;
+  header: React.ReactNode;
+  blocks: ReadonlyArray<DayBlock>;
+  row: TimelinePersonRow;
+  day: TimelineDay;
+  date: string;
+  axis: TimelineAxis;
+  scales: BarScales | undefined;
+  select: ((range: TimeSpan) => void) | null;
+}) {
+  const lanes = blockLanes(blocks);
+  const laneCount = Math.max(1, ...lanes.map((l) => l + 1));
+  return (
+    <TableRow data-row={label} className={rowClass}>
+      <TableHead
+        scope="row"
+        aria-label={label}
+        className={cn(nameCellClass, 'align-top font-normal')}
+      >
+        {header}
+      </TableHead>
+      <TableCell className={cn(weekCellClass, 'isolate p-0 align-top')}>
+        <Track axis={axis} height={laneHeight(laneCount)} select={select}>
+          {blocks.map((block, i) => (
+            <TimelineBlockView
+              key={block.allocationId}
+              block={block}
+              row={row}
+              date={date}
+              axis={axis}
+              lane={lanes[i] ?? 0}
+              overlaps={day.overlaps}
+              scales={scales}
+            />
+          ))}
+        </Track>
+      </TableCell>
+      <TableCell aria-hidden="true" className={figureClass} />
+    </TableRow>
+  );
+}
+
+function TimelinePerson({
+  row,
+  day,
+  date,
+  axis,
+  scales,
+  onSelect,
+}: {
+  row: TimelinePersonRow;
+  day: TimelineDay;
+  date: string;
+  axis: TimelineAxis;
+  scales: BarScales | undefined;
+  onSelect: ((selection: TimeSelection) => void) | undefined;
+}) {
+  const name = row.employee.fullName;
+  const selectIn = (projectId: string | null) =>
+    onSelect
+      ? (range: TimeSpan) => onSelect({ employeeId: row.employee.id, projectId, date, ...range })
+      : null;
+  return (
+    <TableBody data-person={row.employee.id} className="[&_tr:last-child]:border-b-0">
+      <TimelineSummaryRow row={row} day={day} date={date} axis={axis} select={selectIn(null)} />
+      {day.projects.map(({ project, blocks }) => (
+        <BlockRow
+          key={project.id}
+          label={`${name} · ${project.name}`}
+          header={
+            <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-10">
+              <ProjectSwatch project={project} />
+              <span className="truncate">{project.name}</span>
+            </div>
+          }
+          blocks={blocks}
+          row={row}
+          day={day}
+          date={date}
+          axis={axis}
+          scales={scales}
+          select={selectIn(project.id)}
+        />
+      ))}
+      <BlockRow
+        label={`${name} · Leave`}
+        header={
+          <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-10 text-muted-foreground">
+            <PlaneIcon aria-hidden="true" className="size-3.5 shrink-0" />
+            <span>Leave</span>
+          </div>
+        }
+        blocks={day.leave}
+        row={row}
+        day={day}
+        date={date}
+        axis={axis}
+        scales={scales}
+        select={null}
+      />
+    </TableBody>
+  );
+}
+
+/**
+ * A person's summary row: name and working hours, the working hours as a quiet band, free time,
+ * the day's state when there are no working hours, overlaps, and the day's figure at the row end.
+ */
+function TimelineSummaryRow({
+  row,
+  day,
+  date,
+  axis,
+  select,
+}: {
+  row: TimelinePersonRow;
+  day: TimelineDay;
+  date: string;
+  axis: TimelineAxis;
+  select: ((range: TimeSpan) => void) | null;
+}) {
+  const view = dayCellView(row.day);
+  // No working hours: a holiday, a day off, after a hidden employment end (AC-22, AC-29), or an
+  // incomplete record whose capacity is unknown.
+  const dayMark: TimelineMark | null =
+    row.workingHours !== null
+      ? null
+      : row.day.state === 'incomplete-record'
+        ? 'incomplete-record'
+        : 'non-working';
+  return (
+    <TableRow className={rowClass}>
+      <TableHead scope="row" className={cn(nameCellClass, 'align-top font-normal')}>
+        <PersonName row={row} board={{ to: date }} />
+        {row.workingHours ? (
+          <div className="-mt-1 pr-3 pb-1.5 pl-16 text-xs">
+            <span
+              data-mark="working-hours"
+              className="inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              <MarkIcon mark="working-hours" className="size-3 text-muted-foreground" />
+              <span className="sr-only">Working hours</span>
+              <span className="num">{timeSpanText(row.workingHours)}</span>
+            </span>
+          </div>
+        ) : null}
+      </TableHead>
+      <TableCell
+        className={cn(
+          weekCellClass,
+          // Its own stacking context: marks never rise over the sticky name and day columns.
+          'isolate p-0 align-top',
+          dayMark === 'non-working' && 'bg-muted/50',
+          dayMark === 'incomplete-record' &&
+            'bg-[repeating-linear-gradient(135deg,var(--border)_0_1px,transparent_1px_6px)]',
+        )}
+      >
+        <Track axis={axis} height={laneHeight(1)} select={select}>
+          {row.workingHours ? (
+            <span
+              aria-hidden="true"
+              className="absolute inset-y-0 border-x border-border bg-muted/60"
+              style={placeOf(row.workingHours, axis)}
+            />
+          ) : null}
+          {dayMark ? (
+            <span
+              data-mark={dayMark}
+              className="sticky left-0 z-[1] inline-flex items-center gap-1.5 px-2 text-xs whitespace-nowrap text-muted-foreground"
+              style={{ height: LANE, marginTop: LANE_GAP }}
+            >
+              <MarkIcon mark={dayMark} />
+              {TIMELINE_MARK_LABEL[dayMark]}
+            </span>
+          ) : null}
+          {row.freeTime.map((free) => {
+            const time = timeSpanText(free);
+            return (
+              <span
+                key={free.startMinute}
+                data-mark="free"
+                title={`Free ${time}`}
+                className="absolute z-[1] flex min-w-0 items-center gap-1 overflow-hidden rounded-sm border border-dashed border-border px-1.5 text-xs text-muted-foreground"
+                style={{ ...placeOf(free, axis), top: LANE_GAP, height: LANE }}
+              >
+                <MarkIcon mark="free" className="size-3" />
+                <span className="truncate">Free</span>
+                <span className="sr-only"> {time}</span>
+              </span>
+            );
+          })}
+          {day.overlaps.map((overlap) => (
+            <span
+              key={`${overlap.startMinute}-${overlap.allocations[0].allocationId}-${overlap.allocations[1].allocationId}`}
+              aria-hidden="true"
+              data-overlap-hatch
+              className="pointer-events-none absolute inset-y-0 z-[2] border-x border-foreground/40 bg-[repeating-linear-gradient(135deg,color-mix(in_oklch,var(--foreground)_40%,transparent)_0_1px,transparent_1px_5px)]"
+              style={placeOf(
+                { startMinute: overlap.startMinute, endMinute: overlap.endMinute },
+                axis,
+              )}
+            />
+          ))}
+        </Track>
+        {day.overlaps.length > 0 ? (
+          <div className="relative h-7">
+            {day.overlaps.map((overlap) => {
+              const time = timeSpanText({
+                startMinute: overlap.startMinute,
+                endMinute: overlap.endMinute,
+              });
+              const [a, b] = overlap.allocations;
+              const place = placeOf(
+                { startMinute: overlap.startMinute, endMinute: overlap.endMinute },
+                axis,
+              );
+              return (
+                <Fragment key={`${overlap.startMinute}-${a.allocationId}-${b.allocationId}`}>
+                  {/* The overlap's time as a hatched band under the summary track. */}
+                  <span
+                    aria-hidden="true"
+                    data-overlap-band
+                    className="absolute top-0 h-1.5 border border-foreground/60 bg-[repeating-linear-gradient(135deg,var(--foreground)_0_1px,transparent_1px_4px)]"
+                    style={place}
+                  />
+                  <span
+                    data-mark="booked-twice"
+                    title={`Booked twice ${time}: ${a.project.name} and ${b.project.name}`}
+                    className="absolute top-2 inline-flex h-5 items-center gap-1 text-xs font-medium whitespace-nowrap"
+                    style={{ left: place.left }}
+                  >
+                    <MarkIcon mark="booked-twice" className="size-3" />
+                    Booked twice <span className="num">{time}</span>
+                  </span>
+                </Fragment>
+              );
+            })}
+          </div>
+        ) : null}
+      </TableCell>
+      <TableCell
+        aria-label={`${row.employee.fullName}, ${timelineDayName(date)}: ${view.description}`}
+        data-day-figure
+        // Opaque, with its state's tone on a layer beneath the figure.
+        className={figureClass}
+      >
+        <span aria-hidden="true" className={cn('absolute inset-0', cellTone(view.kind))} />
+        <div className="relative">
+          <DayCellContent view={view} />
+        </div>
+      </TableCell>
+    </TableRow>
+  );
+}
+
+/** Whether a person has nothing on the day: no work and no leave drawn. */
+export const emptyDay = (day: TimelineDay) =>
+  day.leave.length === 0 && day.projects.every((r) => r.blocks.length === 0);
+
+/** Whether nobody has anything on the timeline's day. */
+export const nothingOn = (data: TimelineByPerson) =>
+  data.rows.every((row) => emptyDay(timelineDay(row, data.date)));
+
+/** What each mark on the timeline means (sad §8: text and icon, never colour alone). */
+export function TimelineLegend() {
+  return (
+    <footer className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border px-4 py-2.5 text-xs">
+      <span className="text-muted-foreground">Legend</span>
+      {(Object.keys(TIMELINE_MARK_LABEL) as TimelineMark[]).map((mark) => (
+        <span key={mark} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+          <MarkIcon mark={mark} />
+          <span>{TIMELINE_MARK_LABEL[mark]}</span>
+        </span>
+      ))}
+    </footer>
+  );
+}

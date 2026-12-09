@@ -8,7 +8,7 @@ files_hint: ["modules/org/src/domain/employee-record.ts", "modules/org/src/domai
 owner: "TBD lead"
 estimate: "S"
 stage: "S3"
-status: "todo"
+status: "done"
 ---
 
 # T14 — Add the working-day start to EmployeeRecord in org/domain (09:00 default, 15-minute step, ends by 24:00)

@@ -14,9 +14,13 @@ const H = 60;
 const hours = (n: number) => n * TICKS_PER_HOUR;
 
 const week = (startsOn: string, endsOn: string, perWeek: number) =>
-  new Segment({ startsOn, endsOn, rateMinutes: perWeek * H, ratePeriod: 'week' });
+  new Segment({ startsOn, endsOn, startsAtMinute: 540, endsAtMinute: 540 + (perWeek * H) / 5 });
 const leave = (startsOn: string, endsOn: string) =>
-  new Segment({ startsOn, endsOn, rateMinutes: null, ratePeriod: 'full-day' });
+  new Segment({ startsOn, endsOn, startsAtMinute: null, endsAtMinute: null });
+const daily = (startsOn: string, endsOn: string, perDay: number) =>
+  new Segment({ startsOn, endsOn, startsAtMinute: 540, endsAtMinute: 540 + perDay * H });
+
+const idOf = (actor: Actor) => (actor._tag === 'User' ? actor.id : (undefined as never));
 
 let fakes: SchedulingFakes;
 let viewer: Actor;
@@ -140,13 +144,19 @@ describe('getBoard — rows and cells (AC-01, AC-06)', () => {
 
     expect(board.rows.map((r) => r.fullName)).toEqual(['Ada', 'Bea', 'Cy']);
     const adaRow = rowOf(board, 'Ada');
+    // 28 of 40, but Friday's 4 h of work on the leave day put it over: overbooked (AC-07).
     expect(cell(adaRow, '2026-10-26')).toMatchObject({
-      state: 'partly-booked',
+      state: 'overbooked',
       allocated: hours(20 + 8),
       capacity: Option.some(hours(40)),
       leaveDays: 1,
+      overbookedDays: ['2026-10-30'],
     });
-    expect(cell(adaRow, '2026-11-02')).toMatchObject({ state: 'partly-booked', leaveDays: 0 });
+    expect(cell(adaRow, '2026-11-02')).toMatchObject({
+      state: 'partly-booked',
+      leaveDays: 0,
+      overbookedDays: [],
+    });
     expect(cell(adaRow, '2026-11-09')).toMatchObject({ state: 'free', allocated: 0 });
 
     const beaRow = rowOf(board, 'Bea');
@@ -154,6 +164,7 @@ describe('getBoard — rows and cells (AC-01, AC-06)', () => {
     expect(cell(beaRow, '2026-11-02')).toMatchObject({
       state: 'overbooked',
       allocated: hours(80),
+      overbookedDays: ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06'],
     });
     expect(cell(beaRow, '2026-11-09')).toMatchObject({
       state: 'partly-booked',
@@ -166,10 +177,11 @@ describe('getBoard — rows and cells (AC-01, AC-06)', () => {
     expect(cell(cyRow, '2026-11-09').state).toBe('free');
     expect(cyRow.incomplete).toBe(false);
 
-    const [work, away] = adaRow.allocations;
+    expect(adaRow.projects.map((r) => r.project)).toEqual([client]);
+    const work = adaRow.projects[0]?.allocations[0];
+    const away = adaRow.leave[0];
     expect(work).toMatchObject({
       project: client,
-      away: false,
       // A view-whole-board viewer may not see needing-attention marks (AC-22).
       needsAttention: null,
       version: 1,
@@ -180,7 +192,7 @@ describe('getBoard — rows and cells (AC-01, AC-06)', () => {
       { weekStart: '2026-11-02', allocated: hours(20) },
       { weekStart: '2026-11-09', allocated: 0 },
     ]);
-    expect(away).toMatchObject({ project: null, away: true });
+    expect(away).toMatchObject({ project: null });
   });
 
   it('marks an incomplete record and keeps its row (AC-06)', async () => {
@@ -194,6 +206,54 @@ describe('getBoard — rows and cells (AC-01, AC-06)', () => {
         ['incomplete-record', Option.none()],
       ]);
     }
+  });
+});
+
+describe('getBoard — per-day overbooking (schedule-daily-view AC-07)', () => {
+  it('shows a «40/40» week with a 16-hour Wednesday as overbooked, naming Wednesday', async () => {
+    const by = idOf(fakes.user([EDIT_ALLOCATIONS]));
+    const ada = fakes.seedResource({ fullName: 'Ada' });
+    const client = fakes.seedProject();
+    // 8, 8, 16, 8 and 0 hours from Monday to Friday: 40 of 40, over by 8 on Wednesday.
+    fakes.seedAllocation(ada.employeeId, client.id, [daily('2026-11-02', '2026-11-05', 8)], by);
+    fakes.seedAllocation(
+      ada.employeeId,
+      fakes.seedProject().id,
+      [daily('2026-11-04', '2026-11-04', 8)],
+      by,
+    );
+
+    const row = rowOf(right(await run(getBoard({ weeks: 3 }))), 'Ada');
+
+    expect(cell(row, '2026-11-02')).toMatchObject({
+      state: 'overbooked',
+      allocated: hours(40),
+      capacity: Option.some(hours(40)),
+      overbookedDays: ['2026-11-04'],
+    });
+    expect(cell(row, '2026-10-26')).toMatchObject({ state: 'free', overbookedDays: [] });
+  });
+
+  it('names no day in a week needing attention or of an incomplete record (AC-06, AC-21b)', async () => {
+    viewer = fakes.user([EDIT_ALLOCATIONS]);
+    const by = idOf(viewer);
+    const leaving = fakes.seedResource({ fullName: 'Leaving', employmentEnd: '2026-11-04' });
+    const unknown = fakes.seedResource({ fullName: 'Unknown', contractMinutes: null });
+    const client = fakes.seedProject();
+    for (const r of [leaving, unknown]) {
+      fakes.seedAllocation(r.employeeId, client.id, [daily('2026-11-02', '2026-11-06', 16)], by);
+    }
+
+    const board = right(await run(getBoard({ weeks: 2 })));
+
+    expect(cell(rowOf(board, 'Leaving'), '2026-11-02')).toMatchObject({
+      state: 'needs-attention',
+      overbookedDays: [],
+    });
+    expect(cell(rowOf(board, 'Unknown'), '2026-11-02')).toMatchObject({
+      state: 'incomplete-record',
+      overbookedDays: [],
+    });
   });
 });
 
@@ -244,7 +304,9 @@ describe('getBoard — filters (AC-02)', () => {
     expect(board.rows.map((r) => r.fullName)).toEqual(['Ada']);
     const adaRow = rowOf(board, 'Ada');
     expect(cell(adaRow, '2026-10-26').allocated).toBe(hours(20));
-    expect(adaRow.allocations).toHaveLength(2);
+    // Both projects, each on its own row (D-15).
+    expect(adaRow.projects.map((r) => r.project.id).sort()).toEqual([client.id, other.id].sort());
+    expect(adaRow.leave).toEqual([]);
   });
 });
 
@@ -302,7 +364,10 @@ describe('getBoard — employment end (AC-21, AC-22)', () => {
       'needs-attention',
       'needs-attention',
     ]);
-    expect(row.allocations.map((a) => a.needsAttention)).toEqual([true, true]);
+    expect(row.projects.flatMap((r) => r.allocations.map((a) => a.needsAttention))).toEqual([
+      true,
+      true,
+    ]);
   });
 
   it('hides the end date, later allocations and marks from other viewers: only zero capacity', async () => {
@@ -316,12 +381,23 @@ describe('getBoard — employment end (AC-21, AC-22)', () => {
       ['partly-booked', hours(24), Option.some(hours(24))],
       ['non-working', 0, Option.some(0)],
     ]);
-    expect(row.allocations).toHaveLength(1);
-    const [only] = row.allocations;
+    expect(row.projects).toHaveLength(1);
+    const only = row.projects[0]?.allocations[0];
+    expect(row.projects[0]?.allocations).toHaveLength(1);
     expect(only?.needsAttention).toBeNull();
-    expect(only?.segments.map((s) => [s.startsOn, s.endsOn])).toEqual([
-      ['2026-10-26', '2026-11-04'],
+    // A date range row shows a piece per working day up to the hidden end, and no further.
+    expect(only?.pieces.map((p) => p.date)).toEqual([
+      '2026-10-26',
+      '2026-10-27',
+      '2026-10-28',
+      '2026-10-29',
+      '2026-10-30',
+      '2026-11-02',
+      '2026-11-03',
+      '2026-11-04',
     ]);
+    expect(only?.endsAt.date).toBe('2026-11-04');
+    expect(only?.pieces.every((p) => p.needsAttention === null)).toBe(true);
     expect(only?.allocatedPerWeek.map((w) => w.allocated)).toEqual([hours(40), hours(24), 0]);
 
     // Nor does an allocation after the end put the resource on a project-filtered board.
@@ -355,7 +431,8 @@ describe('getBoard — leave type (AC-29)', () => {
     seed();
     const board = right(await run(getBoard({ weeks: 2 }), fakes.user([EDIT_ALLOCATIONS])));
     const row = rowOf(board, 'Sick');
-    expect(row.allocations.map((a) => [a.project, a.away])).toEqual([[null, true]]);
+    expect(row.projects).toEqual([]);
+    expect(row.leave.map((a) => a.project)).toEqual([null]);
     expect(cell(row, '2026-11-02').leaveDays).toBe(5);
   });
 
@@ -363,9 +440,7 @@ describe('getBoard — leave type (AC-29)', () => {
     const { sick, sickLogin } = seed();
     for (const actor of [fakes.user([VIEW_WHOLE_BOARD, SEE_LEAVE_REASONS]), sickLogin]) {
       const board = right(await run(getBoard({ weeks: 2 }), actor));
-      expect(rowOf(board, 'Sick').allocations.map((a) => [a.project, a.away])).toEqual([
-        [sick, true],
-      ]);
+      expect(rowOf(board, 'Sick').leave.map((a) => a.project)).toEqual([sick]);
     }
   });
 
@@ -378,5 +453,147 @@ describe('getBoard — leave type (AC-29)', () => {
     const holder = fakes.user([VIEW_WHOLE_BOARD, SEE_LEAVE_REASONS]);
     const board = right(await run(getBoard({ projectId: sick.id }), holder));
     expect(board.rows.map((r) => r.fullName)).toEqual(['Sick']);
+  });
+});
+
+describe('getBoard — project rows (schedule-effort-allocations D-15, AC-14, AC-16, AC-08)', () => {
+  // Mon 2 Nov 10:00 + 20 h on «Alpha» (Mon 10–17, Tue 9–17, Wed 9–14), then Wed 14:00 + 8 h on
+  // «Beta» (Wed 14–17, Thu 9–14), then Fri 6 Nov 9:00 + 4 h on «Alpha» again.
+  const seed = (
+    resource: { employmentEnd?: string | null } = {},
+    closeBeta: string | null = null,
+  ) => {
+    const author = fakes.user([EDIT_ALLOCATIONS]);
+    const ada = fakes.seedResource({ fullName: 'Ada', ...resource });
+    const alpha = fakes.seedProject({ name: 'Alpha' });
+    const beta = fakes.seedProject({ name: 'Beta', closeDate: closeBeta });
+    const first = fakes.seedWorkAllocation(
+      {
+        employeeId: ada.employeeId,
+        projectId: alpha.id,
+        startsOn: '2026-11-02',
+        startsAtMinute: 600,
+        estimateMinutes: 20 * H,
+        title: 'Checkout redesign',
+        pieces: [
+          { date: '2026-11-02', startsAtMinute: 600, endsAtMinute: 1020 },
+          { date: '2026-11-03', startsAtMinute: 540, endsAtMinute: 1020 },
+          { date: '2026-11-04', startsAtMinute: 540, endsAtMinute: 840 },
+        ],
+      },
+      idOf(author),
+    );
+    const second = fakes.seedWorkAllocation(
+      {
+        employeeId: ada.employeeId,
+        projectId: beta.id,
+        startsOn: '2026-11-04',
+        startsAtMinute: 840,
+        estimateMinutes: 8 * H,
+        pieces: [
+          { date: '2026-11-04', startsAtMinute: 840, endsAtMinute: 1020 },
+          { date: '2026-11-05', startsAtMinute: 540, endsAtMinute: 840 },
+        ],
+      },
+      idOf(author),
+    );
+    const third = fakes.seedWorkAllocation(
+      {
+        employeeId: ada.employeeId,
+        projectId: alpha.id,
+        startsOn: '2026-11-06',
+        startsAtMinute: 540,
+        estimateMinutes: 4 * H,
+        title: 'Checkout redesign',
+        pieces: [{ date: '2026-11-06', startsAtMinute: 540, endsAtMinute: 780 }],
+      },
+      idOf(author),
+    );
+    return { alpha, beta, first, second, third };
+  };
+
+  it('puts each project on its own row, bars by start, with start, end, estimate and title', async () => {
+    const { alpha, beta, first, second, third } = seed();
+    const row = rowOf(right(await run(getBoard({ weeks: 2 }))), 'Ada');
+    expect(row.projects.map((r) => r.project.name)).toEqual(['Alpha', 'Beta']);
+    expect(row.projects[0]?.project).toEqual(alpha);
+    expect(row.projects[0]?.allocations.map((b) => b.id)).toEqual([
+      first.allocation.id,
+      third.allocation.id,
+    ]);
+    expect(row.projects[1]?.project).toEqual(beta);
+    expect(row.projects[1]?.allocations.map((b) => b.id)).toEqual([second.allocation.id]);
+    expect(row.projects[0]?.allocations[0]).toMatchObject({
+      title: 'Checkout redesign',
+      startsAt: { date: '2026-11-02', minute: 600 },
+      endsAt: { date: '2026-11-04', minute: 840 },
+      estimateMinutes: 20 * H,
+      pieces: [
+        { date: '2026-11-02', startMinute: 600, endMinute: 1020, needsAttention: null },
+        { date: '2026-11-03', startMinute: 540, endMinute: 1020, needsAttention: null },
+        { date: '2026-11-04', startMinute: 540, endMinute: 840, needsAttention: null },
+      ],
+      allocatedPerWeek: [
+        { weekStart: '2026-10-26', allocated: 0 },
+        { weekStart: '2026-11-02', allocated: hours(20) },
+      ],
+    });
+    expect(row.projects[1]?.allocations[0]?.title).toBeNull();
+    // The summary still sums every bar: 32 h of 40.
+    expect(cell(row, '2026-11-02')).toMatchObject({ allocated: hours(32), state: 'partly-booked' });
+  });
+
+  it('shows a project row only while it has a bar in the window', async () => {
+    seed();
+    const row = rowOf(right(await run(getBoard({ from: '2026-11-02', weeks: 1 }))), 'Ada');
+    expect(row.projects).toHaveLength(2);
+    const later = rowOf(right(await run(getBoard({ from: '2026-11-09', weeks: 1 }))), 'Ada');
+    expect(later.projects).toEqual([]);
+  });
+
+  it('marks the part past the employment end, and the bar, for viewers who may see it (AC-08)', async () => {
+    seed({ employmentEnd: '2026-11-03' });
+    const row = rowOf(
+      right(await run(getBoard({ weeks: 2 }), fakes.user([EDIT_ALLOCATIONS]))),
+      'Ada',
+    );
+    const bar = row.projects[0]?.allocations[0];
+    expect(bar?.needsAttention).toBe(true);
+    expect(bar?.pieces.map((p) => p.needsAttention)).toEqual([false, false, true]);
+    expect(row.projects[1]?.allocations[0]?.pieces.map((p) => p.needsAttention)).toEqual([
+      true,
+      true,
+    ]);
+  });
+
+  it('marks the part past the project close date (AC-08, ADR-0001 ruling 1)', async () => {
+    seed({}, '2026-11-04');
+    const row = rowOf(
+      right(await run(getBoard({ weeks: 2 }), fakes.user([EDIT_ALLOCATIONS]))),
+      'Ada',
+    );
+    const beta = row.projects[1]?.allocations[0];
+    expect(beta?.needsAttention).toBe(true);
+    expect(beta?.pieces.map((p) => p.needsAttention)).toEqual([false, true]);
+    expect(row.projects[0]?.allocations.map((b) => b.needsAttention)).toEqual([false, false]);
+  });
+
+  it('cuts span, estimate and pieces at an employment end hidden from the viewer (AC-21)', async () => {
+    seed({ employmentEnd: '2026-11-03' });
+    const row = rowOf(right(await run(getBoard({ weeks: 2 }))), 'Ada');
+    expect(row.employmentEnd).toBeNull();
+    // Only the first bar starts before the end; Beta and the second Alpha bar are hidden.
+    expect(row.projects.map((r) => r.project.name)).toEqual(['Alpha']);
+    expect(row.projects[0]?.allocations).toHaveLength(1);
+    expect(row.projects[0]?.allocations[0]).toMatchObject({
+      title: 'Checkout redesign',
+      endsAt: { date: '2026-11-03', minute: 1020 },
+      estimateMinutes: 15 * H,
+      needsAttention: null,
+    });
+    expect(row.projects[0]?.allocations[0]?.pieces.map((p) => [p.date, p.needsAttention])).toEqual([
+      ['2026-11-02', null],
+      ['2026-11-03', null],
+    ]);
   });
 });

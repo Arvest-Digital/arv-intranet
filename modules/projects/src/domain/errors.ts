@@ -24,6 +24,12 @@ export class ProjectClosed extends Schema.TaggedError<ProjectClosed>()('ProjectC
   closeDate: Schema.String,
 }) {}
 
+/** The employee isn't a member of the project, so there is nothing to remove (AC-11). */
+export class NotAMember extends Schema.TaggedError<NotAMember>()('NotAMember', {
+  projectId: Schema.String,
+  employeeId: Schema.String,
+}) {}
+
 /** The resource an allocation belongs to, as the close preview names it (openapi `EmployeeRef`). */
 export const ClosingEmployee = Schema.Struct({
   id: Schema.String,

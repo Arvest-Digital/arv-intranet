@@ -2,7 +2,7 @@
 status: Approved
 owner: "dmitro.b"
 reviewers: ["Tech Lead", "Security Lead"]
-updated_at: "2026-11-14"
+updated_at: "2026-11-29"
 feature_size: "M"
 stage: "03"
 ticket: "TBD"
@@ -140,6 +140,8 @@ Traceability:
 **Then** the resource is marked «incomplete record» on the board and left out of the free list, with a note that their capacity is unknown; working days default to Monday to Friday and the team is optional (a resource without one is grouped under «no team»), so neither makes a record incomplete
 
 ### AC-07 (US-03) — happy path
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-01, D-02: an allocation is booked by a start and an estimate, not hours per week over a date range, and laid out over the resource's working hours ([ADR-0001](../schedule-effort-allocations/adr/0001-lay-out-allocations-from-start-and-estimate-in-a-per-person-queue.md)) (BRIEF §5).
+
 **Given** a user with the edit-allocations permission, an open project, and a resource whose employment period covers the dates
 **When** the user allocates the resource to the project at 20 hours per week for a date range
 **Then** the system records the allocation, the board shows its hours in each week of the range, and the allocation shows the user as last changed by, with the time
@@ -155,21 +157,29 @@ Traceability:
 **Then** the system keeps the first change, refuses the second, and tells the second user that the allocation was changed meanwhile by the first user, showing the current values
 
 ### AC-08 (US-03) — domain invariant
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-02 (AC-02): the estimate is laid out back-to-back over working hours, skipping non-working days, public holidays and leave; the principle (hours follow working days, holidays skipped) stays (BRIEF §5).
+
 **Given** a resource who works Monday to Friday, and a public holiday on a Thursday
 **When** a user with the edit-allocations permission allocates the resource at 40 hours per week starting on a Wednesday
 **Then** the board shows 24 hours in the starting week and 32 hours in the week with the holiday, because allocation hours follow the resource's working days and skip public holidays
 
 ### AC-09 (US-03) — error
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-01: a work allocation has no end date or hours per week; the start sits on a 15-minute step, the estimate is above zero on a quarter hour and the optional title is at most 200 characters. Leave keeps its date range rules (D-11) (BRIEF §5).
+
 **Given** a user with the edit-allocations permission is creating or changing an allocation
 **When** the end date is before the start date, or the hours are zero, negative, not a multiple of a quarter hour, more than 24 per day, or more than 24 per week for each of the resource's working days
 **Then** the system does not save the allocation and tells the user which of these rules the input breaks
 
 ### AC-09b (US-03) — domain invariant
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-03, D-09: the past is editable with confirmation and segments are the stored layout ([ADR-0001](../schedule-effort-allocations/adr/0001-lay-out-allocations-from-start-and-estimate-in-a-per-person-queue.md)) (BRIEF §5).
+
 **Given** an allocation running from 1 October to 30 November, and today is 28 October
 **When** a user with the edit-allocations permission changes its hours from 20 to 10 per week, or removes it
 **Then** the change applies only from today: 1 to 27 October keep 20 hours per week (or stay booked, for a removal), and the history shows the change taking effect today; a new allocation, or a changed start date, before today is refused with the explanation that past plans are not rewritten; the same rule applies to leave
 
 ### AC-10 (US-03) — domain invariant
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-04, D-16 (AC-18): work saves never ask to confirm overbooking; a booking on time already booked moves the person's queue instead. Weekly figures and the overbooked state on the board stay (BRIEF §5).
+
 **Given** a resource with 32 hours of capacity and 24 hours already allocated in a week
 **When** a user with the edit-allocations permission adds a 16-hour allocation covering that week
 **Then** the system warns that the resource will be overbooked, listing every affected week of the allocation with the hours over capacity in each (here 8 hours in that week), saves only after the user confirms, and the board then marks those weeks as overbooked
@@ -190,6 +200,8 @@ Traceability:
 **Then** the user sees them as a holder of the view-whole-board permission would, because the edit-allocations permission includes everything the view-whole-board permission allows
 
 ### AC-13 (US-03) — cross-context
+> **Partly superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-17 (AC-08): only the start of a new or moved allocation must fall inside the employment period; a layout that runs past the end is saved and its overflow marked needing attention, not refused (BRIEF §5).
+
 **Given** a resource whose employee record sets the end of their employment period on the 15th of the month
 **When** a user with the edit-allocations permission tries to allocate the resource for a date range that extends past the 15th
 **Then** the system does not save any part of the allocation and tells the user that it falls outside the resource's employment period, naming the 15th as the last date the resource can be allocated
@@ -200,6 +212,8 @@ Traceability:
 **Then** the system refuses as if the user never had the permission, because permissions are checked at the moment of each action
 
 ### AC-15 (US-04) — happy path
+> **Partly superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-11, D-07 (AC-20, AC-07): leave stays whole days, but booking it reflows the person's work around it instead of warning about overbooking (BRIEF §5).
+
 **Given** a user with the edit-allocations permission and a leave-type project
 **When** the user books 5 working days of annual leave for a resource
 **Then** each of those days takes the resource's full daily capacity (contract hours divided by their working days) as allocated, the resource shows as «away» on the board for those days, and the resource is not counted as free for them; if any work allocation's hours (spread over the resource's working days) fall on a leave day, the overbooking warning names those allocations so the user can shorten or move them, even when the week's total stays within capacity; the leave type is the leave-type project chosen, such as «Annual leave»
@@ -235,6 +249,8 @@ Traceability:
 **Then** the system records it, the resource's capacity becomes 8 hours on each of those days and 24 hours per full week, and the board and free list use the new capacity
 
 ### AC-19c (US-07) — domain invariant
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-07, D-08, D-16 (AC-07): a change to contract hours, working days, working-day start or the holiday list reflows the affected allocations from today on (history `reflowed`); the confirmation lists how many allocations of how many people will move, not overbooked weeks (BRIEF §5).
+
 **Given** a resource with 40 hours of capacity and 32 hours allocated in a coming week
 **When** a user with the manage-employee-records permission sets the resource's contract hours to 24, or a user with the manage-holiday-list permission adds a holiday that pushes a resource's week over capacity
 **Then** before saving, the system lists every resource and week that would become overbooked and saves only after the user confirms; the allocations themselves do not change, so no allocation history entry is written
@@ -250,11 +266,15 @@ Traceability:
 **Then** the system does not save the record and tells the user which of these rules the input breaks
 
 ### AC-21 (US-07) — domain invariant
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-17 (AC-08): setting an employment end trims the estimates at that date (history `trimmed`); only work a later reflow pushes past the end is kept and marked needing attention (BRIEF §5).
+
 **Given** a resource with allocations running past the 15th of next month
 **When** a user with the manage-employee-records permission sets the end of the resource's employment period to the 15th
 **Then** the system saves the record, keeps the later allocations, and marks them on the board as needing attention because they fall outside the employment period
 
 ### AC-21b (US-07) — domain invariant
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-17 (AC-08): a change that leaves an allocation running past the employment end is saved and its overflow stays marked; only a start past the end is refused (BRIEF §5).
+
 **Given** a resource whose employment period ends on the 15th, and an allocation marked as needing attention that runs to the 30th
 **When** a user with the edit-allocations permission shortens the allocation to end on or before the 15th, removes it, or makes any other change that leaves it running past the 15th
 **Then** the shortening or removal is saved and the mark disappears, while the other change is refused as in AC-13; until it is fixed, the weeks past the 15th show as needing attention rather than overbooked, and the resource is not counted as free in them
@@ -285,6 +305,8 @@ Traceability:
 **Then** the system refuses, tells the user they lack the permission to manage projects, and the project list stays unchanged
 
 ### AC-27 (US-09) — happy path
+> **Partly superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-07 (AC-07): the holiday reflows the affected people's work from that day on; the warning lists what will move instead of overbooked weeks (BRIEF §5).
+
 **Given** a user with the manage-holiday-list permission, a full-time resource working Monday to Friday, and a part-time resource working Wednesday to Friday
 **When** the user adds a public holiday on a Monday
 **Then** the full-time resource's capacity and allocated hours for that week drop by that Monday's hours, and the part-time resource's week is unchanged; if the holiday makes any resource's week overbooked, the warning of AC-19c is shown first
@@ -300,11 +322,15 @@ Traceability:
 **Then** the first viewer sees «sick leave», and the second sees only «away» everywhere, with no leave type or leave project name shown, and leave-type projects are not offered to the second viewer when narrowing the board by project; a user who books leave chooses its type (the leave-type project) while booking but afterwards sees it, like everyone else, as «away» unless they hold the see-leave-reasons permission; the only exception is the resource themselves, who always sees the type of their own leave
 
 ### AC-30 (US-11) — happy path
+> **Partly superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) AC-22 and the import default in §3: a row takes a start date, start time, estimate and optional title, and the preview shows each row as the person's queue lays it out instead of overbooked resource-weeks (BRIEF §5).
+
 **Given** a user with the edit-allocations, manage-employee-records and manage-projects permissions, and a spreadsheet file with no problem rows
 **When** the user uploads it for preview and then confirms
 **Then** the preview shows how many employee records, projects and allocations will be created, how many employee records will still be incomplete, and which resource-weeks will be overbooked; one confirmation covers all of them, after which everything is created and the board shows the imported plan
 
 ### AC-31 (US-11) — error
+> **Partly superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) AC-22: rows with a date range or a daily interval are refused with an explanation; the start + estimate rules replace the hours and end-date rules (BRIEF §5).
+
 **Given** a spreadsheet with rows that have empty hours, end dates before start dates, or names that look like different spellings of the same person or project (differing only in initials, letter case or spaces)
 **When** the user uploads it for preview
 **Then** the preview lists each problem row with its reason, nothing is imported, and the user is asked to fix the spreadsheet and try again; rows are checked against the same rules as manual entry (AC-09, AC-13, AC-20), while overbooking is allowed and only shown in the preview (AC-30)

@@ -1,24 +1,21 @@
-import { type EmployeeId, type ProjectId, requirePermission, UnitOfWork } from '@arv/kernel';
+import { type EmployeeId, requirePermission, Today, UnitOfWork } from '@arv/kernel';
 import { OrgApi } from '@arv/org';
-import { ProjectsApi } from '@arv/projects';
+import { type ImportedProjectInfo, ProjectsApi } from '@arv/projects';
 import { Effect, Option } from 'effect';
-import { HistoryEntry } from '../domain/allocation';
+import type { IsoDate } from '../domain/allocation';
 import {
   ImportAlreadyCompleted,
   ImportConfirmationRequired,
   ImportFileInvalid,
 } from '../domain/errors';
+import { type ImportRowProject, queueImport } from '../domain/import-queue';
 import { projectKey } from '../domain/import-rows';
 import { EDIT_ALLOCATIONS } from '../permissions';
 import { changedBy } from './allocations/context';
+import { importQueueOf, loadQueue, storeNewWrites } from './allocations/queue';
 import { planImport, requireImportPermissions } from './import-preview';
-import {
-  AllocationHistoryRepository,
-  AllocationRepository,
-  ImportRunRepository,
-  type NewAllocation,
-  type StoredImportRun,
-} from './ports';
+import { newAllocationId } from './new-id';
+import { ImportRunRepository, type StoredImportRun } from './ports';
 
 /** The uploaded spreadsheet: read only after the access and one-time checks pass. */
 export interface SpreadsheetUpload {
@@ -68,8 +65,11 @@ const requireNoCompletedImport = Effect.flatMap(ImportRunRepository, (runs) =>
  * - An import already completed → `ImportAlreadyCompleted` (AC-32).
  * - Unreadable file → `ImportFileInvalid`; problem rows → `ImportProblemRows` (AC-31).
  * - Not confirmed → `ImportConfirmationRequired` carrying the preview (AC-30).
- * - Confirmed → in one unit of work: the org records and teams, the projects, the allocations with
- *   an `imported` history entry each, and the completed run, all stamped with the importing user.
+ * - Confirmed → in one unit of work: the org records and teams, the projects, then each person's
+ *   allocations through the save path of every allocation command (T08): the person's lock and
+ *   queue (`loadQueue`), their rows laid out by the aggregate (`queueImport`: leave, then work in
+ *   file order, ripple and split applied) and the writes stored by `storeNewWrites` with an
+ *   `imported` history entry each — and the completed run, all stamped with the importing user.
  *   Any failure rolls everything back; a concurrent second import loses on the one-time index.
  */
 export const importSpreadsheet = (input: ImportUploadInput) =>
@@ -92,9 +92,8 @@ export const importSpreadsheet = (input: ImportUploadInput) =>
         const planned = yield* planImport(text);
         const org = yield* OrgApi;
         const projectsApi = yield* ProjectsApi;
-        const allocations = yield* AllocationRepository;
-        const history = yield* AllocationHistoryRepository;
         const runs = yield* ImportRunRepository;
+        const today = (yield* (yield* Today).date) as IsoDate;
 
         // The plan was checked against AC-20 and the team names a moment ago, in this same
         // transaction: a refusal now is a bug, not a user error.
@@ -110,42 +109,53 @@ export const importSpreadsheet = (input: ImportUploadInput) =>
         });
 
         const projects = yield* projectsApi.importProjects(planned.projects);
-        const projectIds = new Map<string, ProjectId>(
-          projects.map((p) => [projectKey(p.name), p.id]),
+        const byKey = new Map<string, ImportedProjectInfo>(
+          projects.map((p) => [projectKey(p.name), p]),
         );
+        const projectOf = (key: string): ImportRowProject => {
+          const project = byKey.get(key);
+          if (project === undefined) throw new Error(`import created no project «${key}»`);
+          return {
+            id: project.id,
+            name: project.name,
+            isLeave: project.type === 'leave',
+            closeDate: project.closeDate as IsoDate | null,
+          };
+        };
 
-        const news: NewAllocation[] = planned.allocations.map((allocation) => {
-          const employeeId = employeeIds.get(allocation.employee);
-          const projectId = projectIds.get(allocation.projectKey);
-          if (employeeId === undefined || projectId === undefined) {
-            throw new Error(`row ${allocation.row} lost its employee or project`);
+        let allocationsCreated = 0;
+        for (const resource of planned.plan.resources) {
+          const rows = planned.allocations.filter((a) => a.employee === resource.fullName);
+          if (rows.length === 0) continue;
+          const employeeId = employeeIds.get(resource.fullName) as EmployeeId;
+          const queue = yield* loadQueue(
+            employeeId,
+            today,
+            rows.flatMap((r) => (r.kind === 'leave' ? [r.startsOn, r.endsOn] : [r.startsOn])),
+            [...new Set(rows.map((r) => r.projectKey))].flatMap((key) => byKey.get(key) ?? []),
+          ).pipe(Effect.orDie);
+          const queued = queueImport(
+            importQueueOf(queue),
+            resource,
+            rows,
+            projectOf,
+            newAllocationId,
+          );
+          // The same rows passed the preview a moment ago, in this transaction: a refusal now is a bug.
+          if (queued.problems.length > 0) {
+            return yield* Effect.dieMessage(
+              `import row ${queued.problems[0]?.row} refused at commit: ${queued.problems[0]?.message}`,
+            );
           }
-          return { employeeId, projectId, segments: [allocation.segment] };
-        });
-        const ids = yield* allocations.insertMany(news, actor);
-        yield* history.appendMany(
-          ids.map((allocationId, i) => {
-            const created = news[i] as NewAllocation;
-            return {
-              allocationId,
-              employeeId: created.employeeId,
-              projectId: created.projectId,
-              changedBy: actor,
-              entry: new HistoryEntry({
-                changeKind: 'imported',
-                effectiveFrom: null,
-                before: null,
-                after: created.segments,
-              }),
-            };
-          }),
-        );
+          yield* storeNewWrites(queue, queued.writes, actor);
+          allocationsCreated += queued.writes.filter((w) => w.before === null).length;
+        }
 
         return yield* runs.insert({
           importedBy: actor,
           employeeRecordsCreated: imported.records.length,
           projectsCreated: projects.filter((p) => p.created).length,
-          allocationsCreated: ids.length,
+          allocationsCreated,
         });
       }),
     );

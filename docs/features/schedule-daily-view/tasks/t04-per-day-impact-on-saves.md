@@ -8,7 +8,7 @@ files_hint: ["modules/scheduling/src/application/allocations/", "modules/schedul
 owner: "TBD lead"
 estimate: "M"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T04 — Warn per day on allocation and leave saves (create, change, leave) and map overbookedDays in the presenter

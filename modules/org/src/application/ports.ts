@@ -2,12 +2,7 @@ import type { EmployeeId, UserId } from '@arv/kernel';
 import { Context, Effect, Layer, type Option } from 'effect';
 import type { CalendarDate } from '../domain/calendar';
 import type { EmployeeName, EmployeeRecord, EmployeeTerms } from '../domain/employee-record';
-import type {
-  DuplicateHolidayDate,
-  DuplicateTeamName,
-  LoginAlreadyLinked,
-  OverbookedWeek,
-} from '../domain/errors';
+import type { DuplicateHolidayDate, DuplicateTeamName, LoginAlreadyLinked } from '../domain/errors';
 import type { NameKey } from '../domain/name';
 import type { HolidayName, PublicHoliday, PublicHolidayId } from '../domain/public-holiday';
 import type { Team, TeamId, TeamName } from '../domain/team';
@@ -123,37 +118,58 @@ export class PublicHolidayRepository extends Context.Tag('org/PublicHolidayRepos
 >() {}
 
 /**
- * Which coming weeks a capacity change would overbook (AC-19c, AC-27). Owned by org, implemented
- * by `scheduling` and wired by the host (ADR-0007): org can't call scheduling directly without a
- * cycle. Read-only — the check writes nothing and records no allocation history. Exported from the
+ * A change to people's working time that moves their scheduled work (schedule-effort-allocations
+ * D-07, AC-07): a public holiday added or removed, or a person's terms changed (contract hours,
+ * working days, working-day start, employment period). Carries both sides, so the hook reads the
+ * same answer whether it runs before or after org stores the change.
+ */
+export type ScheduleChange =
+  | { readonly kind: 'holiday_added'; readonly holidayDate: CalendarDate }
+  | { readonly kind: 'holiday_removed'; readonly holidayDate: CalendarDate }
+  | {
+      readonly kind: 'terms_changed';
+      readonly employeeId: EmployeeId;
+      readonly before: EmployeeTerms;
+      readonly after: EmployeeTerms;
+    };
+
+/** What a schedule change moves: «N allocations of M people will move» (D-07, T21 dialogs). */
+export interface ReflowPreview {
+  /** Allocations laid out again, trimmed or removed. */
+  readonly allocations: number;
+  /** People with at least one of them. */
+  readonly people: number;
+}
+
+/**
+ * Lays scheduled work out again when working time changes (schedule-effort-allocations D-07, D-08,
+ * D-17; T09). Owned by org, implemented by `scheduling` and wired by the host (resource-scheduling
+ * ADR-0007): org can't call scheduling directly without a cycle. Both methods join the caller's
+ * open `UnitOfWork`, so the reflow commits or rolls back with org's write. Exported from the
  * facade so scheduling can provide it.
  */
-export class CapacityImpactCheck extends Context.Tag('org/CapacityImpactCheck')<
-  CapacityImpactCheck,
+export class ScheduleReflowHook extends Context.Tag('org/ScheduleReflowHook')<
+  ScheduleReflowHook,
   {
+    /** Read-only: what `change` would move, from today on. */
+    readonly preview: (change: ScheduleChange) => Effect.Effect<ReflowPreview>;
     /**
-     * The resource-weeks, from this week on, that `terms` would push over capacity and that are
-     * not overbooked today. Empty when nothing new overbooks.
+     * Moves the affected work from today on (never the past, D-08), estimates kept, each moved
+     * allocation recorded `reflowed`; a new or earlier employment end trims the estimates past it
+     * (`trimmed`, D-17). History is attributed to `changedBy`. Returns what moved.
      */
-    readonly termsChange: (
-      employeeId: EmployeeId,
-      terms: EmployeeTerms,
-    ) => Effect.Effect<ReadonlyArray<OverbookedWeek>>;
-    /**
-     * The resource-weeks, from this week on, that a public holiday on `holidayDate` would push
-     * over capacity (only resources who work that weekday lose hours, AC-27). Empty when none.
-     */
-    readonly holidayAdded: (
-      holidayDate: CalendarDate,
-    ) => Effect.Effect<ReadonlyArray<OverbookedWeek>>;
+    readonly apply: (change: ScheduleChange, changedBy: UserId) => Effect.Effect<ReflowPreview>;
   }
 >() {}
 
+/** Nothing moves. */
+export const NO_REFLOW: ReflowPreview = { allocations: 0, people: 0 };
+
 /**
- * The default `CapacityImpactCheck`: reports nothing, so org composes and tests without
- * scheduling. The host replaces it with scheduling's; left in place, the warning is skipped.
+ * The default `ScheduleReflowHook`: moves nothing, so org composes and tests without scheduling.
+ * The host replaces it with scheduling's; left in place, schedules are not reflowed.
  */
-export const CapacityImpactCheckNoop = Layer.succeed(CapacityImpactCheck, {
-  termsChange: () => Effect.succeed([]),
-  holidayAdded: () => Effect.succeed([]),
+export const ScheduleReflowHookNoop = Layer.succeed(ScheduleReflowHook, {
+  preview: () => Effect.succeed(NO_REFLOW),
+  apply: () => Effect.succeed(NO_REFLOW),
 });

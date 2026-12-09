@@ -24,28 +24,50 @@ const minDate = (a: IsoDate | null, b: IsoDate | null): IsoDate | null =>
 export const AllocationId = Schema.UUID.pipe(Schema.brand('AllocationId'));
 export type AllocationId = typeof AllocationId.Type;
 
-/** `day` / `week` for work (AC-07); `full-day` for leave: each working day takes the full daily capacity (AC-15). */
-export const RatePeriod = Schema.Literal('day', 'week', 'full-day');
-export type RatePeriod = typeof RatePeriod.Type;
-
-/** Quarter hours are the smallest allocation unit (AC-09). */
-export const RATE_STEP_MINUTES = 15;
-/** At most 24 hours a day, or 24 hours per working day for a weekly rate (AC-09). */
+/** Times of day go in quarter hours (schedule-daily-view AC-24). */
+export const INTERVAL_STEP_MINUTES = 15;
+/** 24:00: the latest a daily interval can end, so at most 24 hours a day (AC-09). */
 export const MINUTES_PER_DAY = 24 * 60;
 
-/** An allocation's rate: whole minutes per day or week, or none for a full-day (leave) rate. */
-export type Rate =
-  | { readonly ratePeriod: 'day' | 'week'; readonly rateMinutes: number }
-  | { readonly ratePeriod: 'full-day'; readonly rateMinutes: null };
+/**
+ * A work allocation's daily time interval, in minutes from midnight in the company time zone
+ * (ADR-0002): `0 <= startsAtMinute < endsAtMinute <= 1440`, both on a quarter hour. Hours per day
+ * are its length; there is no stored rate.
+ */
+export interface DailyInterval {
+  readonly startsAtMinute: number;
+  readonly endsAtMinute: number;
+}
 
-/** One effective-dated stretch of an allocation, both dates inclusive (ADR-0008). */
-export class Segment extends Schema.Class<Segment>('AllocationSegment')({
-  startsOn: IsoDate,
-  endsOn: IsoDate,
-  /** Null only when `ratePeriod` is `full-day`. */
-  rateMinutes: Schema.NullOr(Schema.Int),
-  ratePeriod: RatePeriod,
-}) {}
+/**
+ * What a segment books on each working day it covers: a daily interval (work), or no interval
+ * for leave, whose kind is `full-day`: each working day takes the full daily capacity (AC-15).
+ */
+export type SegmentTime =
+  | DailyInterval
+  | { readonly startsAtMinute: null; readonly endsAtMinute: null };
+
+/** Leave's segment time: no interval of its own (AC-22). */
+export const FULL_DAY: SegmentTime = { startsAtMinute: null, endsAtMinute: null };
+
+/**
+ * One effective-dated stretch of an allocation, both dates inclusive (ADR-0008). The two minutes
+ * are both null (leave) or both set (data-model invariant): a half-set interval is refused, so a
+ * stored row with one is a defect instead of being read as leave by one rule and as work by another.
+ */
+export class Segment extends Schema.Class<Segment>('AllocationSegment')(
+  Schema.Struct({
+    startsOn: IsoDate,
+    endsOn: IsoDate,
+    /** Both null exactly for leave (kind `full-day`); otherwise a `DailyInterval`. */
+    startsAtMinute: Schema.NullOr(Schema.Int),
+    endsAtMinute: Schema.NullOr(Schema.Int),
+  }).pipe(
+    Schema.filter((s) => (s.startsAtMinute === null) === (s.endsAtMinute === null), {
+      message: () => 'startsAtMinute and endsAtMinute are both null (leave) or both set',
+    }),
+  ),
+) {}
 
 /**
  * The aggregate root: one identity for history, version and «last changed by» (ADR-0008).
@@ -92,8 +114,6 @@ export interface AllocationUpdate {
 export interface BookingContext {
   readonly today: IsoDate;
   readonly employment: { readonly startsOn: IsoDate | null; readonly endsOn: IsoDate | null };
-  /** The resource's working days per week, 1–7 (AC-09 weekly limit). */
-  readonly workingDaysPerWeek: number;
   /** The project accepts allocations up to and including this date (AC-25); null if no close date. */
   readonly projectCloseDate: IsoDate | null;
 }
@@ -115,16 +135,20 @@ const broken = (
 
 // ─── Rules ───────────────────────────────────────────────────────────────────────────────────
 
-/** AC-09 hour rules; a full-day rate has no hours to check. */
-export const rateRules = (rate: Rate, workingDaysPerWeek: number): AllocationRule[] => {
-  if (rate.ratePeriod === 'full-day') return [];
-  const minutes = rate.rateMinutes;
+const onStep = (minute: number): boolean =>
+  Number.isInteger(minute) && minute % INTERVAL_STEP_MINUTES === 0;
+
+/**
+ * AC-09 / schedule-daily-view AC-24 time rules: both times on a quarter hour, the end after the
+ * start, and the interval inside one day (00:00–24:00). Leave has no interval to check.
+ */
+export const intervalRules = (time: SegmentTime): AllocationRule[] => {
+  if (time.startsAtMinute === null) return [];
+  const { startsAtMinute: start, endsAtMinute: end } = time;
   const rules: AllocationRule[] = [];
-  if (!(minutes > 0)) rules.push('hours_not_positive');
-  if (minutes % RATE_STEP_MINUTES !== 0) rules.push('hours_not_quarter_hour');
-  if (rate.ratePeriod === 'day' && minutes > MINUTES_PER_DAY) rules.push('hours_over_24_per_day');
-  if (rate.ratePeriod === 'week' && minutes > MINUTES_PER_DAY * workingDaysPerWeek)
-    rules.push('hours_over_24_per_working_day');
+  if (!onStep(start) || !onStep(end)) rules.push('interval_off_quarter_hour');
+  if (!(end > start)) rules.push('interval_end_not_after_start');
+  if (start < 0 || end > MINUTES_PER_DAY) rules.push('hours_over_24_per_day');
   return rules;
 };
 
@@ -179,17 +203,24 @@ const checkVersion = (
         }),
       );
 
-const sameRate = (a: Segment, b: Rate): boolean =>
-  a.ratePeriod === b.ratePeriod && a.rateMinutes === b.rateMinutes;
+const sameTime = (
+  a: { readonly startsAtMinute: number | null; readonly endsAtMinute: number | null },
+  b: SegmentTime,
+): boolean => a.startsAtMinute === b.startsAtMinute && a.endsAtMinute === b.endsAtMinute;
 
-/** The rate a segment books at. */
-export const rateOf = (segment: Segment): Rate =>
-  segment.ratePeriod === 'full-day'
-    ? { ratePeriod: 'full-day', rateMinutes: null }
-    : { ratePeriod: segment.ratePeriod, rateMinutes: segment.rateMinutes ?? 0 };
+/** The time a segment books at: its daily interval, or `FULL_DAY` for leave. */
+export const timeOf = (segment: Segment): SegmentTime =>
+  segment.startsAtMinute === null || segment.endsAtMinute === null
+    ? FULL_DAY
+    : { startsAtMinute: segment.startsAtMinute, endsAtMinute: segment.endsAtMinute };
 
-const segment = (startsOn: IsoDate, endsOn: IsoDate, rate: Rate): Segment =>
-  new Segment({ startsOn, endsOn, rateMinutes: rate.rateMinutes, ratePeriod: rate.ratePeriod });
+const segment = (startsOn: IsoDate, endsOn: IsoDate, time: SegmentTime): Segment =>
+  new Segment({
+    startsOn,
+    endsOn,
+    startsAtMinute: time.startsAtMinute,
+    endsAtMinute: time.endsAtMinute,
+  });
 
 /** The segments with every day after `lastDay` cut off (the past part when `lastDay` is yesterday). */
 const cutAfter = (segments: ReadonlyArray<Segment>, lastDay: IsoDate): Segment[] =>
@@ -198,7 +229,7 @@ const cutAfter = (segments: ReadonlyArray<Segment>, lastDay: IsoDate): Segment[]
     .map((s) => (s.endsOn <= lastDay ? s : new Segment({ ...s, endsOn: lastDay })));
 
 /**
- * The segment whose rate a change keeps when it names no new one: the one running today, or the
+ * The segment whose time a change keeps when it names no new one: the one running today, or the
  * first one while the allocation has not started yet.
  */
 export const currentSegment = (allocation: Allocation, today: IsoDate): Segment =>
@@ -210,8 +241,11 @@ const lastDay = (allocation: Allocation): IsoDate => Arr.lastNonEmpty(allocation
 
 // ─── Commands ────────────────────────────────────────────────────────────────────────────────
 
-/** What a new allocation is created from (AC-07, AC-15). */
-export type NewAllocationTerms = { readonly startsOn: IsoDate; readonly endsOn: IsoDate } & Rate;
+/** What a new allocation is created from (AC-07, AC-15, schedule-daily-view AC-23). */
+export type NewAllocationTerms = {
+  readonly startsOn: IsoDate;
+  readonly endsOn: IsoDate;
+} & SegmentTime;
 
 /**
  * Creates an allocation of one segment. Refused when it breaks an AC-09 rule, starts before today
@@ -229,7 +263,7 @@ export const createAllocation = (
     const rules = [
       ...(terms.startsOn < ctx.today ? (['starts_before_today'] as const) : []),
       ...period.rules,
-      ...rateRules(terms, ctx.workingDaysPerWeek),
+      ...intervalRules(terms),
     ];
     if (rules.length > 0) return yield* broken(rules, period.lastBookableDate);
     const segments = [segment(terms.startsOn, terms.endsOn, terms)];
@@ -243,6 +277,35 @@ export const createAllocation = (
       }),
     };
   });
+
+/** What a new work allocation is created from: dates and a daily interval (AC-23). */
+export type NewWorkTerms = {
+  readonly startsOn: IsoDate;
+  readonly endsOn: IsoDate;
+} & DailyInterval;
+
+/**
+ * Creates a work allocation (AC-07, schedule-daily-view AC-23, AC-24): `createAllocation` with a
+ * daily interval, plus `interval_on_leave` when the project is of the `leave` type, whose
+ * allocations take no time of day (data-model invariant: the interval is null exactly for leave;
+ * leave is booked with `bookLeave`). Every broken rule is listed.
+ */
+export const createWorkAllocation = (
+  projectId: ProjectId,
+  isLeaveProject: boolean,
+  terms: NewWorkTerms,
+  ctx: BookingContext,
+): Either.Either<AllocationUpdate, AllocationRulesBroken | ProjectClosed> => {
+  const created = createAllocation(projectId, terms, ctx);
+  if (!isLeaveProject) return created;
+  return Either.match(created, {
+    onRight: () => broken(['interval_on_leave']),
+    onLeft: (error) =>
+      error._tag === 'AllocationRulesBroken'
+        ? broken([...error.rules, 'interval_on_leave'], error.lastBookableDate)
+        : Either.left(error),
+  });
+};
 
 /** The whole working days a leave booking covers, both dates inclusive (AC-15). */
 export interface LeavePeriod {
@@ -263,11 +326,7 @@ export const bookLeave = (
   period: LeavePeriod,
   ctx: BookingContext,
 ): Either.Either<AllocationUpdate, AllocationRulesBroken | ProjectClosed> => {
-  const booked = createAllocation(
-    projectId,
-    { ...period, ratePeriod: 'full-day', rateMinutes: null },
-    ctx,
-  );
+  const booked = createAllocation(projectId, { ...period, ...FULL_DAY }, ctx);
   if (isLeaveProject) return booked;
   return Either.match(booked, {
     onRight: () => broken(['not_a_leave_project']),
@@ -278,19 +337,23 @@ export const bookLeave = (
   });
 };
 
-/** A change from today; fields left out keep their current value (contract `AllocationChange`). */
+/**
+ * A change from today; fields left out keep their current value (contract `AllocationChange`).
+ * Only a work allocation has a daily interval to change: leave takes none (`interval_on_leave`).
+ */
 export interface AllocationChangeTerms {
   readonly startsOn?: IsoDate;
   readonly endsOn?: IsoDate;
-  readonly rate?: Rate;
+  readonly time?: DailyInterval;
 }
 
 /**
- * Changes an allocation from today (AC-09b): segments before today keep their hours, the current
- * segment ends yesterday and the new terms run from today. An allocation that has not started yet
- * is replaced whole and may move its start, but not before today. The new terms must meet the
- * AC-09 rules, stay inside the employment period (AC-13: a change that leaves it running past the
- * end date is refused, AC-21b) and not run past the project's close date.
+ * Changes an allocation from today (AC-09b; schedule-daily-view AC-23): segments before today keep
+ * their hours and interval, the current segment ends yesterday and the new terms run from today.
+ * An allocation that has not started yet is replaced whole and may move its start, but not before
+ * today. The new terms must meet the AC-09 and AC-24 rules, stay inside the employment period
+ * (AC-13: a change that leaves it running past the end date is refused, AC-21b) and not run past
+ * the project's close date; a time named for leave is `interval_on_leave`.
  */
 export const changeFromToday = (
   allocation: Allocation,
@@ -309,7 +372,10 @@ export const changeFromToday = (
     // A finished allocation has nothing from today on to change.
     if (lastDay(allocation) < today) return yield* broken(['ends_before_today']);
 
-    const rate = change.rate ?? rateOf(currentSegment(allocation, today));
+    const kept = timeOf(currentSegment(allocation, today));
+    // Leave keeps no interval: a time named for it is refused, never stored (data-model invariant).
+    const isLeave = kept.startsAtMinute === null;
+    const time = isLeave ? kept : (change.time ?? kept);
     const endsOn = change.endsOn ?? lastDay(allocation);
     const started = firstDay(allocation) < today;
     const startsOn = started ? today : (change.startsOn ?? firstDay(allocation));
@@ -323,17 +389,18 @@ export const changeFromToday = (
     const period = periodRules(startsOn, endsOn, ctx);
     // A running allocation's new end before today is already reported as ends_before_today.
     rules.push(...period.rules.filter((r) => !(started && r === 'end_before_start')));
-    rules.push(...rateRules(rate, ctx.workingDaysPerWeek));
+    if (isLeave && change.time !== undefined) rules.push('interval_on_leave');
+    rules.push(...intervalRules(time));
     if (rules.length > 0) return yield* broken(rules, period.lastBookableDate);
 
     const yesterday = addDays(today, -1);
     const past = started ? cutAfter(before, yesterday) : [];
     const last = past[past.length - 1];
-    // Unchanged hours: the current segment just takes the new end date instead of splitting.
+    // Unchanged time: the current segment just takes the new end date instead of splitting.
     const segments =
-      last !== undefined && last.endsOn === yesterday && sameRate(last, rate)
+      last !== undefined && last.endsOn === yesterday && sameTime(last, time)
         ? [...past.slice(0, -1), new Segment({ ...last, endsOn })]
-        : [...past, segment(startsOn, endsOn, rate)];
+        : [...past, segment(startsOn, endsOn, time)];
     return {
       segments,
       history: new HistoryEntry({

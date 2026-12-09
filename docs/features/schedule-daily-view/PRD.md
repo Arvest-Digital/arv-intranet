@@ -2,7 +2,7 @@
 status: Draft
 owner: "dmitro.b"
 reviewers: ["Tech Lead", "Security Lead"]
-updated_at: "2026-11-21"
+updated_at: "2026-11-29"
 feature_size: "L"
 stage: "03"
 ticket: "BRIEFS B-01 (docs/features/resource-scheduling/BRIEFS.md)"
@@ -38,6 +38,7 @@ Traceability:
 
 - The people who plan see and change the plan day by day on the board itself, so the planning spreadsheet is retired rather than run alongside.
 - One overbooking rule holds on the board, the day view and every save warning: a day over its daily capacity is overbooked and warned about, just like a week over its capacity, so the day view never shows a problem that saving ignores. The free list is the one intended exception: it counts real free hours day by day, so one overbooked day does not hide the free hours on the other days of that week (AC-07).
+  > **Superseded by** [working-day-lunch](../working-day-lunch/BRIEF.md) D-01, AC-04: a day is overbooked above its working window (daily capacity + one hour), not above its daily capacity; a week above its capacity + one hour per working day or when it holds an overbooked day. Still one rule on every view; the free list stays capacity-based.
 - Small day-level changes (shift by a day, extend by two days) take one gesture instead of a form round-trip, with the same warnings and rules that planners already trust (stage 2).
 - The people who plan see when in the day each resource works on what, and are warned before booking one person twice at the same time (stage 3).
 
@@ -45,6 +46,8 @@ Traceability:
 
 - **Different hours or times on individual days within one allocation** — the allocation keeps one fixed rate per day or week (from stage 3: one fixed time interval per day); uneven plans are booked as separate allocations (idea-brief §5).
 - **Part-day leave, per-employee time zones, breaks inside the working day** — stage 3 keeps leave whole-day, one company time zone, and working hours as one continuous span (BRIEF B-01).
+  > **Superseded by** [working-day-lunch](../working-day-lunch/BRIEF.md) D-01, D-02: working hours stay one continuous span, now one hour longer than the daily capacity (a reserve hour, not a modelled break).
+  > **Part-day leave:** owner ruling 2026-12-09 ([findings](../../findings.md) S-5): wanted, as its own feature (leave for hours or half an hour, like an allocation); still out of scope here.
 - **Dragging an allocation onto another resource (reassignment), multi-select, bulk or batched moves, staging, scenarios and tentative bookings** — each adds a new consistency model (Approach B, parked); reassignment stays «remove and create again» (idea-brief §5, §14).
 - **Gesture editing on phones** — on phones the board's day view is view-only (no selecting days, no click-to-edit, no gestures); allocations are still changed through the forms reached from the weekly board; gestures need a pointer or keyboard (idea-brief §5).
 - **Undo of a gesture** — the change history already shows every change with before/after values; an undo action is an open question for the post-stage-1 checkpoint (§8).
@@ -114,6 +117,7 @@ Traceability:
 **Then** the day view shows the same days, filters and figures grouped by project — for each project its total allocated hours per day (leave excluded) and, for each resource on it, their hours on that project per day next to their whole-day figures — with the same visibility rules as the weekly board grouped by project: viewers without the see-leave-reasons permission see all leave under one «away» group with no leave type or leave project name, and allocations past an employment end date stay hidden from viewers who may not see it
 
 ### AC-02 (US-01) — happy path
+> **Amended by** owner ruling 2026-12-09 ([findings](../../findings.md) S-1): the board opens on the day view with a one-week window (`DAY_WEEKS = 1`) instead of the weekly view; the weekly view stays one click away.
 **Given** a user with the view-whole-board permission is on the day view
 **When** the user picks a window of one, two, three or four weeks, or moves the window earlier or later
 **Then** the day view shows that many weeks, and can be moved back up to 12 months and forward up to 52 weeks ahead, the same limits as the weekly board; at a limit, moving further is not offered and the window stays at the limit
@@ -134,26 +138,36 @@ Traceability:
 **Then** the viewer sees «away» on Monday with no leave type or leave project name, and from next Thursday on sees zero daily capacity with no allocations, no overbooking and no mark that employment ended, exactly as the weekly board hides them
 
 ### AC-06 (US-02) — domain invariant
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-16: work saves no longer ask to confirm overbooking or a time overlap (BRIEF §5).
+
 **Given** a resource with 8 hours of daily capacity Monday to Friday and an allocation of 8 hours per day from Monday to Wednesday
 **When** a user with the edit-allocations permission adds an allocation of 8 hours per day for the same resource on Wednesday and Thursday of that week, so the week totals 40 of 40 hours
 **Then** the system warns that the resource will be overbooked on Wednesday by 8 hours and names that week as overbooked on Wednesday with its total of 40 of 40 hours (a week's own hours over are named only when its total exceeds its capacity), saves only after the user confirms, and then the day view marks Wednesday as overbooked and the weekly board shows that week as «40/40» in the overbooked state, naming Wednesday as the overbooked day
 
 ### AC-07 (US-02) — cross-context
+> **Partly superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-07, D-16: the employee-record and holiday-list confirmations list what will move (reflow), not overbooked days; the per-day and per-week rule behind the figures and the free list stays (BRIEF §5).
+
 **Given** allocations saved before this feature that put a resource over their daily capacity on a day while the week stays within capacity
 **When** any viewer allowed to see that resource opens the weekly board, the day view, their own schedule or the free list
 **Then** that day is overbooked on the day view and on the resource's own day view, and its week is overbooked on the weekly board and in the resource's own schedule (shown with its figure, such as «40/40», in the overbooked state and naming the overbooked days), and the warnings shown before saving a change to an employee record or to the holiday list also name the days that would become overbooked, because the board, the day view and every overbooking warning use the same per-day and per-week rule (this amends resource-scheduling AC-01, AC-10, AC-15, AC-19c and AC-27); the free list counts a week's free hours as the sum, over the resource's working days, of each day's daily capacity minus its allocated hours where that is above zero, and counts a week as zero only when its total exceeds its capacity — for example, a 40-hour week booked 8, 8, 16, 8 and 0 hours from Monday to Friday is overbooked on Wednesday and still shows 8 free hours, because Friday's free hours are real (this amends resource-scheduling AC-04)
 
 ### AC-08 (US-02) — domain invariant
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-16: work saves no longer ask to confirm overbooking or a time overlap (BRIEF §5).
+
 **Given** a resource whose Wednesday is already overbooked by 8 hours
 **When** a user with the edit-allocations permission makes a change that grows no day's hours over its daily capacity, grows no week's hours over its capacity and makes no new day overbooked — such as shortening or moving an allocation off Wednesday, or adding 2 hours on Friday of the same week, which stays within Friday's 8 hours
 **Then** the system saves without asking for confirmation, because the warning only names days and weeks that the change makes worse: a day is made worse when its hours over daily capacity grow, and a week when its hours over capacity grow or it gains a newly overbooked day
 
 ### AC-09 (US-03) — happy path
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-01 (AC-13): selecting days opens the form with the start at the first day's working-day start and the estimate equal to the working hours of the selected days (BRIEF §5).
+
 **Given** a user with the edit-allocations permission on the day view
 **When** the user selects Tuesday to Thursday of next week in a resource's row and chooses to add an allocation (or leave)
 **Then** the existing allocation (or leave) form opens with that resource and those dates filled in, and after the user saves it, the new allocation appears on those days; a selection is always one continuous range of days in one resource's row, and dates the form does not accept (such as past dates or dates outside the employment period) are refused by the form on save with its usual explanation
 
 ### AC-10 (US-03) — happy path
+> **Partly superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-09, D-16: the form opens as described, but past changes are allowed with confirmation and there is no overbooking warning for work (BRIEF §5).
+
 **Given** a user with the edit-allocations permission on the day view
 **When** the user clicks an allocation bar
 **Then** the existing edit form of that allocation opens with its current values, and the same save rules apply as anywhere else (past not rewritten, closed project, employment period, overbooking warning)
@@ -169,21 +183,29 @@ Traceability:
 **Then** the user sees their own allocations and leave day by day against their daily capacity, including the type of their own leave and their overbooked days, over a window of one to four weeks (two by default, one on a phone) within the same limits as AC-02, and cannot change any of them
 
 ### AC-13 (US-05) — happy path
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-13: a drag moves by the view's step (working day, hour or 15 minutes) (BRIEF §5).
+
 **Given** a user with the edit-allocations permission and an allocation from next Monday to next Wednesday that has not started yet
 **When** the user drags it two days later and lets go
 **Then** while dragging the user sees the new dates, the resource's total hours against capacity for each affected week, and the days and weeks the move would make overbooked or worse, and after letting go the allocation runs from next Wednesday to next Friday with the same rate, the history records the change with who made it and when, and a move that makes no day or week worse (AC-08) saves without any confirmation; an allocation moves by the resource's working days — each step skips weekends, public holidays and the resource's non-working days, both ends always fall on working days, and the allocation keeps its number of working days and so its total hours; leave moves the same way, and moving leave onto days with work hours brings up the same warning that names that work as booking leave in the form does; once stage 3 ships, the preview and the warning also name the days on which the move creates or lengthens a time overlap (AC-25)
 
 ### AC-14 (US-05) — domain invariant
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-09: started allocations can be moved; a change touching the past asks for confirmation (BRIEF §5).
+
 **Given** an allocation that started on the 1st of the month, and today is the 21st (an allocation has started when its start date is before today)
 **When** a user with the edit-allocations permission tries to drag the whole allocation to other days, drag its start edge, or drag its end edge to before today
 **Then** the system does not save the change and tells the user that past plans are not rewritten, and the allocation goes back to where it was; dragging its end edge to today or later is allowed and changes it from today, like the edit form; an allocation that has not started cannot be moved, or have its start edge dragged, to before today either
 
 ### AC-15 (US-05) — domain invariant
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-16: work saves no longer ask to confirm overbooking or a time overlap (BRIEF §5).
+
 **Given** a user with the edit-allocations permission drags an allocation onto days where the resource would be over their daily or weekly capacity
 **When** the user lets go
 **Then** the system shows the same overbooking warning as the form, naming each day it makes worse with its hours over and each affected week with its total against capacity (and its hours over when the total exceeds capacity) and, once stage 3 ships, each time overlap it creates or lengthens (AC-25), saves only after the user confirms, and puts the allocation back where it was if the user cancels
 
 ### AC-16 (US-05) — cross-context
+> **Partly superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-17 (AC-08): a drag that pushes work past the employment end is saved and its overflow marked needing attention; the closed-project refusal stays (BRIEF §5).
+
 **Given** a resource whose employment period ends on the 15th, and a closed project
 **When** a user with the edit-allocations permission drags an allocation of that resource so it runs past the 15th, or drags any allocation of the closed project
 **Then** the system does not save the change, puts the allocation back, and tells the user either that it falls outside the resource's employment period, naming the 15th as the last date they can be allocated, or that the project is closed and accepts no changed allocations
@@ -199,41 +221,56 @@ Traceability:
 **Then** the system refuses as if the user never had the permission, puts the allocation back, and tells the user they lack the permission to edit allocations
 
 ### AC-19 (US-06) — happy path
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-14: the right edge changes the estimate (BRIEF §5).
+
 **Given** an allocation of 20 hours per week for three full weeks, for a resource who works Monday to Friday
 **When** a user with the edit-allocations permission drags its end edge two working days into the following week
 **Then** while dragging, by working days as in AC-13, the user sees the new end date, that the following week gets 8 hours of this allocation, the resource's total hours against capacity for each affected week, and any day the change would make overbooked or worse, and after letting go the allocation keeps its rate of 20 hours per week and the new days get their share of it by working days, as when the end date is changed in the form; dragging an edge of leave adds or removes whole working days, each taking the resource's full daily capacity, and the same warning names any work on the new leave days. Once stage 3 ships there is no rate per week: a stretched allocation keeps its daily time interval and its hours per day (AC-23, AC-28)
 
 ### AC-20 (US-07) — happy path
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-13, D-14 (AC-19): the keyboard moves (M) or changes the end (E) at the view's step, with the same preview of what moves (BRIEF §5).
+
 **Given** a user with the edit-allocations permission working on the day view with the keyboard only
 **When** the user moves focus to an allocation, chooses to move it or change its start or end, shifts it day by day with the arrow keys, and confirms
 **Then** the user gets the same preview of dates and weekly hours, the same rules and the same warnings as when dragging, and can cancel at any point before confirming so that nothing changes
 
 ### AC-21 (US-08) — happy path
+> **Amended by** owner ruling 2026-12-09 ([findings](../../findings.md) S-3): the timeline always covers 00:00–24:00 and opens scrolled to 08:00; it no longer widens around the blocks shown.
 **Given** a user with the view-whole-board permission, a resource with 40 contract hours over Monday to Friday and a working-day start of 09:00, and on next Tuesday an allocation to one project from 09:00 to 13:00 and an allocation to another project from 14:00 to 16:00
 **When** the user opens next Tuesday as a one-day timeline from the day view
 **Then** the resource's row shows their working hours 09:00–17:00, the two allocations as blocks at 09:00–13:00 and 14:00–16:00 labelled with project and hours, «6/8» as the day's figure, and free time 13:00–14:00 and 16:00–17:00; the timeline covers at least 08:00–18:00 and widens to the earliest start and latest end shown; the user can move one day earlier or later within the limits of AC-02, and the team and project filters keep applying; the timeline is its own one-day view, always grouped by resource, and a timeline asked for (for example through a shared link) for a date outside the limits of AC-02 is not shown, with the same explanation as AC-03
 
 ### AC-22 (US-08) — happy path
+> **Partly superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-02, D-11 (AC-02): work is never laid out on a leave day, so no work is drawn over leave with an overbooked mark; leave filling the working hours stays (BRIEF §5).
+
 **Given** a resource on leave next Tuesday, and a public holiday next Wednesday
 **When** a user with the view-whole-board permission looks at those days on the timeline
 **Then** the leave, which has no time interval of its own, fills the resource's current working hours as one block labelled «away» (and moves with them when the working-day start changes) (or with its leave type, for viewers allowed to see it, AC-05), the public holiday shows the resource as non-working all day, and any allocation on the leave day is drawn over it with the overbooked mark, as in AC-01; work on a leave day is caught by the overbooking warning only and is never a time overlap
 
 ### AC-23 (US-09) — happy path
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-01, D-02: an allocation is a start + estimate laid out over working hours ([ADR-0001](../schedule-effort-allocations/adr/0001-lay-out-allocations-from-start-and-estimate-in-a-per-person-queue.md)) (BRIEF §5).
+
 **Given** a user with the edit-allocations permission
 **When** the user creates or edits an allocation
 **Then** the form asks for dates and a daily start and end time in 15-minute steps (start before end, at most 24 hours), shows the hours per day and the total hours this gives, and no longer offers a rate per week; after saving, the allocation shows at that time on every working day it covers; changing the time interval of an allocation that has started applies from today, past days keeping the old interval, the same way a rate change does (resource-scheduling AC-09b); the leave form asks for no times
 
 ### AC-24 (US-09) — error
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-01, D-02: an allocation is a start + estimate laid out over working hours ([ADR-0001](../schedule-effort-allocations/adr/0001-lay-out-allocations-from-start-and-estimate-in-a-per-person-queue.md)) (BRIEF §5).
+
 **Given** a user with the edit-allocations permission in the allocation form
 **When** the user enters an end time not after the start time, or a time not on a 15-minute step
 **Then** the form does not save and explains that the end must be after the start and that times go in 15-minute steps
 
 ### AC-25 (US-09) — domain invariant
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-01, D-02, D-16: work allocations form a queue and never overlap ([ADR-0001](../schedule-effort-allocations/adr/0001-lay-out-allocations-from-start-and-estimate-in-a-per-person-queue.md)) (BRIEF §5).
+
 **Given** a resource with an allocation from 09:00 to 13:00 every working day next week
 **When** a user with the edit-allocations permission adds an allocation for the same resource on next Tuesday from 11:00 to 12:00, which keeps the day within its daily capacity
 **Then** the system warns that the resource will be booked twice on Tuesday from 11:00 to 12:00, naming both projects, saves only after the user confirms, and the timeline marks the overlap; overlaps are named only when the change makes them worse, like the overbooking rule in AC-08: a change makes overlaps worse on a day when that day gains an overlap it did not have, or its overlapping time grows — so extending an allocation that already overlaps onto new days is warned about; they are named in the same warning as overbooked days and weeks; leave takes no part in the overlap check; a day with an overlap is marked on the timeline, on the day view and on the resource's own day view, while the weekly board and the free list do not change
 
 ### AC-26 (US-09) — domain invariant
+> **Superseded by** [schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-01, D-02: the layout never books time outside working hours ([ADR-0001](../schedule-effort-allocations/adr/0001-lay-out-allocations-from-start-and-estimate-in-a-per-person-queue.md)) (BRIEF §5).
+
 **Given** a resource with working hours 09:00–17:00
 **When** a user with the edit-allocations permission saves an allocation from 17:00 to 19:00 that overlaps nothing and keeps the day within capacity
 **Then** the system saves it without a warning, and the timeline marks the part outside working hours
@@ -300,10 +337,10 @@ Traceability:
 ## 8. Open questions
 
 - [ ] Is an undo action needed in stage 2, or is the change history enough? Default now: history only. — owner: PM, due: post-stage-1 checkpoint
-- [ ] Which drag-and-drop support does the web app adopt? A new package needs approval; this is a hard-to-reverse choice. Default now: decided in architecture, with the decision recorded only once stage 2 is funded. — owner: Tech Lead, due: before stage 2 starts
+- [x] Which drag-and-drop support does the web app adopt? A new package needs approval; this is a hard-to-reverse choice. Resolved: native Pointer Events plus own keyboard handling, no new package ([ADR-0006](./adr/0006-build-the-gesture-island-on-native-pointer-events-without-a-drag-and-drop-package.md)). — owner: Tech Lead, due: before stage 2 starts
 - [ ] How are planners told that some weeks will show as overbooked after stage 1 ships with no change to the plan (AC-07)? Default now: a release note to the ~5 planners plus a one-time list of the newly overbooked days. — owner: PM, due: before stage 1 ships
 - [ ] What evidence supports the time-of-day scope (stage 3)? The 2026-11 survey named day-by-day planning. Default now: author decision recorded in §1; source to be added. — owner: PM, due: before stage 3 starts
 - [ ] How is a converted weekly rate rounded when hours per day are not a multiple of 15 minutes (e.g. 10 hours per week over 3 days)? Default now: nearest 15 minutes, with the changed allocations listed to planners; an interval that would end after 24:00 is moved earlier to end at 24:00 and listed the same way. — owner: PM, due: before stage 3 starts
 - [ ] How are planners told about overlaps created by the migration (every existing allocation starts at the working-day start, AC-28) and about lower totals in holiday weeks, past weeks included (the conversion also changes past figures)? Default now: release note plus a one-time list of overlapping days per resource. — owner: PM, due: before stage 3 ships
 - [ ] Is dragging blocks on the timeline (15-minute steps) part of stage 3, or does it follow stage 2's funding? Default now: follows stage 2; stage 3 changes times through the form. — owner: PM, due: before stage 3 starts
-- [ ] How does the allocation import accept times once the weekly rate is removed? Default now: import takes a start and end time per allocation; rows with a weekly rate are refused with an explanation. — owner: PM + Tech Lead, due: before stage 3 starts
+- [x] How does the allocation import accept times once the weekly rate is removed? Resolved 2026-11-28: the default stands — import takes a start and end time per allocation; rows with a weekly rate are refused with an explanation ([T21](./tasks/t21-import-time-per-row.md)). — owner: PM + Tech Lead, due: before stage 3 starts

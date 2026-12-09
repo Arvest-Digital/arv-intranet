@@ -1,0 +1,179 @@
+# Hand-written for T03 from:
+#   decisions + ACs  ← ../BRIEF.md D-01–D-08, AC-01–AC-09; open questions 3 and 5 (owner rulings 2026-12-04)
+#   decision         ← ../adr/0001 (B1 org owns the reserve hour, D1 the api sends each day's window)
+#   Effect Schemas   ← packages/contracts/src/scheduling/reads.ts (`DayCell`, `TimeSpan`)
+# Repo conventions (.claude/rules/openapi.md → "arv-intranet deviations"): module-prefixed
+# unversioned paths, camelCase keys, envelope {error: {_tag, code, message, details?}}.
+#
+# FOLDED by T07 into ../../resource-scheduling/contracts/openapi.yaml (0.3.0); kept as history.
+# The base contract is the source of truth.
+#
+# SCOPE — a DELTA contract over ../../resource-scheduling/contracts/openapi.yaml (0.2.0, the folded
+# contract). It holds only the operations this feature changes and the schema it changes; unchanged
+# schemas are referenced from there.
+#
+# The change is ADDITIVE on the wire: `DayCell` gains one required field, `workingHours`. No field,
+# code or status is removed; request bodies, parameters and errors are unchanged. Every answer that
+# carries a `DayCell` carries it with `workingHours`: the day view and the own day view (`days` of
+# each row) and the timeline and the own timeline (`day` of each row).
+#
+# Meaning changes, same shape: `TimelinePersonRow.workingHours` and `freeTime`, and org's
+# `EmployeeRecord.workingDayEndMinute` (T02), are now the window, start + capacity + the reserve
+# hour; capacity figures (`capacityMinutes`, free list, weekly figures) are unchanged.
+openapi: 3.1.0
+
+info:
+  title: Working day with a reserve hour API (delta)
+  version: 0.1.0
+  description: |
+    Every working day is one hour longer than its capacity, for everyone (BRIEF «Governing
+    decision», ADR-0001): the **working window** is the working-day start + the day's capacity +
+    `reserveMinutes` (60, owned by org, ADR-0001 B1), **cut at 24:00** (open question 3: a stored
+    record whose window would pass midnight gets less than a full reserve hour). 40 h over 5 days
+    from 09:00 → 09:00–18:00; 20 h over 5 days → 09:00–14:00. Capacity stays contract hours ÷
+    working days (8 h for 40 h / 5).
+
+    The layout, the gesture outcomes, reflow and the import lay work out over the window (a full day
+    holds 9 h of work for 40 h / 5); the timeline's `workingHours` is the window and `freeTime` is the
+    window minus what is booked, so a day booked to its capacity (09:00–17:00) shows 17:00–18:00
+    free (open question 5). Free and load figures stay capacity-based.
+
+    **New:** each `DayCell` carries `workingHours`, the day's window (ADR-0001 D1), so the web places
+    bars and reads gestures from the api instead of repeating the formula. It is null where the
+    timeline's `workingHours` is null: a weekend, public holiday or non-working weekday, an
+    incomplete record, a day outside the employment period, and every day after an employment end
+    hidden from the viewer (AC-29). A leave day keeps its window (leave fills it).
+
+servers:
+  - url: https://api.internal
+    description: Private api Worker, reached only through the `API` service binding from arv-web
+  - url: http://localhost:8787
+    description: Local (wrangler dev, auxiliary worker)
+
+security:
+  - BearerAuth: []
+
+tags:
+  - name: scheduling
+    description: Day view and timeline reads (`@arv/scheduling`)
+
+paths:
+  /scheduling/day-view:
+    get:
+      tags: [scheduling]
+      summary: Day view of the board for one to four weeks
+      description: |
+        CHANGED, additive (ADR-0001 D1). Each `days[]` cell of each row is the `DayCell` below, with
+        `workingHours`. Parameters, access and errors as in the base contract.
+      operationId: getDayView
+      responses:
+        "200":
+          description: The day-view window; every `rows[].days[]` is a `DayCell` of this contract
+          content:
+            application/json:
+              schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/DayView" }
+        "400": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/ValidationError" }
+        "401": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Unauthenticated" }
+        "403": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Forbidden" }
+
+  /scheduling/my-schedule/day-view:
+    get:
+      tags: [scheduling]
+      summary: Own day view
+      description: |
+        CHANGED, additive (ADR-0001 D1). Each `row.days[]` cell is the `DayCell` below, with
+        `workingHours`. Parameters, access and errors as in the base contract.
+      operationId: getMyDayView
+      responses:
+        "200":
+          description: The own day view; every `row.days[]` is a `DayCell` of this contract
+          content:
+            application/json:
+              schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/MyDayView" }
+        "400": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/ValidationError" }
+        "401": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Unauthenticated" }
+
+  /scheduling/timeline:
+    get:
+      tags: [scheduling]
+      summary: One day of the board on a time-of-day axis
+      description: |
+        CHANGED, additive (ADR-0001 D1). Each `rows[].day` is the `DayCell` below; its
+        `workingHours` equals the row's `workingHours`. Meaning change, same shape: the row's
+        `workingHours` is the window (start + capacity + reserve, cut at 24:00) and `freeTime` is
+        the window minus what is booked. Parameters, access and errors as in the base contract.
+      operationId: getTimeline
+      responses:
+        "200":
+          description: The one-day timeline; every `rows[].day` is a `DayCell` of this contract
+          content:
+            application/json:
+              schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/Timeline" }
+        "400": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/ValidationError" }
+        "401": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Unauthenticated" }
+        "403": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Forbidden" }
+
+  /scheduling/my-schedule/timeline:
+    get:
+      tags: [scheduling]
+      summary: Own timeline (one day)
+      description: |
+        CHANGED, additive (ADR-0001 D1), as `getTimeline`: `row.day` is the `DayCell` below and
+        `row.workingHours` / `row.freeTime` are the window. Parameters, access and errors as in the
+        base contract.
+      operationId: getMyTimeline
+      responses:
+        "200":
+          description: The own day; `row.day` is a `DayCell` of this contract
+          content:
+            application/json:
+              schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/MyTimeline" }
+        "400": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/ValidationError" }
+        "401": { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/responses/Unauthenticated" }
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+
+  schemas:
+    DayCell:
+      x-stage: S1 (schedule-daily-view) · S3 (`timeOverlap`) · working-day-lunch (`workingHours`)
+      description: |
+        REPLACES the base `DayCell` (adds `workingHours`). One resource-day. «away» and overbooked
+        can hold together: a leave day that also carries work shows away, the work hours and the
+        overbooked state. After an employment end hidden from the viewer: capacity 0, nothing
+        allocated, `non-working`, no mark, no window.
+      type: object
+      required: [date, state, allocatedMinutes, capacityMinutes, away, timeOverlap, workingHours]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        state: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/CellState" }
+        allocatedMinutes: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/Minutes" }
+        capacityMinutes:
+          description: Daily capacity; null for an incomplete record; 0 on a weekend, public holiday or non-working day
+          oneOf:
+            - $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/Minutes"
+            - type: "null"
+        away: { type: boolean, description: A leave day, shown as «away» }
+        timeOverlap:
+          type: boolean
+          description: |
+            The day has a time overlap between two allocations the viewer may see (schedule-daily-view
+            AC-25); false in practice under the queue, always false on the timeline.
+        workingHours:
+          description: |
+            NEW (ADR-0001 D1). The day's working window: working-day start + capacity + the reserve
+            hour, cut at 24:00, exact (it may end off a 15-minute step for part-timers). Null on a day
+            without one: a weekend, public holiday or non-working weekday, an incomplete record, a
+            day outside the employment period, and after an employment end hidden from the viewer.
+            A leave day keeps it. On the timeline it equals the row's `workingHours`.
+          oneOf:
+            - $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/TimeSpan"
+            - type: "null"
+          examples:
+            - { startMinute: 540, endMinute: 1080 }
+            - { startMinute: 540, endMinute: 840 }
+            - null

@@ -11,6 +11,7 @@ import {
   type EmployeeRecordActionResult,
   type FieldErrors,
   NONE,
+  parseClock,
   type RecordField,
   RULE_MESSAGE,
 } from './employee-record';
@@ -21,6 +22,8 @@ export type RecordInput = {
   readonly teamId: string | null;
   readonly contractMinutes: number | null;
   readonly workingDays: ReadonlyArray<1 | 2 | 3 | 4 | 5 | 6 | 7>;
+  /** Minutes from midnight; absent when the form sent none, so the api keeps or defaults it (AC-27). */
+  readonly workingDayStartMinute?: number;
   readonly employmentStart: string | null;
   readonly employmentEnd: string | null;
   /** Absent when the form could not offer logins (no access to the access list). */
@@ -31,8 +34,9 @@ const text = (form: FormData, key: string) => String(form.get(key) ?? '').trim()
 const orNull = (value: string) => (value === '' || value === NONE ? null : value);
 
 /**
- * Reads the record form. Hours are typed as hours and sent as minutes (ADR-0009); hours that are
- * not a number come back as a field error at once, everything else is the api's to judge (AC-20).
+ * Reads the record form. Hours are typed as hours and sent as minutes (ADR-0009), the working-day
+ * start as «HH:MM» and sent as minutes from midnight; hours or a start that are not a number or a
+ * time come back as a field error at once, everything else is the api's to judge (AC-20, AC-27b).
  */
 export function readRecordForm(
   form: FormData,
@@ -41,6 +45,10 @@ export function readRecordForm(
   const hoursNumber = Number(hours);
   if (hours !== '' && !Number.isFinite(hoursNumber)) {
     return { ok: false, fieldErrors: { contractHours: RULE_MESSAGE.contractHours } };
+  }
+  const start = form.has('workingDayStart') ? parseClock(text(form, 'workingDayStart')) : undefined;
+  if (start === null) {
+    return { ok: false, fieldErrors: { workingDayStart: RULE_MESSAGE.workingDayStart } };
   }
   const workingDays = form
     .getAll('workingDay')
@@ -56,6 +64,7 @@ export function readRecordForm(
       teamId: orNull(text(form, 'teamId')),
       contractMinutes: hours === '' ? null : Math.round(hoursNumber * 60),
       workingDays,
+      ...(start === undefined ? {} : { workingDayStartMinute: start }),
       employmentStart: orNull(text(form, 'employmentStart')),
       employmentEnd: orNull(text(form, 'employmentEnd')),
       ...(form.has('userId') ? { userId: orNull(text(form, 'userId')) } : {}),
@@ -68,6 +77,7 @@ const ISSUE_FIELD: Record<string, { field: RecordField; message: string }> = {
   fullName: { field: 'fullName', message: RULE_MESSAGE.fullName },
   contractMinutes: { field: 'contractHours', message: RULE_MESSAGE.contractHours },
   workingDays: { field: 'workingDays', message: RULE_MESSAGE.workingDays },
+  workingDayStartMinute: { field: 'workingDayStart', message: RULE_MESSAGE.workingDayStart },
   employmentStart: { field: 'employmentStart', message: RULE_MESSAGE.date },
   employmentEnd: { field: 'employmentEnd', message: RULE_MESSAGE.date },
 };
@@ -108,7 +118,7 @@ function validationFailure(details: unknown, message: string): EmployeeRecordAct
 
 /**
  * An api refusal as the record dialog shows it: rule errors under their fields (AC-20), the
- * record a login already belongs to (AC-19b), the weeks to confirm (AC-19c), or the values someone
+ * record a login already belongs to (AC-19b), what would move, to confirm (AC-19c, T21), or the values someone
  * else saved meanwhile. 401/403 are the route's to turn into the refusal screens.
  */
 export function recordFailure(failed: ApiFailure): EmployeeRecordActionResult {
@@ -116,9 +126,19 @@ export function recordFailure(failed: ApiFailure): EmployeeRecordActionResult {
     case 'platform.validation_failed':
       return validationFailure(failed.details, failed.message);
     case OrgErrorCodes.invalidEmployeeRecord:
-      return Option.isSome(decodeRules(failed.details))
-        ? invalid({ employmentEnd: RULE_MESSAGE.endBeforeStart })
-        : invalid({}, failed.message);
+      return Option.match(decodeRules(failed.details), {
+        onNone: () => invalid({}, failed.message),
+        // «End before start» under the end date; the working-day start rules (AC-27b) under the start.
+        onSome: ({ rules }) =>
+          invalid({
+            ...(rules.includes('end_before_start')
+              ? { employmentEnd: RULE_MESSAGE.endBeforeStart }
+              : {}),
+            ...(rules.some((rule) => rule !== 'end_before_start')
+              ? { workingDayStart: RULE_MESSAGE.workingDayStart }
+              : {}),
+          }),
+      });
     case OrgErrorCodes.loginAlreadyLinked:
       return Option.match(decodeLinked(failed.details), {
         onNone: () => invalid({ userId: failed.message }),
@@ -132,15 +152,7 @@ export function recordFailure(failed: ApiFailure): EmployeeRecordActionResult {
     case OrgErrorCodes.capacityConfirmationRequired:
       return Option.match(decodeImpact(failed.details), {
         onNone: () => ({ ok: false, kind: 'error', error: failed.message }),
-        onSome: ({ overbookedWeeks }) => ({
-          ok: false,
-          kind: 'confirm',
-          weeks: overbookedWeeks.map((week) => ({
-            employeeName: week.employee.fullName,
-            weekStart: week.weekStart,
-            overMinutes: week.overMinutes,
-          })),
-        }),
+        onSome: ({ reflow }) => ({ ok: false, kind: 'confirm', reflow }),
       });
     case OrgErrorCodes.versionConflict:
       return Option.match(decodeConflict(failed.details), {

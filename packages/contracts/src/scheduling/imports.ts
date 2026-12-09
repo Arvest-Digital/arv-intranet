@@ -3,7 +3,11 @@ import { IsoDate, UserRef } from '../org/values';
 import { Minutes } from './reads';
 
 // The one-time import (openapi.yaml `getImportStatus`, `importSpreadsheet`; US-11, AC-30–AC-33).
-// The spreadsheet's format is still open (PRD §8): the upload takes any file and the api reads it.
+// The upload takes any file and the api reads it as CSV, one row per allocation. Since
+// schedule-effort-allocations (AC-22) a work row gives a start date, a `Start time` (HH:MM) and an
+// `Estimate` in hours, with an optional `Title`; a work row with an `End` date (a range), an
+// `End time` (the retired daily interval) or the retired rate (`Hours` / `Per`) is a problem row.
+// Leave rows give `Start` and `End` dates only.
 
 /** A file part of a multipart form, as `hono`'s form validator hands it over (a `File`). */
 export interface UploadedFile {
@@ -67,13 +71,41 @@ export const ImportResourceWeekOver = Schema.Struct({
 });
 export type ImportResourceWeekOver = typeof ImportResourceWeekOver.Type;
 
-/** `details` of `scheduling.import_confirmation_required` (OpenAPI `ImportPreview`, AC-30). */
+/**
+ * One row of the preview as the person's queue laid it out (schedule-effort-allocations AC-22,
+ * OpenAPI `ImportPreviewRow`): work by its start (after any ripple from later rows) and its computed
+ * end, leave by its days. `endsOn` is null for work no working time could take (incomplete record).
+ */
+export const ImportPreviewRow = Schema.Struct({
+  row: Schema.Int.pipe(Schema.greaterThanOrEqualTo(1)),
+  fullName: Schema.String.pipe(Schema.maxLength(200)),
+  project: Schema.String,
+  kind: Schema.Literal('work', 'leave'),
+  startsOn: IsoDate,
+  startsAtMinute: Schema.NullOr(Schema.Int),
+  estimateMinutes: Schema.NullOr(Minutes),
+  title: Schema.NullOr(Schema.String),
+  endsOn: Schema.NullOr(IsoDate),
+  endsAtMinute: Schema.NullOr(Schema.Int),
+  /** More than one when a later row's start split it (D-06). */
+  parts: Schema.Int.pipe(Schema.greaterThanOrEqualTo(1)),
+  /** Runs past the employment end or the project's close date, or found no working time (AC-08). */
+  needsAttention: Schema.Boolean,
+});
+export type ImportPreviewRow = typeof ImportPreviewRow.Type;
+
+/**
+ * `details` of `scheduling.import_confirmation_required` (OpenAPI `ImportPreview`, AC-30). Since
+ * schedule-effort-allocations `overbookedWeeks` stays empty: the queue never overbooks (D-16).
+ * `allocationsToCreate` counts the allocations stored, split parts included.
+ */
 export const ImportPreview = Schema.Struct({
   employeeRecordsToCreate: Schema.Int.pipe(Schema.nonNegative()),
   projectsToCreate: Schema.Int.pipe(Schema.nonNegative()),
   allocationsToCreate: Schema.Int.pipe(Schema.nonNegative()),
   incompleteRecords: Schema.Int.pipe(Schema.nonNegative()),
   overbookedWeeks: Schema.Array(ImportResourceWeekOver),
+  rows: Schema.Array(ImportPreviewRow),
 });
 export type ImportPreview = typeof ImportPreview.Type;
 

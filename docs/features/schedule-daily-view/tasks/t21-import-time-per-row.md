@@ -28,6 +28,7 @@ Files: `modules/scheduling/src/domain/import-rows.ts`, `modules/scheduling/src/d
 ## Definition of Done
 
 - [ ] Import preview and commit tests accept rows with start/end times in 15-minute steps, refuse rate rows and invalid intervals with an explanation, and the import integration test selects starts_at_minute/ends_at_minute instead of the rate columns.
+- [ ] Every test T16 skipped under `itUntilT21` (16 in `import-rows.test.ts`, 7 in `import-preview.test.ts`, 3 in `import-commit.test.ts`, 4 in the api `import.test.ts`) is un-skipped and ported to time-of-day rows, and the `itUntilT21` helper is removed
 - [ ] Domain + application tests pass
 - [ ] Import integration test passes against arv_test
 - [ ] openapi `POST /scheduling/import` added via `/sdlc:api-forge schedule-daily-view --reconcile`

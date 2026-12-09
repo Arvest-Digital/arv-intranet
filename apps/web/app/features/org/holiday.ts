@@ -1,4 +1,4 @@
-import type { OverbookedWeek } from './employee-record';
+import type { ReflowPreview } from '@arv/contracts/org';
 
 /** The permission that adds and removes public holidays (AC-28); anyone signed in reads them. */
 export const MANAGE_HOLIDAY_LIST = 'org:manage-holiday-list';
@@ -18,8 +18,8 @@ export type HolidayActionResult =
       readonly fieldErrors: Partial<Record<HolidayField, string>>;
       readonly error?: string;
     }
-  /** Nothing saved: these weeks would become overbooked; resubmit with `confirm` (AC-19c, AC-27). */
-  | { readonly ok: false; readonly kind: 'confirm'; readonly weeks: ReadonlyArray<OverbookedWeek> }
+  /** Nothing saved: this much scheduled work would move; resubmit with `confirm` (AC-27, T21). */
+  | { readonly ok: false; readonly kind: 'confirm'; readonly reflow: ReflowPreview }
   | { readonly ok: false; readonly kind: 'error'; readonly error: string };
 
 export const HOLIDAY_MESSAGE = {

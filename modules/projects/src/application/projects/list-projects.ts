@@ -4,8 +4,8 @@ import type { ProjectType } from '../../domain/project';
 import { MANAGE_PROJECTS } from '../../permissions';
 import { requireAnyPermission } from '../access';
 import { type PageRequest, pageInOrder } from '../page';
-import { ProjectRepository } from '../ports';
-import { type ProjectStatus, type ProjectView, statusOn } from './views';
+import { ProjectMemberRepository, ProjectRepository } from '../ports';
+import { type ProjectListView, type ProjectStatus, statusOn } from './views';
 
 // The scheduling keys are spelled out because projects can't import scheduling (scheduling calls
 // projects). A renamed key fails closed. See TODO.md.
@@ -39,6 +39,8 @@ export interface ProjectListRequest extends PageRequest {
  * - Missing all of `PROJECT_LIST_READERS` → `PermissionDenied`, nothing read.
  * - Leave-type projects are left out unless the viewer holds one of `LEAVE_PROJECT_READERS`
  *   (AC-29); asking for `type: leave` without one is an empty page, not a refusal.
+ * - Each project carries its members' ids (own-schedule-editing T12, AC-15), read for the whole
+ *   page at once; leave projects carry none.
  */
 export const listProjects = (request: ProjectListRequest = {}) =>
   Effect.gen(function* () {
@@ -55,12 +57,18 @@ export const listProjects = (request: ProjectListRequest = {}) =>
     );
 
     const page = pageInOrder(visible, request);
+    const work = page.items.filter((project) => project.type !== 'leave').map((p) => p.id);
+    const members = yield* (yield* ProjectMemberRepository).listByProjects(work);
     return {
       ...page,
       items: page.items.map(
-        (project): ProjectView => ({
+        (project): ProjectListView => ({
           project,
           status: statusOn(project, today),
+          memberIds:
+            project.type === 'leave'
+              ? []
+              : members.filter((m) => m.projectId === project.id).map((m) => m.employeeId),
         }),
       ),
     };

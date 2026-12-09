@@ -14,7 +14,7 @@ import {
   seedUserAccessRoles,
   seedUsers,
 } from '@arv/db/testing';
-import { CapacityImpactCheck, type OverbookedWeek } from '@arv/org';
+import { type ReflowPreview, ScheduleReflowHook } from '@arv/org';
 import { orgRoutes } from '@arv/org/http';
 import { Effect, Layer } from 'effect';
 import { Hono } from 'hono';
@@ -28,9 +28,9 @@ import { api, resetDb, withDb } from '../../helpers';
 /**
  * T13 — team and public-holiday endpoints (openapi.yaml `listTeams`, `createTeam`, `updateTeam`,
  * `deleteTeam`, `listPublicHolidays`, `createPublicHoliday`, `deletePublicHoliday`; AC-19d,
- * AC-27, AC-28, api-sync-report D-5) through the real Worker. The capacity warning is checked
- * against the host's own composition with `CapacityImpactCheck` stubbed; scheduling's real
- * check is covered in `composition/ports.test.ts`.
+ * AC-27, AC-28, api-sync-report D-5) through the real Worker. The «what will move» confirmation
+ * is checked against the host's own composition with `ScheduleReflowHook` stubbed; scheduling's
+ * real hook is covered in `scheduling/event-reflow.test.ts`.
  */
 
 beforeEach(resetDb);
@@ -49,13 +49,13 @@ const request = ({ method = 'GET', token, body }: Call = {}) => {
 const call = (path: string, init: Call = {}) => api(path, request(init));
 
 /**
- * The host's authenticate + composition with org's routes, but `CapacityImpactCheck` reporting
- * `weeks` for every change (the stub merges last, so it wins over scheduling's).
+ * The host's authenticate + composition with org's routes, but `ScheduleReflowHook` reporting
+ * `moves` for every change (the stub merges last, so it wins over scheduling's).
  */
-const callWithImpact = (weeks: ReadonlyArray<OverbookedWeek>, path: string, init: Call = {}) => {
-  const stub = Layer.succeed(CapacityImpactCheck, {
-    termsChange: () => Effect.succeed(weeks),
-    holidayAdded: () => Effect.succeed(weeks),
+const callWithMoves = (moves: ReflowPreview, path: string, init: Call = {}) => {
+  const stub = Layer.succeed(ScheduleReflowHook, {
+    preview: () => Effect.succeed(moves),
+    apply: () => Effect.succeed(moves),
   });
   const app = new Hono<AppEnv>()
     .use(authenticate())
@@ -329,13 +329,11 @@ describe('public holidays (AC-27, AC-28)', () => {
     expect((await rows('public_holidays')).map((h) => h.name)).toEqual(['Last day']);
   });
 
-  it('409 org.capacity_confirmation_required when the check reports impact; saved on confirm (AC-19c)', async () => {
-    const { keeper, lead } = await setup();
-    const weeks: OverbookedWeek[] = [
-      { employeeId: lead.id, weekStart: '2026-12-28', overMinutes: 480 },
-    ];
+  it('409 org.capacity_confirmation_required naming what the holiday moves; saved on confirm (T09)', async () => {
+    const { keeper } = await setup();
+    const moves = { allocations: 4, people: 2 };
 
-    const warned = await callWithImpact(weeks, '/org/public-holidays', {
+    const warned = await callWithMoves(moves, '/org/public-holidays', {
       method: 'POST',
       token: keeper,
       body: monday,
@@ -344,24 +342,12 @@ describe('public holidays (AC-27, AC-28)', () => {
     expect(await errorOf(warned)).toEqual({
       _tag: 'ConfirmationRequired',
       code: 'org.capacity_confirmation_required',
-      message: '1 resource-week would become overbooked',
-      details: {
-        overbookedWeeks: [
-          {
-            employee: {
-              id: lead.id,
-              fullName: 'Test User 1',
-              team: expect.objectContaining({ name: 'Platform' }),
-            },
-            weekStart: '2026-12-28',
-            overMinutes: 480,
-          },
-        ],
-      },
+      message: '4 allocations of 2 people will move',
+      details: { reflow: moves },
     });
     expect(await rows('public_holidays')).toEqual([]);
 
-    const confirmed = await callWithImpact(weeks, '/org/public-holidays', {
+    const confirmed = await callWithMoves(moves, '/org/public-holidays', {
       method: 'POST',
       token: keeper,
       body: { ...monday, confirm: true },

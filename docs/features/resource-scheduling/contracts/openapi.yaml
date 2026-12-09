@@ -4,11 +4,63 @@
 #   endpoint list + shape ← PRD.md §4 user stories / §5 acceptance criteria
 # Repo conventions (.claude/rules/openapi.md → "arv-intranet deviations"): module-prefixed
 # unversioned paths, camelCase keys, envelope {error: {_tag, code, message, details?}}.
+#
+# Folded in from ../../schedule-daily-view/contracts/openapi.yaml (its api-sync D-4): stage 1 (day
+# view, per-day figures) and stage 3 (timeline reads, working-day start), as shipped.
+#
+# Folded in by schedule-effort-allocations T23 from ../../schedule-effort-allocations/contracts/openapi.yaml
+# (a delta over the schedule-daily-view one): allocations by start + estimate + title, the
+# per-person queue (save results list what moved), past changes confirmed with `confirmPast`
+# (`scheduling.past_change_needs_confirmation`, work and leave), the six reads as person rows
+# (project rows + leave row), `getGestureOutcomes` with the ripple per step, import preview rows,
+# and `reflow` on org's `CapacityImpact`. It REPLACES what it supersedes: the date-range +
+# daily-interval allocation bodies and `Allocation`, the overbooking / time-overlap confirmation on
+# work and leave saves (`AllocationImpact`, `WeekOver`, `WorkOnLeaveDays`, `TimeOverlap`,
+# `OverlapSide`), the row / bar / block read shapes and `AllocationRemoval` are gone from the
+# contract. Schedule-daily-view stage 2 (`GestureOutcomeTable` by working days with an impact per
+# position) was never built and is superseded by the effort gesture table (`GestureStepTable`); it
+# lives on only in the schedule-daily-view delta as history. Both deltas are now history; this file
+# is the contract. `x-stage` marks where a shape came from (`effort-allocations` = this fold);
+# `x-effect-schema` names the @arv/contracts schema where its name differs during the rollout.
+#
+# Folded in by working-day-lunch T07 from ../../working-day-lunch/contracts/openapi.yaml (a delta over
+# 0.2.0): every working day is one hour longer than the daily capacity (the working window = start +
+# capacity + the reserve hour, owned by org, cut at 24:00 in scheduling); `DayCell.workingHours`
+# (additive); overbooking judged above the window (its open question 1, ruled C2). That delta is now
+# history; this file is the contract.
+#
+# Folded in by own-schedule-editing T11 from ../../own-schedule-editing/contracts/openapi.yaml (a
+# delta over 0.2.0, rebased on 0.3.0): employees write their own work allocations (its ADR-0001,
+# owner-or-planner on the write paths); project membership in projects (its ADR-0002, the member
+# routes); the own reads carry what the viewer may edit (`canEdit`, `projectOptions`); `memberIds`
+# on each `listProjects` item (its T12); org's employee directory for the members dialog (its open
+# question 8, ruled (a), T07). That delta is now history; this file is the contract.
+#
+# Changelog (`info.version`):
+#   0.4.0 (2026-12-05) — the own-schedule-editing fold above (T11, additive): `MySchedule`,
+#     `MyDayView` and `MyTimeline` gain the required `canEdit` and `projectOptions` (`ProjectOption`);
+#     `createAllocation`, `updateAllocation`, `removeAllocation`, `getGestureOutcomes` and
+#     `getLayoutPreview` also accept the employee on their own work (`403 scheduling.missing_permission`
+#     otherwise, one answer for foreign, missing and leave); new `listProjectMembers`,
+#     `addProjectMember`, `removeProjectMember` (`projects.member_not_found`); `listProjects` items
+#     are `ProjectListItem` (+ `memberIds`); new `listEmployeeDirectory` (`EmployeeDirectory`).
+#   0.3.0 (2026-12-05) — the working-day-lunch fold above (T07, additive): `DayCell.workingHours`,
+#     required, on the day view, own day view, timeline and own timeline. Same shape, new meaning:
+#     `TimelinePersonRow.workingHours` / `freeTime`, `EmployeeRecord.workingDayEndMinute` and the
+#     org rule `working_day_ends_after_midnight` count the reserve hour; `CellState` `overbooked`,
+#     `BoardCell.overbookedDays` / `daysOver` and `DayOver.overMinutes` are judged against the window
+#     (capacity + reserve), not the capacity. Examples moved to 09:00–18:00.
+#   0.2.0 (2026-12-03) — the schedule-effort-allocations fold above (T23, not additive: no production
+#     data, its ADR-0002); `DayViewPersonRow.workingDayStartMinute` (its T17); `getGestureOutcomes`
+#     serves leave on the `quarter` scale over 7 days each side of the day (its ADR-0003 «Leave on
+#     the timeline», T25); `getLayoutPreview` and `LayoutPreview`, the form's computed end before
+#     saving (its AC-01, T27).
+#   0.1.0 — derived by api-forge; the schedule-daily-view stages 1 and 3 folded in.
 openapi: 3.1.0
 
 info:
   title: Resource scheduling API
-  version: 0.1.0
+  version: 0.4.0
   description: |
     Planning who works on what lives in a spreadsheet and in tracker tickets, with no combined view
     per person, so the people who plan cannot answer «who is free in the next 2 weeks?» without a
@@ -23,14 +75,73 @@ info:
     list, history, import). Hours travel as integer **minutes** (ADR-0009); computed figures may carry
     a fraction of a minute and are rounded to the nearest half hour only for display (PRD §6).
 
-    **Warn-then-confirm (ADR-0010).** Saves with consequences answer an unconfirmed request with
-    `409 ConfirmationRequired` and the impact in `details`. The client re-sends the **same** request
-    with `confirm: true`, and the server recomputes everything on fresh data.
+    **Start + estimate and the queue (schedule-effort-allocations D-01–D-06, D-18).** A work
+    allocation is booked by a **start** (date + minute of day, 15-minute step) and an **estimate**
+    (minutes, 15-minute step), with an optional **title**; there is no end date and no daily
+    interval. The estimate is laid out back-to-back over the person's working time — skipping
+    non-working time and days, public holidays and leave — and stored as per-day pieces.
+    Working time is the **working window**: working-day start + daily capacity + a reserve hour
+    (working-day-lunch ADR-0001; 09:00–18:00 for 40 h over 5 days), so a full day holds 9 h of work
+    against 8 h of capacity. Capacity, load figures and free hours stay the contract hours. A person's
+    work allocations form a **queue** that never overlaps: a new start inside another allocation
+    splits it, and the contiguous chain behind a change moves (growth uses up a gap first;
+    shrinking or removing pulls the chain back). Every save answers with the saved allocation and
+    **every other allocation it moved**.
 
-    **Redaction (SAD §8).** Leave type becomes «away» (`project: null`, `away: true`) unless the
-    viewer holds `scheduling:see-leave-reasons` or is the resource. The employment end date,
-    allocations after it and needing-attention marks are visible only to holders of
-    `org:manage-employee-records` or `scheduling:edit-allocations`. Hidden fields are never sent.
+    **Leave and recalculation (D-07, D-08, D-11, D-17).** Leave stays a whole-day date range and is
+    a fixed anchor: work flows around it. Booking, changing or removing leave, a public holiday, new
+    contract hours, working days or working-day start, an employment end or a project close
+    recalculate the stored layouts **from today on**, keeping each estimate and moving its end. A
+    span pushed past the employment end or the project close date is saved and the part past the
+    limit is marked needs attention; setting an employment end or closing a project trims it.
+
+    **Confirmation (ADR-0010; D-09, D-10, D-16).** There is **no overbooking or time-overlap
+    confirmation on work or leave saves** any more. A save that touches days before today — work or
+    leave — answers `409 ConfirmationRequired` with `scheduling.past_change_needs_confirmation`,
+    listing every allocation it would move (the past ripples too), until re-sent with
+    `confirmPast: true`. Org saves that would move allocations (a new public holiday, changed
+    employee terms) answer `org.capacity_confirmation_required` with what would move (`reflow`)
+    until re-sent with `confirm: true`; closing a project answers
+    `projects.closing_confirmation_required`. In every case the client re-sends the **same**
+    request with the flag set, and the server recomputes everything on fresh data. Load figures,
+    overbooked cells and needs-attention marks stay on the reads. A day with capacity is overbooked
+    only above its window (capacity + the reserve hour), a leave day or a day without capacity with
+    any work; a week above its capacity + the reserve hour per day with capacity (leave days add
+    none), or when it holds an overbooked day (working-day-lunch, open question 1 ruled C2).
+
+    **Who writes (own-schedule-editing ADR-0001, ADR-0002).** Planners (`scheduling:edit-allocations`)
+    write everyone's work and leave. An employee without it writes **their own work allocations**:
+    the allocation's employee is the record linked to their login. On `createAllocation`,
+    `updateAllocation`, `removeAllocation`, `getGestureOutcomes` and `getLayoutPreview`, for such a
+    caller:
+    - a login linked to no employee record → `403 scheduling.missing_permission`;
+    - change, remove, gesture outcomes and the preview of a change: the allocation must be their own
+      **work**. A foreign, missing or leave allocation, or one wholly after an employment end they
+      may not see, answers `403 scheduling.missing_permission`, the same for each and before any
+      version, rule or past check, so the answer never reveals whether it exists;
+    - create and its preview: only for themselves, only on a project they are a **member** of
+      (membership gates creation only). Otherwise `403`, nothing written. Holders of
+      `projects:manage-projects` record membership on `/projects/{projectId}/members`; it starts
+      empty;
+    - `bookLeave` and the import stay planner-only.
+    Everything else is the planner's path: same bodies, past confirmation, version conflicts and
+    rules. The own reads say what the viewer may edit (`canEdit`, `projectOptions`).
+
+    **Redaction (SAD §8).** Leave type becomes «away» (`project: null`) unless the viewer holds
+    `scheduling:see-leave-reasons` or is the resource. The employment end date, allocations after
+    it and needing-attention marks are visible only to holders of `org:manage-employee-records` or
+    `scheduling:edit-allocations`; for other viewers a bar's span, estimate and pieces stop at the
+    hidden end. Hidden fields are never sent. An owner without those permissions sees on the write
+    paths what their own schedule shows: no date after their employment end (gesture positions
+    starting after it are left out; ends and the moves in `shifted` / `affected` are cut there), no
+    `overflow.pastEmploymentEnd: true`, no `lastBookableDate` on an `outside_employment_period`
+    refusal, and the saved allocation as `getAllocation` would redact it.
+
+    **Views (schedule-daily-view ADR-0005; schedule-effort-allocations D-15).** The weekly board, the
+    day view (1–4 weeks by day) and the one-day timeline (with working hours and free time) are
+    dedicated reads. Under each person: a summary (week or day figures), then one row per project
+    with allocations in the window, then the leave row. Drag and resize fetch an outcome table per
+    gesture and view scale (`getGestureOutcomes`), then save through `updateAllocation`.
 
 servers:
   - url: https://api.internal
@@ -81,6 +192,10 @@ paths:
         AC-19a. Requires `org:manage-employee-records` (AC-22). A record without contract hours or a
         start date is saved as an incomplete record (AC-06). Working days default to Monday–Friday.
         A new record has no allocations, so there is no capacity check and no `confirm`.
+        `workingDayStartMinute` (schedule-daily-view S3, AC-27) defaults to 540 (09:00) in the org
+        domain; the column has no DB default. A working window (start + daily capacity + the
+        reserve hour, working-day-lunch AC-10) ending after 24:00 answers
+        `org.invalid_employee_record` with `working_day_ends_after_midnight` (AC-27b).
       operationId: createEmployeeRecord
       requestBody:
         required: true
@@ -99,13 +214,16 @@ paths:
                 created: { $ref: "#/components/examples/EmployeeRecord" }
         "400":
           description: |
-            `platform.validation_failed` (contract hours 0 or above 60 h, no working day — AC-20) or
-            `org.invalid_employee_record` (end date before start date — AC-20).
+            `platform.validation_failed` (contract hours 0 or above 60 h, no working day — AC-20; a
+            working-day start off its 15-minute step) or `org.invalid_employee_record` (end date
+            before start date — AC-20; the working window ending after 24:00 — schedule-daily-view AC-27b,
+            working-day-lunch AC-10).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
               examples:
                 invalid: { $ref: "#/components/examples/InvalidEmployeeRecord" }
+                badStart: { $ref: "#/components/examples/InvalidWorkingDayStart" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403":
           description: Missing `org:manage-employee-records` (AC-22)
@@ -160,10 +278,16 @@ paths:
       description: |
         AC-19, AC-19a, AC-19b, AC-19c, AC-20, AC-21, AC-22 (flow 9). Requires
         `org:manage-employee-records`. Sends the `version` the form was opened at (optimistic
-        concurrency, SAD §8). A change to contract hours or working days that would overbook any
-        coming week answers `org.capacity_confirmation_required` until re-sent with `confirm: true`
-        (AC-19c); allocations do not change and no allocation history is written. Setting an end
-        date before existing allocations keeps them and marks them needing attention (AC-21).
+        concurrency, SAD §8). From schedule-effort-allocations (T09; D-07, D-08, D-17): a change to
+        contract hours, working days, working-day start or the employment end that would move
+        allocations answers `org.capacity_confirmation_required` with `reflow` («N allocations of M
+        people will move») until re-sent with `confirm: true`; the save
+        then recalculates the person's work from today on (history `reflowed`), and a new
+        employment end trims work running past it (history `trimmed`). Nothing in the past moves.
+        The working window (start + daily capacity + the reserve hour, working-day-lunch AC-10)
+        must end by 24:00; this is checked only when the start, contract hours or working days
+        change, so a record already ending after 24:00 — including one saved before the reserve
+        hour — still takes unrelated edits (AC-27b; working-day-lunch open question 3).
       operationId: updateEmployeeRecord
       requestBody:
         required: true
@@ -181,12 +305,13 @@ paths:
               examples:
                 saved: { $ref: "#/components/examples/EmployeeRecord" }
         "400":
-          description: "`platform.validation_failed` or `org.invalid_employee_record` (AC-20)"
+          description: "`platform.validation_failed` or `org.invalid_employee_record` (AC-20; schedule-daily-view AC-27b)"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
               examples:
                 invalid: { $ref: "#/components/examples/InvalidEmployeeRecord" }
+                badStart: { $ref: "#/components/examples/InvalidWorkingDayStart" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403":
           description: Missing `org:manage-employee-records` (AC-22)
@@ -213,6 +338,36 @@ paths:
                 linked: { $ref: "#/components/examples/LoginAlreadyLinked" }
                 versionConflict: { $ref: "#/components/examples/EmployeeRecordVersionConflict" }
                 confirm: { $ref: "#/components/examples/CapacityConfirmationRequired" }
+
+  # ───────────── org: employee directory (own-schedule-editing open question 8; folded by its T11) ─────────────
+  /org/employee-directory:
+    get:
+      tags: [org]
+      summary: Every employee as id, name and team
+      description: |
+        own-schedule-editing T07 (its open question 8, ruled (a) on 2026-12-05). The employee picker
+        and the member names of the project members dialog. Every employee record, former ones
+        included (a member keeps a name), ordered by full name ignoring case. Carries no employment
+        dates, contract or login, so nothing is redacted. Not paged: records number in the hundreds.
+        Requires `org:manage-employee-records`, `projects:manage-projects` or
+        `scheduling:edit-allocations`; a refusal names `org:manage-employee-records`.
+      operationId: listEmployeeDirectory
+      responses:
+        "200":
+          description: The directory
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EmployeeDirectory" }
+              examples:
+                directory: { $ref: "#/components/examples/EmployeeDirectory" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: None of the three reader permissions
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                forbidden: { $ref: "#/components/examples/ForbiddenManageEmployeeRecords" }
 
   # ───────────────────────────── org: teams (US-07, AC-19d) ─────────────────────────────
   /org/teams:
@@ -378,9 +533,11 @@ paths:
       tags: [org]
       summary: Add a public holiday
       description: |
-        AC-27, AC-19c, AC-28 (flow 12). Requires `org:manage-holiday-list`. If the holiday would
-        push any resource's week over capacity, answers `org.capacity_confirmation_required` until
-        re-sent with `confirm: true`. Allocations do not change.
+        AC-27, AC-19c, AC-28 (flow 12). Requires `org:manage-holiday-list`. From
+        schedule-effort-allocations (T09; D-07, D-08): if the holiday would move any allocation,
+        answers `org.capacity_confirmation_required` with `reflow` (counts only, so no employment
+        end is revealed) until re-sent with `confirm: true`; the save then
+        recalculates the affected work from today on (history `reflowed`).
       operationId: createPublicHoliday
       requestBody:
         required: true
@@ -421,7 +578,7 @@ paths:
     delete:
       tags: [org]
       summary: Remove a public holiday
-      description: US-09, AC-28 (flow 12). Requires `org:manage-holiday-list`. A removal only adds capacity, so no confirmation.
+      description: US-09, AC-28 (flow 12). Requires `org:manage-holiday-list`. A removal only adds capacity, so no confirmation; the affected work is recalculated from today on and pulled into the freed day (schedule-effort-allocations D-07, T09).
       operationId: deletePublicHoliday
       responses:
         "204":
@@ -451,7 +608,10 @@ paths:
         Requires `scheduling:view-whole-board`, `scheduling:edit-allocations` or
         `projects:manage-projects`. Leave-type projects are left out unless the viewer holds
         `scheduling:see-leave-reasons`, `scheduling:edit-allocations` (chooses the leave type when
-        booking) or `projects:manage-projects` (AC-29).
+        booking) or `projects:manage-projects` (AC-29). Each item carries `memberIds`, its members'
+        employee ids in the order they were added (own-schedule-editing T12, AC-15); leave projects
+        carry none. The board and day view by project draw a member only when their id is a row of
+        the board read, so the board's redaction, employment window and team filter apply to them.
       operationId: listProjects
       parameters:
         - in: query
@@ -571,16 +731,104 @@ paths:
                 closed: { $ref: "#/components/examples/ProjectAlreadyClosed" }
                 confirm: { $ref: "#/components/examples/ClosingConfirmationRequired" }
 
+  # ───────────── projects: members (own-schedule-editing AC-11, ADR-0002; folded by its T11) ─────────────
+  /projects/{projectId}/members:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [projects]
+      summary: The project's members
+      description: |
+        own-schedule-editing AC-11. Every member of the project, ordered by when they were added.
+        Ids only: the names come from `listEmployeeDirectory` (its open question 8, ruling (a)). Not
+        paged: a project's team is a bounded sub-collection. Requires `projects:manage-projects` or
+        `scheduling:edit-allocations` (read-only, its open question 1).
+      operationId: listProjectMembers
+      responses:
+        "200":
+          description: The members
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectMemberList" }
+              examples:
+                members: { $ref: "#/components/examples/ProjectMemberList" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/ProjectsForbidden" }
+        "404": { $ref: "#/components/responses/ProjectNotFound" }
+    post:
+      tags: [projects]
+      summary: Add a member to the project
+      description: |
+        own-schedule-editing AC-11, ADR-0002. Requires `projects:manage-projects`. The employee id
+        isn't checked against org: an unknown id never matches an actor, so it grants nothing. A
+        closed project still takes members. Adding someone who already is a member writes nothing
+        and answers `201` with the stored member (its original `addedAt` and `addedBy`).
+      operationId: addProjectMember
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AddProjectMember" }
+      responses:
+        "201":
+          description: The member (new, or the stored one)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectMember" }
+              examples:
+                member: { $ref: "#/components/examples/ProjectMember" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/ProjectsForbidden" }
+        "404": { $ref: "#/components/responses/ProjectNotFound" }
+
+  /projects/{projectId}/members/{employeeId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - in: path
+        name: employeeId
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [projects]
+      summary: Remove a member from the project
+      description: |
+        own-schedule-editing AC-11. Requires `projects:manage-projects`. Answers the removed member.
+        Their allocations stay as they are: membership gates creation only (its D-04).
+      operationId: removeProjectMember
+      responses:
+        "200":
+          description: The removed member
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectMember" }
+              examples:
+                member: { $ref: "#/components/examples/ProjectMember" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/ProjectsForbidden" }
+        "404":
+          description: "`projects.project_not_found`, or `projects.member_not_found`: the employee isn't a member of the project"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                notAMember: { $ref: "#/components/examples/MemberNotFound" }
+
   # ───────────────────────────── scheduling: read views (US-01, US-02, US-06) ─────────────────────────────
   /scheduling/board:
     get:
       tags: [scheduling]
-      summary: Schedule board for a week window
+      x-stage: effort-allocations (person rows)
+      summary: Schedule board for a week window — person rows with project rows and leave
       description: |
-        AC-01, AC-02, AC-03, AC-06, AC-12b, AC-21b, AC-22, AC-29 (critical flow 3, ADR-0002).
-        Requires `scheduling:view-whole-board` or `scheduling:edit-allocations`. One row per
-        resource whose employment period overlaps the window, one cell per ISO week. The window may
-        start up to 12 months back (view only) and end up to 52 weeks ahead. Redaction is applied
+        AC-01, AC-02, AC-03, AC-06, AC-12b, AC-21b, AC-22, AC-29 (critical flow 3, ADR-0002);
+        schedule-effort-allocations D-15, AC-08, AC-14, AC-16, AC-21. Requires
+        `scheduling:view-whole-board` or `scheduling:edit-allocations`. One person row per resource
+        whose employment period overlaps the window: one cell per ISO week as the summary, then one
+        row per project with work in the window (its bars by start + estimate), then the leave row.
+        The window may start up to 12 months back and end up to 52 weeks ahead. Redaction is applied
         per viewer before the response is built.
       operationId: getBoard
       parameters:
@@ -669,10 +917,14 @@ paths:
   /scheduling/my-schedule:
     get:
       tags: [scheduling]
-      summary: The signed-in resource's own schedule
+      x-stage: effort-allocations (project rows + leave) · own-schedule-editing (editing context)
+      summary: The signed-in resource's own schedule, with what they may edit
       description: |
-        AC-17, AC-18, AC-29 (flow 8). Any signed-in user whose login is linked to an employee
-        record. Read only; the resource always sees their own leave type.
+        AC-17, AC-18, AC-29 (flow 8); schedule-effort-allocations AC-15; own-schedule-editing AC-03,
+        AC-12, AC-13. Any signed-in user whose login is linked to an employee record. The own week
+        cells, then the own project rows and leave; the resource always sees their own leave type.
+        `canEdit` and `projectOptions` say what they may edit (info «Who writes»). A login linked to
+        no employee record answers 404, with nothing to edit (own-schedule-editing AC-13).
       operationId: getMySchedule
       parameters:
         - $ref: "#/components/parameters/WindowFrom"
@@ -701,53 +953,234 @@ paths:
               examples:
                 notResource: { $ref: "#/components/examples/NotAResource" }
 
+  # ───────────── scheduling: day view (schedule-daily-view S1, folded from its delta contract) ─────────────
+  /scheduling/day-view:
+    get:
+      tags: [scheduling]
+      x-stage: S1 (schedule-daily-view) · effort-allocations (person rows) · working-day-lunch (`DayCell.workingHours`)
+      summary: Day view of the board for one to four weeks — person rows with project rows and leave
+      description: |
+        schedule-daily-view US-01; AC-01 to AC-05; schedule-effort-allocations D-15, AC-14. Requires
+        `scheduling:view-whole-board` or `scheduling:edit-allocations`. One person row per resource
+        whose employment period overlaps the window: one cell per day and one figure per ISO week as
+        the summary, then the project rows (bars with their per-day pieces) and the leave row. Same
+        window limits as the board. A `weeks` outside 1–4 or a window outside the limits answers
+        `scheduling.window_out_of_range` (AC-03), not `platform.validation_failed`.
+      operationId: getDayView
+      parameters:
+        - $ref: "#/components/parameters/WindowFrom"
+        - $ref: "#/components/parameters/DayWindowWeeks"
+        - in: query
+          name: teamId
+          description: Narrow to resources in this team
+          schema: { type: string, format: uuid }
+        - in: query
+          name: projectId
+          description: Narrow to resources with an allocation to this project in the window
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The day-view window
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DayView" }
+              examples:
+                dayView: { $ref: "#/components/examples/DayView" }
+        "400":
+          description: "`scheduling.window_out_of_range` (AC-03) or `platform.validation_failed` (malformed date or id)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                outOfRange: { $ref: "#/components/examples/DayWindowOutOfRange" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: Neither view-whole-board nor edit-allocations; the web then offers the viewer's own day view
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                forbidden: { $ref: "#/components/examples/ForbiddenViewWholeBoard" }
+
+  /scheduling/my-schedule/day-view:
+    get:
+      tags: [scheduling]
+      x-stage: S1 (schedule-daily-view) · effort-allocations (person row) · working-day-lunch (`DayCell.workingHours`)
+      summary: The signed-in resource's own schedule by day
+      description: |
+        schedule-daily-view US-04; AC-04, AC-07, AC-12; schedule-effort-allocations AC-15. Any
+        signed-in user whose login is linked to an employee record. The own person row
+        (`DayViewPersonRow`), with `canEdit` and `projectOptions` (own-schedule-editing AC-03,
+        AC-12, AC-13); the resource always sees their own leave type and overbooked days. Same
+        window limits as the day view.
+      operationId: getMyDayView
+      parameters:
+        - $ref: "#/components/parameters/WindowFrom"
+        - $ref: "#/components/parameters/DayWindowWeeks"
+      responses:
+        "200":
+          description: Own days against daily capacity
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyDayView" }
+              examples:
+                mine: { $ref: "#/components/examples/MyDayView" }
+        "400":
+          description: "`scheduling.window_out_of_range` or `platform.validation_failed`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                outOfRange: { $ref: "#/components/examples/DayWindowOutOfRange" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404":
+          description: "`scheduling.not_a_resource` — the login is not linked to an employee record"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                notResource: { $ref: "#/components/examples/NotAResource" }
+
+  # ───────────── scheduling: timeline (schedule-daily-view S3, folded from its delta contract) ─────────────
+  /scheduling/timeline:
+    get:
+      tags: [scheduling]
+      x-stage: S3 (schedule-daily-view) · effort-allocations (person rows; no blocks or overlaps) · working-day-lunch (window)
+      summary: One day of the board on a time-of-day axis — person rows with project rows and leave
+      description: |
+        schedule-daily-view US-08; AC-21, AC-22, AC-29 (flow 10; ADR-0005); schedule-effort-allocations
+        D-15, AC-14. Requires `scheduling:view-whole-board` or `scheduling:edit-allocations`. Always
+        grouped by resource; the same rows and filters as the day view. Each person row carries the
+        day's figure, working hours (the window: start + capacity + the reserve hour) and free
+        time, then the project rows (work at its times, as the
+        bars' pieces of that day) and the leave row. Work never overlaps under the queue (D-04), so
+        the former `blocks` and `overlaps` are gone. `date` must lie within 12 months back and 52
+        weeks ahead, else `scheduling.window_out_of_range`. The axis is drawn by the web from the
+        pieces and working hours; the server sends no axis. After an employment end hidden from the
+        viewer the row has no working hours and the bars stop at it (AC-29).
+      operationId: getTimeline
+      parameters:
+        - $ref: "#/components/parameters/TimelineDate"
+        - in: query
+          name: teamId
+          description: Narrow to resources in this team
+          schema: { type: string, format: uuid }
+        - in: query
+          name: projectId
+          description: Narrow to resources with an allocation to this project on the day
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The one-day timeline
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Timeline" }
+              examples:
+                timeline: { $ref: "#/components/examples/Timeline" }
+        "400":
+          description: "`scheduling.window_out_of_range` (date outside the limits) or `platform.validation_failed` (missing or malformed date or id)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                outOfRange: { $ref: "#/components/examples/DayWindowOutOfRange" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: Neither view-whole-board nor edit-allocations; the web then offers the own timeline
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                forbidden: { $ref: "#/components/examples/ForbiddenViewWholeBoard" }
+
+  /scheduling/my-schedule/timeline:
+    get:
+      tags: [scheduling]
+      x-stage: S3 (schedule-daily-view) · effort-allocations (person row) · working-day-lunch (window)
+      summary: One day of the signed-in resource's own schedule on a time-of-day axis
+      description: |
+        schedule-daily-view US-08; AC-29, AC-30 (flow 10, branch «the user lacks view-whole-board»);
+        schedule-effort-allocations AC-15. Any signed-in user whose login is linked to an employee
+        record. The own `TimelinePersonRow`, with `canEdit` and `projectOptions` (own-schedule-editing
+        AC-03, AC-12, AC-13); own leave type and overbooking are shown.
+        The phone's vertical list is a rendering of the same row.
+        Same date limits as the timeline.
+      operationId: getMyTimeline
+      parameters:
+        - $ref: "#/components/parameters/TimelineDate"
+      responses:
+        "200":
+          description: Own day on the time axis
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyTimeline" }
+              examples:
+                mine: { $ref: "#/components/examples/MyTimeline" }
+        "400":
+          description: "`scheduling.window_out_of_range` or `platform.validation_failed`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                outOfRange: { $ref: "#/components/examples/DayWindowOutOfRange" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404":
+          description: "`scheduling.not_a_resource` — the login is not linked to an employee record"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                notResource: { $ref: "#/components/examples/NotAResource" }
+
   # ───────────────────────────── scheduling: allocations (US-03, US-04, US-05) ─────────────────────────────
   /scheduling/allocations:
     post:
       tags: [scheduling]
-      summary: Create a work allocation
+      x-stage: effort-allocations (start + estimate replaces the date range and daily interval)
+      summary: Create a work allocation from a start and an estimate
       description: |
-        AC-07, AC-08, AC-09, AC-09b, AC-10, AC-11, AC-12, AC-13, AC-14 (critical flow 1). Requires
-        `scheduling:edit-allocations`, checked on this request (AC-14). Hours are a rate per day or
-        per week, spread over the resource's working days and skipping public holidays (AC-08). A
-        save that overbooks answers `scheduling.overbooking_confirmation_required` until re-sent with
-        `confirm: true` (AC-10).
+        AC-08, AC-11, AC-12, AC-13, AC-14 (critical flow 1); schedule-effort-allocations AC-01,
+        AC-03–AC-06, AC-16, AC-18; own-schedule-editing AC-03, AC-04. Requires
+        `scheduling:edit-allocations`, checked on this request (AC-14), or `employeeId` is the
+        caller's own record and the caller is a member of `projectId` (info «Who writes»). The body is a start (date + minute of day) and an estimate in minutes, both on a
+        15-minute step, with an optional title (D-01, D-18); the end is computed by laying the
+        estimate out over the person's working time (D-02). The person's queue never overlaps: a
+        start inside another allocation splits it (D-06) and the contiguous chain behind moves
+        (D-04, D-05). The answer is the saved allocation and every other allocation the save moved
+        (`AllocationSaveResult`). There is **no** overbooking or time-overlap confirmation (D-16,
+        AC-18). A save that touches days before today answers
+        `scheduling.past_change_needs_confirmation` with every allocation that would move, until
+        re-sent with `confirmPast: true` (D-09, D-10, AC-06). A span running past the employment end
+        or the project close date is saved and marked needs attention (D-17, AC-08); only the start
+        must lie inside the employment period and on or before the close date.
       operationId: createAllocation
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/AllocationCreate" }
+            schema: { $ref: "#/components/schemas/AllocationTerms" }
             examples:
-              twentyPerWeek: { $ref: "#/components/examples/AllocationCreate" }
+              ac01: { $ref: "#/components/examples/AllocationTerms" }
       responses:
         "201":
-          description: Created
+          description: Saved, with every other allocation the queue moved or split
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Allocation" }
+              schema: { $ref: "#/components/schemas/AllocationSaveResult" }
               examples:
-                created: { $ref: "#/components/examples/Allocation" }
+                saved: { $ref: "#/components/examples/AllocationSaveResult" }
         "400":
           description: |
-            `platform.validation_failed`, `scheduling.invalid_allocation` (AC-09),
-            `scheduling.past_not_rewritable` (AC-09b), `scheduling.outside_employment_period` (AC-13)
-            or `scheduling.past_project_close_date`.
+            `platform.validation_failed`, `scheduling.invalid_allocation` (off-step start or
+            estimate, work on a leave-type project), `scheduling.outside_employment_period` (AC-13)
+            or `scheduling.past_project_close_date`; details `AllocationTermsRuleViolations`.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
               examples:
-                invalid: { $ref: "#/components/examples/InvalidAllocation" }
-                outside: { $ref: "#/components/examples/OutsideEmploymentPeriod" }
-                past: { $ref: "#/components/examples/PastNotRewritable" }
+                offStep: { $ref: "#/components/examples/EstimateOffQuarterHour" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403":
-          description: Missing `scheduling:edit-allocations` (AC-12, AC-14)
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ApiErrorBody" }
-              examples:
-                forbidden: { $ref: "#/components/examples/ForbiddenEditAllocations" }
+        "403": { $ref: "#/components/responses/OwnerForbidden" }
         "404":
           description: "`scheduling.employee_record_not_found` or `scheduling.project_not_found`"
           content:
@@ -756,36 +1189,44 @@ paths:
               examples:
                 notFound: { $ref: "#/components/examples/SchedulingProjectNotFound" }
         "409":
-          description: "`scheduling.project_closed` (AC-11) or `scheduling.overbooking_confirmation_required` (AC-10)"
+          description: "`scheduling.project_closed` (AC-11) or `scheduling.past_change_needs_confirmation` (schedule-effort-allocations AC-06)"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
               examples:
                 closed: { $ref: "#/components/examples/SchedulingProjectClosed" }
-                confirm: { $ref: "#/components/examples/OverbookingConfirmationRequired" }
+                past: { $ref: "#/components/examples/PastChangeNeedsConfirmation" }
 
   /scheduling/allocations/{allocationId}:
     parameters:
       - $ref: "#/components/parameters/AllocationId"
     get:
       tags: [scheduling]
-      summary: Get an allocation
+      x-stage: effort-allocations
+      summary: Get an allocation — work by start + estimate, leave by whole days
       description: |
         US-05, AC-07, AC-07b, AC-12b. Requires `scheduling:view-whole-board` or
-        `scheduling:edit-allocations`. Carries the `version` the edit form must send back, and who
-        last changed it and when.
+        `scheduling:edit-allocations`, or being the allocation's owner: the employee linked to the
+        caller's login (own-schedule-editing AC-09, ADR-0001), work or leave, redacted as on their
+        own schedule. For anyone else a foreign, unknown or removed id answers `403
+        scheduling.missing_permission`, never 404, so the answer doesn't reveal it exists; an owner
+        without board permissions gets the same for one wholly after an employment end they may not
+        see. Answers `AllocationDetail`, told apart by `away`: work by its
+        start, computed end, estimate, title and laid-out days; leave by its first and last day.
+        Carries the `version` the edit form must send back, and who last changed it and when.
+        Redaction as on the board (AC-22, AC-29; schedule-effort-allocations AC-21).
       operationId: getAllocation
       responses:
         "200":
           description: The allocation
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Allocation" }
+              schema: { $ref: "#/components/schemas/AllocationDetail" }
               examples:
-                allocation: { $ref: "#/components/examples/Allocation" }
+                work: { $ref: "#/components/examples/WorkAllocationDetail" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403":
-          description: Neither view-whole-board nor edit-allocations
+          description: Neither view-whole-board nor edit-allocations, and not the owner (or a foreign, unknown or hidden id for an owner)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
@@ -800,13 +1241,22 @@ paths:
                 notFound: { $ref: "#/components/examples/AllocationNotFound" }
     patch:
       tags: [scheduling]
-      summary: Change an allocation from today
+      x-stage: effort-allocations (start + estimate + title; the gesture drop)
+      summary: Change a work allocation's start, estimate or title, or a leave's days
       description: |
-        AC-07b, AC-09, AC-09b, AC-10, AC-11, AC-12, AC-13, AC-15, AC-21b (flow 5). Requires
-        `scheduling:edit-allocations`. Sends the `version` it was opened at. The change applies only
-        from today: the current segment ends yesterday and a new one starts today (ADR-0008). A
-        start date can change only while it is today or later. For a leave allocation only the
-        dates change. Growing hours run the overbooking confirmation of AC-10.
+        AC-07b, AC-11, AC-12, AC-13 (flow 5); schedule-effort-allocations AC-05, AC-06, AC-09, AC-10,
+        AC-16, AC-17, AC-18, AC-20; own-schedule-editing AC-01, AC-02, AC-06–AC-08. Requires
+        `scheduling:edit-allocations`, or the allocation is the caller's own work (info «Who
+        writes»; a foreign, missing or leave allocation → 403 before the version check). Sends the `version` it
+        was opened at; a gesture drop sends the version the bar showed (AC-17). Fields left out keep
+        their value; `title: null` clears the title. Work takes `startsOn`, `startsAtMinute`,
+        `estimateMinutes` and `title`, and the queue ripples and splits as on create (D-04–D-06);
+        an `endsOn` sent for work is refused (`end_date_on_work`), since its end is computed. Leave
+        takes `startsOn` and `endsOn` only (whole days, D-11): a start time, estimate or title sent
+        for leave is refused as `scheduling.invalid_allocation` with `interval_on_leave`, and the
+        person's work reflows around the new days. Any change — work or leave — that touches days
+        before today answers `scheduling.past_change_needs_confirmation` until re-sent with
+        `confirmPast: true` (D-09, AC-06). No overbooking confirmation (D-16).
       operationId: updateAllocation
       requestBody:
         required: true
@@ -814,34 +1264,29 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/AllocationChange" }
             examples:
-              tenPerWeek: { $ref: "#/components/examples/AllocationChange" }
+              resize: { $ref: "#/components/examples/AllocationChange" }
       responses:
         "200":
-          description: Saved
+          description: Saved, with every other allocation the change moved
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Allocation" }
+              schema: { $ref: "#/components/schemas/AllocationSaveResult" }
               examples:
-                saved: { $ref: "#/components/examples/AllocationChanged" }
+                saved: { $ref: "#/components/examples/AllocationSaveResult" }
         "400":
           description: |
             `platform.validation_failed`, `scheduling.invalid_allocation`,
-            `scheduling.past_not_rewritable`, `scheduling.outside_employment_period` (AC-13, AC-21b)
-            or `scheduling.past_project_close_date`.
+            `scheduling.outside_employment_period` (AC-13, AC-21b) or
+            `scheduling.past_project_close_date`. Work: details `AllocationTermsRuleViolations`;
+            leave: `RuleViolations`.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
               examples:
-                past: { $ref: "#/components/examples/PastNotRewritable" }
+                offStep: { $ref: "#/components/examples/EstimateOffQuarterHour" }
                 outside: { $ref: "#/components/examples/OutsideEmploymentPeriod" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403":
-          description: Missing `scheduling:edit-allocations` (AC-12, AC-14)
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ApiErrorBody" }
-              examples:
-                forbidden: { $ref: "#/components/examples/ForbiddenEditAllocations" }
+        "403": { $ref: "#/components/responses/OwnerForbidden" }
         "404":
           description: "`scheduling.allocation_not_found`"
           content:
@@ -851,23 +1296,28 @@ paths:
                 notFound: { $ref: "#/components/examples/AllocationNotFound" }
         "409":
           description: |
-            `scheduling.project_closed` (AC-11), `scheduling.version_conflict` (AC-07b — current
-            values and who changed them) or `scheduling.overbooking_confirmation_required` (AC-10).
+            `scheduling.project_closed` (AC-11), `scheduling.version_conflict` (AC-07b,
+            schedule-effort-allocations AC-17 — current values and who changed them) or
+            `scheduling.past_change_needs_confirmation` (AC-06).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
               examples:
                 closed: { $ref: "#/components/examples/SchedulingProjectClosed" }
                 versionConflict: { $ref: "#/components/examples/AllocationVersionConflict" }
-                confirm: { $ref: "#/components/examples/OverbookingConfirmationRequired" }
+                past: { $ref: "#/components/examples/PastChangeNeedsConfirmation" }
     delete:
       tags: [scheduling]
-      summary: Remove an allocation from today
+      x-stage: effort-allocations
+      summary: Remove an allocation; the chain behind it is pulled back
       description: |
-        AC-07a, AC-09b, AC-11, AC-12, AC-21b (flow 5). Requires `scheduling:edit-allocations`. Days
-        before today stay booked: an allocation that started before today ends yesterday
-        (`outcome: ended`); one that starts today or later is deleted (`outcome: deleted`). Either
-        way a `removed` history entry is written by the remover.
+        AC-07a, AC-11, AC-12, AC-21b (flow 5); schedule-effort-allocations AC-05, AC-06;
+        own-schedule-editing AC-05, AC-07, AC-08. Requires `scheduling:edit-allocations`, or the
+        allocation is the caller's own work (same owner rule as `updateAllocation`). The allocation is removed whole; for work the contiguous
+        chain behind it is pulled back (D-05), for leave the person's work reflows into the freed
+        days (D-07, D-11). The answer lists what moved. A removal that touches days before today
+        answers `scheduling.past_change_needs_confirmation` until re-sent with `confirmPast=true`
+        (D-09, AC-06). A `removed` history entry is written by the remover.
       operationId: removeAllocation
       parameters:
         - in: query
@@ -876,23 +1326,21 @@ paths:
           description: The version the allocation was opened at (AC-07b)
           schema: { type: integer, minimum: 1 }
           example: 3
+        - in: query
+          name: confirmPast
+          description: Confirms what a removal touching days before today moves (schedule-effort-allocations AC-06)
+          schema: { type: string, enum: ["true", "false"] }
       responses:
         "200":
-          description: Removed from today
+          description: Removed, with every other allocation the removal moved
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/AllocationRemoval" }
+              schema: { $ref: "#/components/schemas/AllocationRemovalResult" }
               examples:
-                ended: { $ref: "#/components/examples/AllocationRemoval" }
+                removed: { $ref: "#/components/examples/AllocationRemovalResult" }
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403":
-          description: Missing `scheduling:edit-allocations` (AC-12, AC-14)
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ApiErrorBody" }
-              examples:
-                forbidden: { $ref: "#/components/examples/ForbiddenEditAllocations" }
+        "403": { $ref: "#/components/responses/OwnerForbidden" }
         "404":
           description: "`scheduling.allocation_not_found`"
           content:
@@ -901,13 +1349,153 @@ paths:
               examples:
                 notFound: { $ref: "#/components/examples/AllocationNotFound" }
         "409":
-          description: "`scheduling.project_closed` (AC-11) or `scheduling.version_conflict` (AC-07b)"
+          description: "`scheduling.project_closed` (AC-11), `scheduling.version_conflict` (AC-07b) or `scheduling.past_change_needs_confirmation` (AC-06)"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
               examples:
                 closed: { $ref: "#/components/examples/SchedulingProjectClosed" }
                 versionConflict: { $ref: "#/components/examples/AllocationVersionConflict" }
+                past: { $ref: "#/components/examples/PastChangeNeedsConfirmation" }
+
+  /scheduling/allocations/{allocationId}/gesture-outcomes:
+    parameters:
+      - $ref: "#/components/parameters/AllocationId"
+    get:
+      tags: [scheduling]
+      x-stage: effort-allocations (supersedes the schedule-daily-view stage 2 table)
+      summary: Outcome table for one gesture at one view scale, with the ripple per step
+      description: |
+        schedule-effort-allocations ADR-0003; AC-06, AC-08, AC-09, AC-10 (critical flow «gesture»).
+        Requires `scheduling:edit-allocations`, or the allocation is the caller's own work
+        (own-schedule-editing AC-01, AC-02, AC-07, AC-10; positions redacted for an owner, info
+        «Redaction»). Fetched once when a drag starts: every position the
+        gesture can reach in the view's window at its scale, each with the allocation after letting
+        go there, every other allocation that would move (`shifted`), whether the change touches
+        days before today (`touchesPast`: the drop will ask to confirm), whether it runs past a
+        limit (`overflow`) and any refusal. `kind=move` moves the start and keeps the estimate;
+        `kind=end` drags the right edge and changes the estimate (D-14). Leave positions move whole
+        days and carry `estimateMinutes: null` (D-11). The window follows the scale: `week` is the
+        weeks board's (`weeks` 1–12), `day` the week view's (`weeks` 1–4), `quarter` the timeline's
+        one day `from` (`weeks` absent or 1); outside it → `scheduling.window_out_of_range`. Leave
+        on `quarter` is served over 7 days each side of that day (`from` / `to` of the table say
+        so): leave moves by whole working days, which a one-day window would not hold. Read only:
+        the drop is `updateAllocation`, recomputed on fresh data.
+      operationId: getGestureOutcomes
+      parameters:
+        - in: query
+          name: kind
+          required: true
+          schema: { $ref: "#/components/schemas/GestureStepKind" }
+        - in: query
+          name: scale
+          required: true
+          schema: { $ref: "#/components/schemas/GestureScale" }
+        - in: query
+          name: from
+          description: Any date in the view's first week (for `quarter`, the day shown). Defaults to the current week.
+          schema: { type: string, format: date }
+        - in: query
+          name: weeks
+          description: The view's number of weeks; its range per scale is the server's rule (`scheduling.window_out_of_range`)
+          schema: { type: integer }
+      responses:
+        "200":
+          description: The table
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GestureStepTable" }
+              examples:
+                move: { $ref: "#/components/examples/GestureStepTable" }
+        "400":
+          description: "`scheduling.window_out_of_range` or `platform.validation_failed` (unknown kind or scale, malformed date, `weeks` not a whole number)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                outOfRange: { $ref: "#/components/examples/DayWindowOutOfRange" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/OwnerForbidden" }
+        "404":
+          description: "`scheduling.allocation_not_found`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                notFound: { $ref: "#/components/examples/AllocationNotFound" }
+
+  /scheduling/layout-preview:
+    get:
+      tags: [scheduling]
+      x-stage: effort-allocations (T27)
+      summary: What saving the allocation form would do, before saving
+      description: |
+        schedule-effort-allocations AC-01 (owner ruling 2026-12-03 on open question 13). Requires
+        `scheduling:edit-allocations`, or the caller's own work (own-schedule-editing AC-01–AC-04,
+        AC-07, AC-10): a change follows the `updateAllocation` owner rule, a create the
+        `createAllocation` one; redacted for an owner. The form's start and estimate laid out through the save's
+        own command on the person's queue as read (no lock, nothing written): the start, the
+        computed end, every other allocation that would move (`shifted`; a part a split would
+        create has `allocationId: null`), whether the save touches days before today (it will ask
+        to confirm) and any overflow. Either a new allocation (`employeeId` + `projectId`) or a
+        change of one work allocation (`allocationId`; its person and project kept). A change is
+        previewed at the allocation's current version; the save still checks the version the
+        form was opened at (AC-17). Broken rules answer as the save does.
+      operationId: getLayoutPreview
+      parameters:
+        - in: query
+          name: allocationId
+          description: A change of this work allocation. Without it, `employeeId` and `projectId` are required.
+          schema: { type: string, format: uuid }
+        - in: query
+          name: employeeId
+          schema: { type: string, format: uuid }
+        - in: query
+          name: projectId
+          schema: { type: string, format: uuid }
+        - in: query
+          name: startsOn
+          required: true
+          schema: { type: string, format: date }
+        - in: query
+          name: startsAtMinute
+          required: true
+          schema: { $ref: "#/components/schemas/MinuteOfDay" }
+        - in: query
+          name: estimateMinutes
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: What the save would do
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LayoutPreview" }
+        "400":
+          description: |
+            `platform.validation_failed` (neither `allocationId` nor `employeeId` + `projectId`, a
+            malformed value), or the save's rule errors: `scheduling.invalid_allocation`,
+            `scheduling.outside_employment_period`, `scheduling.past_project_close_date`; details
+            `AllocationTermsRuleViolations`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                offStep: { $ref: "#/components/examples/EstimateOffQuarterHour" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/OwnerForbidden" }
+        "404":
+          description: "`scheduling.allocation_not_found` (gone, or leave), `scheduling.employee_record_not_found` or `scheduling.project_not_found`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                notFound: { $ref: "#/components/examples/AllocationNotFound" }
+        "409":
+          description: "`scheduling.project_closed`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
 
   /scheduling/allocations/{allocationId}/history:
     parameters:
@@ -917,8 +1505,14 @@ paths:
       summary: An allocation's change history (last 12 months)
       description: |
         AC-07a, AC-12b, AC-16, AC-29 (flow 7). Requires `scheduling:view-whole-board` or
-        `scheduling:edit-allocations`. Oldest first. Works after the allocation was deleted: the
-        `removed` entry outlives it. An unknown id returns an empty page.
+        `scheduling:edit-allocations`, or being the allocation's owner (own-schedule-editing AC-09):
+        the employee linked to the caller's login, judged by the person the entries name. For anyone
+        else an unknown or foreign id answers `403 scheduling.missing_permission`. Oldest first. Works after the allocation was deleted: the
+        `removed` entry outlives it. An unknown id returns an empty page. Snapshots carry
+        `AllocationSegment`s: from schedule-effort-allocations a work snapshot is its laid-out days,
+        one segment per day with that day's working time; a leave snapshot is one segment over its
+        days with no time. The kinds `split`, `shifted` and `reflowed` record moves made by another
+        allocation's save or by a working-time change (schedule-effort-allocations D-04–D-07).
       operationId: listAllocationHistory
       parameters:
         - $ref: "#/components/parameters/After"
@@ -935,7 +1529,7 @@ paths:
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403":
-          description: Neither view-whole-board nor edit-allocations
+          description: Neither view-whole-board nor edit-allocations, and not the owner (or an unknown or foreign id for an owner)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
@@ -945,14 +1539,18 @@ paths:
   /scheduling/leave:
     post:
       tags: [scheduling]
-      summary: Book leave in whole working days
+      x-stage: effort-allocations (answers the work it reflowed; past confirmation)
+      summary: Book leave in whole working days; the person's work reflows around it
       description: |
-        AC-15, AC-09b, AC-13, AC-29 (flow 6). Requires `scheduling:edit-allocations`. Creates an
-        allocation to the chosen open leave-type project with `ratePeriod: full-day`: each working
-        day takes the full daily capacity. If work allocations fall on the leave days or a week
-        overbooks, answers `scheduling.overbooking_confirmation_required` naming them until re-sent
-        with `confirm: true`. The response redacts the leave type unless the booker holds
-        `scheduling:see-leave-reasons` (AC-29).
+        AC-15, AC-13, AC-29 (flow 6); schedule-effort-allocations D-11, AC-06, AC-20. Requires
+        `scheduling:edit-allocations`. Creates an allocation to the chosen open leave-type project,
+        with no time: each working day takes the full daily capacity. The person's work flows around
+        the leave days (D-07, D-11), so there is no overbooking or work-on-leave confirmation any
+        more: `confirm` is accepted and ignored. Leave that touches days before today answers
+        `scheduling.past_change_needs_confirmation` until re-sent with `confirmPast: true`, as work
+        saves do (ADR-0003 «Drop», 2026-11-28). The answer is the booked leave and every work
+        allocation it moved (`AllocationSaveResult`). The leave type is redacted unless the booker
+        holds `scheduling:see-leave-reasons` (AC-29).
       operationId: bookLeave
       requestBody:
         required: true
@@ -963,25 +1561,26 @@ paths:
               annual: { $ref: "#/components/examples/LeaveBooking" }
       responses:
         "201":
-          description: Booked
+          description: Booked, with every work allocation it moved
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Allocation" }
+              schema: { $ref: "#/components/schemas/AllocationSaveResult" }
               examples:
-                booked: { $ref: "#/components/examples/LeaveAllocationRedacted" }
+                booked: { $ref: "#/components/examples/LeaveSaveResultRedacted" }
         "400":
           description: |
-            `platform.validation_failed`, `scheduling.invalid_allocation`,
-            `scheduling.past_not_rewritable`, `scheduling.outside_employment_period` or
-            `scheduling.not_a_leave_project`.
+            `platform.validation_failed`, `scheduling.invalid_allocation` (`end_before_start`),
+            `scheduling.outside_employment_period`, `scheduling.past_project_close_date` or
+            `scheduling.not_a_leave_project`; details `RuleViolations`.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
               examples:
                 notLeave: { $ref: "#/components/examples/NotALeaveProject" }
+                invalid: { $ref: "#/components/examples/InvalidAllocation" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403":
-          description: Missing `scheduling:edit-allocations`
+          description: Missing `scheduling:edit-allocations` (leave stays planner-only, own-schedule-editing AC-08)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
@@ -995,12 +1594,13 @@ paths:
               examples:
                 notFound: { $ref: "#/components/examples/SchedulingProjectNotFound" }
         "409":
-          description: "`scheduling.project_closed` or `scheduling.overbooking_confirmation_required` (AC-15)"
+          description: "`scheduling.project_closed` or `scheduling.past_change_needs_confirmation` (schedule-effort-allocations AC-06)"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiErrorBody" }
               examples:
-                confirm: { $ref: "#/components/examples/LeaveConfirmationRequired" }
+                closed: { $ref: "#/components/examples/SchedulingProjectClosed" }
+                past: { $ref: "#/components/examples/PastChangeNeedsConfirmation" }
 
   # ───────────────────────────── scheduling: one-time import (US-11) ─────────────────────────────
   /scheduling/import:
@@ -1029,6 +1629,20 @@ paths:
         `scheduling.import_problem_rows` or `scheduling.import_confirmation_required` (the preview).
         Confirming uploads the same file again; the preview is recomputed and everything is created
         in one unit of work. The file is never stored.
+
+        **Row format from schedule-effort-allocations** (AC-22, T11; the PM's sample is still owed,
+        PRD §8). The file is a CSV export with a header row and one row per allocation; header names
+        are matched ignoring case and extra spaces, columns may come in any order and unknown
+        columns are ignored. Required columns: `Employee`, `Project`, `Start` (date `YYYY-MM-DD`).
+        Optional: `Team`, `Contract hours`, `Working days`, `Employment start`, `Employment end`,
+        `Project type`. A work row gives a `Start time` (`HH:MM`, 15-minute steps) and an
+        `Estimate` (hours, 15-minute steps), with an optional `Title` (up to 200 characters); a work
+        row missing them is `empty_hours`. A work row with an `End` date (a range), an `End time`
+        (the retired daily interval) or a value in the retired `Hours` / `Per` columns is refused as
+        `invalid_allocation` explaining what to give instead, never converted. Leave rows (a
+        project of type `leave`) give `Start` and `End` dates and take whole working days; a start
+        time or estimate there is `invalid_allocation`. Work rows go through each person's queue in
+        file order (ripple and split apply, D-04–D-06); the preview's `rows` show the result.
       operationId: importSpreadsheet
       requestBody:
         required: true
@@ -1104,6 +1718,18 @@ components:
       name: weeks
       description: Number of week columns (AC-01 default 12)
       schema: { type: integer, minimum: 1, maximum: 12, default: 12 }
+    DayWindowWeeks:
+      in: query
+      name: weeks
+      description: Number of weeks of day columns (schedule-daily-view AC-02). Outside 1–4 → `scheduling.window_out_of_range` (AC-03).
+      schema: { type: integer, minimum: 1, maximum: 4, default: 2 }
+    TimelineDate:
+      in: query
+      name: date
+      required: true
+      description: The one day shown (schedule-daily-view AC-21); within 12 months back and 52 weeks ahead
+      schema: { type: string, format: date }
+      example: "2026-12-01"
     EmployeeRecordId:
       in: path
       name: employeeRecordId
@@ -1152,6 +1778,32 @@ components:
           schema: { $ref: "#/components/schemas/ApiErrorBody" }
           examples:
             forbidden: { $ref: "#/components/examples/ForbiddenViewWholeBoard" }
+    OwnerForbidden:
+      description: |
+        `scheduling.missing_permission` (`_tag: Forbidden`): the caller lacks edit-allocations and
+        the target isn't their own work (foreign, missing, leave, wholly after an employment end they
+        may not see, or a create for someone else or on a project they aren't a member of), or their
+        login is linked to no employee record (own-schedule-editing ADR-0001). One answer for all,
+        naming edit-allocations, so it never reveals whether an allocation exists (its AC-07).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiErrorBody" }
+          examples:
+            forbidden: { $ref: "#/components/examples/ForbiddenEditAllocations" }
+    ProjectsForbidden:
+      description: "`projects.missing_permission` (`_tag: Forbidden`), naming `projects:manage-projects`"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiErrorBody" }
+          examples:
+            forbidden: { $ref: "#/components/examples/ForbiddenManageProjects" }
+    ProjectNotFound:
+      description: "`projects.project_not_found`"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiErrorBody" }
+          examples:
+            notFound: { $ref: "#/components/examples/ProjectNotFound" }
 
   schemas:
     # ── Error envelope (repo ApiErrorBody + ADR-0010 details + code) ──
@@ -1171,7 +1823,10 @@ components:
           type: string
           enum: [ValidationError, Unauthenticated, Forbidden, NotFound, Conflict, ConfirmationRequired, InternalError]
         code:
-          description: Machine-readable reason, `module.error_name`
+          description: |
+            Machine-readable reason, `module.error_name`. `scheduling.past_change_needs_confirmation`
+            came with schedule-effort-allocations (details `PastChangeNeedsConfirmation`): the past is
+            confirmed, not refused (D-09), and saves never ask to confirm overbooking (D-16).
           type: string
           pattern: "^[a-z_]+\\.[a-z_]+$"
           enum:
@@ -1198,15 +1853,15 @@ components:
             - projects.close_date_in_past
             - projects.project_closed
             - projects.closing_confirmation_required
+            - projects.member_not_found
             - scheduling.missing_permission
             - scheduling.invalid_allocation
             - scheduling.outside_employment_period
-            - scheduling.past_not_rewritable
             - scheduling.past_project_close_date
             - scheduling.not_a_leave_project
             - scheduling.window_out_of_range
             - scheduling.project_closed
-            - scheduling.overbooking_confirmation_required
+            - scheduling.past_change_needs_confirmation
             - scheduling.version_conflict
             - scheduling.allocation_not_found
             - scheduling.employee_record_not_found
@@ -1223,13 +1878,14 @@ components:
           anyOf:
             - $ref: "#/components/schemas/ValidationIssues"
             - $ref: "#/components/schemas/RuleViolations"
+            - $ref: "#/components/schemas/AllocationTermsRuleViolations"
+            - $ref: "#/components/schemas/PastChangeNeedsConfirmation"
             - $ref: "#/components/schemas/MissingPermissions"
             - $ref: "#/components/schemas/LoginAlreadyLinkedDetails"
             - $ref: "#/components/schemas/TeamMembersDetails"
             - $ref: "#/components/schemas/EmployeeRecordConflictDetails"
             - $ref: "#/components/schemas/AllocationConflictDetails"
             - $ref: "#/components/schemas/CapacityImpact"
-            - $ref: "#/components/schemas/AllocationImpact"
             - $ref: "#/components/schemas/ProjectClosingImpact"
             - $ref: "#/components/schemas/ImportPreview"
             - $ref: "#/components/schemas/ImportProblemRowsDetails"
@@ -1248,10 +1904,20 @@ components:
             required: [path, message]
             additionalProperties: false
             properties:
-              path: { type: string, description: "Dotted path of the offending field, e.g. `rateMinutes`" }
+              path: { type: string, description: "Dotted path of the offending field, e.g. `contractMinutes`" }
               message: { type: string }
     RuleViolations:
-      description: Domain rules the input breaks (AC-09, AC-09b, AC-13, AC-20, AC-25, AC-01)
+      description: |
+        Domain rules the input breaks (AC-09, AC-09b, AC-13, AC-20, AC-25, AC-01): leave saves and
+        the board windows in scheduling, employee records in org, the close date in projects. Work
+        saves answer `AllocationTermsRuleViolations` instead (schedule-effort-allocations). On leave:
+        `end_before_start`, `outside_employment_period`, `past_project_close_date`,
+        `not_a_leave_project`, and `interval_on_leave` for a start time, estimate or title sent
+        for leave. `working_day_start_off_quarter_hour` and `working_day_ends_after_midnight` (AC-27b)
+        in org. `close_date_before_today` from `closeProject`. `hours_over_24_per_day`,
+        `starts_before_today`, `ends_before_today`, `interval_end_not_after_start` and
+        `interval_off_quarter_hour` belong to the retired date-range + daily-interval saves and are
+        no longer sent; they stay listed because @arv/contracts still declares them.
       type: object
       required: [rules]
       additionalProperties: false
@@ -1264,7 +1930,6 @@ components:
             enum:
               - end_before_start
               - hours_over_24_per_day
-              - hours_over_24_per_working_day
               - starts_before_today
               - ends_before_today
               - outside_employment_period
@@ -1272,6 +1937,11 @@ components:
               - not_a_leave_project
               - close_date_before_today
               - window_out_of_range
+              - interval_end_not_after_start
+              - interval_off_quarter_hour
+              - interval_on_leave
+              - working_day_start_off_quarter_hour
+              - working_day_ends_after_midnight
         lastBookableDate:
           type: [string, "null"]
           format: date
@@ -1308,35 +1978,72 @@ components:
       properties:
         current: { $ref: "#/components/schemas/EmployeeRecord" }
     AllocationConflictDetails:
-      description: "`scheduling.version_conflict` (AC-07b) — current values and who changed them"
+      x-stage: effort-allocations
+      x-effect-schema: AllocationTermsConflictDetails
+      description: "`scheduling.version_conflict` (AC-07b; schedule-effort-allocations AC-17) — current values and who changed them"
       type: object
       required: [current]
       additionalProperties: false
       properties:
-        current: { $ref: "#/components/schemas/Allocation" }
+        current: { $ref: "#/components/schemas/AllocationDetail" }
+    AllocationTermsRule:
+      x-stage: effort-allocations
+      description: |
+        The rules a start + estimate work save can break (schedule-effort-allocations ADR-0001): the
+        15-minute steps, and the period rules kept for the edited start (employment period, project
+        open at the start). There is no past rule: the past is confirmed, not refused (D-09).
+        `estimate_not_positive`, `title_blank` and `title_too_long` are refused by the body schema
+        first and reach a client only from the import; `work_on_leave_project`: work on a
+        leave-type project; `end_date_on_work`: an `endsOn` sent for work, whose end is computed.
+      type: string
+      enum: [start_off_quarter_hour, estimate_off_quarter_hour, outside_employment_period, past_project_close_date, estimate_not_positive, title_blank, title_too_long, work_on_leave_project, end_date_on_work]
+    AllocationTermsRuleViolations:
+      x-stage: effort-allocations
+      description: "`scheduling.invalid_allocation`, `scheduling.outside_employment_period` and `scheduling.past_project_close_date` on a work save: every rule the input breaks, and the last date the allocation can start (AC-13)."
+      type: object
+      required: [rules]
+      additionalProperties: false
+      properties:
+        rules:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/AllocationTermsRule" }
+        lastBookableDate: { type: [string, "null"], format: date }
+    PastChangeNeedsConfirmation:
+      x-stage: effort-allocations
+      description: |
+        `scheduling.past_change_needs_confirmation` (409 `ConfirmationRequired`; schedule-effort-
+        allocations D-09, D-10, AC-06): every allocation the save would move, the edited one first,
+        past ones included. Nothing is saved until the request is re-sent with `confirmPast: true`.
+      type: object
+      required: [affected]
+      additionalProperties: false
+      properties:
+        affected:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/AllocationMove" }
     CapacityImpact:
-      description: "`org.capacity_confirmation_required` (AC-19c, AC-27) — every resource and week that would become overbooked"
+      x-stage: effort-allocations (`reflow`, T09, T21)
+      description: |
+        `org.capacity_confirmation_required` (AC-19c, AC-27) on `createPublicHoliday` and
+        `updateEmployeeRecord`. Since schedule-effort-allocations (T09, T21; D-07, D-16) it carries
+        only `reflow` — what the change would move. The overbooking warning (`overbookedWeeks`,
+        `ResourceWeekOver`) is gone.
       type: object
-      required: [overbookedWeeks]
+      required: [reflow]
       additionalProperties: false
       properties:
-        overbookedWeeks:
-          type: array
-          items: { $ref: "#/components/schemas/ResourceWeekOver" }
-    AllocationImpact:
-      description: "`scheduling.overbooking_confirmation_required` (AC-10, AC-15)"
+        reflow: { $ref: "#/components/schemas/ReflowPreview" }
+    ReflowPreview:
+      x-stage: effort-allocations (T09, D-07)
+      description: What a public-holiday or employee-terms change would move — «N allocations of M people will move». Counts only, so nothing reveals an employment end (QG-2).
       type: object
-      required: [overbookedWeeks, workOnLeaveDays]
+      required: [allocations, people]
       additionalProperties: false
       properties:
-        overbookedWeeks:
-          description: Every affected week of the allocation with the minutes over capacity
-          type: array
-          items: { $ref: "#/components/schemas/WeekOver" }
-        workOnLeaveDays:
-          description: AC-15 — work allocations whose hours fall on a leave day, even when the week stays within capacity
-          type: array
-          items: { $ref: "#/components/schemas/WorkOnLeaveDays" }
+        allocations: { type: integer, minimum: 1 }
+        people: { type: integer, minimum: 1 }
     ProjectClosingImpact:
       description: "`projects.closing_confirmation_required` (AC-25)"
       type: object
@@ -1353,9 +2060,14 @@ components:
           type: array
           items: { $ref: "#/components/schemas/ClosingAllocation" }
     ImportPreview:
-      description: "`scheduling.import_confirmation_required` (AC-30)"
+      x-stage: effort-allocations (`rows`, T11)
+      description: |
+        `scheduling.import_confirmation_required` (AC-30; schedule-effort-allocations AC-22). `rows`
+        shows each row as the person's queue laid it out, in file order (ripple and split apply,
+        D-04–D-06). `allocationsToCreate` counts the allocations stored, split parts included.
+        `overbookedWeeks` is always empty: the queue never overbooks (D-16).
       type: object
-      required: [employeeRecordsToCreate, projectsToCreate, allocationsToCreate, incompleteRecords, overbookedWeeks]
+      required: [employeeRecordsToCreate, projectsToCreate, allocationsToCreate, incompleteRecords, overbookedWeeks, rows]
       additionalProperties: false
       properties:
         employeeRecordsToCreate: { type: integer, minimum: 0 }
@@ -1365,8 +2077,32 @@ components:
         overbookedWeeks:
           type: array
           items: { $ref: "#/components/schemas/ImportResourceWeekOver" }
+        rows:
+          type: array
+          items: { $ref: "#/components/schemas/ImportPreviewRow" }
+    ImportPreviewRow:
+      x-stage: effort-allocations (T11)
+      description: One spreadsheet row as the queue laid it out — work by its start (after any ripple from later rows) and computed end, leave by its days.
+      type: object
+      required: [row, fullName, project, kind, startsOn, startsAtMinute, estimateMinutes, title, endsOn, endsAtMinute, parts, needsAttention]
+      additionalProperties: false
+      properties:
+        row: { type: integer, minimum: 1 }
+        fullName: { type: string, maxLength: 200 }
+        project: { type: string }
+        kind: { type: string, enum: [work, leave] }
+        startsOn: { type: string, format: date, description: "Work: its start after the queue laid it out; leave: its first day" }
+        startsAtMinute: { type: [integer, "null"], description: Null for leave }
+        estimateMinutes:
+          description: Null for leave
+          oneOf: [{ $ref: "#/components/schemas/Minutes" }, { type: "null" }]
+        title: { type: [string, "null"] }
+        endsOn: { type: [string, "null"], format: date, description: "The computed end (work) or last day (leave); null for work no working time could take (incomplete record)" }
+        endsAtMinute: { type: [integer, "null"], description: Null for leave }
+        parts: { type: integer, minimum: 1, description: More than one when a later row's start split it (D-06) }
+        needsAttention: { type: boolean, description: "Runs past the employment end or the close date, or found no working time (AC-08)" }
     ImportResourceWeekOver:
-      description: A resource-week the import would overbook; the resource may not exist yet, so it is named by the spreadsheet's full name
+      description: A resource-week the import would overbook, named by the spreadsheet's full name. Since schedule-effort-allocations never sent (`ImportPreview.overbookedWeeks` is always empty).
       type: object
       required: [fullName, weekStart, overMinutes]
       additionalProperties: false
@@ -1412,6 +2148,24 @@ components:
         - "scheduling:view-whole-board"
         - "scheduling:edit-allocations"
         - "scheduling:see-leave-reasons"
+    MinuteOfDay:
+      x-stage: schedule-daily-view S3
+      description: A time of day, minutes from midnight in the company time zone; 1440 = 24:00 (schedule-daily-view ADR-0002). The 15-minute step is a domain rule — an off-step start answers `scheduling.invalid_allocation` with `start_off_quarter_hour` (schedule-effort-allocations).
+      type: integer
+      minimum: 0
+      maximum: 1440
+    WorkingDayStartMinute:
+      x-stage: schedule-daily-view S3
+      description: |
+        When the working day starts, minutes from midnight (540 = 09:00, schedule-daily-view AC-27).
+        Off the 15-minute step is a schema failure (`platform.validation_failed`). A working window
+        (start + daily capacity + the reserve hour) ending after 24:00 is the org domain's rule
+        `working_day_ends_after_midnight`; 1440 itself
+        is refused as `working_day_start_off_quarter_hour` (AC-27b).
+      type: integer
+      minimum: 0
+      maximum: 1440
+      multipleOf: 15
     Minutes:
       description: Exact computed minutes (ADR-0009); may carry a fraction of a minute. Round to the nearest half hour only for display.
       type: number
@@ -1465,36 +2219,21 @@ components:
       properties:
         weekStart: { type: string, format: date, description: Monday of the ISO week }
         minutes: { $ref: "#/components/schemas/Minutes" }
-    WeekOver:
+    DayOver:
+      x-stage: S1 (schedule-daily-view) · working-day-lunch (`overMinutes` above the window)
+      description: |
+        An overbooked day, exact minutes (schedule-daily-view AC-06). `capacityMinutes` and
+        `allocatedMinutes` are the day's figures; `overMinutes` is what lies above the day's window
+        (capacity + the reserve hour; on a leave day the capacity, no reserve), so a 10 h day of 8 h
+        capacity has `overMinutes: 60` (working-day-lunch, open question 1 ruled C2).
       type: object
-      required: [weekStart, capacityMinutes, allocatedMinutes, overMinutes]
+      required: [date, capacityMinutes, allocatedMinutes, overMinutes]
       additionalProperties: false
       properties:
-        weekStart: { type: string, format: date }
+        date: { type: string, format: date }
         capacityMinutes: { $ref: "#/components/schemas/Minutes" }
         allocatedMinutes: { $ref: "#/components/schemas/Minutes" }
         overMinutes: { $ref: "#/components/schemas/Minutes" }
-    ResourceWeekOver:
-      type: object
-      required: [employee, weekStart, overMinutes]
-      additionalProperties: false
-      properties:
-        employee: { $ref: "#/components/schemas/EmployeeRef" }
-        weekStart: { type: string, format: date }
-        overMinutes: { $ref: "#/components/schemas/Minutes" }
-    WorkOnLeaveDays:
-      type: object
-      required: [allocationId, project, days]
-      additionalProperties: false
-      properties:
-        allocationId:
-          type: [string, "null"]
-          format: uuid
-          description: null for the work allocation being created, which has no id yet
-        project: { $ref: "#/components/schemas/ProjectRef" }
-        days:
-          type: array
-          items: { type: string, format: date }
     ClosingAllocation:
       type: object
       required: [allocationId, employee, startsOn, endsOn]
@@ -1508,7 +2247,8 @@ components:
     # ── org ──
     EmployeeRecord:
       type: object
-      required: [id, fullName, userId, team, contractMinutes, workingDays, employmentStart, employmentEnd, incomplete, version, lastChangedBy, lastChangedAt, createdAt]
+      x-stage: schedule-daily-view S3 (`workingDayStartMinute`, `workingDayEndMinute`)
+      required: [id, fullName, userId, team, contractMinutes, workingDays, workingDayStartMinute, workingDayEndMinute, employmentStart, employmentEnd, incomplete, version, lastChangedBy, lastChangedAt, createdAt]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -1527,6 +2267,16 @@ components:
           maximum: 3600
           description: Weekly contract hours × 60; null = incomplete record
         workingDays: { $ref: "#/components/schemas/WorkingDays" }
+        workingDayStartMinute: { $ref: "#/components/schemas/WorkingDayStartMinute" }
+        workingDayEndMinute:
+          description: |
+            Computed, never stored — the end of the working window: start + daily capacity + the
+            reserve hour (60, working-day-lunch ADR-0001), exact even off a 15-minute step
+            (schedule-daily-view AC-27b); null for an incomplete record. Not cut at 24:00: a record
+            stored past the midnight rule reads past 1440, and scheduling cuts its window at 24:00.
+          oneOf:
+            - $ref: "#/components/schemas/Minutes"
+            - type: "null"
         employmentStart: { type: [string, "null"], format: date, description: null = incomplete record }
         employmentEnd: { type: [string, "null"], format: date }
         incomplete:
@@ -1548,6 +2298,9 @@ components:
         workingDays:
           $ref: "#/components/schemas/WorkingDays"
           description: Defaults to [1, 2, 3, 4, 5]
+        workingDayStartMinute:
+          $ref: "#/components/schemas/WorkingDayStartMinute"
+          description: Defaults to 540 (09:00) in the org domain (schedule-daily-view AC-27)
         employmentStart: { type: [string, "null"], format: date }
         employmentEnd: { type: [string, "null"], format: date }
     EmployeeRecordChange:
@@ -1562,6 +2315,7 @@ components:
         teamId: { type: [string, "null"], format: uuid }
         contractMinutes: { type: [integer, "null"], exclusiveMinimum: 0, maximum: 3600 }
         workingDays: { $ref: "#/components/schemas/WorkingDays" }
+        workingDayStartMinute: { $ref: "#/components/schemas/WorkingDayStartMinute" }
         employmentStart: { type: [string, "null"], format: date }
         employmentEnd: { type: [string, "null"], format: date }
         confirm: { type: boolean, default: false, description: Confirms the capacity warning (AC-19c) }
@@ -1577,6 +2331,18 @@ components:
         hasPrev: { type: boolean }
         nextCursor: { type: [string, "null"], format: uuid }
 
+    EmployeeDirectory:
+      x-effect-schema: EmployeeDirectory
+      description: |
+        `listEmployeeDirectory` 200 (own-schedule-editing open question 8): every employee record as
+        an `EmployeeRef`, by full name ignoring case. Not paged.
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/EmployeeRef" }
     Team:
       type: object
       required: [id, name, teamLead, createdAt]
@@ -1677,106 +2443,89 @@ components:
       properties:
         closeDate: { type: string, format: date, description: Last bookable day; today or later (AC-25) }
         confirm: { type: boolean, default: false }
+    ProjectListItem:
+      x-effect-schema: ProjectListItem
+      description: |
+        A project as `listProjects` answers it (own-schedule-editing T12, AC-15): `Project` plus
+        `memberIds`, its members' employee ids in the order they were added (empty for leave
+        projects). The Effect Schema decodes a body without `memberIds` as no members.
+      allOf:
+        - $ref: "#/components/schemas/Project"
+        - type: object
+          required: [memberIds]
+          properties:
+            memberIds:
+              type: array
+              items: { type: string, format: uuid }
     ProjectPage:
+      description: "`listProjects` 200: a cursor page of `ProjectListItem`, ordered by name."
       type: object
       required: [items, hasNext, hasPrev, nextCursor]
       additionalProperties: false
       properties:
         items:
           type: array
-          items: { $ref: "#/components/schemas/Project" }
+          items: { $ref: "#/components/schemas/ProjectListItem" }
         hasNext: { type: boolean }
         hasPrev: { type: boolean }
         nextCursor: { type: [string, "null"], format: uuid }
+    ProjectMember:
+      x-effect-schema: ProjectMember
+      description: |
+        A member of a project (own-schedule-editing AC-11, ADR-0002): an employee id, never checked
+        against org, with when and by whom (a user id) it was added. Names come from
+        `EmployeeDirectory`.
+      type: object
+      required: [employeeId, addedAt, addedBy]
+      additionalProperties: false
+      properties:
+        employeeId: { type: string, format: uuid }
+        addedAt: { type: string, format: date-time }
+        addedBy: { type: string, format: uuid }
+    ProjectMemberList:
+      x-effect-schema: ProjectMemberList
+      description: The project's members, ordered by `addedAt` then employee id. Not paged.
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ProjectMember" }
+    AddProjectMember:
+      x-effect-schema: AddProjectMember
+      type: object
+      required: [employeeId]
+      additionalProperties: false
+      properties:
+        employeeId: { type: string, format: uuid }
 
     # ── scheduling ──
-    RatePeriod:
-      description: "`day` / `week` for work (AC-07); `full-day` for leave — each working day takes the full daily capacity (AC-15)"
-      type: string
-      enum: [day, week, full-day]
-    WorkRatePeriod:
-      type: string
-      enum: [day, week]
     AllocationSegment:
+      x-stage: schedule-daily-view S3 · effort-allocations (history snapshots only)
+      description: |
+        A history snapshot's piece (`AllocationHistoryEntry.before` / `after`). Both minutes are
+        null exactly for leave, which takes the full daily capacity on each working day of
+        `startsOn`–`endsOn` (AC-15). From schedule-effort-allocations a work snapshot is its
+        laid-out days: one segment per day (`startsOn` = `endsOn`), the minutes being the working
+        time it takes that day. No other operation sends segments any more.
       type: object
-      required: [startsOn, endsOn, rateMinutes, ratePeriod]
+      required: [startsOn, endsOn, startsAtMinute, endsAtMinute]
       additionalProperties: false
       properties:
         startsOn: { type: string, format: date }
         endsOn: { type: string, format: date }
-        rateMinutes:
-          type: [integer, "null"]
-          multipleOf: 15
-          minimum: 15
-          maximum: 10080
-          description: null only when `ratePeriod` is `full-day`
-        ratePeriod: { $ref: "#/components/schemas/RatePeriod" }
-    Allocation:
-      type: object
-      required: [id, employee, project, away, segments, needsAttention, version, lastChangedBy, lastChangedAt, createdAt]
-      additionalProperties: false
-      properties:
-        id: { type: string, format: uuid }
-        employee: { $ref: "#/components/schemas/EmployeeRef" }
-        project:
-          description: null when the leave type is redacted to «away» (AC-29)
+        startsAtMinute:
           oneOf:
-            - $ref: "#/components/schemas/ProjectRef"
+            - $ref: "#/components/schemas/MinuteOfDay"
             - type: "null"
-        away: { type: boolean, description: True for leave }
-        segments:
-          description: Effective-dated segments, oldest first (ADR-0008). Segments after an employment end date are left out for viewers who may not see it (AC-22).
-          type: array
-          minItems: 1
-          items: { $ref: "#/components/schemas/AllocationSegment" }
-        needsAttention:
-          type: [boolean, "null"]
-          description: Runs past the employment end date (AC-21); null when the viewer may not see it (AC-22)
-        version: { type: integer, minimum: 1 }
-        lastChangedBy: { $ref: "#/components/schemas/UserRef" }
-        lastChangedAt: { type: string, format: date-time }
-        createdAt: { type: string, format: date-time }
-    AllocationCreate:
-      type: object
-      required: [employeeId, projectId, startsOn, endsOn, rateMinutes, ratePeriod]
-      additionalProperties: false
-      properties:
-        employeeId: { type: string, format: uuid }
-        projectId: { type: string, format: uuid }
-        startsOn: { type: string, format: date, description: Today or later (AC-09b) }
-        endsOn: { type: string, format: date }
-        rateMinutes:
-          type: integer
-          multipleOf: 15
-          minimum: 15
-          maximum: 10080
-          description: "Quarter hours (AC-09); ≤ 1440 per day, or ≤ 1440 × the resource's working days per week (checked in the domain)"
-        ratePeriod: { $ref: "#/components/schemas/WorkRatePeriod" }
-        confirm: { type: boolean, default: false, description: Confirms the overbooking warning (AC-10) }
-    AllocationChange:
-      description: The terms from today. Fields left out keep their current value.
-      type: object
-      required: [version]
-      additionalProperties: false
-      properties:
-        version: { type: integer, minimum: 1, description: The version the allocation was opened at (AC-07b) }
-        startsOn: { type: string, format: date, description: Only while the allocation starts today or later (AC-09b) }
-        endsOn: { type: string, format: date }
-        rateMinutes: { type: integer, multipleOf: 15, minimum: 15, maximum: 10080 }
-        ratePeriod: { $ref: "#/components/schemas/WorkRatePeriod" }
-        confirm: { type: boolean, default: false }
-    AllocationRemoval:
-      type: object
-      required: [allocationId, outcome, endsOn]
-      additionalProperties: false
-      properties:
-        allocationId: { type: string, format: uuid }
-        outcome:
-          type: string
-          enum: [ended, deleted]
-          description: "`ended` — started before today and now ends yesterday; `deleted` — started today or later"
-        endsOn: { type: [string, "null"], format: date, description: New last day for `ended`, null for `deleted` }
+        endsAtMinute:
+          oneOf:
+            - $ref: "#/components/schemas/MinuteOfDay"
+            - type: "null"
     LeaveBooking:
+      x-stage: effort-allocations (`confirmPast`; `confirm` ignored)
+      description: Whole working days, no time interval
       type: object
       required: [employeeId, projectId, startsOn, endsOn]
       additionalProperties: false
@@ -1785,14 +2534,218 @@ components:
         projectId: { type: string, format: uuid, description: An open leave-type project; its name is the leave type }
         startsOn: { type: string, format: date }
         endsOn: { type: string, format: date }
-        confirm: { type: boolean, default: false, description: Confirms work on leave days or overbooking (AC-15) }
+        confirm:
+          type: boolean
+          deprecated: true
+          description: Accepted and ignored — work flows around leave, so nothing is left to confirm (schedule-effort-allocations D-11, D-16)
+        confirmPast: { type: boolean, description: Confirms leave touching days before today and what it moves (schedule-effort-allocations AC-06) }
+
+    # ── Allocations by start + estimate (schedule-effort-allocations, folded by T23) ──
+    AllocationTitle:
+      x-stage: effort-allocations
+      description: Optional «what» on an allocation (D-18, AC-16); 1–200 characters, no leading or trailing whitespace.
+      type: string
+      minLength: 1
+      maxLength: 200
+      pattern: "^\\S(?:[\\s\\S]*\\S)?$"
+    EstimateMinutes:
+      x-stage: effort-allocations
+      description: The estimate as entered, whole minutes above 0 (D-01). The 15-minute step is a domain rule (`estimate_off_quarter_hour`).
+      type: integer
+      minimum: 1
+    AllocationInstant:
+      x-stage: effort-allocations
+      description: |
+        A date and minutes from midnight in the company time zone. A start sits on a 15-minute step
+        (domain rule); a computed end may fall off it, even off a whole minute, for part-timers
+        (ADR-0009), so `minute` is exact.
+      type: object
+      required: [date, minute]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        minute: { type: number, minimum: 0, maximum: 1440 }
+    AllocationSpan:
+      x-stage: effort-allocations
+      description: Where an estimate is laid out, from its start to its computed end.
+      type: object
+      required: [startsAt, endsAt]
+      additionalProperties: false
+      properties:
+        startsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        endsAt: { $ref: "#/components/schemas/AllocationInstant" }
+    LayoutPiece:
+      x-stage: effort-allocations
+      description: One day of the stored layout (D-02, D-03), the working time taken that day, in exact minutes.
+      type: object
+      required: [date, startMinute, endMinute]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        startMinute: { type: number, minimum: 0, maximum: 1440 }
+        endMinute: { type: number, minimum: 0, maximum: 1440 }
+    AllocationOverflow:
+      x-stage: effort-allocations
+      description: The span runs past the employment end or the project close date; saved anyway and the part past the limit is marked needs attention (D-17, AC-08).
+      type: object
+      required: [pastEmploymentEnd, pastProjectClose]
+      additionalProperties: false
+      properties:
+        pastEmploymentEnd: { type: boolean }
+        pastProjectClose: { type: boolean }
+    AllocationMoveKind:
+      x-stage: effort-allocations
+      description: |
+        What a save does to one allocation: the edited one is `created`, `changed` or `removed`; a
+        neighbour the queue moved is `shifted`; an allocation the new start fell inside is `split`,
+        and its second part is `created` (AC-03).
+      type: string
+      enum: [created, changed, removed, split, shifted]
+    AllocationMove:
+      x-stage: effort-allocations
+      description: |
+        One work allocation a save or a gesture step moves (D-04–D-06, D-09, D-17). `allocationId`
+        null for a part not yet created (the second part of a split in a preview, or the allocation
+        being created); `before` null when created, `after` null when removed. `touchesPast`: either
+        span reaches before today (AC-06).
+      type: object
+      required: [allocationId, kind, project, title, before, after, touchesPast, overflow]
+      additionalProperties: false
+      properties:
+        allocationId: { type: [string, "null"], format: uuid }
+        kind: { $ref: "#/components/schemas/AllocationMoveKind" }
+        project: { $ref: "#/components/schemas/ProjectRef" }
+        title:
+          oneOf: [{ $ref: "#/components/schemas/AllocationTitle" }, { type: "null" }]
+        before:
+          oneOf: [{ $ref: "#/components/schemas/AllocationSpan" }, { type: "null" }]
+        after:
+          oneOf: [{ $ref: "#/components/schemas/AllocationSpan" }, { type: "null" }]
+        touchesPast: { type: boolean }
+        overflow: { $ref: "#/components/schemas/AllocationOverflow" }
+
+    AllocationTerms:
+      x-stage: effort-allocations (replaces `AllocationCreate`)
+      description: "`createAllocation` body (D-01, AC-01): a start and an estimate; the end is computed."
+      type: object
+      required: [employeeId, projectId, startsOn, startsAtMinute, estimateMinutes]
+      additionalProperties: false
+      properties:
+        employeeId: { type: string, format: uuid }
+        projectId: { type: string, format: uuid }
+        startsOn: { type: string, format: date }
+        startsAtMinute: { $ref: "#/components/schemas/MinuteOfDay" }
+        estimateMinutes: { $ref: "#/components/schemas/EstimateMinutes" }
+        title: { $ref: "#/components/schemas/AllocationTitle" }
+        confirmPast: { type: boolean, description: Confirms what a save touching days before today moves (AC-06) }
+    AllocationChange:
+      x-stage: effort-allocations
+      x-effect-schema: AllocationTermsChange
+      description: |
+        `updateAllocation` body (D-01, D-09, D-11, D-14). Fields left out keep their value;
+        `title: null` clears the title. Work takes `startsOn`, `startsAtMinute`, `estimateMinutes`
+        and `title`; leave takes `startsOn` and `endsOn` only. A field the allocation's kind does not
+        take is refused (`end_date_on_work` for work; `interval_on_leave` for leave).
+      type: object
+      required: [version]
+      additionalProperties: false
+      properties:
+        version: { type: integer, minimum: 1, description: The version the allocation was opened at, or the bar showed (AC-07b, AC-17) }
+        startsOn: { type: string, format: date }
+        endsOn: { type: string, format: date, description: Leave only, its last day (D-11) }
+        startsAtMinute: { $ref: "#/components/schemas/MinuteOfDay" }
+        estimateMinutes: { $ref: "#/components/schemas/EstimateMinutes" }
+        title:
+          oneOf: [{ $ref: "#/components/schemas/AllocationTitle" }, { type: "null" }]
+        confirmPast: { type: boolean, description: Confirms what a change touching days before today moves (AC-06) }
+    AllocationSaveResult:
+      x-stage: effort-allocations
+      description: "`createAllocation` / `updateAllocation` / `bookLeave` answer (D-04–D-06): the saved allocation and every other allocation of the person the save moved or split."
+      type: object
+      required: [allocation, shifted]
+      additionalProperties: false
+      properties:
+        allocation: { $ref: "#/components/schemas/AllocationDetail" }
+        shifted:
+          description: Every other allocation of the person the save moved or split, in queue order; empty when nothing else moved
+          type: array
+          items: { $ref: "#/components/schemas/AllocationMove" }
+    AllocationRemovalResult:
+      x-stage: effort-allocations (replaces `AllocationRemoval`)
+      description: "`removeAllocation` answer (D-05, AC-05): the chain pulled back behind it."
+      type: object
+      required: [allocationId, shifted]
+      additionalProperties: false
+      properties:
+        allocationId: { type: string, format: uuid }
+        shifted:
+          type: array
+          items: { $ref: "#/components/schemas/AllocationMove" }
+
+    WorkAllocationDetail:
+      x-stage: effort-allocations
+      description: A work allocation by its start, estimate and title (D-01).
+      type: object
+      required: [id, employee, away, project, title, startsAt, endsAt, estimateMinutes, pieces, needsAttention, version, lastChangedBy, lastChangedAt, createdAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        employee: { $ref: "#/components/schemas/EmployeeRef" }
+        away: { const: false }
+        project: { $ref: "#/components/schemas/ProjectRef" }
+        title:
+          oneOf: [{ $ref: "#/components/schemas/AllocationTitle" }, { type: "null" }]
+        startsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        endsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        estimateMinutes: { $ref: "#/components/schemas/Minutes" }
+        pieces:
+          type: array
+          description: Empty only for an incomplete record, whose working time cannot take the estimate
+          items: { $ref: "#/components/schemas/LayoutPiece" }
+        needsAttention:
+          type: [boolean, "null"]
+          description: Runs past the employment end or the close date (AC-08, AC-21); null when the viewer may not see it (AC-22)
+        version: { type: integer, minimum: 1 }
+        lastChangedBy: { $ref: "#/components/schemas/UserRef" }
+        lastChangedAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    LeaveAllocationDetail:
+      x-stage: effort-allocations
+      description: Leave by whole days (D-11); `project` null when the leave type is redacted to «away» (AC-29).
+      type: object
+      required: [id, employee, away, project, startsOn, endsOn, needsAttention, version, lastChangedBy, lastChangedAt, createdAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        employee: { $ref: "#/components/schemas/EmployeeRef" }
+        away: { const: true }
+        project:
+          oneOf: [{ $ref: "#/components/schemas/ProjectRef" }, { type: "null" }]
+        startsOn: { type: string, format: date }
+        endsOn: { type: string, format: date }
+        needsAttention: { type: [boolean, "null"] }
+        version: { type: integer, minimum: 1 }
+        lastChangedBy: { $ref: "#/components/schemas/UserRef" }
+        lastChangedAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    AllocationDetail:
+      x-stage: effort-allocations (replaces `Allocation`)
+      description: "`getAllocation` answer and the saved allocation of a save, told apart by the boolean `away` (false = work, true = leave)."
+      oneOf:
+        - $ref: "#/components/schemas/WorkAllocationDetail"
+        - $ref: "#/components/schemas/LeaveAllocationDetail"
 
     ChangeKind:
+      x-stage: effort-allocations (`split`, `shifted`, `reflowed`)
+      description: |
+        AC-16. From schedule-effort-allocations: `split` — cut by another allocation's start (D-06);
+        `shifted` — moved by another allocation's save (D-04, D-05); `reflowed` — moved by a
+        working-time change such as leave, a public holiday or new employee terms (D-07).
       type: string
-      enum: [created, imported, changed, trimmed, removed]
+      enum: [created, imported, changed, split, shifted, reflowed, trimmed, removed]
     AllocationHistoryEntry:
       type: object
-      required: [id, allocationId, employee, project, away, changeKind, effectiveFrom, before, after, changedBy, createdAt]
+      required: [id, allocationId, employee, project, away, changeKind, effectiveFrom, before, after, beforeSpan, afterSpan, splitOf, changedBy, createdAt]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -1805,7 +2758,7 @@ components:
             - type: "null"
         away: { type: boolean }
         changeKind: { $ref: "#/components/schemas/ChangeKind" }
-        effectiveFrom: { type: [string, "null"], format: date, description: null for created and imported }
+        effectiveFrom: { type: [string, "null"], format: date, description: "From schedule-effort-allocations always null: changes are no longer effective-dated (the snapshots show the days before and after)" }
         before:
           type: [array, "null"]
           description: Segments before the change; null for created and imported
@@ -1814,8 +2767,43 @@ components:
           type: [array, "null"]
           description: Segments after the change; null for removed
           items: { $ref: "#/components/schemas/AllocationSegment" }
+        beforeSpan:
+          description: The work allocation before the change (T21); null for leave, `created`, `imported`
+          oneOf:
+            - $ref: "#/components/schemas/HistorySpan"
+            - type: "null"
+        afterSpan:
+          description: The work allocation after the change (T21); null for leave and `removed`
+          oneOf:
+            - $ref: "#/components/schemas/HistorySpan"
+            - type: "null"
+        splitOf:
+          type: [string, "null"]
+          format: uuid
+          description: |
+            schedule-effort-allocations (D-06, owner ruling 2026-11-29): the allocation this part was
+            split off from, set only on the `created` entry of a part a split made; null otherwise.
+            A part keeps its origin's project and title, so the entry's own `project` and
+            `afterSpan.title` name the origin under the same redaction.
         changedBy: { $ref: "#/components/schemas/UserRef" }
         createdAt: { type: string, format: date-time, description: When the change was made }
+    HistorySpan:
+      x-stage: effort-allocations (T21, AC-16)
+      description: |
+        A work allocation as a history entry shows it: start, computed end, estimate and title.
+        Cut at an employment end the viewer may not see (end and estimate stop there, like
+        `AllocationBar`).
+      type: object
+      required: [startsAt, endsAt, estimateMinutes, title]
+      additionalProperties: false
+      properties:
+        startsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        endsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        estimateMinutes: { type: number, minimum: 0 }
+        title:
+          oneOf:
+            - $ref: "#/components/schemas/AllocationTitle"
+            - type: "null"
     AllocationHistoryPage:
       type: object
       required: [items, hasNext, hasPrev, nextCursor]
@@ -1829,10 +2817,22 @@ components:
         nextCursor: { type: [string, "null"], format: uuid }
 
     CellState:
-      description: Exactly one per cell (AC-01, AC-06, AC-21b)
+      description: |
+        Exactly one per cell (AC-01, AC-06, AC-21b). `overbooked`: a day with capacity above its
+        window (capacity + the reserve hour), a leave day or a day without capacity with any work; a
+        week above capacity + the reserve hour per day with capacity, or holding an overbooked day
+        (working-day-lunch). A 9 h day of 8 h capacity is `partly-booked`.
       type: string
       enum: [free, partly-booked, overbooked, non-working, incomplete-record, needs-attention]
     BoardCell:
+      x-stage: S1 (schedule-daily-view `overbookedDays`, `daysOver`)
+      description: |
+        One resource-week. A week is overbooked when its hours exceed its capacity + the reserve
+        hour per day with capacity (working-day-lunch; before it, its capacity) or it contains an
+        overbooked day; `overbookedDays` names those days (AC-06, AC-07). Under the queue a week is
+        above its threshold only when one of its days is.
+        Load figures and states stay on the reads under schedule-effort-allocations (D-16); only the
+        save-time warning is gone.
       type: object
       required: [weekStart, state, allocatedMinutes, capacityMinutes, leaveDays]
       additionalProperties: false
@@ -1846,21 +2846,105 @@ components:
             - $ref: "#/components/schemas/Minutes"
             - type: "null"
         leaveDays: { type: integer, minimum: 0, maximum: 7, description: Days shown as «away» }
-    BoardAllocation:
+        overbookedDays:
+          type: array
+          items: { type: string, format: date }
+        daysOver:
+          description: The same days with their figures, for «Wed +8h» (design V3); from the same redacted day figures as the cell
+          type: array
+          items: { $ref: "#/components/schemas/DayOver" }
+    # ── Day cells (schedule-daily-view S1) ──
+    DayCell:
+      x-stage: S1 (schedule-daily-view) · S3 (`timeOverlap`) · working-day-lunch (`workingHours`)
+      description: |
+        One resource-day. «away» and overbooked can hold together: a leave day that also carries work
+        shows away, the work hours and the overbooked state. After an employment end hidden from the
+        viewer: capacity 0, nothing allocated, `non-working`, no mark, no window.
       type: object
-      required: [id, project, away, segments, minutesPerWeek, needsAttention, version, lastChangedBy, lastChangedAt]
+      required: [date, state, allocatedMinutes, capacityMinutes, away, timeOverlap, workingHours]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        state: { $ref: "#/components/schemas/CellState" }
+        allocatedMinutes: { $ref: "#/components/schemas/Minutes" }
+        capacityMinutes:
+          description: Daily capacity; null for an incomplete record; 0 on a weekend, public holiday or non-working day
+          oneOf:
+            - $ref: "#/components/schemas/Minutes"
+            - type: "null"
+        away: { type: boolean, description: A leave day, shown as «away» }
+        timeOverlap:
+          type: boolean
+          description: |
+            The day has a time overlap between two allocations the viewer may see (schedule-daily-view
+            AC-25). Under the queue work never overlaps (schedule-effort-allocations D-04), so this is
+            false in practice; always false on the timeline.
+        workingHours:
+          description: |
+            The day's working window (working-day-lunch ADR-0001 D1): working-day start + capacity +
+            the reserve hour, cut at 24:00, exact (it may end off a 15-minute step for part-timers).
+            Null on a day without one: a weekend, public holiday or non-working weekday, an
+            incomplete record, a day outside the employment period, and after an employment end
+            hidden from the viewer. A leave day keeps it. On the timeline it equals the row's
+            `workingHours`. The web places day-view bars and reads gestures against it.
+          oneOf:
+            - $ref: "#/components/schemas/TimeSpan"
+            - type: "null"
+          examples:
+            - { startMinute: 540, endMinute: 1080 }
+            - { startMinute: 540, endMinute: 840 }
+            - null
+    TimeSpan:
+      x-stage: S3 (schedule-daily-view)
+      description: |
+        A span of the day in minutes from midnight. Computed spans (working hours, free time) may end
+        off a 15-minute step or a whole minute for part-timers and are sent exactly
+        (schedule-daily-view AC-27b).
+      type: object
+      required: [startMinute, endMinute]
+      additionalProperties: false
+      properties:
+        startMinute: { type: number, minimum: 0, maximum: 1440 }
+        endMinute: { type: number, minimum: 0, maximum: 1440 }
+
+    # ── Person rows: project rows and the leave row (schedule-effort-allocations D-15, folded by T23) ──
+    BarPiece:
+      x-stage: effort-allocations
+      description: |
+        A layout piece on a bar, marked when it lies past the employment end or the project close
+        date: the «part past the limit» of D-17 / AC-08 (ADR-0001 ruling 1). `needsAttention` null
+        when the viewer may not see the mark (AC-22).
+      type: object
+      required: [date, startMinute, endMinute, needsAttention]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        startMinute: { type: number, minimum: 0, maximum: 1440 }
+        endMinute: { type: number, minimum: 0, maximum: 1440 }
+        needsAttention: { type: [boolean, "null"] }
+    AllocationBar:
+      x-stage: effort-allocations (replaces `BoardAllocation` for work)
+      description: |
+        A work allocation on a project row (AC-01, AC-08, AC-14, AC-16). `pieces` and
+        `minutesPerWeek` cover the window only; `startsAt` / `endsAt` are the whole span and may lie
+        outside it. `estimateMinutes` is exact: a trimmed estimate may carry a fraction (D-17).
+        `title` null = no title. `needsAttention`: some part of the span is past a limit (each piece
+        says which); null when the viewer may not see why (AC-22). For a viewer who may not see the
+        employment end, span, estimate and pieces stop at it (AC-21).
+      type: object
+      required: [id, project, title, startsAt, endsAt, estimateMinutes, pieces, minutesPerWeek, needsAttention, version, lastChangedBy, lastChangedAt]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
-        project:
-          oneOf:
-            - $ref: "#/components/schemas/ProjectRef"
-            - type: "null"
-        away: { type: boolean }
-        segments:
-          description: Segments overlapping the window
+        project: { $ref: "#/components/schemas/ProjectRef" }
+        title:
+          oneOf: [{ $ref: "#/components/schemas/AllocationTitle" }, { type: "null" }]
+        startsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        endsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        estimateMinutes: { $ref: "#/components/schemas/Minutes" }
+        pieces:
           type: array
-          items: { $ref: "#/components/schemas/AllocationSegment" }
+          items: { $ref: "#/components/schemas/BarPiece" }
         minutesPerWeek:
           type: array
           items: { $ref: "#/components/schemas/WeekMinutes" }
@@ -1868,9 +2952,42 @@ components:
         version: { type: integer, minimum: 1 }
         lastChangedBy: { $ref: "#/components/schemas/UserRef" }
         lastChangedAt: { type: string, format: date-time }
-    BoardRow:
+    LeaveBar:
+      x-stage: effort-allocations (replaces `BoardAllocation` for leave)
+      description: Leave stays a whole-day range on the person's leave row (D-11, AC-20); `project` null when the viewer may not see the leave type («away», AC-29).
       type: object
-      required: [employee, employmentEnd, incomplete, cells, allocations]
+      required: [id, project, startsOn, endsOn, minutesPerWeek, needsAttention, version, lastChangedBy, lastChangedAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        project:
+          oneOf: [{ $ref: "#/components/schemas/ProjectRef" }, { type: "null" }]
+        startsOn: { type: string, format: date }
+        endsOn: { type: string, format: date }
+        minutesPerWeek:
+          type: array
+          items: { $ref: "#/components/schemas/WeekMinutes" }
+        needsAttention: { type: [boolean, "null"] }
+        version: { type: integer, minimum: 1 }
+        lastChangedBy: { $ref: "#/components/schemas/UserRef" }
+        lastChangedAt: { type: string, format: date-time }
+    ProjectRow:
+      x-stage: effort-allocations
+      description: Every bar of one project for one person; a row exists only for a project with allocations in the window, and two projects never share a row (D-15, AC-14).
+      type: object
+      required: [project, allocations]
+      additionalProperties: false
+      properties:
+        project: { $ref: "#/components/schemas/ProjectRef" }
+        allocations:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/AllocationBar" }
+    BoardPersonRow:
+      x-stage: effort-allocations (replaces `BoardRow`)
+      description: A person on the weeks board — week cells as the summary, then one row per project, then the leave row.
+      type: object
+      required: [employee, employmentEnd, incomplete, cells, projects, leave]
       additionalProperties: false
       properties:
         employee: { $ref: "#/components/schemas/EmployeeRef" }
@@ -1882,10 +2999,82 @@ components:
         cells:
           type: array
           items: { $ref: "#/components/schemas/BoardCell" }
-        allocations:
+        projects:
           type: array
-          items: { $ref: "#/components/schemas/BoardAllocation" }
+          items: { $ref: "#/components/schemas/ProjectRow" }
+        leave:
+          type: array
+          items: { $ref: "#/components/schemas/LeaveBar" }
+    DayViewPersonRow:
+      x-stage: effort-allocations (replaces `DayViewRow`)
+      description: A person on the day view — day cells and the same week figures as the board (never sums of rounded days), then the rows.
+      type: object
+      required: [employee, employmentEnd, incomplete, days, weeks, projects, leave]
+      additionalProperties: false
+      properties:
+        employee: { $ref: "#/components/schemas/EmployeeRef" }
+        employmentEnd:
+          type: [string, "null"]
+          format: date
+          description: null when there is none or the viewer may not see it
+        incomplete: { type: boolean }
+        days:
+          type: array
+          items: { $ref: "#/components/schemas/DayCell" }
+        weeks:
+          type: array
+          items: { $ref: "#/components/schemas/BoardCell" }
+        projects:
+          type: array
+          items: { $ref: "#/components/schemas/ProjectRow" }
+        leave:
+          type: array
+          items: { $ref: "#/components/schemas/LeaveBar" }
+    TimelinePersonRow:
+      x-stage: effort-allocations (replaces `TimelineRow`; `blocks` and `overlaps` are gone)
+      description: |
+        A person on the one-day timeline — the day's figure, working hours and free time as the
+        summary, then the rows. Work sits on its project row (pieces of that day), leave on the leave
+        row; work never overlaps under the queue (D-04), so there are no overlaps to list.
+        `workingHours` is the working window — start + daily capacity + the reserve hour, cut at
+        24:00 (working-day-lunch) — and null on a non-working day or public holiday, for an
+        incomplete record, and after an employment end hidden from the viewer (AC-29).
+      type: object
+      required: [employee, employmentEnd, incomplete, day, workingHours, freeTime, projects, leave]
+      additionalProperties: false
+      properties:
+        employee: { $ref: "#/components/schemas/EmployeeRef" }
+        employmentEnd:
+          type: [string, "null"]
+          format: date
+          description: null when there is none or the viewer may not see it
+        incomplete: { type: boolean }
+        day:
+          description: The day's figure and state, e.g. «6/8» (AC-21)
+          $ref: "#/components/schemas/DayCell"
+        workingHours:
+          oneOf:
+            - $ref: "#/components/schemas/TimeSpan"
+            - type: "null"
+        freeTime:
+          description: |
+            Parts of the working window with nothing booked (AC-21). A day booked to its capacity
+            (09:00–17:00) shows 17:00–18:00 free, while the free list gives it 0 h
+            (working-day-lunch open question 5).
+          type: array
+          items: { $ref: "#/components/schemas/TimeSpan" }
+        projects:
+          type: array
+          items: { $ref: "#/components/schemas/ProjectRow" }
+        leave:
+          type: array
+          items: { $ref: "#/components/schemas/LeaveBar" }
+
+    # ── Read answers: the windows, rows as person rows ──
     Board:
+      x-stage: effort-allocations
+      x-effect-schema: BoardByPerson
+      description: "`getBoard` answer (AC-01; schedule-effort-allocations AC-14)."
       type: object
       required: [from, to, weeks, rows]
       additionalProperties: false
@@ -1897,10 +3086,13 @@ components:
           items: { type: string, format: date }
         rows:
           type: array
-          items: { $ref: "#/components/schemas/BoardRow" }
+          items: { $ref: "#/components/schemas/BoardPersonRow" }
     MySchedule:
+      x-stage: effort-allocations · own-schedule-editing (editing context)
+      x-effect-schema: MyScheduleByPerson
+      description: "`getMySchedule` answer (AC-17; schedule-effort-allocations AC-15; own-schedule-editing AC-03): the own week cells, then the own project rows and leave; own leave type always shown (AC-29); what the viewer may edit."
       type: object
-      required: [employee, from, to, weeks, cells, allocations]
+      required: [employee, from, to, weeks, cells, projects, leave, canEdit, projectOptions]
       additionalProperties: false
       properties:
         employee: { $ref: "#/components/schemas/EmployeeRef" }
@@ -1912,10 +3104,213 @@ components:
         cells:
           type: array
           items: { $ref: "#/components/schemas/BoardCell" }
-        allocations:
-          description: Own allocations and leave; own leave type always shown (AC-17, AC-29)
+        projects:
           type: array
-          items: { $ref: "#/components/schemas/BoardAllocation" }
+          items: { $ref: "#/components/schemas/ProjectRow" }
+        leave:
+          type: array
+          items: { $ref: "#/components/schemas/LeaveBar" }
+        canEdit:
+          type: boolean
+          description: The viewer may write here (a planner, or the employee on their own work); see `OwnEditing`
+        projectOptions:
+          type: array
+          description: What the create form offers; see `OwnEditing`
+          items: { $ref: "#/components/schemas/ProjectOption" }
+    DayView:
+      x-stage: S1 (schedule-daily-view) · effort-allocations (person rows)
+      x-effect-schema: DayViewByPerson
+      type: object
+      required: [from, to, days, weeks, rows]
+      additionalProperties: false
+      properties:
+        from: { type: string, format: date, description: Monday of the first week }
+        to: { type: string, format: date, description: Sunday of the last week }
+        days:
+          type: array
+          minItems: 7
+          maxItems: 28
+          items: { type: string, format: date }
+        weeks:
+          type: array
+          minItems: 1
+          maxItems: 4
+          items: { type: string, format: date }
+        rows:
+          type: array
+          items: { $ref: "#/components/schemas/DayViewPersonRow" }
+    MyDayView:
+      x-stage: S1 (schedule-daily-view) · effort-allocations (person rows)
+      x-effect-schema: MyDayViewByPerson
+      description: Own day view; the row's own leave type is always shown; what the viewer may edit (own-schedule-editing AC-03)
+      type: object
+      required: [from, to, days, weeks, row, canEdit, projectOptions]
+      additionalProperties: false
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        days:
+          type: array
+          minItems: 7
+          maxItems: 28
+          items: { type: string, format: date }
+        weeks:
+          type: array
+          minItems: 1
+          maxItems: 4
+          items: { type: string, format: date }
+        row: { $ref: "#/components/schemas/DayViewPersonRow" }
+        canEdit:
+          type: boolean
+          description: The viewer may write here (a planner, or the employee on their own work); see `OwnEditing`
+        projectOptions:
+          type: array
+          description: What the create form offers; see `OwnEditing`
+          items: { $ref: "#/components/schemas/ProjectOption" }
+    Timeline:
+      x-stage: S3 (schedule-daily-view) · effort-allocations (person rows)
+      x-effect-schema: TimelineByPerson
+      type: object
+      required: [date, rows]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        rows:
+          type: array
+          items: { $ref: "#/components/schemas/TimelinePersonRow" }
+    MyTimeline:
+      x-stage: S3 (schedule-daily-view) · effort-allocations (person rows)
+      x-effect-schema: MyTimelineByPerson
+      description: Own day; the row's own leave type is always shown; what the viewer may edit (own-schedule-editing AC-03)
+      type: object
+      required: [date, row, canEdit, projectOptions]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        row: { $ref: "#/components/schemas/TimelinePersonRow" }
+        canEdit:
+          type: boolean
+          description: The viewer may write here (a planner, or the employee on their own work); see `OwnEditing`
+        projectOptions:
+          type: array
+          description: What the create form offers; see `OwnEditing`
+          items: { $ref: "#/components/schemas/ProjectOption" }
+    ProjectOption:
+      x-effect-schema: ProjectOption
+      description: |
+        A project the own schedule's create form may offer (own-schedule-editing AC-03): `ProjectRef`
+        plus its close date (`null` = none), so the form narrows the list to the projects open on the
+        start date. A project has no open date. Named apart from `ProjectRef`, which the rows use.
+      type: object
+      required: [id, name, type, closeDate]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, maxLength: 200 }
+        type: { $ref: "#/components/schemas/ProjectType" }
+        closeDate: { type: [string, "null"], format: date }
+    OwnEditing:
+      description: |
+        What the signed-in user may edit on their own schedule, carried by each own read so the web
+        needs no second call (own-schedule-editing AC-03, AC-12, AC-13). Not a schema of its own in
+        @arv/contracts: its two fields are spread into `MySchedule`, `MyDayView` and `MyTimeline`.
+        - `canEdit`: true for every own read today (a planner, or the employee on their own work);
+          false would mean no edit affordance.
+        - `projectOptions`: by name. For a planner every non-leave project open today (what the
+          board's form offers); for an employee their member projects open today, non-leave. The
+          create is still checked on the server (own-schedule-editing AC-04). Named apart from
+          `projects`, which on `MySchedule` already holds the own project rows.
+      type: object
+      required: [canEdit, projectOptions]
+      properties:
+        canEdit: { type: boolean }
+        projectOptions:
+          type: array
+          items: { $ref: "#/components/schemas/ProjectOption" }
+
+    # ── Gesture outcome table (schedule-effort-allocations ADR-0003, T10; folded by T23) ──
+    GestureStepKind:
+      x-stage: effort-allocations
+      description: "`move` moves the start and keeps the estimate; `end` drags the right edge and changes the estimate (D-14)."
+      type: string
+      enum: [move, end]
+    GestureScale:
+      x-stage: effort-allocations
+      description: "`week` = one working day (weeks board), `day` = one working hour (week view), `quarter` = 15 working minutes (day timeline) (D-13)."
+      type: string
+      enum: [week, day, quarter]
+    GestureStepRefusal:
+      x-stage: effort-allocations
+      description: |
+        What the drop would refuse at this step: the period rules kept for the edited start (or the
+        leave's days) and a closed project. The past is not refused: it is confirmed (`touchesPast`,
+        D-09).
+      type: object
+      required: [code, rules, lastBookableDate]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          enum: [scheduling.outside_employment_period, scheduling.past_project_close_date, scheduling.project_closed]
+        rules:
+          type: array
+          items: { $ref: "#/components/schemas/AllocationTermsRule" }
+        lastBookableDate: { type: [string, "null"], format: date }
+    GestureStepOutcome:
+      x-stage: effort-allocations
+      description: |
+        One reachable step (AC-09, AC-10, D-16): the allocation after letting go here, every other
+        allocation of the person that would move (`shifted`; a part a split would create has
+        `allocationId: null`), whether the change touches days before today (`touchesPast`, AC-06)
+        and whether it would run past a limit (`overflow`, AC-08).
+      type: object
+      required: [steps, startsAt, endsAt, estimateMinutes, shifted, touchesPast, overflow, refusal]
+      additionalProperties: false
+      properties:
+        steps: { type: integer, description: Signed steps of the scale from the current position }
+        startsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        endsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        estimateMinutes:
+          description: Null for leave, which drags by whole days (D-11)
+          oneOf: [{ $ref: "#/components/schemas/Minutes" }, { type: "null" }]
+        shifted:
+          type: array
+          items: { $ref: "#/components/schemas/AllocationMove" }
+        touchesPast: { type: boolean }
+        overflow: { $ref: "#/components/schemas/AllocationOverflow" }
+        refusal:
+          oneOf: [{ $ref: "#/components/schemas/GestureStepRefusal" }, { type: "null" }]
+    GestureStepTable:
+      x-stage: effort-allocations (supersedes the schedule-daily-view stage 2 `GestureOutcomeTable`)
+      description: "`getGestureOutcomes` answer: the table for one allocation, gesture kind, scale and window."
+      type: object
+      required: [allocationId, version, kind, scale, from, to, positions]
+      additionalProperties: false
+      properties:
+        allocationId: { type: string, format: uuid }
+        version: { type: integer, minimum: 1, description: "Informational; the drop sends the version the bar showed (AC-17)" }
+        kind: { $ref: "#/components/schemas/GestureStepKind" }
+        scale: { $ref: "#/components/schemas/GestureScale" }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        positions:
+          type: array
+          items: { $ref: "#/components/schemas/GestureStepOutcome" }
+    LayoutPreview:
+      x-stage: effort-allocations (T27)
+      description: "`getLayoutPreview` answer (AC-01): what saving the form would do."
+      type: object
+      required: [startsAt, endsAt, estimateMinutes, shifted, touchesPast, overflow]
+      additionalProperties: false
+      properties:
+        startsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        endsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        estimateMinutes: { $ref: "#/components/schemas/Minutes" }
+        shifted:
+          type: array
+          items: { $ref: "#/components/schemas/AllocationMove" }
+        touchesPast: { type: boolean }
+        overflow: { $ref: "#/components/schemas/AllocationOverflow" }
     FreeListEntry:
       type: object
       required: [employee, freeMinutesTotal, freeMinutesPerWeek]
@@ -1962,7 +3357,7 @@ components:
         file:
           type: string
           format: binary
-          description: The planning spreadsheet (format still open, PRD §8); cells are read as plain text
+          description: The planning spreadsheet as CSV, one row per allocation; work rows by `Start time` and `Estimate` (see `importSpreadsheet`); cells are read as plain text
         confirm: { type: boolean, default: false }
     ImportResult:
       type: object
@@ -1983,9 +3378,9 @@ components:
         error:
           _tag: ValidationError
           code: platform.validation_failed
-          message: "rateMinutes: Expected a multiple of 15"
+          message: "workingDayStartMinute: The working day starts on a 15-minute step and must end by 24:00"
           details:
-            issues: [{ path: rateMinutes, message: Expected a multiple of 15 }]
+            issues: [{ path: workingDayStartMinute, message: "The working day starts on a 15-minute step and must end by 24:00" }]
     Unauthenticated:
       value:
         error: { _tag: Unauthenticated, code: platform.unauthenticated, message: Sign in to continue }
@@ -2039,6 +3434,7 @@ components:
         teamId: 01933b8e-0000-7000-8000-000000000201
         contractMinutes: 2400
         workingDays: [1, 2, 3, 4, 5]
+        workingDayStartMinute: 480
         employmentStart: "2026-11-02"
         employmentEnd: null
     EmployeeRecordChange:
@@ -2055,6 +3451,8 @@ components:
         team: { id: 01933b8e-0000-7000-8000-000000000201, name: Platform }
         contractMinutes: 2400
         workingDays: [1, 2, 3, 4, 5]
+        workingDayStartMinute: 480
+        workingDayEndMinute: 1020
         employmentStart: "2026-11-02"
         employmentEnd: null
         incomplete: false
@@ -2071,6 +3469,8 @@ components:
             team: null
             contractMinutes: null
             workingDays: [1, 2, 3, 4, 5]
+            workingDayStartMinute: 540
+            workingDayEndMinute: null
             employmentStart: null
             employmentEnd: null
             incomplete: true
@@ -2088,6 +3488,14 @@ components:
           code: org.invalid_employee_record
           message: The end date is before the start date
           details: { rules: [end_before_start] }
+    InvalidWorkingDayStart:
+      summary: schedule-daily-view AC-27b, working-day-lunch AC-10 — 15:15 with 8 h a day and the reserve hour would end after 24:00
+      value:
+        error:
+          _tag: ValidationError
+          code: org.invalid_employee_record
+          message: The working day starts on a 15-minute step and must end by 24:00
+          details: { rules: [working_day_ends_after_midnight] }
     UserNotFound:
       value:
         error: { _tag: NotFound, code: org.user_not_found, message: Login 01933b8e-0000-7000-8000-000000000101 not found }
@@ -2116,6 +3524,8 @@ components:
               team: null
               contractMinutes: 1920
               workingDays: [1, 2, 3, 4]
+              workingDayStartMinute: 540
+              workingDayEndMinute: 1080
               employmentStart: "2026-11-02"
               employmentEnd: null
               incomplete: false
@@ -2124,16 +3534,14 @@ components:
               lastChangedAt: "2026-10-31T09:05:00Z"
               createdAt: "2026-10-31T09:00:00Z"
     CapacityConfirmationRequired:
+      summary: schedule-effort-allocations T09 — what the change would move; no overbooking warning
       value:
         error:
           _tag: ConfirmationRequired
           code: org.capacity_confirmation_required
-          message: 1 resource-week would become overbooked
+          message: 3 allocations of 2 people will move
           details:
-            overbookedWeeks:
-              - employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
-                weekStart: "2026-11-09"
-                overMinutes: 480
+            reflow: { allocations: 3, people: 2 }
 
     TeamCreate:
       value: { name: Platform, teamLeadId: 01933b8e-0000-7000-8000-000000000301 }
@@ -2199,7 +3607,7 @@ components:
     ProjectPage:
       value:
         items:
-          - { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client, closeDate: null, status: open, createdAt: "2026-10-31T09:00:00Z" }
+          - { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client, closeDate: null, status: open, createdAt: "2026-10-31T09:00:00Z", memberIds: [01933b8e-0000-7000-8000-000000000301] }
         hasNext: true
         hasPrev: false
         nextCursor: 01933b8e-0000-7000-8000-000000000501
@@ -2218,6 +3626,20 @@ components:
     ProjectNotFound:
       value:
         error: { _tag: NotFound, code: projects.project_not_found, message: Project 01933b8e-0000-7000-8000-000000000501 not found }
+    ProjectMember:
+      value: { employeeId: 01933b8e-0000-7000-8000-000000000301, addedAt: "2026-12-04T09:00:00.000Z", addedBy: 01933b8e-0000-7000-8000-000000000101 }
+    ProjectMemberList:
+      value:
+        items:
+          - { employeeId: 01933b8e-0000-7000-8000-000000000301, addedAt: "2026-12-04T09:00:00.000Z", addedBy: 01933b8e-0000-7000-8000-000000000101 }
+    MemberNotFound:
+      value:
+        error: { _tag: NotFound, code: projects.member_not_found, message: Project member 01933b8e-0000-7000-8000-000000000301 not found }
+    EmployeeDirectory:
+      value:
+        items:
+          - { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: { id: 01933b8e-0000-7000-8000-000000000201, name: Test Team } }
+          - { id: 01933b8e-0000-7000-8000-000000000302, fullName: Test User 2, team: null }
     ProjectAlreadyClosed:
       value:
         error: { _tag: Conflict, code: projects.project_closed, message: The project is closed and cannot be reopened }
@@ -2241,35 +3663,61 @@ components:
                 endsOn: "2026-12-31"
 
     Board:
+      summary: schedule-effort-allocations AC-14 — two projects on different days never share a row
       value:
-        from: "2026-11-02"
-        to: "2026-11-08"
-        weeks: ["2026-11-02"]
+        from: "2026-11-30"
+        to: "2026-12-06"
+        weeks: ["2026-11-30"]
         rows:
           - employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: { id: 01933b8e-0000-7000-8000-000000000201, name: Platform } }
             employmentEnd: null
             incomplete: false
             cells:
-              - { weekStart: "2026-11-02", state: partly-booked, allocatedMinutes: 1200, capacityMinutes: 2400, leaveDays: 1 }
-            allocations:
-              - id: 01933b8e-0000-7000-8000-000000000601
-                project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
-                away: false
-                segments: [{ startsOn: "2026-11-02", endsOn: "2026-12-31", rateMinutes: 1200, ratePeriod: week }]
-                minutesPerWeek: [{ weekStart: "2026-11-02", minutes: 720 }]
-                needsAttention: false
-                version: 1
-                lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
-                lastChangedAt: "2026-10-31T09:00:00Z"
-              - id: 01933b8e-0000-7000-8000-000000000603
+              - { weekStart: "2026-11-30", state: partly-booked, allocatedMinutes: 2160, capacityMinutes: 2400, leaveDays: 1, overbookedDays: [], daysOver: [] }
+            projects:
+              - project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
+                allocations:
+                  - id: 01933b8e-0000-7000-8000-000000000601
+                    project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
+                    title: Checkout redesign
+                    startsAt: { date: "2026-11-30", minute: 600 }
+                    endsAt: { date: "2026-12-02", minute: 840 }
+                    estimateMinutes: 1200
+                    pieces:
+                      - { date: "2026-11-30", startMinute: 600, endMinute: 1020, needsAttention: false }
+                      - { date: "2026-12-01", startMinute: 540, endMinute: 1020, needsAttention: false }
+                      - { date: "2026-12-02", startMinute: 540, endMinute: 840, needsAttention: false }
+                    minutesPerWeek: [{ weekStart: "2026-11-30", minutes: 1200 }]
+                    needsAttention: false
+                    version: 1
+                    lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
+                    lastChangedAt: "2026-11-28T09:00:00.000Z"
+              - project: { id: 01933b8e-0000-7000-8000-000000000503, name: Test Project 2, type: internal }
+                allocations:
+                  - id: 01933b8e-0000-7000-8000-000000000602
+                    project: { id: 01933b8e-0000-7000-8000-000000000503, name: Test Project 2, type: internal }
+                    title: null
+                    startsAt: { date: "2026-12-02", minute: 840 }
+                    endsAt: { date: "2026-12-03", minute: 840 }
+                    estimateMinutes: 480
+                    pieces:
+                      - { date: "2026-12-02", startMinute: 840, endMinute: 1020, needsAttention: false }
+                      - { date: "2026-12-03", startMinute: 540, endMinute: 840, needsAttention: false }
+                    minutesPerWeek: [{ weekStart: "2026-11-30", minutes: 480 }]
+                    needsAttention: false
+                    version: 2
+                    lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
+                    lastChangedAt: "2026-11-28T09:00:00.000Z"
+            leave:
+              - id: 01933b8e-0000-7000-8000-000000000605
                 project: null
-                away: true
-                segments: [{ startsOn: "2026-11-06", endsOn: "2026-11-06", rateMinutes: null, ratePeriod: full-day }]
-                minutesPerWeek: [{ weekStart: "2026-11-02", minutes: 480 }]
-                needsAttention: false
+                startsOn: "2026-12-04"
+                endsOn: "2026-12-04"
+                minutesPerWeek: [{ weekStart: "2026-11-30", minutes: 480 }]
+                needsAttention: null
                 version: 1
                 lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
-                lastChangedAt: "2026-10-31T09:00:00Z"
+                lastChangedAt: "2026-11-28T09:00:00.000Z"
     WindowOutOfRange:
       value:
         error:
@@ -2277,6 +3725,156 @@ components:
           code: scheduling.window_out_of_range
           message: The board shows at most 12 months back and 52 weeks ahead
           details: { rules: [window_out_of_range] }
+    DayWindowOutOfRange:
+      value:
+        error:
+          _tag: ValidationError
+          code: scheduling.window_out_of_range
+          message: The day view shows one to four weeks within 12 months back and 52 weeks ahead
+          details: { rules: [window_out_of_range] }
+    DayView:
+      summary: schedule-daily-view AC-01 — one week shown for brevity (the default is two)
+      value:
+        from: "2026-11-30"
+        to: "2026-12-06"
+        days: ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06"]
+        weeks: ["2026-11-30"]
+        rows:
+          - employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
+            employmentEnd: null
+            incomplete: false
+            days:
+              - { date: "2026-11-30", state: partly-booked, allocatedMinutes: 240, capacityMinutes: 480, away: false, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+              - { date: "2026-12-01", state: partly-booked, allocatedMinutes: 240, capacityMinutes: 480, away: false, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+              - { date: "2026-12-02", state: partly-booked, allocatedMinutes: 240, capacityMinutes: 480, away: false, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+              - { date: "2026-12-03", state: partly-booked, allocatedMinutes: 480, capacityMinutes: 480, away: true, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+              - { date: "2026-12-04", state: non-working, allocatedMinutes: 0, capacityMinutes: 0, away: false, timeOverlap: false, workingHours: null }
+              - { date: "2026-12-05", state: non-working, allocatedMinutes: 0, capacityMinutes: 0, away: false, timeOverlap: false, workingHours: null }
+              - { date: "2026-12-06", state: non-working, allocatedMinutes: 0, capacityMinutes: 0, away: false, timeOverlap: false, workingHours: null }
+            weeks:
+              - { weekStart: "2026-11-30", state: partly-booked, allocatedMinutes: 1200, capacityMinutes: 1920, leaveDays: 1, overbookedDays: [] }
+            projects:
+              - project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project 1, type: client }
+                allocations:
+                  - id: 01933b8e-0000-7000-8000-000000000601
+                    project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project 1, type: client }
+                    title: null
+                    startsAt: { date: "2026-11-30", minute: 540 }
+                    endsAt: { date: "2026-12-02", minute: 780 }
+                    estimateMinutes: 720
+                    pieces:
+                      - { date: "2026-11-30", startMinute: 540, endMinute: 780, needsAttention: false }
+                      - { date: "2026-12-01", startMinute: 540, endMinute: 780, needsAttention: false }
+                      - { date: "2026-12-02", startMinute: 540, endMinute: 780, needsAttention: false }
+                    minutesPerWeek: [{ weekStart: "2026-11-30", minutes: 720 }]
+                    needsAttention: false
+                    version: 2
+                    lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000101, name: Test User 3 }
+                    lastChangedAt: "2026-11-22T12:00:00Z"
+            leave:
+              - id: 01933b8e-0000-7000-8000-000000000602
+                project: null
+                startsOn: "2026-12-03"
+                endsOn: "2026-12-03"
+                minutesPerWeek: [{ weekStart: "2026-11-30", minutes: 480 }]
+                needsAttention: null
+                version: 1
+                lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000101, name: Test User 3 }
+                lastChangedAt: "2026-11-22T12:00:00Z"
+    MyDayView:
+      value:
+        from: "2026-11-30"
+        to: "2026-12-06"
+        days: ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06"]
+        weeks: ["2026-11-30"]
+        row:
+          employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
+          employmentEnd: null
+          incomplete: false
+          days:
+            - { date: "2026-11-30", state: free, allocatedMinutes: 0, capacityMinutes: 480, away: false, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+            - { date: "2026-12-01", state: free, allocatedMinutes: 0, capacityMinutes: 480, away: false, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+            - { date: "2026-12-02", state: free, allocatedMinutes: 0, capacityMinutes: 480, away: false, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+            - { date: "2026-12-03", state: free, allocatedMinutes: 0, capacityMinutes: 480, away: false, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+            - { date: "2026-12-04", state: free, allocatedMinutes: 0, capacityMinutes: 480, away: false, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+            - { date: "2026-12-05", state: non-working, allocatedMinutes: 0, capacityMinutes: 0, away: false, timeOverlap: false, workingHours: null }
+            - { date: "2026-12-06", state: non-working, allocatedMinutes: 0, capacityMinutes: 0, away: false, timeOverlap: false, workingHours: null }
+          weeks:
+            - { weekStart: "2026-11-30", state: free, allocatedMinutes: 0, capacityMinutes: 2400, leaveDays: 0, overbookedDays: [] }
+          projects: []
+          leave: []
+        canEdit: true
+        projectOptions:
+          - { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client, closeDate: null }
+    Timeline:
+      summary: schedule-daily-view AC-21 — 09:00–13:00 and 14:00–16:00 within the working window 09:00–18:00
+      value:
+        date: "2026-12-01"
+        rows:
+          - employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
+            employmentEnd: null
+            incomplete: false
+            day: { date: "2026-12-01", state: partly-booked, allocatedMinutes: 360, capacityMinutes: 480, away: false, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+            workingHours: { startMinute: 540, endMinute: 1080 }
+            freeTime:
+              - { startMinute: 780, endMinute: 840 }
+              - { startMinute: 960, endMinute: 1080 }
+            projects:
+              - project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project 1, type: client }
+                allocations:
+                  - id: 01933b8e-0000-7000-8000-000000000601
+                    project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project 1, type: client }
+                    title: null
+                    startsAt: { date: "2026-11-30", minute: 540 }
+                    endsAt: { date: "2026-12-01", minute: 780 }
+                    estimateMinutes: 720
+                    pieces:
+                      - { date: "2026-12-01", startMinute: 540, endMinute: 780, needsAttention: false }
+                    minutesPerWeek: [{ weekStart: "2026-11-30", minutes: 240 }]
+                    needsAttention: false
+                    version: 1
+                    lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
+                    lastChangedAt: "2026-11-28T09:00:00.000Z"
+              - project: { id: 01933b8e-0000-7000-8000-000000000503, name: Test Project 2, type: internal }
+                allocations:
+                  - id: 01933b8e-0000-7000-8000-000000000603
+                    project: { id: 01933b8e-0000-7000-8000-000000000503, name: Test Project 2, type: internal }
+                    title: Code review
+                    startsAt: { date: "2026-12-01", minute: 840 }
+                    endsAt: { date: "2026-12-01", minute: 960 }
+                    estimateMinutes: 120
+                    pieces:
+                      - { date: "2026-12-01", startMinute: 840, endMinute: 960, needsAttention: false }
+                    minutesPerWeek: [{ weekStart: "2026-11-30", minutes: 120 }]
+                    needsAttention: false
+                    version: 1
+                    lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
+                    lastChangedAt: "2026-11-28T09:00:00.000Z"
+            leave: []
+    MyTimeline:
+      summary: schedule-daily-view AC-30 — an own leave day; the own leave type is shown
+      value:
+        date: "2026-12-03"
+        row:
+          employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
+          employmentEnd: null
+          incomplete: false
+          day: { date: "2026-12-03", state: partly-booked, allocatedMinutes: 480, capacityMinutes: 480, away: true, timeOverlap: false, workingHours: { startMinute: 540, endMinute: 1080 } }
+          workingHours: { startMinute: 540, endMinute: 1080 }
+          freeTime: []
+          projects: []
+          leave:
+            - id: 01933b8e-0000-7000-8000-000000000602
+              project: { id: 01933b8e-0000-7000-8000-000000000502, name: Test Leave, type: leave }
+              startsOn: "2026-12-03"
+              endsOn: "2026-12-03"
+              minutesPerWeek: [{ weekStart: "2026-11-30", minutes: 480 }]
+              needsAttention: false
+              version: 1
+              lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
+              lastChangedAt: "2026-11-28T09:00:00.000Z"
+        canEdit: true
+        projectOptions: []
     FreeList:
       value:
         from: "2026-11-02"
@@ -2304,16 +3902,20 @@ components:
         weeks: ["2026-11-02"]
         cells:
           - { weekStart: "2026-11-02", state: partly-booked, allocatedMinutes: 480, capacityMinutes: 2400, leaveDays: 1 }
-        allocations:
+        projects: []
+        leave:
           - id: 01933b8e-0000-7000-8000-000000000603
             project: { id: 01933b8e-0000-7000-8000-000000000502, name: Annual leave, type: leave }
-            away: true
-            segments: [{ startsOn: "2026-11-06", endsOn: "2026-11-06", rateMinutes: null, ratePeriod: full-day }]
+            startsOn: "2026-11-06"
+            endsOn: "2026-11-06"
             minutesPerWeek: [{ weekStart: "2026-11-02", minutes: 480 }]
             needsAttention: false
             version: 1
             lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
             lastChangedAt: "2026-10-31T09:00:00Z"
+        canEdit: true
+        projectOptions:
+          - { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client, closeDate: null }
     NotAResource:
       value:
         error:
@@ -2321,46 +3923,114 @@ components:
           code: scheduling.not_a_resource
           message: You are not set up as a resource yet; someone with the manage-employee-records permission can link you
 
-    AllocationCreate:
+    AllocationTerms:
+      summary: schedule-effort-allocations AC-01 — Mon 10:00 + 20 h
       value:
         employeeId: 01933b8e-0000-7000-8000-000000000301
         projectId: 01933b8e-0000-7000-8000-000000000501
-        startsOn: "2026-11-02"
-        endsOn: "2026-12-31"
-        rateMinutes: 1200
-        ratePeriod: week
-        confirm: false
-    Allocation:
+        startsOn: "2026-11-30"
+        startsAtMinute: 600
+        estimateMinutes: 1200
+        title: Checkout redesign
+    AllocationChange:
+      summary: Right-edge resize to 24 h, past confirmed
+      value: { version: 2, estimateMinutes: 1440, confirmPast: true }
+    WorkAllocationDetail:
       value:
         id: 01933b8e-0000-7000-8000-000000000601
         employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
-        project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
         away: false
-        segments: [{ startsOn: "2026-11-02", endsOn: "2026-12-31", rateMinutes: 1200, ratePeriod: week }]
+        project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
+        title: Checkout redesign
+        startsAt: { date: "2026-11-30", minute: 600 }
+        endsAt: { date: "2026-12-02", minute: 840 }
+        estimateMinutes: 1200
+        pieces:
+          - { date: "2026-11-30", startMinute: 600, endMinute: 1020 }
+          - { date: "2026-12-01", startMinute: 540, endMinute: 1020 }
+          - { date: "2026-12-02", startMinute: 540, endMinute: 840 }
         needsAttention: false
         version: 1
         lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
-        lastChangedAt: "2026-10-31T09:00:00Z"
-        createdAt: "2026-10-31T09:00:00Z"
-    AllocationChange:
-      value: { version: 1, rateMinutes: 600, ratePeriod: week, confirm: false }
-    AllocationChanged:
+        lastChangedAt: "2026-11-28T09:00:00.000Z"
+        createdAt: "2026-11-28T09:00:00.000Z"
+    AllocationSaveResult:
+      summary: schedule-effort-allocations AC-01 saved; the allocation that started Wed 09:00 is pushed to Wed 14:00
       value:
-        id: 01933b8e-0000-7000-8000-000000000601
-        employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
-        project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
-        away: false
-        segments:
-          - { startsOn: "2026-10-01", endsOn: "2026-10-27", rateMinutes: 1200, ratePeriod: week }
-          - { startsOn: "2026-10-28", endsOn: "2026-11-30", rateMinutes: 600, ratePeriod: week }
-        needsAttention: false
-        version: 2
-        lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
-        lastChangedAt: "2026-10-28T09:00:00Z"
-        createdAt: "2026-09-30T09:00:00Z"
-    AllocationRemoval:
-      value: { allocationId: 01933b8e-0000-7000-8000-000000000601, outcome: ended, endsOn: "2026-10-30" }
+        allocation:
+          id: 01933b8e-0000-7000-8000-000000000601
+          employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
+          away: false
+          project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
+          title: Checkout redesign
+          startsAt: { date: "2026-11-30", minute: 600 }
+          endsAt: { date: "2026-12-02", minute: 840 }
+          estimateMinutes: 1200
+          pieces:
+            - { date: "2026-11-30", startMinute: 600, endMinute: 1020 }
+            - { date: "2026-12-01", startMinute: 540, endMinute: 1020 }
+            - { date: "2026-12-02", startMinute: 540, endMinute: 840 }
+          needsAttention: false
+          version: 1
+          lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
+          lastChangedAt: "2026-11-28T09:00:00.000Z"
+          createdAt: "2026-11-28T09:00:00.000Z"
+        shifted:
+          - allocationId: 01933b8e-0000-7000-8000-000000000602
+            kind: shifted
+            project: { id: 01933b8e-0000-7000-8000-000000000503, name: Test Project 2, type: internal }
+            title: null
+            before: { startsAt: { date: "2026-12-02", minute: 540 }, endsAt: { date: "2026-12-02", minute: 1020 } }
+            after: { startsAt: { date: "2026-12-02", minute: 840 }, endsAt: { date: "2026-12-03", minute: 840 } }
+            touchesPast: false
+            overflow: { pastEmploymentEnd: false, pastProjectClose: false }
+    AllocationRemovalResult:
+      summary: Removing Monday's allocation pulls the next one back to its start
+      value:
+        allocationId: 01933b8e-0000-7000-8000-000000000601
+        shifted:
+          - allocationId: 01933b8e-0000-7000-8000-000000000602
+            kind: shifted
+            project: { id: 01933b8e-0000-7000-8000-000000000503, name: Test Project 2, type: internal }
+            title: null
+            before: { startsAt: { date: "2026-12-02", minute: 840 }, endsAt: { date: "2026-12-03", minute: 840 } }
+            after: { startsAt: { date: "2026-11-30", minute: 600 }, endsAt: { date: "2026-12-01", minute: 600 } }
+            touchesPast: false
+            overflow: { pastEmploymentEnd: false, pastProjectClose: false }
+    PastChangeNeedsConfirmation:
+      summary: schedule-effort-allocations AC-06 — moving last Thursday's allocation pushes last Friday's
+      value:
+        error:
+          _tag: ConfirmationRequired
+          code: scheduling.past_change_needs_confirmation
+          message: This change touches days before today and moves 2 allocations; confirm to save it
+          details:
+            affected:
+              - allocationId: 01933b8e-0000-7000-8000-000000000603
+                kind: changed
+                project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
+                title: Checkout redesign
+                before: { startsAt: { date: "2026-11-26", minute: 540 }, endsAt: { date: "2026-11-26", minute: 1020 } }
+                after: { startsAt: { date: "2026-11-26", minute: 600 }, endsAt: { date: "2026-11-27", minute: 600 } }
+                touchesPast: true
+                overflow: { pastEmploymentEnd: false, pastProjectClose: false }
+              - allocationId: 01933b8e-0000-7000-8000-000000000604
+                kind: shifted
+                project: { id: 01933b8e-0000-7000-8000-000000000503, name: Test Project 2, type: internal }
+                title: null
+                before: { startsAt: { date: "2026-11-27", minute: 540 }, endsAt: { date: "2026-11-27", minute: 1020 } }
+                after: { startsAt: { date: "2026-11-27", minute: 600 }, endsAt: { date: "2026-11-30", minute: 600 } }
+                touchesPast: true
+                overflow: { pastEmploymentEnd: false, pastProjectClose: false }
+    EstimateOffQuarterHour:
+      value:
+        error:
+          _tag: ValidationError
+          code: scheduling.invalid_allocation
+          message: Starts and estimates go in 15-minute steps, and the estimate must be above 0
+          details: { rules: [estimate_off_quarter_hour] }
     InvalidAllocation:
+      summary: Leave whose end is before its start
       value:
         error:
           _tag: ValidationError
@@ -2372,15 +4042,8 @@ components:
         error:
           _tag: ValidationError
           code: scheduling.outside_employment_period
-          message: The allocation falls outside the resource's employment period; the last date they can be allocated is 2026-11-15
+          message: The allocation starts outside the resource's employment period; the last date it can start is 2026-11-15
           details: { rules: [outside_employment_period], lastBookableDate: "2026-11-15" }
-    PastNotRewritable:
-      value:
-        error:
-          _tag: ValidationError
-          code: scheduling.past_not_rewritable
-          message: Past plans are not rewritten; only today onwards can change
-          details: { rules: [starts_before_today] }
     NotALeaveProject:
       value:
         error:
@@ -2400,28 +4063,6 @@ components:
           _tag: Conflict
           code: scheduling.project_closed
           message: The project is closed and accepts no new, changed or removed allocations
-    OverbookingConfirmationRequired:
-      value:
-        error:
-          _tag: ConfirmationRequired
-          code: scheduling.overbooking_confirmation_required
-          message: The resource will be overbooked in 1 week
-          details:
-            overbookedWeeks:
-              - { weekStart: "2026-11-09", capacityMinutes: 1920, allocatedMinutes: 2400, overMinutes: 480 }
-            workOnLeaveDays: []
-    LeaveConfirmationRequired:
-      value:
-        error:
-          _tag: ConfirmationRequired
-          code: scheduling.overbooking_confirmation_required
-          message: 1 work allocation falls on the leave days
-          details:
-            overbookedWeeks: []
-            workOnLeaveDays:
-              - allocationId: 01933b8e-0000-7000-8000-000000000601
-                project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
-                days: ["2026-11-06"]
     AllocationVersionConflict:
       value:
         error:
@@ -2432,63 +4073,123 @@ components:
             current:
               id: 01933b8e-0000-7000-8000-000000000601
               employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
-              project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
               away: false
-              segments: [{ startsOn: "2026-11-02", endsOn: "2026-12-31", rateMinutes: 960, ratePeriod: week }]
+              project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
+              title: Checkout redesign
+              startsAt: { date: "2026-11-30", minute: 600 }
+              endsAt: { date: "2026-12-01", minute: 1020 }
+              estimateMinutes: 900
+              pieces:
+                - { date: "2026-11-30", startMinute: 600, endMinute: 1020 }
+                - { date: "2026-12-01", startMinute: 540, endMinute: 1020 }
               needsAttention: false
               version: 2
               lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
-              lastChangedAt: "2026-10-31T09:05:00Z"
-              createdAt: "2026-10-31T09:00:00Z"
+              lastChangedAt: "2026-11-28T09:05:00Z"
+              createdAt: "2026-11-28T09:00:00Z"
     LeaveBooking:
       value:
         employeeId: 01933b8e-0000-7000-8000-000000000301
         projectId: 01933b8e-0000-7000-8000-000000000502
-        startsOn: "2026-11-09"
-        endsOn: "2026-11-13"
-        confirm: false
-    LeaveAllocationRedacted:
+        startsOn: "2026-12-07"
+        endsOn: "2026-12-11"
+    LeaveSaveResultRedacted:
+      summary: Leave booked, type redacted for the booker; the work on those days moved after it
       value:
-        id: 01933b8e-0000-7000-8000-000000000604
-        employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
-        project: null
-        away: true
-        segments: [{ startsOn: "2026-11-09", endsOn: "2026-11-13", rateMinutes: null, ratePeriod: full-day }]
-        needsAttention: false
-        version: 1
-        lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
-        lastChangedAt: "2026-10-31T09:00:00Z"
-        createdAt: "2026-10-31T09:00:00Z"
+        allocation:
+          id: 01933b8e-0000-7000-8000-000000000604
+          employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
+          away: true
+          project: null
+          startsOn: "2026-12-07"
+          endsOn: "2026-12-11"
+          needsAttention: false
+          version: 1
+          lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
+          lastChangedAt: "2026-11-28T09:00:00Z"
+          createdAt: "2026-11-28T09:00:00Z"
+        shifted:
+          - allocationId: 01933b8e-0000-7000-8000-000000000606
+            kind: shifted
+            project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
+            title: null
+            before: { startsAt: { date: "2026-12-08", minute: 540 }, endsAt: { date: "2026-12-08", minute: 1020 } }
+            after: { startsAt: { date: "2026-12-14", minute: 540 }, endsAt: { date: "2026-12-14", minute: 1020 } }
+            touchesPast: false
+            overflow: { pastEmploymentEnd: false, pastProjectClose: false }
     AllocationHistoryPage:
+      summary: Created over three days, then shifted half a day by another allocation's save
       value:
         items:
           - id: 01933b8e-0000-7000-8000-000000000701
-            allocationId: 01933b8e-0000-7000-8000-000000000601
+            allocationId: 01933b8e-0000-7000-8000-000000000602
             employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
-            project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
+            project: { id: 01933b8e-0000-7000-8000-000000000503, name: Test Project 2, type: internal }
             away: false
             changeKind: created
             effectiveFrom: null
             before: null
-            after: [{ startsOn: "2026-10-01", endsOn: "2026-11-30", rateMinutes: 1200, ratePeriod: week }]
-            changedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
-            createdAt: "2026-09-30T09:00:00Z"
-          - id: 01933b8e-0000-7000-8000-000000000702
-            allocationId: 01933b8e-0000-7000-8000-000000000601
-            employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
-            project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
-            away: false
-            changeKind: changed
-            effectiveFrom: "2026-10-28"
-            before: [{ startsOn: "2026-10-01", endsOn: "2026-11-30", rateMinutes: 1200, ratePeriod: week }]
             after:
-              - { startsOn: "2026-10-01", endsOn: "2026-10-27", rateMinutes: 1200, ratePeriod: week }
-              - { startsOn: "2026-10-28", endsOn: "2026-11-30", rateMinutes: 600, ratePeriod: week }
+              - { startsOn: "2026-12-02", endsOn: "2026-12-02", startsAtMinute: 540, endsAtMinute: 1020 }
+            beforeSpan: null
+            afterSpan: { startsAt: { date: "2026-12-02", minute: 540 }, endsAt: { date: "2026-12-02", minute: 1020 }, estimateMinutes: 480, title: null }
+            splitOf: null
+            changedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
+            createdAt: "2026-11-27T09:00:00Z"
+          - id: 01933b8e-0000-7000-8000-000000000702
+            allocationId: 01933b8e-0000-7000-8000-000000000602
+            employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
+            project: { id: 01933b8e-0000-7000-8000-000000000503, name: Test Project 2, type: internal }
+            away: false
+            changeKind: shifted
+            effectiveFrom: null
+            before:
+              - { startsOn: "2026-12-02", endsOn: "2026-12-02", startsAtMinute: 540, endsAtMinute: 1020 }
+            after:
+              - { startsOn: "2026-12-02", endsOn: "2026-12-02", startsAtMinute: 840, endsAtMinute: 1020 }
+              - { startsOn: "2026-12-03", endsOn: "2026-12-03", startsAtMinute: 540, endsAtMinute: 840 }
+            beforeSpan: { startsAt: { date: "2026-12-02", minute: 540 }, endsAt: { date: "2026-12-02", minute: 1020 }, estimateMinutes: 480, title: null }
+            afterSpan: { startsAt: { date: "2026-12-02", minute: 840 }, endsAt: { date: "2026-12-03", minute: 840 }, estimateMinutes: 480, title: null }
+            splitOf: null
             changedBy: { id: 01933b8e-0000-7000-8000-000000000103, name: Test User 3 }
-            createdAt: "2026-10-28T09:00:00Z"
+            createdAt: "2026-11-28T09:00:00Z"
         hasNext: false
         hasPrev: false
         nextCursor: null
+    GestureStepTable:
+      summary: Move on the weeks board (one working day per step)
+      value:
+        allocationId: 01933b8e-0000-7000-8000-000000000601
+        version: 1
+        kind: move
+        scale: week
+        from: "2026-11-30"
+        to: "2026-12-13"
+        positions:
+          - steps: -1
+            startsAt: { date: "2026-11-27", minute: 600 }
+            endsAt: { date: "2026-12-01", minute: 840 }
+            estimateMinutes: 1200
+            shifted: []
+            touchesPast: true
+            overflow: { pastEmploymentEnd: false, pastProjectClose: false }
+            refusal: null
+          - steps: 1
+            startsAt: { date: "2026-12-01", minute: 600 }
+            endsAt: { date: "2026-12-03", minute: 840 }
+            estimateMinutes: 1200
+            shifted:
+              - allocationId: 01933b8e-0000-7000-8000-000000000602
+                kind: shifted
+                project: { id: 01933b8e-0000-7000-8000-000000000503, name: Test Project 2, type: internal }
+                title: null
+                before: { startsAt: { date: "2026-12-02", minute: 840 }, endsAt: { date: "2026-12-03", minute: 840 } }
+                after: { startsAt: { date: "2026-12-03", minute: 840 }, endsAt: { date: "2026-12-07", minute: 840 } }
+                touchesPast: false
+                overflow: { pastEmploymentEnd: false, pastProjectClose: false }
+            touchesPast: false
+            overflow: { pastEmploymentEnd: false, pastProjectClose: false }
+            refusal: null
 
     ImportStatusCompleted:
       value:
@@ -2513,10 +4214,11 @@ components:
         error:
           _tag: ValidationError
           code: scheduling.import_problem_rows
-          message: 2 rows need fixing; nothing was imported
+          message: 3 rows need fixing; nothing was imported
           details:
             rows:
-              - { row: 14, reason: empty_hours, message: Hours are empty }
+              - { row: 14, reason: empty_hours, message: Start time and Estimate are empty }
+              - { row: 21, reason: invalid_allocation, message: "A work row's end follows from its start and estimate: leave End empty and give an Estimate instead" }
               - { row: 27, reason: similar_name, message: «Test User 1» and «T. User 1» look like the same person }
     ImportAlreadyCompleted:
       value:
@@ -2534,9 +4236,31 @@ components:
           details:
             employeeRecordsToCreate: 30
             projectsToCreate: 42
-            allocationsToCreate: 180
+            allocationsToCreate: 181
             incompleteRecords: 2
-            overbookedWeeks:
-              - fullName: Test User 5
-                weekStart: "2026-11-16"
-                overMinutes: 240
+            overbookedWeeks: []
+            rows:
+              - row: 2
+                fullName: Test User 5
+                project: Test Project
+                kind: work
+                startsOn: "2026-11-30"
+                startsAtMinute: 600
+                estimateMinutes: 1200
+                title: Checkout redesign
+                endsOn: "2026-12-02"
+                endsAtMinute: 840
+                parts: 2
+                needsAttention: false
+              - row: 3
+                fullName: Test User 5
+                project: Annual leave
+                kind: leave
+                startsOn: "2026-12-07"
+                startsAtMinute: null
+                estimateMinutes: null
+                title: null
+                endsOn: "2026-12-11"
+                endsAtMinute: null
+                parts: 1
+                needsAttention: false

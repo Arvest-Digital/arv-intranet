@@ -1,0 +1,1226 @@
+# Hand-written for T07 from:
+#   decisions + ACs        ← ../BRIEF.md §3 D-01–D-19, §4 AC-01–AC-22
+#   model                  ← ../adr/0001 (start + estimate, per-person queue, ripple, split, past confirm)
+#   gestures               ← ../adr/0003 (outcome table per view scale; T02)
+#   Effect Schemas         ← packages/contracts/src/scheduling/{writes,reads,gestures,errors}.ts
+# Repo conventions (.claude/rules/openapi.md → "arv-intranet deviations"): module-prefixed
+# unversioned paths, camelCase keys, envelope {error: {_tag, code, message, details?}}.
+#
+# SCOPE — a DELTA contract over ../../schedule-daily-view/contracts/openapi.yaml (itself a delta over
+# ../../resource-scheduling/contracts/openapi.yaml). It holds only the operations whose request or
+# response shape this feature CHANGES, and the schemas it adds. Unchanged schemas are referenced from
+# the schedule-daily-view contract. The change is NOT additive (ADR-0001, ADR-0002): api and web ship
+# together and there is no production data (D-19).
+#
+# Rollout in @arv/contracts: the new schemas sit beside the old ones until each consumer moves over
+# (T08 saves, T10 gesture table, T12 reads, T14 dialog); the old ones are removed then. Where an old
+# name stays taken during the overlap, the Effect Schema carries a distinct name, given as
+# `x-effect-schema` below.
+openapi: 3.1.0
+
+info:
+  title: Schedule effort allocations API (delta)
+  version: 0.1.0
+  description: |
+    An allocation is booked by a **start and an estimate** (BRIEF D-01), laid out back-to-back over
+    the person's working time (D-02) and stored as per-day pieces (D-03). A person's work allocations
+    form a **queue** that never overlaps: a save may split one allocation (D-06) and move the
+    contiguous chain behind it (D-04, D-05). Every save answers with the saved allocation and **every
+    other allocation it moved**.
+
+    **No overbooking or time-overlap confirmations on work saves** (D-16, AC-18): the
+    `confirm` field and `scheduling.overbooking_confirmation_required` leave work saves. The only
+    confirmation left is for a save that **touches days before today** (D-09, D-10, AC-06):
+    `409 ConfirmationRequired` with `scheduling.past_change_needs_confirmation`, listing every
+    allocation that would move, until the request is re-sent with `confirmPast: true`.
+
+    **Units.** Estimates and computed figures are minutes (resource-scheduling ADR-0009). A point in
+    time is an `AllocationInstant`: a date plus minutes from midnight in the company time zone. A
+    start and an estimate sit on a 15-minute step (domain rules); a computed end may fall off it.
+
+servers:
+  - url: https://api.internal
+    description: Private api Worker, reached only through the `API` service binding from arv-web
+  - url: http://localhost:8787
+    description: Local (wrangler dev, auxiliary worker)
+
+security:
+  - BearerAuth: []
+
+tags:
+  - name: scheduling
+    description: Allocations by start + estimate, queue moves, project rows (`@arv/scheduling`)
+
+paths:
+  /scheduling/allocations:
+    post:
+      tags: [scheduling]
+      summary: Create a work allocation from a start and an estimate
+      description: |
+        CHANGED (AC-01, AC-03–AC-06, AC-16, AC-18). Body is `AllocationTerms`. The answer lists the
+        allocations the queue moved or split. Needs edit-allocations.
+      operationId: createAllocation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AllocationTerms" }
+            examples:
+              ac01: { $ref: "#/components/examples/AllocationTerms" }
+      responses:
+        "201":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AllocationSaveResult" }
+              examples:
+                saved: { $ref: "#/components/examples/AllocationSaveResult" }
+        "400":
+          description: "`platform.validation_failed`, `scheduling.invalid_allocation`, `scheduling.outside_employment_period`, `scheduling.past_project_close_date`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                offStep: { $ref: "#/components/examples/EstimateOffQuarterHour" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`scheduling.past_change_needs_confirmation` (AC-06) or `scheduling.project_closed`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                past: { $ref: "#/components/examples/PastChangeNeedsConfirmation" }
+
+  /scheduling/allocations/{allocationId}:
+    parameters:
+      - $ref: "#/components/parameters/AllocationId"
+    get:
+      tags: [scheduling]
+      summary: One allocation — work by start + estimate, leave by whole days
+      description: CHANGED. Answers `AllocationDetail`, told apart by `away`. Redaction unchanged (AC-21).
+      operationId: getAllocation
+      responses:
+        "200":
+          description: The allocation
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AllocationDetail" }
+              examples:
+                work: { $ref: "#/components/examples/WorkAllocationDetail" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [scheduling]
+      summary: Change a work allocation's start, estimate or title
+      description: |
+        CHANGED (AC-06, AC-09, AC-10, AC-17, AC-18). Fields left out keep their value; `title: null`
+        clears it. A drop sends the version the bar showed.
+      operationId: updateAllocation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AllocationChange" }
+            examples:
+              resize: { $ref: "#/components/examples/AllocationChange" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AllocationSaveResult" }
+              examples:
+                saved: { $ref: "#/components/examples/AllocationSaveResult" }
+        "400":
+          description: "`platform.validation_failed`, `scheduling.invalid_allocation`, `scheduling.outside_employment_period`, `scheduling.past_project_close_date`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`scheduling.version_conflict` (AC-17, `AllocationConflictDetails`), `scheduling.past_change_needs_confirmation` (AC-06) or `scheduling.project_closed`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                past: { $ref: "#/components/examples/PastChangeNeedsConfirmation" }
+    delete:
+      tags: [scheduling]
+      summary: Remove an allocation; the chain behind it is pulled back
+      description: CHANGED (AC-05, AC-06). The answer lists what moved.
+      operationId: removeAllocation
+      parameters:
+        - in: query
+          name: version
+          required: true
+          schema: { type: integer, minimum: 1 }
+        - in: query
+          name: confirmPast
+          schema: { type: string, enum: ["true", "false"] }
+      responses:
+        "200":
+          description: Removed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AllocationRemovalResult" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`scheduling.version_conflict` or `scheduling.past_change_needs_confirmation`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+
+  /scheduling/leave:
+    post:
+      tags: [scheduling]
+      summary: Book leave (whole days) — response now lists the work it reflowed
+      description: |
+        CHANGED (D-11, AC-20). The body is `LeaveBooking` of the schedule-daily-view contract plus
+        `confirmPast`; its `confirm` no longer guards work on leave days, because work flows around
+        leave. Leave on days before today answers `scheduling.past_change_needs_confirmation`
+        until re-sent with `confirmPast: true`, as work saves do (ADR-0003 «Drop», 2026-11-28).
+        Changing or removing leave that covered days before today is confirmed the same way
+        through `updateAllocation` / `removeAllocation`.
+      operationId: bookLeave
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/LeaveBooking"
+                - type: object
+                  properties:
+                    confirmPast: { type: boolean, description: "Confirms leave on days before today and what it moves (AC-06)" }
+      responses:
+        "201":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AllocationSaveResult" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: "`scheduling.past_change_needs_confirmation` (AC-06) or `scheduling.project_closed`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+              examples:
+                past: { $ref: "#/components/examples/PastChangeNeedsConfirmation" }
+
+  /scheduling/allocations/{allocationId}/gesture-outcomes:
+    parameters:
+      - $ref: "#/components/parameters/AllocationId"
+    get:
+      tags: [scheduling]
+      summary: Outcome table for one gesture at one view scale, with the ripple per step
+      description: CHANGED (ADR-0003, AC-09, AC-10). Served by T10. Read only; the drop is `updateAllocation`.
+      operationId: getGestureOutcomes
+      parameters:
+        - in: query
+          name: kind
+          required: true
+          schema: { $ref: "#/components/schemas/GestureStepKind" }
+        - in: query
+          name: scale
+          required: true
+          schema: { $ref: "#/components/schemas/GestureScale" }
+        - in: query
+          name: from
+          schema: { type: string, format: date }
+        - in: query
+          name: weeks
+          schema: { type: integer }
+      responses:
+        "200":
+          description: The table
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GestureStepTable" }
+              examples:
+                move: { $ref: "#/components/examples/GestureStepTable" }
+        "400":
+          description: "`scheduling.window_out_of_range` or `platform.validation_failed`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /scheduling/allocations/{allocationId}/history:
+    parameters:
+      - $ref: "#/components/parameters/AllocationId"
+    get:
+      tags: [scheduling]
+      summary: An allocation's change history (last 12 months)
+      description: |
+        CHANGED (T21, AC-07, AC-08, AC-16). Request, permissions and errors are those of the
+        resource-scheduling contract; only the entry changes: the new change kinds and, for a work
+        allocation, its start, end, estimate and title before and after (`beforeSpan`,
+        `afterSpan`), and on a split part's creation the allocation it was split off from
+        (`splitOf`, D-06). Past an employment end the viewer may not see, spans stop at that end
+        like `before` / `after`.
+      operationId: listAllocationHistory
+      responses:
+        "200":
+          description: A page of history entries, oldest first
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AllocationHistoryPage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  # Reads (T12): requests, parameters, permissions and errors are those of the schedule-daily-view
+  # contract; only the 200 body changes. Each person row carries its summary, then one row per
+  # project with work in the window, then the leave row (D-15, AC-14, AC-15).
+  /scheduling/board:
+    get:
+      tags: [scheduling]
+      summary: Schedule board (weeks) — person rows with project rows and leave
+      description: CHANGED (D-15, AC-14, AC-08, AC-16, AC-21). Rows are `BoardPersonRow`. Served by T12.
+      operationId: getBoard
+      responses:
+        "200":
+          description: The board window
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Board" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /scheduling/my-schedule:
+    get:
+      tags: [scheduling]
+      summary: Own schedule (weeks) — the own project rows and leave, read only
+      description: CHANGED (AC-15). `allocations` becomes `projects` + `leave`. Served by T12.
+      operationId: getMySchedule
+      responses:
+        "200":
+          description: The own schedule
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MySchedule" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /scheduling/day-view:
+    get:
+      tags: [scheduling]
+      summary: Day view (week) — person rows with project rows and leave
+      description: CHANGED (D-15, AC-14). Rows are `DayViewPersonRow`. Served by T12.
+      operationId: getDayView
+      responses:
+        "200":
+          description: The day-view window
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DayView" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /scheduling/my-schedule/day-view:
+    get:
+      tags: [scheduling]
+      summary: Own day view — the own person row, read only
+      description: CHANGED (AC-15). The row is a `DayViewPersonRow`. Served by T12.
+      operationId: getMyDayView
+      responses:
+        "200":
+          description: The own day view
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyDayView" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /scheduling/timeline:
+    get:
+      tags: [scheduling]
+      summary: Timeline (day) — person rows with project rows and leave
+      description: |
+        CHANGED (D-15, AC-14). Rows are `TimelinePersonRow`: `blocks` and `overlaps` leave, since work
+        never overlaps under the queue (D-04); leave is on the leave row, work on its project row.
+        Served by T12.
+      operationId: getTimeline
+      responses:
+        "200":
+          description: The day
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Timeline" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /scheduling/my-schedule/timeline:
+    get:
+      tags: [scheduling]
+      summary: Own timeline — the own person row of the day, read only
+      description: CHANGED (AC-15). The row is a `TimelinePersonRow`. Served by T12.
+      operationId: getMyTimeline
+      responses:
+        "200":
+          description: The own day
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyTimeline" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: Placeholder for the authenticated actor (repo ADR 0001); permissions resolve per request.
+
+  parameters:
+    AllocationId:
+      in: path
+      name: allocationId
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Unauthenticated:
+      description: No authenticated actor (`platform.unauthenticated`)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiErrorBody" }
+    Forbidden:
+      description: Lacks edit-allocations (`scheduling.missing_permission`)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiErrorBody" }
+    NotFound:
+      description: "`scheduling.allocation_not_found`, `scheduling.employee_record_not_found` or `scheduling.project_not_found`"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiErrorBody" }
+
+  schemas:
+    ApiErrorBody:
+      type: object
+      required: [error]
+      additionalProperties: false
+      properties:
+        error: { $ref: "#/components/schemas/ApiError" }
+    ApiError:
+      description: |
+        As in the schedule-daily-view contract, plus the code
+        `scheduling.past_change_needs_confirmation` (details `PastChangeNeedsConfirmation`) and the
+        rule set `AllocationTermsRule` for start + estimate saves.
+        `scheduling.overbooking_confirmation_required` and `scheduling.past_not_rewritable` no longer
+        answer work saves.
+      type: object
+      required: [_tag, code, message]
+      additionalProperties: false
+      properties:
+        _tag:
+          type: string
+          enum: [ValidationError, Unauthenticated, Forbidden, NotFound, Conflict, ConfirmationRequired, InternalError]
+        code:
+          type: string
+          pattern: "^[a-z_]+\\.[a-z_]+$"
+        message: { type: string }
+        details:
+          anyOf:
+            - $ref: "#/components/schemas/PastChangeNeedsConfirmation"
+            - $ref: "#/components/schemas/AllocationTermsRuleViolations"
+            - $ref: "#/components/schemas/AllocationConflictDetails"
+            - $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/ValidationIssues"
+
+    AllocationTermsRule:
+      type: string
+      description: |
+        estimate_not_positive, title_blank and title_too_long are refused by the body schemas first and
+        reach a client only from the import (T11); work_on_leave_project: work on a leave-type project;
+        end_date_on_work: an endsOn sent for work, whose end is computed (T08).
+      enum: [start_off_quarter_hour, estimate_off_quarter_hour, outside_employment_period, past_project_close_date, estimate_not_positive, title_blank, title_too_long, work_on_leave_project, end_date_on_work]
+    AllocationTermsRuleViolations:
+      type: object
+      required: [rules]
+      additionalProperties: false
+      properties:
+        rules:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/AllocationTermsRule" }
+        lastBookableDate: { type: [string, "null"], format: date }
+    AllocationConflictDetails:
+      x-effect-schema: AllocationTermsConflictDetails
+      type: object
+      required: [current]
+      additionalProperties: false
+      properties:
+        current: { $ref: "#/components/schemas/AllocationDetail" }
+    PastChangeNeedsConfirmation:
+      description: |
+        `scheduling.past_change_needs_confirmation` (409 `ConfirmationRequired`, D-09, D-10, AC-06):
+        every allocation the save would move, the edited one first, past ones included.
+      type: object
+      required: [affected]
+      additionalProperties: false
+      properties:
+        affected:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/AllocationMove" }
+
+    # ── Shared shapes ──
+    AllocationTitle:
+      description: Optional «what» on an allocation (D-18, AC-16); trimmed, 1–200 chars.
+      type: string
+      minLength: 1
+      maxLength: 200
+    EstimateMinutes:
+      description: The estimate as entered, whole minutes above 0. The 0.25 h step is a domain rule (`estimate_off_quarter_hour`).
+      type: integer
+      minimum: 1
+    AllocationInstant:
+      description: A date and minutes from midnight in the company time zone. Exact; a computed end may carry a fraction.
+      type: object
+      required: [date, minute]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        minute: { type: number, minimum: 0, maximum: 1440 }
+    AllocationSpan:
+      type: object
+      required: [startsAt, endsAt]
+      additionalProperties: false
+      properties:
+        startsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        endsAt: { $ref: "#/components/schemas/AllocationInstant" }
+    ChangeKind:
+      description: |
+        CHANGED (BRIEF §3 «History», ADR-0001). `split` — cut by another allocation's start (D-06);
+        `shifted` — moved by someone else's save (D-04, D-05); `reflowed` — moved by a holiday,
+        leave or working-time change (D-07); `trimmed` — estimate cut at a project close or
+        employment end (D-17).
+      type: string
+      enum: [created, imported, changed, split, shifted, reflowed, trimmed, removed]
+    HistorySpan:
+      description: |
+        NEW (T21, AC-16). A work allocation as a history entry shows it: start, computed end,
+        estimate and title. Cut at an employment end the viewer may not see (end and estimate stop
+        there, like `AllocationBar`).
+      type: object
+      required: [startsAt, endsAt, estimateMinutes, title]
+      additionalProperties: false
+      properties:
+        startsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        endsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        estimateMinutes: { type: number, minimum: 0 }
+        title:
+          oneOf:
+            - $ref: "#/components/schemas/AllocationTitle"
+            - type: "null"
+    AllocationHistoryEntry:
+      description: |
+        CHANGED (T21). The resource-scheduling entry plus `beforeSpan` / `afterSpan`, and
+        `splitOf` (owner ruling 2026-11-29). `before` /
+        `after` stay: a work allocation's laid-out days (one segment per day), leave's whole days.
+        `effectiveFrom` is always null from this feature on.
+      type: object
+      required: [id, allocationId, employee, project, away, changeKind, effectiveFrom, before, after, beforeSpan, afterSpan, splitOf, changedBy, createdAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        allocationId: { type: string, format: uuid }
+        employee: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/EmployeeRef" }
+        project:
+          description: null when the leave type is redacted to «away» (AC-29)
+          oneOf:
+            - $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/ProjectRef"
+            - type: "null"
+        away: { type: boolean }
+        changeKind: { $ref: "#/components/schemas/ChangeKind" }
+        effectiveFrom: { type: "null" }
+        before:
+          type: [array, "null"]
+          items: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/AllocationSegment" }
+        after:
+          type: [array, "null"]
+          items: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/AllocationSegment" }
+        beforeSpan:
+          description: The work allocation before the change; null for leave, `created`, `imported`
+          oneOf:
+            - $ref: "#/components/schemas/HistorySpan"
+            - type: "null"
+        afterSpan:
+          description: The work allocation after the change; null for leave and `removed`
+          oneOf:
+            - $ref: "#/components/schemas/HistorySpan"
+            - type: "null"
+        splitOf:
+          type: [string, "null"]
+          format: uuid
+          description: |
+            The allocation this part was split off from (D-06, ADR-0001): set only on the `created`
+            entry of a part a split made, so the panel reads «Split off from …»; null otherwise.
+            The part keeps its origin's project and title, so the entry's own `project` and
+            `afterSpan.title` name it, under the same redaction.
+        changedBy: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/UserRef" }
+        createdAt: { type: string, format: date-time }
+    AllocationHistoryPage:
+      type: object
+      required: [items, hasNext, hasPrev, nextCursor]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AllocationHistoryEntry" }
+        hasNext: { type: boolean }
+        hasPrev: { type: boolean }
+        nextCursor: { type: [string, "null"], format: uuid }
+    LayoutPiece:
+      description: One day of the stored layout (D-03), the working time taken that day.
+      type: object
+      required: [date, startMinute, endMinute]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        startMinute: { type: number, minimum: 0, maximum: 1440 }
+        endMinute: { type: number, minimum: 0, maximum: 1440 }
+    AllocationOverflow:
+      description: Runs past the employment end or the project close date; saved and marked needs attention (D-17, AC-08).
+      type: object
+      required: [pastEmploymentEnd, pastProjectClose]
+      additionalProperties: false
+      properties:
+        pastEmploymentEnd: { type: boolean }
+        pastProjectClose: { type: boolean }
+    AllocationMoveKind:
+      type: string
+      enum: [created, changed, removed, split, shifted]
+    AllocationMove:
+      description: |
+        One work allocation a save or gesture step moves. `allocationId` null for a part not yet
+        created; `before` null when created, `after` null when removed.
+      type: object
+      required: [allocationId, kind, project, title, before, after, touchesPast, overflow]
+      additionalProperties: false
+      properties:
+        allocationId: { type: [string, "null"], format: uuid }
+        kind: { $ref: "#/components/schemas/AllocationMoveKind" }
+        project: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/ProjectRef" }
+        title:
+          oneOf: [{ $ref: "#/components/schemas/AllocationTitle" }, { type: "null" }]
+        before:
+          oneOf: [{ $ref: "#/components/schemas/AllocationSpan" }, { type: "null" }]
+        after:
+          oneOf: [{ $ref: "#/components/schemas/AllocationSpan" }, { type: "null" }]
+        touchesPast: { type: boolean }
+        overflow: { $ref: "#/components/schemas/AllocationOverflow" }
+
+    # ── Writes ──
+    AllocationTerms:
+      type: object
+      required: [employeeId, projectId, startsOn, startsAtMinute, estimateMinutes]
+      additionalProperties: false
+      properties:
+        employeeId: { type: string, format: uuid }
+        projectId: { type: string, format: uuid }
+        startsOn: { type: string, format: date }
+        startsAtMinute: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/MinuteOfDay" }
+        estimateMinutes: { $ref: "#/components/schemas/EstimateMinutes" }
+        title: { $ref: "#/components/schemas/AllocationTitle" }
+        confirmPast: { type: boolean, description: "Confirms what a save touching days before today moves (AC-06)" }
+    AllocationChange:
+      x-effect-schema: AllocationTermsChange
+      type: object
+      required: [version]
+      additionalProperties: false
+      properties:
+        version: { type: integer, minimum: 1 }
+        startsOn: { type: string, format: date }
+        endsOn:
+          type: string
+          format: date
+          description: Leave only, its last day (D-11; T08). Sent for work it is refused with `end_date_on_work`; startsAtMinute, estimateMinutes and title sent for leave with `interval_on_leave`.
+        startsAtMinute: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/MinuteOfDay" }
+        estimateMinutes: { $ref: "#/components/schemas/EstimateMinutes" }
+        title:
+          oneOf: [{ $ref: "#/components/schemas/AllocationTitle" }, { type: "null" }]
+        confirmPast: { type: boolean }
+    AllocationSaveResult:
+      type: object
+      required: [allocation, shifted]
+      additionalProperties: false
+      properties:
+        allocation: { $ref: "#/components/schemas/AllocationDetail" }
+        shifted:
+          description: Every other allocation of the person the save moved or split, in queue order.
+          type: array
+          items: { $ref: "#/components/schemas/AllocationMove" }
+    AllocationRemovalResult:
+      type: object
+      required: [allocationId, shifted]
+      additionalProperties: false
+      properties:
+        allocationId: { type: string, format: uuid }
+        shifted:
+          type: array
+          items: { $ref: "#/components/schemas/AllocationMove" }
+
+    # ── Reads ──
+    WorkAllocationDetail:
+      type: object
+      required: [id, employee, away, project, title, startsAt, endsAt, estimateMinutes, pieces, needsAttention, version, lastChangedBy, lastChangedAt, createdAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        employee: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/EmployeeRef" }
+        away: { const: false }
+        project: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/ProjectRef" }
+        title:
+          oneOf: [{ $ref: "#/components/schemas/AllocationTitle" }, { type: "null" }]
+        startsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        endsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        estimateMinutes: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/Minutes" }
+        pieces:
+          type: array
+          description: Empty only for an incomplete record, whose working time cannot take the estimate (T08).
+          items: { $ref: "#/components/schemas/LayoutPiece" }
+        needsAttention: { type: [boolean, "null"] }
+        version: { type: integer, minimum: 1 }
+        lastChangedBy: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/UserRef" }
+        lastChangedAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    LeaveAllocationDetail:
+      type: object
+      required: [id, employee, away, project, startsOn, endsOn, needsAttention, version, lastChangedBy, lastChangedAt, createdAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        employee: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/EmployeeRef" }
+        away: { const: true }
+        project:
+          oneOf: [{ $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/ProjectRef" }, { type: "null" }]
+        startsOn: { type: string, format: date }
+        endsOn: { type: string, format: date }
+        needsAttention: { type: [boolean, "null"] }
+        version: { type: integer, minimum: 1 }
+        lastChangedBy: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/UserRef" }
+        lastChangedAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    AllocationDetail:
+      oneOf:
+        - $ref: "#/components/schemas/WorkAllocationDetail"
+        - $ref: "#/components/schemas/LeaveAllocationDetail"
+      discriminator: { propertyName: away }
+    BarPiece:
+      description: |
+        A layout piece on a bar (T12), marked when it lies past the employment end or the project
+        close date: the «part past the limit» of D-17 / AC-08 (ADR-0001 ruling 1). `needsAttention`
+        null when the viewer may not see the mark (resource-scheduling AC-22).
+      type: object
+      required: [date, startMinute, endMinute, needsAttention]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        startMinute: { type: number, minimum: 0, maximum: 1440 }
+        endMinute: { type: number, minimum: 0, maximum: 1440 }
+        needsAttention: { type: [boolean, "null"] }
+    AllocationBar:
+      description: |
+        A work allocation on a project row; `pieces` and `minutesPerWeek` cover the window,
+        `startsAt`/`endsAt` the whole span. `needsAttention`: some part of the span is past a limit
+        (each piece says which). For a viewer who may not see the employment end, span, estimate
+        and pieces stop at it (AC-21).
+      type: object
+      required: [id, project, title, startsAt, endsAt, estimateMinutes, pieces, minutesPerWeek, needsAttention, version, lastChangedBy, lastChangedAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        project: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/ProjectRef" }
+        title:
+          oneOf: [{ $ref: "#/components/schemas/AllocationTitle" }, { type: "null" }]
+        startsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        endsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        estimateMinutes: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/Minutes" }
+        pieces:
+          type: array
+          items: { $ref: "#/components/schemas/BarPiece" }
+        minutesPerWeek:
+          type: array
+          items: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/WeekMinutes" }
+        needsAttention: { type: [boolean, "null"] }
+        version: { type: integer, minimum: 1 }
+        lastChangedBy: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/UserRef" }
+        lastChangedAt: { type: string, format: date-time }
+    LeaveBar:
+      type: object
+      required: [id, project, startsOn, endsOn, minutesPerWeek, needsAttention, version, lastChangedBy, lastChangedAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        project:
+          oneOf: [{ $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/ProjectRef" }, { type: "null" }]
+        startsOn: { type: string, format: date }
+        endsOn: { type: string, format: date }
+        minutesPerWeek:
+          type: array
+          items: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/WeekMinutes" }
+        needsAttention: { type: [boolean, "null"] }
+        version: { type: integer, minimum: 1 }
+        lastChangedBy: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/UserRef" }
+        lastChangedAt: { type: string, format: date-time }
+    ProjectRow:
+      description: All bars of one project for one person; only projects with allocations in the window (D-15).
+      type: object
+      required: [project, allocations]
+      additionalProperties: false
+      properties:
+        project: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/ProjectRef" }
+        allocations:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/AllocationBar" }
+    BoardPersonRow:
+      type: object
+      required: [employee, employmentEnd, incomplete, cells, projects, leave]
+      additionalProperties: false
+      properties:
+        employee: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/EmployeeRef" }
+        employmentEnd: { type: [string, "null"], format: date }
+        incomplete: { type: boolean }
+        cells:
+          type: array
+          items: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/BoardCell" }
+        projects:
+          type: array
+          items: { $ref: "#/components/schemas/ProjectRow" }
+        leave:
+          type: array
+          items: { $ref: "#/components/schemas/LeaveBar" }
+    DayViewPersonRow:
+      type: object
+      required: [employee, employmentEnd, incomplete, workingDayStartMinute, days, weeks, projects, leave]
+      additionalProperties: false
+      properties:
+        employee: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/EmployeeRef" }
+        employmentEnd: { type: [string, "null"], format: date }
+        incomplete: { type: boolean }
+        workingDayStartMinute:
+          description: |
+            ADDED (T17, AC-13). When the person's working day starts, minutes from midnight; with a
+            day's `capacityMinutes` it gives that day's working hours (start to start + capacity),
+            as the timeline's `workingHours`. The day view draws a day cell as those hours and opens
+            a selection at the first day's start. Null when no day of the window has working hours
+            the viewer may see: an incomplete record, or every day non-working or after an
+            employment end hidden from the viewer (the days the timeline sends `workingHours: null`).
+          oneOf:
+            - $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/MinuteOfDay"
+            - type: "null"
+        days:
+          type: array
+          items: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/DayCell" }
+        weeks:
+          type: array
+          items: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/BoardCell" }
+        projects:
+          type: array
+          items: { $ref: "#/components/schemas/ProjectRow" }
+        leave:
+          type: array
+          items: { $ref: "#/components/schemas/LeaveBar" }
+    TimelinePersonRow:
+      type: object
+      required: [employee, employmentEnd, incomplete, day, workingHours, freeTime, projects, leave]
+      additionalProperties: false
+      properties:
+        employee: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/EmployeeRef" }
+        employmentEnd: { type: [string, "null"], format: date }
+        incomplete: { type: boolean }
+        day: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/DayCell" }
+        workingHours:
+          oneOf: [{ $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/TimeSpan" }, { type: "null" }]
+        freeTime:
+          type: array
+          items: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/TimeSpan" }
+        projects:
+          type: array
+          items: { $ref: "#/components/schemas/ProjectRow" }
+        leave:
+          type: array
+          items: { $ref: "#/components/schemas/LeaveBar" }
+
+    # ── Read answers (T12): the windows of schedule-daily-view, rows as person rows ──
+    Board:
+      x-effect-schema: BoardByPerson
+      type: object
+      required: [from, to, weeks, rows]
+      additionalProperties: false
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        weeks: { type: array, items: { type: string, format: date } }
+        rows: { type: array, items: { $ref: "#/components/schemas/BoardPersonRow" } }
+    MySchedule:
+      x-effect-schema: MyScheduleByPerson
+      type: object
+      required: [employee, from, to, weeks, cells, projects, leave]
+      additionalProperties: false
+      properties:
+        employee: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/EmployeeRef" }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        weeks: { type: array, items: { type: string, format: date } }
+        cells:
+          type: array
+          items: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/BoardCell" }
+        projects: { type: array, items: { $ref: "#/components/schemas/ProjectRow" } }
+        leave: { type: array, items: { $ref: "#/components/schemas/LeaveBar" } }
+    DayView:
+      x-effect-schema: DayViewByPerson
+      type: object
+      required: [from, to, days, weeks, rows]
+      additionalProperties: false
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        days: { type: array, minItems: 7, maxItems: 28, items: { type: string, format: date } }
+        weeks: { type: array, minItems: 1, maxItems: 4, items: { type: string, format: date } }
+        rows: { type: array, items: { $ref: "#/components/schemas/DayViewPersonRow" } }
+    MyDayView:
+      x-effect-schema: MyDayViewByPerson
+      type: object
+      required: [from, to, days, weeks, row]
+      additionalProperties: false
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        days: { type: array, minItems: 7, maxItems: 28, items: { type: string, format: date } }
+        weeks: { type: array, minItems: 1, maxItems: 4, items: { type: string, format: date } }
+        row: { $ref: "#/components/schemas/DayViewPersonRow" }
+    Timeline:
+      x-effect-schema: TimelineByPerson
+      type: object
+      required: [date, rows]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        rows: { type: array, items: { $ref: "#/components/schemas/TimelinePersonRow" } }
+    MyTimeline:
+      x-effect-schema: MyTimelineByPerson
+      type: object
+      required: [date, row]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        row: { $ref: "#/components/schemas/TimelinePersonRow" }
+
+    # ── Gestures (ADR-0003) ──
+    GestureStepKind:
+      type: string
+      enum: [move, end]
+    GestureScale:
+      description: "`week` = one working day (weeks board), `day` = one working hour (week view), `quarter` = 15 working minutes (day timeline)."
+      type: string
+      enum: [week, day, quarter]
+    GestureStepRefusal:
+      type: object
+      required: [code, rules, lastBookableDate]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          enum: [scheduling.outside_employment_period, scheduling.past_project_close_date, scheduling.project_closed]
+        rules:
+          type: array
+          items: { $ref: "#/components/schemas/AllocationTermsRule" }
+        lastBookableDate: { type: [string, "null"], format: date }
+    GestureStepOutcome:
+      type: object
+      required: [steps, startsAt, endsAt, estimateMinutes, shifted, touchesPast, overflow, refusal]
+      additionalProperties: false
+      properties:
+        steps: { type: integer, description: Signed steps of the scale from the current position }
+        startsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        endsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        estimateMinutes:
+          description: Null for leave, which drags by whole days (D-11)
+          oneOf: [{ $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/Minutes" }, { type: "null" }]
+        shifted:
+          type: array
+          items: { $ref: "#/components/schemas/AllocationMove" }
+        touchesPast: { type: boolean }
+        overflow: { $ref: "#/components/schemas/AllocationOverflow" }
+        refusal:
+          oneOf: [{ $ref: "#/components/schemas/GestureStepRefusal" }, { type: "null" }]
+    GestureStepTable:
+      x-effect-schema: GestureStepTable (replaces GestureOutcomeTable)
+      type: object
+      required: [allocationId, version, kind, scale, from, to, positions]
+      additionalProperties: false
+      properties:
+        allocationId: { type: string, format: uuid }
+        version: { type: integer, minimum: 1, description: "Informational; the drop sends the version the bar showed (AC-17)" }
+        kind: { $ref: "#/components/schemas/GestureStepKind" }
+        scale: { $ref: "#/components/schemas/GestureScale" }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        positions:
+          type: array
+          items: { $ref: "#/components/schemas/GestureStepOutcome" }
+    ReflowPreview:
+      description: |
+        CHANGED (T09, D-07). What a public-holiday or employee-terms change would move: «N
+        allocations of M people will move». Counts only, so nothing reveals an employment end.
+      type: object
+      required: [allocations, people]
+      additionalProperties: false
+      properties:
+        allocations: { type: integer, minimum: 1 }
+        people: { type: integer, minimum: 1 }
+    CapacityImpact:
+      description: |
+        CHANGED (T09, T21). `details` of `org.capacity_confirmation_required` on
+        `createPublicHoliday` and `updateEmployeeRecord`: what the change would move. The
+        overbooking warning is gone (D-16): `overbookedWeeks` (and `ResourceWeekOver`) are removed
+        and the org dialogs show «N allocations of M people will move» (T21). Saved on re-send with
+        `confirm: true`; the save then reflows the affected work (`reflowed`) and a new employment
+        end trims it (`trimmed`). Deleting a holiday asks nothing and reflows too.
+      type: object
+      required: [reflow]
+      additionalProperties: false
+      properties:
+        reflow: { $ref: "#/components/schemas/ReflowPreview" }
+
+    # The one-time import (T11, AC-22): replaces resource-scheduling `ImportPreview` (details of
+    # `scheduling.import_confirmation_required` on `importSpreadsheet`, shape otherwise unchanged).
+    ImportPreview:
+      description: |
+        `scheduling.import_confirmation_required` (AC-30, AC-22). A work row gives a start date, a
+        `Start time`, an `Estimate` in hours and an optional `Title`; a work row with an `End` date
+        (a range), an `End time` (an interval) or `Hours` / `Per` is a problem row
+        (`scheduling.import_problem_rows`) explaining what to give instead. `rows` shows each row as
+        the person's queue laid it out, in file order (ripple and split apply, D-04–D-06).
+        `allocationsToCreate` counts split parts; `overbookedWeeks` stays empty (D-16).
+      type: object
+      required: [employeeRecordsToCreate, projectsToCreate, allocationsToCreate, incompleteRecords, overbookedWeeks, rows]
+      additionalProperties: false
+      properties:
+        employeeRecordsToCreate: { type: integer, minimum: 0 }
+        projectsToCreate: { type: integer, minimum: 0 }
+        allocationsToCreate: { type: integer, minimum: 0 }
+        incompleteRecords: { type: integer, minimum: 0, description: Employee records still incomplete after the import }
+        overbookedWeeks:
+          type: array
+          maxItems: 0
+          items: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/ImportResourceWeekOver" }
+        rows:
+          type: array
+          items: { $ref: "#/components/schemas/ImportPreviewRow" }
+    ImportPreviewRow:
+      type: object
+      required: [row, fullName, project, kind, startsOn, startsAtMinute, estimateMinutes, title, endsOn, endsAtMinute, parts, needsAttention]
+      additionalProperties: false
+      properties:
+        row: { type: integer, minimum: 1 }
+        fullName: { type: string, maxLength: 200 }
+        project: { type: string }
+        kind: { type: string, enum: [work, leave] }
+        startsOn: { type: string, format: date, description: "Work: its start after the queue laid it out; leave: its first day" }
+        startsAtMinute: { type: [integer, "null"], description: Null for leave }
+        estimateMinutes: { type: [number, "null"], minimum: 0, description: Null for leave }
+        title: { type: [string, "null"] }
+        endsOn: { type: [string, "null"], format: date, description: "The computed end (work) or last day (leave); null for work no working time could take (incomplete record)" }
+        endsAtMinute: { type: [integer, "null"], description: Null for leave }
+        parts: { type: integer, minimum: 1, description: More than one when a later row's start split it (D-06) }
+        needsAttention: { type: boolean, description: "Runs past the employment end or the close date, or found no working time (AC-08)" }
+
+  examples:
+    AllocationTerms:
+      summary: AC-01 — Mon 10:00 + 20 h
+      value:
+        employeeId: 01933b8e-0000-7000-8000-000000000301
+        projectId: 01933b8e-0000-7000-8000-000000000501
+        startsOn: "2026-11-30"
+        startsAtMinute: 600
+        estimateMinutes: 1200
+        title: Checkout redesign
+    AllocationChange:
+      summary: Right-edge resize to 24 h, past confirmed
+      value: { version: 2, estimateMinutes: 1440, confirmPast: true }
+    WorkAllocationDetail:
+      value:
+        id: 01933b8e-0000-7000-8000-000000000601
+        employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
+        away: false
+        project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
+        title: Checkout redesign
+        startsAt: { date: "2026-11-30", minute: 600 }
+        endsAt: { date: "2026-12-02", minute: 840 }
+        estimateMinutes: 1200
+        pieces:
+          - { date: "2026-11-30", startMinute: 600, endMinute: 1020 }
+          - { date: "2026-12-01", startMinute: 540, endMinute: 1020 }
+          - { date: "2026-12-02", startMinute: 540, endMinute: 840 }
+        needsAttention: false
+        version: 1
+        lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
+        lastChangedAt: "2026-11-28T09:00:00.000Z"
+        createdAt: "2026-11-28T09:00:00.000Z"
+    AllocationSaveResult:
+      summary: AC-01 saved; the allocation that started Wed 09:00 is pushed to Wed 14:00
+      value:
+        allocation:
+          id: 01933b8e-0000-7000-8000-000000000601
+          employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
+          away: false
+          project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
+          title: Checkout redesign
+          startsAt: { date: "2026-11-30", minute: 600 }
+          endsAt: { date: "2026-12-02", minute: 840 }
+          estimateMinutes: 1200
+          pieces:
+            - { date: "2026-11-30", startMinute: 600, endMinute: 1020 }
+            - { date: "2026-12-01", startMinute: 540, endMinute: 1020 }
+            - { date: "2026-12-02", startMinute: 540, endMinute: 840 }
+          needsAttention: false
+          version: 1
+          lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
+          lastChangedAt: "2026-11-28T09:00:00.000Z"
+          createdAt: "2026-11-28T09:00:00.000Z"
+        shifted:
+          - allocationId: 01933b8e-0000-7000-8000-000000000602
+            kind: shifted
+            project: { id: 01933b8e-0000-7000-8000-000000000503, name: Test Project 2, type: internal }
+            title: null
+            before: { startsAt: { date: "2026-12-02", minute: 540 }, endsAt: { date: "2026-12-02", minute: 1020 } }
+            after: { startsAt: { date: "2026-12-02", minute: 840 }, endsAt: { date: "2026-12-03", minute: 840 } }
+            touchesPast: false
+            overflow: { pastEmploymentEnd: false, pastProjectClose: false }
+    PastChangeNeedsConfirmation:
+      summary: AC-06 — moving last Thursday's allocation pushes last Friday's
+      value:
+        error:
+          _tag: ConfirmationRequired
+          code: scheduling.past_change_needs_confirmation
+          message: This change touches days before today; confirm what moves
+          details:
+            affected:
+              - allocationId: 01933b8e-0000-7000-8000-000000000603
+                kind: changed
+                project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
+                title: Checkout redesign
+                before: { startsAt: { date: "2026-11-26", minute: 540 }, endsAt: { date: "2026-11-26", minute: 1020 } }
+                after: { startsAt: { date: "2026-11-26", minute: 600 }, endsAt: { date: "2026-11-27", minute: 600 } }
+                touchesPast: true
+                overflow: { pastEmploymentEnd: false, pastProjectClose: false }
+              - allocationId: 01933b8e-0000-7000-8000-000000000604
+                kind: shifted
+                project: { id: 01933b8e-0000-7000-8000-000000000503, name: Test Project 2, type: internal }
+                title: null
+                before: { startsAt: { date: "2026-11-27", minute: 540 }, endsAt: { date: "2026-11-27", minute: 1020 } }
+                after: { startsAt: { date: "2026-11-27", minute: 600 }, endsAt: { date: "2026-11-30", minute: 600 } }
+                touchesPast: true
+                overflow: { pastEmploymentEnd: false, pastProjectClose: false }
+    EstimateOffQuarterHour:
+      value:
+        error:
+          _tag: ValidationError
+          code: scheduling.invalid_allocation
+          message: The estimate must be a multiple of 15 minutes
+          details: { rules: [estimate_off_quarter_hour] }
+    BoardPersonRow:
+      summary: AC-14 — two projects on different days never share a row
+      value:
+        employee: { id: 01933b8e-0000-7000-8000-000000000301, fullName: Test User 1, team: null }
+        employmentEnd: null
+        incomplete: false
+        cells:
+          - weekStart: "2026-11-30"
+            state: partly-booked
+            allocatedMinutes: 1680
+            capacityMinutes: 2400
+            leaveDays: 1
+            overbookedDays: []
+            daysOver: []
+        projects:
+          - project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
+            allocations:
+              - id: 01933b8e-0000-7000-8000-000000000601
+                project: { id: 01933b8e-0000-7000-8000-000000000501, name: Test Project, type: client }
+                title: Checkout redesign
+                startsAt: { date: "2026-11-30", minute: 600 }
+                endsAt: { date: "2026-12-02", minute: 840 }
+                estimateMinutes: 1200
+                pieces:
+                  - { date: "2026-11-30", startMinute: 600, endMinute: 1020, needsAttention: false }
+                  - { date: "2026-12-01", startMinute: 540, endMinute: 1020, needsAttention: false }
+                  - { date: "2026-12-02", startMinute: 540, endMinute: 840, needsAttention: false }
+                minutesPerWeek: [{ weekStart: "2026-11-30", minutes: 1200 }]
+                needsAttention: false
+                version: 1
+                lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
+                lastChangedAt: "2026-11-28T09:00:00.000Z"
+          - project: { id: 01933b8e-0000-7000-8000-000000000503, name: Test Project 2, type: internal }
+            allocations:
+              - id: 01933b8e-0000-7000-8000-000000000602
+                project: { id: 01933b8e-0000-7000-8000-000000000503, name: Test Project 2, type: internal }
+                title: null
+                startsAt: { date: "2026-12-02", minute: 840 }
+                endsAt: { date: "2026-12-03", minute: 840 }
+                estimateMinutes: 480
+                pieces:
+                  - { date: "2026-12-02", startMinute: 840, endMinute: 1020, needsAttention: false }
+                  - { date: "2026-12-03", startMinute: 540, endMinute: 840, needsAttention: false }
+                minutesPerWeek: [{ weekStart: "2026-11-30", minutes: 480 }]
+                needsAttention: false
+                version: 2
+                lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
+                lastChangedAt: "2026-11-28T09:00:00.000Z"
+        leave:
+          - id: 01933b8e-0000-7000-8000-000000000605
+            project: null
+            startsOn: "2026-12-04"
+            endsOn: "2026-12-04"
+            minutesPerWeek: [{ weekStart: "2026-11-30", minutes: 480 }]
+            needsAttention: null
+            version: 1
+            lastChangedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
+            lastChangedAt: "2026-11-28T09:00:00.000Z"
+    GestureStepTable:
+      summary: Move on the weeks board (one working day per step)
+      value:
+        allocationId: 01933b8e-0000-7000-8000-000000000601
+        version: 1
+        kind: move
+        scale: week
+        from: "2026-11-30"
+        to: "2026-12-13"
+        positions:
+          - steps: -1
+            startsAt: { date: "2026-11-27", minute: 600 }
+            endsAt: { date: "2026-12-01", minute: 840 }
+            estimateMinutes: 1200
+            shifted: []
+            touchesPast: true
+            overflow: { pastEmploymentEnd: false, pastProjectClose: false }
+            refusal: null
+          - steps: 1
+            startsAt: { date: "2026-12-01", minute: 600 }
+            endsAt: { date: "2026-12-03", minute: 840 }
+            estimateMinutes: 1200
+            shifted:
+              - allocationId: 01933b8e-0000-7000-8000-000000000602
+                kind: shifted
+                project: { id: 01933b8e-0000-7000-8000-000000000503, name: Test Project 2, type: internal }
+                title: null
+                before: { startsAt: { date: "2026-12-02", minute: 840 }, endsAt: { date: "2026-12-03", minute: 840 } }
+                after: { startsAt: { date: "2026-12-03", minute: 840 }, endsAt: { date: "2026-12-07", minute: 840 } }
+                touchesPast: false
+                overflow: { pastEmploymentEnd: false, pastProjectClose: false }
+            touchesPast: false
+            overflow: { pastEmploymentEnd: false, pastProjectClose: false }
+            refusal: null

@@ -1,0 +1,554 @@
+{
+  "slug": "schedule-effort-allocations",
+  "tasks": [
+    {
+      "id": "T01",
+      "title": "Record the effort-allocation model as ADRs: start + estimate laid out over working hours, per-person queue with ripple and split",
+      "layer": "docs",
+      "deps": [],
+      "acs": ["AC-01", "AC-02", "AC-03", "AC-04", "AC-05", "AC-07", "AC-08"],
+      "dod": "Both ADRs are Accepted, name the rejected alternatives from the interview (recompute on read, overlap with warning, compact queue, shift-by-delta), the superseded ADRs carry a «Superseded by» line, and CONTEXT.md defines the six terms.",
+      "files_hint": [
+        "docs/features/schedule-effort-allocations/adr/0001-lay-out-allocations-from-start-and-estimate-in-a-per-person-queue.md",
+        "docs/features/schedule-effort-allocations/adr/0002-replace-test-allocations-without-conversion.md",
+        "docs/features/resource-scheduling/adr/0008-model-allocation-as-effective-dated-segments.md",
+        "docs/features/schedule-daily-view/adr/0002-store-daily-time-interval-as-minutes-on-segments-and-drop-the-rate.md",
+        "CONTEXT.md"
+      ],
+      "estimate": "S",
+      "stage": "S1",
+      "status": "done"
+    },
+    {
+      "id": "T02",
+      "title": "Revise the gesture ADRs: one gesture layer for all views, step by view scale, outcome table with ripple, right-edge resize = estimate",
+      "layer": "docs",
+      "deps": ["T01"],
+      "acs": ["AC-09", "AC-10", "AC-11", "AC-19"],
+      "dod": "ADR-0003 is Accepted with the step per view, the outcome-table shape (sketch) and its size bound per scale (≤ ~200 steps per gesture), and the two older ADRs point to it.",
+      "files_hint": [
+        "docs/features/schedule-effort-allocations/adr/0003-drive-gestures-on-every-view-from-one-time-scaled-layer.md",
+        "docs/features/schedule-daily-view/adr/0004-precompute-gesture-outcomes-once-per-gesture-on-the-server.md",
+        "docs/features/schedule-daily-view/adr/0006-build-the-gesture-island-on-native-pointer-events-without-a-drag-and-drop-package.md"
+      ],
+      "estimate": "S",
+      "stage": "S1",
+      "status": "done"
+    },
+    {
+      "id": "T03",
+      "title": "Lay out an estimate over a person's working time: work calendar (hours, non-working days, holidays, leave, employment) and layout/estimateUntil in scheduling/domain",
+      "layer": "domain",
+      "deps": ["T01"],
+      "acs": ["AC-01", "AC-02"],
+      "dod": "Rule-table tests pass: AC-01 (Mon 10:00 + 20 h over 09–17 → 7/8/5 h, end Wed 14:00), AC-02 rows skipping weekend, holiday, leave day, non-working weekday and a part-timer's 6 h 24 min day, estimateUntil being the inverse of layout, and snap for day/hour/15-min; lint + typecheck clean.",
+      "files_hint": [
+        "modules/scheduling/src/domain/work-calendar.ts",
+        "modules/scheduling/src/domain/work-calendar.test.ts",
+        "modules/scheduling/src/domain/layout.ts",
+        "modules/scheduling/src/domain/layout.test.ts",
+        "modules/scheduling/src/domain/working-hours.ts",
+        "modules/scheduling/src/domain/capacity.ts"
+      ],
+      "estimate": "M",
+      "stage": "S1",
+      "status": "done"
+    },
+    {
+      "id": "T04",
+      "title": "Reflow a person's queue in scheduling/domain: insert with split, move, resize, remove, chain push/pull with gaps, reflow from a floor instant",
+      "layer": "domain",
+      "deps": ["T03"],
+      "acs": ["AC-03", "AC-04", "AC-05", "AC-07", "AC-08", "AC-10"],
+      "dod": "Rule-table tests pass for AC-03 (split A1 → X → A2, estimates preserved), AC-04 (chain pushed, gap absorbed, allocation after a large gap unchanged), AC-05 (chain pulled back up to a gap), AC-07 (holiday added: reflow only after the floor, the past part fixed), AC-08 (overflow past employment end flagged, not dropped) and AC-10 (resizeEnd changes estimate and pushes the chain); a property test shows no two work allocations ever overlap after any operation.",
+      "files_hint": [
+        "modules/scheduling/src/domain/reflow.ts",
+        "modules/scheduling/src/domain/reflow.test.ts",
+        "modules/scheduling/src/domain/layout.ts"
+      ],
+      "estimate": "L",
+      "stage": "S1",
+      "status": "done"
+    },
+    {
+      "id": "T05",
+      "title": "Rewrite the Allocation aggregate on start + estimate + title: create/change/remove through reflow, drop the past freeze, flag past changes, keep leave as dates",
+      "layer": "domain",
+      "deps": ["T04"],
+      "acs": ["AC-01", "AC-06", "AC-16", "AC-20"],
+      "dod": "Unit tests show create/change/remove returning the reflowed queue with history kinds, a change starting last month allowed and flagged touchesPast, title ≤ 200 chars validated, a leave booking unchanged in shape, and no reference to changeFromToday/starts_before_today remains; lint + typecheck clean.",
+      "files_hint": [
+        "modules/scheduling/src/domain/allocation.ts",
+        "modules/scheduling/src/domain/allocation.test.ts",
+        "modules/scheduling/src/domain/errors.ts"
+      ],
+      "estimate": "M",
+      "stage": "S1",
+      "status": "done"
+    },
+    {
+      "id": "T06",
+      "title": "Migrate scheduling storage to start + estimate + title with segments as the stored layout; guard and drop test work allocations",
+      "layer": "migration",
+      "deps": ["T05"],
+      "acs": ["AC-01", "AC-16"],
+      "dod": "The generated migration (with the guard prepended) applies on arv_test, `pnpm db:generate` reports no changes and `pnpm db:status` is clean, the repository round-trips start/estimate/title and multi-day layouts, the snapshot decoder reads old leave snapshots and new ones, and `pnpm test:integration` passes.",
+      "files_hint": [
+        "modules/scheduling/src/infrastructure/schema.ts",
+        "modules/scheduling/src/infrastructure/drizzle-allocation-repository.ts",
+        "modules/scheduling/src/infrastructure/history-snapshot.ts",
+        "modules/scheduling/src/infrastructure/history-snapshot.test.ts",
+        "packages/migrations/drizzle/",
+        "packages/db/src/testing/seed-scheduling.ts"
+      ],
+      "estimate": "L",
+      "stage": "S1",
+      "status": "done"
+    },
+    {
+      "id": "T07",
+      "title": "Reshape @arv/contracts/scheduling: terms by start + estimate + title, save result with shifted allocations, past-change confirmation, project rows in reads",
+      "layer": "ports",
+      "deps": ["T01"],
+      "acs": ["AC-01", "AC-06", "AC-09", "AC-14", "AC-16", "AC-18"],
+      "dod": "Contract schema tests decode the openapi examples for the new terms, change, save result, PastChangeNeedsConfirmation, person rows with project rows and the gesture outcome; `pnpm typecheck` shows every consumer that must change (expected to fail until T08/T12/T14 land — do it on the feature branch).",
+      "files_hint": [
+        "packages/contracts/src/scheduling/writes.ts",
+        "packages/contracts/src/scheduling/reads.ts",
+        "packages/contracts/src/scheduling/gestures.ts",
+        "packages/contracts/src/scheduling/errors.ts",
+        "packages/contracts/src/scheduling/writes.test.ts",
+        "packages/contracts/src/scheduling/reads.test.ts",
+        "docs/features/schedule-effort-allocations/contracts/openapi.yaml"
+      ],
+      "estimate": "M",
+      "stage": "S1",
+      "status": "done"
+    },
+    {
+      "id": "T08",
+      "title": "Run create/change/remove and leave through the per-person reflow in one unit of work, with a per-employee lock and the past confirmation",
+      "layer": "app",
+      "deps": ["T05", "T06", "T07"],
+      "acs": ["AC-01", "AC-03", "AC-04", "AC-05", "AC-06", "AC-17", "AC-18", "AC-20"],
+      "dod": "Integration tests show AC-03 split, AC-04/AC-05 chain moves persisted with `shifted` history, AC-06 409 confirmation listing the past neighbours then saved with confirmPast, AC-17 two concurrent saves for one person serialized with no lost update and a stale version refused with current values, leave booked over work reflowing it, and no overbooking prompt on any work save (AC-18).",
+      "files_hint": [
+        "modules/scheduling/src/application/allocations/create-allocation.ts",
+        "modules/scheduling/src/application/allocations/change-allocation.ts",
+        "modules/scheduling/src/application/allocations/remove-allocation.ts",
+        "modules/scheduling/src/application/allocations/conflict.ts",
+        "modules/scheduling/src/application/leave.ts",
+        "modules/scheduling/src/application/ports.ts",
+        "modules/scheduling/src/http/presenter.ts",
+        "apps/api/test/integration/scheduling/"
+      ],
+      "estimate": "L",
+      "stage": "S1",
+      "status": "done"
+    },
+    {
+      "id": "T09",
+      "title": "Reflow on events: holidays and employee terms through a host-wired org hook, project close and employment end trimming estimates, needs-attention overflow",
+      "layer": "app",
+      "deps": ["T08"],
+      "acs": ["AC-07", "AC-08"],
+      "dod": "Integration tests through the real composition root show a holiday added next Tuesday reflowing every affected person from that day with past parts unchanged, a working-day start change reflowing from today, closing a project trimming estimates at the close date, an employment end trimming, and a reflow overflowing a close date marked needs attention; `pnpm check:modules` passes.",
+      "files_hint": [
+        "modules/org/src/application/ports.ts",
+        "modules/org/src/application/holidays/",
+        "modules/org/src/application/employee-records/",
+        "modules/scheduling/src/application/capacity-impact-check.ts",
+        "modules/scheduling/src/application/project-closing-hook.ts",
+        "modules/projects/src/application/ports.ts",
+        "apps/api/src/composition.ts",
+        "ARCHITECTURE.md"
+      ],
+      "estimate": "L",
+      "stage": "S1",
+      "status": "done"
+    },
+    {
+      "id": "T10",
+      "title": "Serve the gesture outcome table with ripple per view scale: GET /scheduling/allocations/{id}/gesture-outcomes?kind=move|end&scale=week|day|quarter",
+      "layer": "ports",
+      "deps": ["T08", "T02"],
+      "acs": ["AC-09", "AC-10", "AC-06", "AC-08"],
+      "dod": "Integration tests return tables for the three scales (week: working days, day: hours, quarter: 15 min) with shifted neighbours on a fixture of A → B → gap → C, touchesPast set for steps before today, 403/404 for viewers/unknown ids, and the table for a 4-week window computed in ≤ 150 ms locally.",
+      "files_hint": [
+        "modules/scheduling/src/application/gesture-outcomes.ts",
+        "modules/scheduling/src/domain/gesture-outcomes.ts",
+        "modules/scheduling/src/http/routes.ts",
+        "modules/scheduling/src/http/presenter.ts",
+        "apps/api/test/integration/scheduling/"
+      ],
+      "estimate": "M",
+      "stage": "S1",
+      "status": "done"
+    },
+    {
+      "id": "T11",
+      "title": "Accept start date, start time, estimate and optional title per import row; refuse range and interval rows",
+      "layer": "app",
+      "deps": ["T08"],
+      "acs": ["AC-22"],
+      "dod": "Preview and commit tests accept start/estimate/title rows, show the laid-out end per row, refuse range and interval rows with an explanation, and the integration test reads the stored layout.",
+      "files_hint": [
+        "modules/scheduling/src/domain/import-rows.ts",
+        "modules/scheduling/src/domain/csv.ts",
+        "modules/scheduling/src/application/import-preview.ts",
+        "modules/scheduling/src/application/import-commit.ts",
+        "apps/api/test/integration/scheduling/import.test.ts"
+      ],
+      "estimate": "S",
+      "stage": "S1",
+      "status": "done"
+    },
+    {
+      "id": "T12",
+      "title": "Serve board, day view, timeline and own schedule as person → project rows with allocation bars (start, end, estimate, title, needs attention)",
+      "layer": "ports",
+      "deps": ["T06", "T07"],
+      "acs": ["AC-14", "AC-15", "AC-16", "AC-21", "AC-08"],
+      "dod": "Integration tests show a person with two projects on different days returned as two project rows (AC-14) on weeks, week and day, the own schedule with the same rows (AC-15), titles on bars (AC-16), overflow marked needs attention (AC-08), and the redaction matrix passing for every new field (AC-21).",
+      "files_hint": [
+        "modules/scheduling/src/application/board.ts",
+        "modules/scheduling/src/application/day-view.ts",
+        "modules/scheduling/src/application/timeline.ts",
+        "modules/scheduling/src/application/my-schedule.ts",
+        "modules/scheduling/src/http/presenter.ts",
+        "modules/scheduling/src/http/day-view-presenter.ts",
+        "apps/api/test/integration/scheduling/"
+      ],
+      "estimate": "M",
+      "stage": "S1",
+      "status": "done"
+    },
+    {
+      "id": "T13",
+      "title": "Reproduce and root-cause the «drag up to make the drop apply» bug on the current gesture island; add a failing e2e",
+      "layer": "ui",
+      "deps": [],
+      "acs": ["AC-11"],
+      "dod": "A horizontal-only drag e2e fails on main before the fix (or a written proof it can't be reproduced, with the trace), the root cause is written down with the file:line, and if fixed in place the e2e passes.",
+      "files_hint": [
+        "apps/web/app/features/scheduling/components/gesture-island.tsx",
+        "e2e/tests/scheduling/gestures.spec.ts"
+      ],
+      "estimate": "S",
+      "stage": "S2",
+      "status": "done"
+    },
+    {
+      "id": "T14",
+      "title": "Rework the allocation dialog: start date + time, estimate in hours, optional title, computed end, past-change confirmation listing what moves",
+      "layer": "ui",
+      "deps": ["T07", "T08"],
+      "acs": ["AC-01", "AC-06", "AC-16", "AC-18"],
+      "dod": "Component tests show the AC-01 entry saving with the end «Wed 14:00» shown, title validation, no interval/rate/overbooking UI for work, the past confirmation listing affected allocations then saving with confirmPast, and cancel leaving nothing changed.",
+      "files_hint": [
+        "apps/web/app/features/scheduling/components/allocation-dialog.tsx",
+        "apps/web/app/features/scheduling/components/allocation-dialog.test.tsx",
+        "apps/web/app/features/scheduling/allocation.ts",
+        "apps/web/app/features/scheduling/allocation-action.server.ts",
+        "apps/web/app/features/scheduling/components/overbooking-tables.tsx"
+      ],
+      "estimate": "M",
+      "stage": "S2",
+      "status": "done"
+    },
+    {
+      "id": "T15",
+      "title": "Build the shared gesture layer: time scale per view, move and right-edge resize, live ripple preview from the outcome table, drop, past confirm, keyboard",
+      "layer": "ui",
+      "deps": ["T10", "T13", "T02"],
+      "acs": ["AC-09", "AC-10", "AC-11", "AC-19", "AC-06", "AC-17"],
+      "dod": "Component tests on a stub scale show the table fetched once per gesture, each step updating the bar and shifted neighbours, right-edge resize changing the estimate, no left-edge handle, a horizontal drag + release saving at the pointer's step (AC-11), the past confirmation, revert on conflict (AC-17), and the keyboard path with Escape (AC-19); no island at 390 px.",
+      "files_hint": [
+        "apps/web/app/features/scheduling/components/gesture-island.tsx",
+        "apps/web/app/features/scheduling/components/gesture-preview.tsx",
+        "apps/web/app/features/scheduling/gesture.ts",
+        "apps/web/app/features/scheduling/gesture.test.ts",
+        "apps/web/app/features/scheduling/components/gesture-island.test.tsx",
+        "apps/web/app/features/scheduling/components/gesture-keyboard.test.tsx",
+        "apps/web/app/features/scheduling/routes/board-actions.ts"
+      ],
+      "estimate": "L",
+      "stage": "S2",
+      "status": "done"
+    },
+    {
+      "id": "T16",
+      "title": "Rebuild the weeks board as person summary + project rows + leave row with bars across weeks, and wire drag/resize at a working-day step",
+      "layer": "ui",
+      "deps": ["T12", "T15"],
+      "acs": ["AC-14", "AC-09", "AC-10", "AC-08", "AC-21"],
+      "dod": "Component tests render a person with two projects as two project rows plus a leave row (AC-14), a bar spanning Wed–Tue of the next week, drag moving by working days and resize changing the estimate through the layer (AC-09/AC-10), overflow marked (AC-08), and redacted leave for an unentitled viewer (AC-21).",
+      "files_hint": [
+        "apps/web/app/features/scheduling/components/board-grid.tsx",
+        "apps/web/app/features/scheduling/components/board-cell.tsx",
+        "apps/web/app/features/scheduling/components/allocation-popover.tsx",
+        "apps/web/app/features/scheduling/board.ts",
+        "apps/web/app/features/scheduling/board.test.ts",
+        "apps/web/app/features/scheduling/components/board.test.tsx",
+        "apps/web/app/features/scheduling/routes/board.tsx"
+      ],
+      "estimate": "L",
+      "stage": "S2",
+      "status": "done"
+    },
+    {
+      "id": "T17",
+      "title": "Day view (week): replace lane packing with project rows, drag/resize at an hour step, select days to create with start + estimate",
+      "layer": "ui",
+      "deps": ["T12", "T15"],
+      "acs": ["AC-14", "AC-09", "AC-10", "AC-13"],
+      "dod": "Component tests show two projects on different days in two rows (AC-14), a bar ending at 14:00 drawn to that hour, drag by hour and resize changing the estimate (AC-09/AC-10), and selecting Tue–Thu opening the dialog with start Tue 09:00 and estimate 24 h for an 8 h day (AC-13).",
+      "files_hint": [
+        "apps/web/app/features/scheduling/components/day-grid.tsx",
+        "apps/web/app/features/scheduling/components/day-bar.tsx",
+        "apps/web/app/features/scheduling/components/day-selection.tsx",
+        "apps/web/app/features/scheduling/day-view.ts",
+        "apps/web/app/features/scheduling/day-view.test.ts",
+        "apps/web/app/features/scheduling/components/day-grid.test.tsx",
+        "apps/web/app/features/scheduling/components/day-selection.test.tsx"
+      ],
+      "estimate": "M",
+      "stage": "S2",
+      "status": "done"
+    },
+    {
+      "id": "T18",
+      "title": "Timeline (day): project rows, drag/resize at 15 minutes, and select a time range to create an allocation",
+      "layer": "ui",
+      "deps": ["T12", "T15", "T14"],
+      "acs": ["AC-14", "AC-09", "AC-10", "AC-12"],
+      "dod": "Component tests show project rows (AC-14), a block moved by 15 minutes and resized changing the estimate (AC-09/AC-10), and selecting 13:00–16:30 opening the dialog with start 13:00 and estimate 3.5 h (AC-12); view-only users get no selection.",
+      "files_hint": [
+        "apps/web/app/features/scheduling/components/timeline-grid.tsx",
+        "apps/web/app/features/scheduling/components/timeline-block.tsx",
+        "apps/web/app/features/scheduling/timeline.ts",
+        "apps/web/app/features/scheduling/timeline.test.ts",
+        "apps/web/app/features/scheduling/components/timeline-grid.test.tsx",
+        "apps/web/app/features/scheduling/routes/timeline.tsx"
+      ],
+      "estimate": "M",
+      "stage": "S2",
+      "status": "done"
+    },
+    {
+      "id": "T19",
+      "title": "Projects view: same bars and gestures on the board grouped by project (weeks and week zoom)",
+      "layer": "ui",
+      "deps": ["T16", "T17"],
+      "acs": ["AC-09", "AC-10", "AC-21"],
+      "dod": "Component tests show drag and resize on the project grouping in weeks and week zoom saving through the same action, and the «away» group redacted for unentitled viewers (AC-21).",
+      "files_hint": [
+        "apps/web/app/features/scheduling/components/board-by-project.tsx",
+        "apps/web/app/features/scheduling/components/day-grid.tsx",
+        "apps/web/app/features/scheduling/components/board.test.tsx"
+      ],
+      "estimate": "M",
+      "stage": "S2",
+      "status": "done"
+    },
+    {
+      "id": "T20",
+      "title": "Own schedule (week and day): project rows and titles, read-only",
+      "layer": "ui",
+      "deps": ["T12"],
+      "acs": ["AC-15", "AC-16"],
+      "dod": "Component tests show project rows with titles and no edit affordance (AC-15, AC-16), and the 390 px vertical list keeping project grouping.",
+      "files_hint": [
+        "apps/web/app/features/scheduling/components/my-schedule.tsx",
+        "apps/web/app/features/scheduling/components/my-timeline-list.tsx",
+        "apps/web/app/features/scheduling/routes/my-schedule.tsx",
+        "apps/web/app/features/scheduling/components/my-schedule.test.tsx"
+      ],
+      "estimate": "S",
+      "stage": "S2",
+      "status": "done"
+    },
+    {
+      "id": "T21",
+      "title": "Show the new history kinds and estimates, and replace overbooking warnings in employee-record and holiday dialogs with «what will move»",
+      "layer": "ui",
+      "deps": ["T09", "T12"],
+      "acs": ["AC-07", "AC-16", "AC-08"],
+      "dod": "Component tests show each new kind with its sentence and before/after spans, and the org dialogs showing the reflow preview from the action instead of overbooked weeks.",
+      "files_hint": [
+        "apps/web/app/features/scheduling/components/history-panel.tsx",
+        "apps/web/app/features/scheduling/history.ts",
+        "apps/web/app/features/scheduling/components/history-panel.test.tsx",
+        "apps/web/app/features/org/"
+      ],
+      "estimate": "M",
+      "stage": "S2",
+      "status": "done"
+    },
+    {
+      "id": "T22",
+      "title": "E2E for the new model on every view, keyboard and axe; retire the obsolete overbooking/overlap specs; keep the 300 ms preview perf test",
+      "layer": "tests",
+      "deps": ["T14", "T16", "T17", "T18", "T19", "T20", "T21"],
+      "acs": [
+        "AC-01",
+        "AC-03",
+        "AC-04",
+        "AC-05",
+        "AC-06",
+        "AC-07",
+        "AC-09",
+        "AC-10",
+        "AC-11",
+        "AC-12",
+        "AC-13",
+        "AC-14",
+        "AC-19"
+      ],
+      "dod": "`pnpm test:e2e` passes the new spec with expectNoAxeViolations on each view, the perf spec asserts ≤ 300 ms per step on a 100-person × 4-week board, and no spec asserts an overbooking or time-overlap confirmation for work.",
+      "files_hint": [
+        "e2e/tests/scheduling/effort-allocations.spec.ts",
+        "e2e/tests/scheduling/gestures.spec.ts",
+        "e2e/tests/scheduling/gestures-perf.spec.ts",
+        "e2e/tests/scheduling/board.spec.ts",
+        "e2e/tests/scheduling/day-view.spec.ts",
+        "e2e/tests/scheduling/timeline.spec.ts",
+        "e2e/tests/scheduling/support.ts"
+      ],
+      "estimate": "L",
+      "stage": "S3",
+      "status": "done"
+    },
+    {
+      "id": "T23",
+      "title": "Write the release runbook (guard, drop test allocations, migrate, re-seed with estimates) and fold the delta into base docs",
+      "layer": "docs",
+      "deps": ["T06", "T09", "T12"],
+      "acs": ["AC-01"],
+      "dod": "The runbook lists steps 0–5 with SQL, the count check returns 0 mismatches on a seeded arv_test, the base openapi matches @arv/contracts, and every superseded AC in both PRDs carries a pointer to this BRIEF.",
+      "files_hint": [
+        "docs/features/schedule-effort-allocations/release.md",
+        "docs/features/resource-scheduling/contracts/openapi.yaml",
+        "docs/features/resource-scheduling/PRD.md",
+        "docs/features/schedule-daily-view/PRD.md",
+        "ARCHITECTURE.md"
+      ],
+      "estimate": "S",
+      "stage": "S3",
+      "status": "done"
+    },
+    {
+      "id": "T24",
+      "title": "Release fixes, copy and small UI: drop «view only» for the past, show Edit on ended allocations, honest working-day hint, slimmer 1-week summary, housekeeping",
+      "layer": "ui",
+      "deps": ["T22"],
+      "acs": ["AC-06", "AC-07", "AC-14"],
+      "dod": "Unit tests and T22 e2e assert the new copy, Edit on an ended allocation (opens the form; save into the past asks to confirm), and the 1-week summary without the list; `pnpm lint` has no warning from `holidays.test.ts`; `pnpm lint && pnpm typecheck && pnpm test` clean",
+      "files_hint": [
+        "apps/web/app/features/scheduling/components/allocation-popover.tsx",
+        "apps/web/app/features/scheduling/components/board-grid.tsx",
+        "apps/web/app/features/scheduling/components/board-legend.tsx",
+        "apps/web/app/features/scheduling/routes/board.tsx",
+        "apps/web/app/features/scheduling/components/day-bar.tsx",
+        "apps/web/app/features/org/components/employee-record-dialog.tsx",
+        "apps/web/app/features/org/routes/holidays.test.ts",
+        "docs/features/resource-scheduling/contracts/openapi.yaml",
+        "e2e/tests/scheduling/effort-allocations.spec.ts"
+      ],
+      "estimate": "M",
+      "stage": "S4",
+      "status": "done"
+    },
+    {
+      "id": "T25",
+      "title": "Timeline: fix the drag preview offset for a bar continuing from an earlier day, drag leave by whole days, History for viewers",
+      "layer": "ui",
+      "deps": ["T22"],
+      "acs": ["AC-09", "AC-20"],
+      "dod": "A component test fails on the old preview offset and passes now; e2e: leave dragged a day forward on the timeline saves, keyboard too; a viewer opens History on the timeline; The leave gesture on the timeline is recorded in ADR-0003; `pnpm lint && pnpm typecheck && pnpm test` clean",
+      "files_hint": [
+        "apps/web/app/features/scheduling/components/timeline-grid.tsx",
+        "apps/web/app/features/scheduling/components/timeline-block.tsx",
+        "apps/web/app/features/scheduling/routes/timeline.tsx",
+        "apps/web/app/features/scheduling/components/gesture-island.tsx",
+        "apps/web/app/features/scheduling/components/gesture-preview.tsx",
+        "apps/web/app/features/scheduling/components/timeline-grid.test.tsx",
+        "e2e/tests/scheduling/timeline.spec.ts"
+      ],
+      "estimate": "L",
+      "stage": "S4",
+      "status": "done"
+    },
+    {
+      "id": "T26",
+      "title": "Day view: a click on a bar opens the details popover like the weeks board; pointer drag reaches days before the window's first day",
+      "layer": "ui",
+      "deps": ["T22"],
+      "acs": ["AC-09", "AC-11"],
+      "dod": "Component test: a click on a day-view bar opens the popover; e2e updated; e2e: a pointer drag lands before the window's first day and saves; `pnpm lint && pnpm typecheck && pnpm test` clean",
+      "files_hint": [
+        "apps/web/app/features/scheduling/components/day-bar.tsx",
+        "apps/web/app/features/scheduling/components/day-grid.tsx",
+        "apps/web/app/features/scheduling/components/allocation-popover.tsx",
+        "apps/web/app/features/scheduling/components/gesture-island.tsx",
+        "apps/web/app/features/scheduling/components/day-grid.test.tsx",
+        "e2e/tests/scheduling/day-view.spec.ts"
+      ],
+      "estimate": "M",
+      "stage": "S4",
+      "status": "done"
+    },
+    {
+      "id": "T27",
+      "title": "Show the computed end in the allocation form before saving: a layout preview endpoint in scheduling and the dialog asking it as the fields change",
+      "layer": "ports",
+      "deps": ["T22"],
+      "acs": ["AC-01"],
+      "dod": "Application test: the preview end equals the end after the same save (AC-01 numbers: Mon 10:00 + 20 h → Wed 14:00); Integration test of the endpoint (auth, validation, 404 person); Dialog test shows the end before saving; `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean",
+      "files_hint": [
+        "packages/contracts/src/scheduling/",
+        "modules/scheduling/src/application/",
+        "modules/scheduling/src/http/routes.ts",
+        "modules/scheduling/src/http/presenter.ts",
+        "apps/web/app/features/scheduling/components/allocation-dialog.tsx",
+        "apps/web/app/features/scheduling/components/allocation-dialog.test.tsx",
+        "apps/api/test/integration/scheduling/",
+        "docs/features/resource-scheduling/contracts/openapi.yaml"
+      ],
+      "estimate": "M",
+      "stage": "S4",
+      "status": "done"
+    },
+    {
+      "id": "T28",
+      "title": "Before the PR: visual check of the day view, timeline and projects view in both themes at 1280 and 1920 px, then integration and e2e on the merged branch",
+      "layer": "tests",
+      "deps": ["T24", "T25", "T26", "T27"],
+      "acs": [],
+      "dod": "Screenshots or a short note per view × theme × width in this task's Notes; `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration && pnpm test:e2e` green on the merged branch",
+      "files_hint": ["apps/web/CLAUDE.md", "e2e/tests/scheduling/"],
+      "estimate": "S",
+      "stage": "S4",
+      "status": "done"
+    },
+    {
+      "id": "T29",
+      "title": "After the rulings of 2026-12-04: Remove on ended allocations, a past start from a selection, no stale day-view legend items",
+      "layer": "ui",
+      "deps": ["T28"],
+      "acs": ["AC-05", "AC-06"],
+      "dod": "Unit tests: Remove on an ended allocation; a past start kept by prefilledDates and the leave form; the day legend without the two items; e2e asserts Remove on the ended allocation; `pnpm lint && pnpm typecheck && pnpm test && pnpm test:e2e` clean",
+      "files_hint": [
+        "apps/web/app/features/scheduling/components/allocation-popover.tsx",
+        "apps/web/app/features/scheduling/components/allocation-dialog.tsx",
+        "apps/web/app/features/scheduling/allocation.ts",
+        "apps/web/app/features/scheduling/components/leave-dialog.tsx",
+        "apps/web/app/features/scheduling/components/board-legend.tsx",
+        "e2e/tests/scheduling/effort-allocations.spec.ts"
+      ],
+      "estimate": "S",
+      "stage": "S4",
+      "status": "done"
+    }
+  ]
+}

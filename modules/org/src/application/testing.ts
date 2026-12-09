@@ -2,21 +2,19 @@ import { IdentityApi } from '@arv/identity';
 import { EmployeeId, UnitOfWork, UserId } from '@arv/kernel';
 import { Effect, Exit, Layer, Option } from 'effect';
 import type { CalendarDate } from '../domain/calendar';
-import { EmployeeRecord } from '../domain/employee-record';
-import {
-  DuplicateHolidayDate,
-  DuplicateTeamName,
-  LoginAlreadyLinked,
-  type OverbookedWeek,
-} from '../domain/errors';
+import { DEFAULT_WORKING_DAY_START, EmployeeRecord } from '../domain/employee-record';
+import { DuplicateHolidayDate, DuplicateTeamName, LoginAlreadyLinked } from '../domain/errors';
 import { nameKey } from '../domain/name';
 import { PublicHoliday, PublicHolidayId } from '../domain/public-holiday';
 import { Team, TeamId } from '../domain/team';
 import {
-  CapacityImpactCheck,
   type EmployeeRecordInput,
   EmployeeRecordRepository,
+  NO_REFLOW,
   PublicHolidayRepository,
+  type ReflowPreview,
+  type ScheduleChange,
+  ScheduleReflowHook,
   TeamRepository,
 } from './ports';
 
@@ -62,12 +60,11 @@ export const makeOrgFakes = () => {
   let sequence = 0;
   const nextUuid = () => `00000000-0000-7000-8000-${String(++sequence).padStart(12, '0')}`;
 
-  /** What the fake capacity check answers; set it per test (default: nothing overbooks). */
-  const impact = {
-    weeks: [] as ReadonlyArray<OverbookedWeek>,
-    calls: 0,
-    /** The dates `holidayAdded` was asked about. */
-    holidayDates: [] as Array<CalendarDate>,
+  /** What the fake reflow hook answers and was asked; set `moves` per test (default: nothing). */
+  const reflow = {
+    moves: NO_REFLOW as ReflowPreview,
+    previews: [] as Array<ScheduleChange>,
+    applied: [] as Array<{ change: ScheduleChange; changedBy: UserId }>,
   };
 
   const memberCount = (teamId: TeamId) =>
@@ -216,17 +213,16 @@ export const makeOrgFakes = () => {
       ),
   };
 
-  const capacityImpactCheck: CapacityImpactCheck['Type'] = {
-    termsChange: () =>
+  const scheduleReflowHook: ScheduleReflowHook['Type'] = {
+    preview: (change) =>
       Effect.sync(() => {
-        impact.calls += 1;
-        return impact.weeks;
+        reflow.previews.push(change);
+        return reflow.moves;
       }),
-    holidayAdded: (holidayDate) =>
+    apply: (change, changedBy) =>
       Effect.sync(() => {
-        impact.calls += 1;
-        impact.holidayDates.push(holidayDate);
-        return impact.weeks;
+        reflow.applied.push({ change, changedBy });
+        return reflow.moves;
       }),
   };
 
@@ -249,7 +245,7 @@ export const makeOrgFakes = () => {
     Layer.succeed(TeamRepository, teams),
     Layer.succeed(PublicHolidayRepository, publicHolidays),
     Layer.succeed(IdentityApi, identity),
-    Layer.succeed(CapacityImpactCheck, capacityImpactCheck),
+    Layer.succeed(ScheduleReflowHook, scheduleReflowHook),
     Layer.succeed(UnitOfWork, unitOfWork),
   );
 
@@ -258,7 +254,7 @@ export const makeOrgFakes = () => {
     employeeRecords,
     teams,
     publicHolidays,
-    impact,
+    reflow,
     /** An intranet login that exists in identity. */
     seedLogin: (name = 'Test User'): UserId => {
       const id = UserId.make(nextUuid());
@@ -284,6 +280,7 @@ export const makeOrgFakes = () => {
           workingDays: [1, 2, 3, 4, 5],
           employmentStart: '2026-01-05',
           employmentEnd: null,
+          workingDayStart: DEFAULT_WORKING_DAY_START,
           ...input,
         } as EmployeeRecordInput,
         changedBy,

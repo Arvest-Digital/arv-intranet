@@ -7,17 +7,31 @@ import {
 } from '@arv/kernel';
 import { Effect, Either, Layer } from 'effect';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { AllocationId, type ChangeKind, HistoryEntry, Segment } from '../domain/allocation';
+import { AllocationId, Segment } from '../domain/allocation';
+import {
+  type AllocationTerms,
+  type ChangeKind,
+  HistoryEntry,
+  type LayoutPiece,
+} from '../domain/effort-allocation';
 import { EDIT_ALLOCATIONS, SEE_LEAVE_REASONS, VIEW_WHOLE_BOARD } from '../permissions';
 import { getAllocationHistory } from './history';
 import { makeSchedulingFakes, type SchedulingFakes } from './testing';
 
 // Today (fakes) is Wednesday 28 October 2026: history reaches back to 28 October 2025.
-const H = 60;
-const week = (startsOn: string, endsOn: string, perWeek: number) =>
-  new Segment({ startsOn, endsOn, rateMinutes: perWeek * H, ratePeriod: 'week' });
-const leave = (startsOn: string, endsOn: string) =>
-  new Segment({ startsOn, endsOn, rateMinutes: null, ratePeriod: 'full-day' });
+const PIECE_END = 1020;
+const piece = (date: string, endsAtMinute = PIECE_END): LayoutPiece => ({
+  date,
+  startsAtMinute: 540,
+  endsAtMinute,
+});
+const segment = (p: LayoutPiece) =>
+  new Segment({
+    startsOn: p.date,
+    endsOn: p.date,
+    startsAtMinute: p.startsAtMinute,
+    endsAtMinute: p.endsAtMinute,
+  });
 
 let fakes: SchedulingFakes;
 let viewer: Actor;
@@ -44,6 +58,20 @@ const left = <A, E>(result: Either.Either<A, E>): E => {
 
 const idOf = (actor: Actor) => (actor._tag === 'User' ? actor.id : (undefined as never));
 
+const work = (
+  projectId: ProjectId,
+  pieces: ReadonlyArray<LayoutPiece>,
+  title: string | null = null,
+): AllocationTerms => ({
+  kind: 'work',
+  projectId,
+  startsOn: pieces[0]?.date ?? '2026-11-02',
+  startsAtMinute: 540,
+  estimateMinutes: pieces.reduce((sum, p) => sum + p.endsAtMinute - p.startsAtMinute, 0),
+  title,
+  pieces,
+});
+
 const record = (
   allocationId: AllocationId,
   employeeId: EmployeeId,
@@ -51,17 +79,17 @@ const record = (
   by: Actor,
   at: string,
   changeKind: ChangeKind,
-  effectiveFrom: string | null,
-  before: ReadonlyArray<Segment> | null,
-  after: ReadonlyArray<Segment> | null,
+  before: AllocationTerms | null,
+  after: AllocationTerms | null,
+  splitOf: AllocationId | null = null,
 ) =>
-  fakes.seedHistory(
+  fakes.seedTermsHistory(
     {
       allocationId,
       employeeId,
       projectId,
       changedBy: idOf(by),
-      entry: new HistoryEntry({ changeKind, effectiveFrom, before, after }),
+      entry: new HistoryEntry({ changeKind, before, after, splitOf }),
     },
     new Date(at),
   );
@@ -73,49 +101,34 @@ beforeEach(() => {
   viewer = fakes.user([VIEW_WHOLE_BOARD]);
 });
 
-describe('getAllocationHistory — order and attribution (AC-16)', () => {
-  it('lists every change of the last 12 months oldest first, the trim by the closer', async () => {
+describe('getAllocationHistory — order and attribution (AC-16; schedule-effort-allocations)', () => {
+  it('lists every change of the last 12 months oldest first, as laid-out days, by whoever caused it', async () => {
     const creator = fakes.user([EDIT_ALLOCATIONS]);
-    const changer = fakes.user([EDIT_ALLOCATIONS]);
-    const closer = fakes.user([]);
+    const mover = fakes.user([EDIT_ALLOCATIONS]);
     const ada = fakes.seedResource({ fullName: 'Ada' });
     const client = fakes.seedProject({ name: 'Client' });
-    const created = [week('2026-03-02', '2026-12-31', 20)];
-    const changed = [week('2026-03-02', '2026-06-30', 20), week('2026-07-01', '2026-12-31', 30)];
-    const trimmed = [week('2026-03-02', '2026-06-30', 20), week('2026-07-01', '2026-11-30', 30)];
+    const created = work(client.id, [piece('2026-11-02'), piece('2026-11-03')]);
+    const shifted = work(client.id, [piece('2026-11-03'), piece('2026-11-04')]);
     // Recorded out of order: the use case orders by when each change was made.
     record(
       allocationId,
       ada.employeeId,
       client.id,
-      closer,
+      mover,
       '2026-10-20T10:00:00Z',
-      'trimmed',
-      '2026-12-01',
-      changed,
-      trimmed,
+      'shifted',
+      created,
+      shifted,
     );
     record(
       allocationId,
       ada.employeeId,
       client.id,
       creator,
-      '2026-02-20T09:00:00Z',
+      '2026-10-01T09:00:00Z',
       'created',
       null,
-      null,
       created,
-    );
-    record(
-      allocationId,
-      ada.employeeId,
-      client.id,
-      changer,
-      '2026-07-01T09:00:00Z',
-      'changed',
-      '2026-07-01',
-      created,
-      changed,
     );
     // Another allocation's entry is not listed.
     record(
@@ -123,77 +136,126 @@ describe('getAllocationHistory — order and attribution (AC-16)', () => {
       ada.employeeId,
       client.id,
       creator,
-      '2026-05-01T09:00:00Z',
+      '2026-10-02T09:00:00Z',
       'created',
-      null,
       null,
       created,
     );
 
     const items = right(await run(getAllocationHistory(allocationId)));
 
-    expect(items.map((i) => [i.changeKind, i.changedBy, i.changedAt.toISOString()])).toEqual([
-      ['created', idOf(creator), '2026-02-20T09:00:00.000Z'],
-      ['changed', idOf(changer), '2026-07-01T09:00:00.000Z'],
-      ['trimmed', idOf(closer), '2026-10-20T10:00:00.000Z'],
+    expect(items.map((i) => [i.changeKind, i.changedBy])).toEqual([
+      ['created', idOf(creator)],
+      ['shifted', idOf(mover)],
     ]);
-    expect(items[0]).toMatchObject({ effectiveFrom: null, before: null, after: created });
     expect(items[1]).toMatchObject({
-      effectiveFrom: '2026-07-01',
-      before: created,
-      after: changed,
-    });
-    expect(items[2]).toMatchObject({
-      allocationId,
       employeeId: ada.employeeId,
       project: client,
       away: false,
-      effectiveFrom: '2026-12-01',
-      before: changed,
-      after: trimmed,
+      effectiveFrom: null,
+      before: [segment(piece('2026-11-02')), segment(piece('2026-11-03'))],
+      after: [segment(piece('2026-11-03')), segment(piece('2026-11-04'))],
+    });
+    // Start, end, estimate and title before and after (T21, AC-16); none before a creation.
+    expect(items[0]?.beforeSpan).toBeNull();
+    expect(items[1]?.beforeSpan).toEqual({
+      startsAt: { date: '2026-11-02', minute: 540 },
+      endsAt: { date: '2026-11-03', minute: PIECE_END },
+      estimateMinutes: created.kind === 'work' ? created.estimateMinutes : 0,
+      title: null,
+    });
+    expect(items[1]?.afterSpan).toMatchObject({
+      startsAt: { date: '2026-11-03', minute: 540 },
+      endsAt: { date: '2026-11-04', minute: PIECE_END },
     });
   });
 
-  it('shows «imported» first while within 12 months, leaves older entries out, and outlives a removal', async () => {
-    const importer = fakes.user([EDIT_ALLOCATIONS]);
-    const remover = fakes.user([EDIT_ALLOCATIONS]);
+  it('shows split, reflowed and removed entries and leaves out entries older than 12 months', async () => {
     const ada = fakes.seedResource();
     const client = fakes.seedProject();
-    const imported = [week('2025-09-01', '2026-11-30', 10)];
+    const by = fakes.user([EDIT_ALLOCATIONS]);
+    const whole = work(client.id, [piece('2026-11-02'), piece('2026-11-03')]);
+    const first = work(client.id, [piece('2026-11-02')]);
     record(
       allocationId,
       ada.employeeId,
       client.id,
-      importer,
-      '2025-11-03T08:00:00Z',
-      'imported',
+      by,
+      '2025-09-01T09:00:00Z',
+      'created',
       null,
-      null,
-      imported,
+      whole,
     );
     record(
       allocationId,
       ada.employeeId,
       client.id,
-      remover,
-      '2026-10-27T08:00:00Z',
+      by,
+      '2026-10-02T09:00:00Z',
+      'split',
+      whole,
+      first,
+    );
+    record(
+      allocationId,
+      ada.employeeId,
+      client.id,
+      by,
+      '2026-10-03T09:00:00Z',
+      'reflowed',
+      first,
+      first,
+    );
+    record(
+      allocationId,
+      ada.employeeId,
+      client.id,
+      by,
+      '2026-10-04T09:00:00Z',
       'removed',
-      '2026-10-27',
-      imported,
+      first,
       null,
     );
 
     const items = right(await run(getAllocationHistory(allocationId)));
-    expect(items.map((i) => [i.changeKind, i.changedBy])).toEqual([
-      ['imported', idOf(importer)],
-      ['removed', idOf(remover)],
-    ]);
-    expect(items[1]?.after).toBeNull();
+    expect(items.map((i) => i.changeKind)).toEqual(['split', 'reflowed', 'removed']);
+    expect(items[2]).toMatchObject({ after: null });
+  });
 
-    // A year on, the import entry is older than 12 months and no longer listed.
-    fakes.clock.today = '2026-11-04';
-    const later = right(await run(getAllocationHistory(allocationId)));
-    expect(later.map((i) => i.changeKind)).toEqual(['removed']);
+  it('names the allocation a split part was split off from on its creation (D-06)', async () => {
+    const ada = fakes.seedResource();
+    const client = fakes.seedProject();
+    const by = fakes.user([EDIT_ALLOCATIONS]);
+    const origin = AllocationId.make('00000000-0000-7000-8000-00000000a111');
+    const tail = work(client.id, [piece('2026-11-04')], 'Spec');
+    record(
+      allocationId,
+      ada.employeeId,
+      client.id,
+      by,
+      '2026-10-02T09:00:00Z',
+      'created',
+      null,
+      tail,
+      origin,
+    );
+    record(
+      allocationId,
+      ada.employeeId,
+      client.id,
+      by,
+      '2026-10-03T09:00:00Z',
+      'shifted',
+      tail,
+      work(client.id, [piece('2026-11-05')], 'Spec'),
+    );
+
+    const items = right(await run(getAllocationHistory(allocationId)));
+    expect(items.map((i) => [i.changeKind, i.splitOf])).toEqual([
+      ['created', origin],
+      ['shifted', null],
+    ]);
+    expect(items[0]?.afterSpan?.title).toBe('Spec');
   });
 
   it('gives no entries for an unknown allocation', async () => {
@@ -203,32 +265,27 @@ describe('getAllocationHistory — order and attribution (AC-16)', () => {
 
 describe('getAllocationHistory — authorization (AC-03, AC-12b)', () => {
   it('lets edit-allocations holders read history as view-whole-board holders do', async () => {
-    const author = fakes.user([EDIT_ALLOCATIONS]);
     const ada = fakes.seedResource();
     const client = fakes.seedProject();
     record(
       allocationId,
       ada.employeeId,
       client.id,
-      author,
+      viewer,
       '2026-10-01T09:00:00Z',
       'created',
       null,
-      null,
-      [week('2026-10-05', '2026-12-31', 8)],
+      work(client.id, [piece('2026-11-02')]),
     );
-
-    const asViewer = right(await run(getAllocationHistory(allocationId)));
-    const asEditor = right(await run(getAllocationHistory(allocationId), author));
-    expect(asEditor).toEqual(asViewer);
-    expect(asEditor).toHaveLength(1);
+    expect(
+      right(await run(getAllocationHistory(allocationId), fakes.user([EDIT_ALLOCATIONS]))),
+    ).toHaveLength(1);
   });
 
   it('refuses a viewer with neither view-whole-board nor edit-allocations', async () => {
-    const error = left(
-      await run(getAllocationHistory(allocationId), fakes.user([SEE_LEAVE_REASONS])),
+    expect(left(await run(getAllocationHistory(allocationId), fakes.user([])))).toBeInstanceOf(
+      PermissionDenied,
     );
-    expect(error).toEqual(new PermissionDenied({ permission: VIEW_WHOLE_BOARD }));
     expect(left(await run(getAllocationHistory(allocationId), Actor.Anonymous()))).toBeInstanceOf(
       Unauthenticated,
     );
@@ -236,81 +293,164 @@ describe('getAllocationHistory — authorization (AC-03, AC-12b)', () => {
 });
 
 describe('getAllocationHistory — leave type (AC-29)', () => {
-  const seed = () => {
-    const booker = fakes.user([EDIT_ALLOCATIONS]);
-    const sickLogin = fakes.user([VIEW_WHOLE_BOARD]);
-    const resource = fakes.seedResource({ fullName: 'Sick', userId: idOf(sickLogin) });
+  const seedLeave = () => {
+    const resource = fakes.seedResource({ userId: idOf(fakes.user([])) });
     const sick = fakes.seedProject({ type: 'leave', name: 'Sick leave' });
     record(
       allocationId,
       resource.employeeId,
       sick.id,
-      booker,
-      '2026-10-27T09:00:00Z',
+      viewer,
+      '2026-10-01T09:00:00Z',
       'created',
       null,
-      null,
-      [leave('2026-11-02', '2026-11-06')],
+      {
+        kind: 'leave',
+        projectId: sick.id,
+        startsOn: '2026-11-09',
+        endsOn: '2026-11-13',
+      },
     );
-    return { booker, sick, sickLogin };
+    return { resource, sick };
   };
 
-  it('shows «away» without the leave project to viewers without see-leave-reasons, the booker included', async () => {
-    const { booker } = seed();
-    for (const actor of [viewer, booker]) {
-      const [entry] = right(await run(getAllocationHistory(allocationId), actor));
-      expect(entry).toMatchObject({ project: null, away: true });
-      expect(JSON.stringify(entry)).not.toContain('Sick leave');
-    }
+  it('shows «away» without the leave project, as one whole-day segment', async () => {
+    seedLeave();
+    const [item] = right(
+      await run(getAllocationHistory(allocationId), fakes.user([EDIT_ALLOCATIONS])),
+    );
+    expect(item).toMatchObject({
+      project: null,
+      away: true,
+      after: [
+        new Segment({
+          startsOn: '2026-11-09',
+          endsOn: '2026-11-13',
+          startsAtMinute: null,
+          endsAtMinute: null,
+        }),
+      ],
+    });
   });
 
-  it('shows the leave type to see-leave-reasons holders and to the resource themselves', async () => {
-    const { sick, sickLogin } = seed();
-    for (const actor of [fakes.user([VIEW_WHOLE_BOARD, SEE_LEAVE_REASONS]), sickLogin]) {
-      const [entry] = right(await run(getAllocationHistory(allocationId), actor));
-      expect(entry).toMatchObject({ project: sick, away: true });
-    }
+  it('shows the leave type to see-leave-reasons holders', async () => {
+    const { sick } = seedLeave();
+    const [item] = right(
+      await run(
+        getAllocationHistory(allocationId),
+        fakes.user([VIEW_WHOLE_BOARD, SEE_LEAVE_REASONS]),
+      ),
+    );
+    expect(item).toMatchObject({ project: sick, away: true });
   });
 });
 
 describe('getAllocationHistory — employment end (AC-22)', () => {
-  it('cuts values at an end the viewer may not see and leaves out changes after it', async () => {
-    const author = fakes.user([EDIT_ALLOCATIONS]);
-    const leaver = fakes.seedResource({ employmentEnd: '2026-11-04' });
+  it('cuts values at an end the viewer may not see and leaves out changes only after it', async () => {
+    const ada = fakes.seedResource({ employmentEnd: '2026-11-03' });
     const client = fakes.seedProject();
-    const created = [week('2026-10-05', '2026-11-30', 40)];
-    // The AC-21 fix flow: an editor shortens it to the end today; it only touches days after it.
-    const changed = [week('2026-10-05', '2026-11-04', 40)];
+    const created = work(client.id, [
+      piece('2026-11-02'),
+      piece('2026-11-03'),
+      piece('2026-11-04'),
+    ]);
+    const grown = work(client.id, [
+      piece('2026-11-02'),
+      piece('2026-11-03'),
+      piece('2026-11-04'),
+      piece('2026-11-05'),
+    ]);
+    const retitled = work(client.id, created.kind === 'work' ? created.pieces : [], 'Spec');
+    const by = fakes.user([EDIT_ALLOCATIONS]);
     record(
       allocationId,
-      leaver.employeeId,
+      ada.employeeId,
       client.id,
-      author,
+      by,
       '2026-10-01T09:00:00Z',
       'created',
       null,
-      null,
       created,
     );
     record(
       allocationId,
-      leaver.employeeId,
+      ada.employeeId,
       client.id,
-      author,
-      '2026-10-28T09:00:00Z',
+      by,
+      '2026-10-02T09:00:00Z',
       'changed',
-      '2026-10-28',
       created,
-      changed,
+      grown,
+    );
+    record(
+      allocationId,
+      ada.employeeId,
+      client.id,
+      by,
+      '2026-10-03T09:00:00Z',
+      'changed',
+      created,
+      retitled,
     );
 
     const hidden = right(await run(getAllocationHistory(allocationId)));
-    expect(hidden.map((i) => i.changeKind)).toEqual(['created']);
-    expect(hidden[0]?.after).toEqual([week('2026-10-05', '2026-11-04', 40)]);
+    // The growth only touched days after the end: left out. The new title keeps the layout: shown.
+    expect(hidden.map((i) => i.changeKind)).toEqual(['created', 'changed']);
+    expect(hidden[0]?.after).toEqual([segment(piece('2026-11-02')), segment(piece('2026-11-03'))]);
+    // The span stops at the end too: its end and estimate, not the hidden third day.
+    expect(hidden[0]?.afterSpan).toEqual({
+      startsAt: { date: '2026-11-02', minute: 540 },
+      endsAt: { date: '2026-11-03', minute: PIECE_END },
+      estimateMinutes: 2 * (PIECE_END - 540),
+      title: null,
+    });
+    expect(hidden[1]?.afterSpan?.title).toBe('Spec');
 
-    const shown = right(await run(getAllocationHistory(allocationId), author));
-    expect(shown.map((i) => i.changeKind)).toEqual(['created', 'changed']);
-    expect(shown[0]?.after).toEqual(created);
-    expect(shown[1]?.after).toEqual(changed);
+    const planner = right(
+      await run(getAllocationHistory(allocationId), fakes.user([EDIT_ALLOCATIONS])),
+    );
+    expect(planner).toHaveLength(3);
+  });
+});
+
+describe('getAllocationHistory for the owner (own-schedule-editing AC-09)', () => {
+  it('lists the history of their own allocation, naming them as the changer', async () => {
+    const owner = fakes.user([]);
+    const own = fakes.seedResource({ userId: idOf(owner) });
+    const client = fakes.seedProject();
+    record(
+      allocationId,
+      own.employeeId,
+      client.id,
+      owner,
+      '2026-10-01T09:00:00Z',
+      'created',
+      null,
+      work(client.id, [piece('2026-11-02')]),
+    );
+    expect(right(await run(getAllocationHistory(allocationId), owner))).toMatchObject([
+      { changeKind: 'created', changedBy: idOf(owner) },
+    ]);
+  });
+
+  it('refuses foreign and unknown allocations alike', async () => {
+    const owner = fakes.user([]);
+    fakes.seedResource({ userId: idOf(owner) });
+    const other = fakes.seedResource();
+    const client = fakes.seedProject();
+    record(
+      allocationId,
+      other.employeeId,
+      client.id,
+      viewer,
+      '2026-10-01T09:00:00Z',
+      'created',
+      null,
+      work(client.id, [piece('2026-11-02')]),
+    );
+    const denied = new PermissionDenied({ permission: VIEW_WHOLE_BOARD });
+    expect(left(await run(getAllocationHistory(allocationId), owner))).toEqual(denied);
+    const unknown = AllocationId.make('018f0000-0000-7000-8000-0000000000ff');
+    expect(left(await run(getAllocationHistory(unknown), owner))).toEqual(denied);
   });
 });

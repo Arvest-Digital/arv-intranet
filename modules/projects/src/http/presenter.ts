@@ -2,20 +2,24 @@ import {
   type CloseDateRuleViolations,
   ProjectClosingImpact,
   Project as ProjectDto,
+  ProjectMember as ProjectMemberDto,
+  ProjectMemberList,
   ProjectPage,
   ProjectsErrorCodes,
 } from '@arv/contracts/projects';
 import { ConfirmationRequired, Conflict, Invalid, NotFound } from '@arv/contracts/shared';
 import { Effect, Schema } from 'effect';
 import type { Page } from '../application/page';
-import type { ProjectView } from '../application/projects';
+import type { ProjectListView, ProjectView } from '../application/projects';
 import type {
   CloseDateInPast,
   ClosingConfirmationRequired,
+  NotAMember,
   ProjectClosed,
   ProjectNameTaken,
   ProjectNotFound,
 } from '../domain/errors';
+import type { ProjectMember } from '../domain/membership';
 
 // Domain → contract DTO (`Schema.encodeSync`) and domain error → shared contract error. Messages
 // are the contract's (openapi.yaml `components.examples`).
@@ -33,9 +37,26 @@ const toProjectDto = ({ project, status }: ProjectView) => ({
 export const presentProject = (view: ProjectView) =>
   Schema.encodeSync(ProjectDto)(toProjectDto(view));
 
-/** OpenAPI `ProjectPage`. */
-export const presentProjectPage = (page: Page<ProjectView>) =>
-  Schema.encodeSync(ProjectPage)({ ...page, items: page.items.map(toProjectDto) });
+/** OpenAPI `ProjectPage`: each project with its members' ids (own-schedule-editing T12). */
+export const presentProjectPage = (page: Page<ProjectListView>) =>
+  Schema.encodeSync(ProjectPage)({
+    ...page,
+    items: page.items.map((view) => ({ ...toProjectDto(view), memberIds: view.memberIds })),
+  });
+
+const toMemberDto = ({ employeeId, addedAt, addedBy }: ProjectMember) => ({
+  employeeId,
+  addedAt,
+  addedBy,
+});
+
+/** OpenAPI `ProjectMember` (own-schedule-editing AC-11): the id only, no name (open question 8). */
+export const presentMember = (member: ProjectMember) =>
+  Schema.encodeSync(ProjectMemberDto)(toMemberDto(member));
+
+/** OpenAPI `ProjectMemberList`. */
+export const presentMembers = (members: ReadonlyArray<ProjectMember>) =>
+  Schema.encodeSync(ProjectMemberList)({ items: members.map(toMemberDto) });
 
 /** Every projects failure a route can produce; each maps without looking anything up. */
 export type ProjectsError =
@@ -43,7 +64,8 @@ export type ProjectsError =
   | ProjectNameTaken
   | CloseDateInPast
   | ProjectClosed
-  | ClosingConfirmationRequired;
+  | ClosingConfirmationRequired
+  | NotAMember;
 
 const PROJECTS_ERROR_TAGS: ReadonlySet<string> = new Set<ProjectsError['_tag']>([
   'ProjectNotFound',
@@ -51,6 +73,7 @@ const PROJECTS_ERROR_TAGS: ReadonlySet<string> = new Set<ProjectsError['_tag']>(
   'CloseDateInPast',
   'ProjectClosed',
   'ClosingConfirmationRequired',
+  'NotAMember',
 ]);
 
 export const isProjectsError = (error: { readonly _tag: string }): error is ProjectsError =>
@@ -101,6 +124,12 @@ export const toProjectsContractError = (error: ProjectsError) => {
       });
     case 'ClosingConfirmationRequired':
       return closingConfirmationRequired(error);
+    case 'NotAMember':
+      return new NotFound({
+        resource: 'Project member',
+        id: error.employeeId,
+        code: ProjectsErrorCodes.memberNotFound,
+      });
   }
 };
 

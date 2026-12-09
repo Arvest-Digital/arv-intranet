@@ -1,9 +1,13 @@
-import { ProjectId } from '@arv/kernel';
+import { EmployeeId, ProjectId, UserId } from '@arv/kernel';
 import { Effect, Layer, Option } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { isOpenOn } from '../domain/project';
 import { ProjectsApi, ProjectsApiLive } from './projects-api';
 import { makeProjectsFakes } from './testing';
+
+const MEMBER = EmployeeId.make('01a135e4-c4d9-797e-ad76-ae23c85d58ce');
+const OTHER = EmployeeId.make('01a135e4-c4d9-797e-ad76-ae23c85d58d0');
+const MANAGER = UserId.make('01a135e4-c4d9-797e-ad76-ae23c85d58a1');
 
 const setup = () => {
   const fakes = makeProjectsFakes();
@@ -36,6 +40,37 @@ describe('ProjectsApi', () => {
       api.listByIds([zeus.id, atlas.id, ProjectId.make('01a135e4-c4d9-797e-ad76-ae23c85d58cd')]),
     );
     expect(listed.map((p) => p.name)).toEqual(['atlas', 'Zeus']);
+  });
+
+  it('answers membership from the stored members, per project', async () => {
+    const { fakes, run } = setup();
+    const atlas = fakes.seedProject('Atlas');
+    const zeus = fakes.seedProject('Zeus');
+    fakes.seedMember(atlas.id, MEMBER, MANAGER);
+
+    expect(await run((api) => api.isMember(atlas.id, MEMBER))).toBe(true);
+    expect(await run((api) => api.isMember(zeus.id, MEMBER))).toBe(false);
+    expect(await run((api) => api.isMember(atlas.id, OTHER))).toBe(false);
+  });
+
+  it('lists the member projects by name, closed ones included, nothing for a non-member', async () => {
+    const { fakes, run } = setup();
+    const zeus = fakes.seedProject('Zeus');
+    const atlas = fakes.seedProject('atlas', 'internal', '2026-11-01');
+    fakes.seedProject('Hermes');
+    fakes.seedMember(zeus.id, MEMBER, MANAGER);
+    fakes.seedMember(atlas.id, MEMBER, MANAGER);
+    fakes.seedMember(zeus.id, OTHER, MANAGER);
+
+    expect(await run((api) => api.listMemberProjects(MEMBER))).toEqual([
+      { id: atlas.id, name: 'atlas', type: 'internal', closeDate: '2026-11-01' },
+      { id: zeus.id, name: 'Zeus', type: 'client', closeDate: null },
+    ]);
+    expect(
+      await run((api) =>
+        api.listMemberProjects(EmployeeId.make('01a135e4-c4d9-797e-ad76-ae23c85d58cf')),
+      ),
+    ).toEqual([]);
   });
 
   it('lists the projects open on a date by name, closed ones left out', async () => {

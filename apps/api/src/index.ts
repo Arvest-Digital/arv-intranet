@@ -7,17 +7,17 @@ import { SchedulingApi } from '@arv/scheduling';
 import { schedulingRoutes } from '@arv/scheduling/http';
 import { Effect } from 'effect';
 import { Hono } from 'hono';
-import { logger } from 'hono/logger';
 import { requestId } from 'hono/request-id';
 import { makeScheduledLayer } from './composition';
 import type { AppEnv, Bindings } from './env';
 import { authenticate } from './middleware/authenticate';
 import { provideAppLayer } from './middleware/provide-app-layer';
+import { requestLog } from './middleware/request-log';
 
 /** The fetch entry point's router; tests read its routes. */
 export const app = new Hono<AppEnv>()
   .use(requestId())
-  .use(logger())
+  .use(requestLog())
   .get('/health', (c) => c.json({ ok: true }))
   .use(authenticate())
   .use(provideAppLayer())

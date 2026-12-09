@@ -43,6 +43,34 @@
       "when": 1794766055107,
       "tag": "0005_scheduling_schema",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795799030014,
+      "tag": "0006_scheduling_time_interval",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795804051833,
+      "tag": "0007_org_working_day_start",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795880387348,
+      "tag": "0008_scheduling_effort_allocations",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796412578242,
+      "tag": "0009_projects_members",
+      "breakpoints": true
     }
   ]
 }

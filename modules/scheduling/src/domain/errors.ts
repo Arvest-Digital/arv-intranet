@@ -2,16 +2,18 @@
 import { Schema } from 'effect';
 
 /**
- * A rule an allocation's input breaks (AC-09, AC-09b, AC-13, AC-25). The names match the
+ * A rule an allocation's input breaks (AC-09, AC-09b, AC-13, AC-25, schedule-daily-view AC-24). The names match the
  * `RuleViolations.rules` values of the api contract where one exists.
  */
 export const AllocationRule = Schema.Literal(
   // AC-09
   'end_before_start',
-  'hours_not_positive',
-  'hours_not_quarter_hour',
   'hours_over_24_per_day',
-  'hours_over_24_per_working_day',
+  // schedule-daily-view AC-24: the daily time interval (ADR-0002)
+  'interval_end_not_after_start',
+  'interval_off_quarter_hour',
+  // data-model invariant: the interval is null exactly for leave, so leave takes no time of day
+  'interval_on_leave',
   // AC-09b: past plans are not rewritten
   'starts_before_today',
   'ends_before_today',
@@ -38,6 +40,39 @@ export class AllocationRulesBroken extends Schema.TaggedError<AllocationRulesBro
   },
 ) {}
 
+/**
+ * A rule a start + estimate work save breaks (schedule-effort-allocations ADR-0001, T05, T08); the
+ * names are the contract's `AllocationTermsRule`. The contract schema already refuses a
+ * non-positive estimate and an empty or over-long title before the domain sees them (the import
+ * can still break them), and a leave-type project is refused for work (`work_on_leave_project`).
+ * There is no past rule: the past is confirmed, not refused (BRIEF D-09).
+ */
+export const AllocationTermsRule = Schema.Literal(
+  'start_off_quarter_hour',
+  'estimate_off_quarter_hour',
+  'outside_employment_period',
+  'past_project_close_date',
+  'estimate_not_positive',
+  'title_blank',
+  'title_too_long',
+  'work_on_leave_project',
+  // T08: an end date sent for work, whose end is computed (the change body takes it for leave)
+  'end_date_on_work',
+);
+export type AllocationTermsRule = typeof AllocationTermsRule.Type;
+
+/**
+ * A start + estimate work save breaks one or more rules; nothing is saved. `lastBookableDate` is
+ * the employment end or the project close date when one of the period rules is among them.
+ */
+export class AllocationTermsRulesBroken extends Schema.TaggedError<AllocationTermsRulesBroken>()(
+  'AllocationTermsRulesBroken',
+  {
+    rules: Schema.NonEmptyArray(AllocationTermsRule),
+    lastBookableDate: Schema.NullOr(Schema.String),
+  },
+) {}
+
 /** The project's close date has passed: no new, changed or removed allocations (AC-11). */
 export class ProjectClosed extends Schema.TaggedError<ProjectClosed>()('ProjectClosed', {
   projectId: Schema.String,
@@ -60,40 +95,6 @@ export class AllocationNotFound extends Schema.TaggedError<AllocationNotFound>()
   { allocationId: Schema.String },
 ) {}
 
-/** A week the save would overbook, in exact ticks (AC-10: «8 hours over in that week»). */
-export const OverbookedWeek = Schema.Struct({
-  /** The Monday of the week, `YYYY-MM-DD`. */
-  weekStart: Schema.String,
-  capacity: Schema.Number,
-  allocated: Schema.Number,
-  over: Schema.Number,
-});
-export type OverbookedWeek = typeof OverbookedWeek.Type;
-
-/**
- * A work allocation with hours on leave days (AC-15). `allocationId` is null for the allocation
- * being created, which has no id yet.
- */
-export const WorkOnLeaveDays = Schema.Struct({
-  allocationId: Schema.NullOr(Schema.String),
-  projectId: Schema.String,
-  days: Schema.NonEmptyArray(Schema.String),
-});
-export type WorkOnLeaveDays = typeof WorkOnLeaveDays.Type;
-
-/**
- * `scheduling.overbooking_confirmation_required`: the save would overbook these weeks or put work
- * on leave days; nothing was saved until the request is re-sent with `confirm` (AC-10, AC-15,
- * ADR-0010). At least one of the two lists is non-empty.
- */
-export class OverbookingConfirmationRequired extends Schema.TaggedError<OverbookingConfirmationRequired>()(
-  'OverbookingConfirmationRequired',
-  {
-    overbookedWeeks: Schema.Array(OverbookedWeek),
-    workOnLeaveDays: Schema.Array(WorkOnLeaveDays),
-  },
-) {}
-
 /** No employee record with this id: the resource to allocate is unknown. */
 export class EmployeeRecordNotFound extends Schema.TaggedError<EmployeeRecordNotFound>()(
   'EmployeeRecordNotFound',
@@ -112,6 +113,20 @@ export class ProjectNotFound extends Schema.TaggedError<ProjectNotFound>()('Proj
  */
 export class BoardWindowOutOfRange extends Schema.TaggedError<BoardWindowOutOfRange>()(
   'BoardWindowOutOfRange',
+  {
+    earliestFrom: Schema.String,
+    latestTo: Schema.String,
+    maxWeeks: Schema.Number,
+  },
+) {}
+
+/**
+ * `scheduling.window_out_of_range` for the day view (schedule-daily-view AC-03): it shows 1 to 4
+ * weeks within the board's limits, starting no earlier than `earliestFrom` and ending no later
+ * than `latestTo`.
+ */
+export class DayWindowOutOfRange extends Schema.TaggedError<DayWindowOutOfRange>()(
+  'DayWindowOutOfRange',
   {
     earliestFrom: Schema.String,
     latestTo: Schema.String,
@@ -217,6 +232,23 @@ export const ImportWeekOver = Schema.Struct({
   overMinutes: Schema.Number,
 });
 
+/** One row of the import preview as laid out (schedule-effort-allocations AC-22). */
+export const ImportPreviewRow = Schema.Struct({
+  row: Schema.Int,
+  fullName: Schema.String,
+  project: Schema.String,
+  kind: Schema.Literal('work', 'leave'),
+  startsOn: Schema.String,
+  startsAtMinute: Schema.NullOr(Schema.Int),
+  estimateMinutes: Schema.NullOr(Schema.Number),
+  title: Schema.NullOr(Schema.String),
+  endsOn: Schema.NullOr(Schema.String),
+  endsAtMinute: Schema.NullOr(Schema.Int),
+  parts: Schema.Int,
+  needsAttention: Schema.Boolean,
+});
+export type ImportPreviewRow = typeof ImportPreviewRow.Type;
+
 /**
  * `scheduling.import_confirmation_required` (AC-30, ADR-0010): the file is clean; this is the
  * preview the user confirms once. Nothing was imported until the file is uploaded again with
@@ -229,6 +261,9 @@ export class ImportConfirmationRequired extends Schema.TaggedError<ImportConfirm
     projectsToCreate: Schema.Int,
     allocationsToCreate: Schema.Int,
     incompleteRecords: Schema.Int,
+    /** Empty since schedule-effort-allocations: the queue never overbooks (D-16). */
     overbookedWeeks: Schema.Array(ImportWeekOver),
+    /** Each row as the person's queue laid it out, in row order (AC-22). */
+    rows: Schema.Array(ImportPreviewRow),
   },
 ) {}

@@ -8,7 +8,7 @@ files_hint: ["modules/scheduling/src/domain/gesture-outcomes.ts", "modules/sched
 owner: "TBD lead"
 estimate: "L"
 stage: "S2"
-status: "todo"
+status: "done"
 ---
 
 # T29 — Compute every reachable move and edge position of a gesture by working days in gesture-outcomes.ts
@@ -27,9 +27,9 @@ Files: `modules/scheduling/src/domain/gesture-outcomes.ts`, `modules/scheduling/
 
 ## Definition of Done
 
-- [ ] Rule-table tests pass: AC-13 two-step move skipping weekends and holidays and keeping the working-day count, AC-14 started allocation refused for move/start edge and end edge before today, AC-15 positions carrying days/weeks made worse and overlaps, AC-16 positions past the employment end or on a closed project refused with the reason, and AC-19 end edge keeping the interval and hours per day.
-- [ ] QG-1 rows for AC-13, AC-14, AC-16, AC-19 pass
-- [ ] `pnpm lint && pnpm typecheck && pnpm test` clean
+- [x] Rule-table tests pass: AC-13 two-step move skipping weekends and holidays and keeping the working-day count, AC-14 started allocation refused for move/start edge and end edge before today, AC-15 positions carrying days/weeks made worse and overlaps, AC-16 positions past the employment end or on a closed project refused with the reason, and AC-19 end edge keeping the interval and hours per day.
+- [x] QG-1 rows for AC-13, AC-14, AC-16, AC-19 pass
+- [x] `pnpm lint && pnpm typecheck && pnpm test` clean
 
 ## Notes
 

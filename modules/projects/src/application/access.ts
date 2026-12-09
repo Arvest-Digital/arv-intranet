@@ -4,6 +4,7 @@ import {
   type Permission,
   PermissionDenied,
   Unauthenticated,
+  type UserId,
 } from '@arv/kernel';
 import { Effect } from 'effect';
 
@@ -20,6 +21,15 @@ export const actorPermissions: Effect.Effect<
   Actor.$match({
     Anonymous: () => Effect.fail(new Unauthenticated({})),
     User: ({ permissions }) => Effect.succeed(permissions),
+  }),
+);
+
+/** The signed-in user a change is attributed to; an anonymous actor fails `Unauthenticated`. */
+export const signedInUser: Effect.Effect<UserId, Unauthenticated, CurrentActor> = Effect.flatMap(
+  CurrentActor,
+  Actor.$match({
+    Anonymous: () => Effect.fail(new Unauthenticated({})),
+    User: ({ id }) => Effect.succeed(id),
   }),
 );
 

@@ -68,18 +68,45 @@ const closeFields: [string, string][] = [
 ];
 
 describe('projects loader', () => {
-  it('follows every page of the list', async () => {
-    const api = fakeApi((request) =>
-      new URL(request.url).searchParams.get('after')
+  const directory = [employee(1, 'Olena Kovalenko'), employee(2, 'Kateryna Shevchuk')];
+
+  it('follows every page of the list and loads the directory for the members dialog', async () => {
+    const api = fakeApi((request) => {
+      const url = new URL(request.url);
+      if (url.pathname === '/org/employee-directory') return json({ items: directory });
+      return url.searchParams.get('after')
         ? json({ items: [beacon], hasNext: false, hasPrev: true, nextCursor: null })
-        : json({ items: [atlas], hasNext: true, hasPrev: false, nextCursor: atlas.id }),
-    );
+        : json({
+            items: [{ ...atlas, memberIds: [directory[0]!.id] }],
+            hasNext: true,
+            hasPrev: false,
+            nextCursor: atlas.id,
+          });
+    });
     const result = await loader(
       args({ context: api.context, request: new Request(`${WEB}/projects`) }),
     );
     expect(result.projects.map((p) => p.name)).toEqual(['Atlas CRM', 'Beacon mobile']);
+    expect(result.projects.map((p) => p.memberIds)).toEqual([[directory[0]!.id], []]);
+    expect(result.employees?.map((e) => e.fullName)).toEqual([
+      'Olena Kovalenko',
+      'Kateryna Shevchuk',
+    ]);
     expect(result.today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(new URL(api.requests[1]!.url).searchParams.get('after')).toBe(atlas.id);
+  });
+
+  it('leaves the names out when the directory is refused (open question 8)', async () => {
+    const api = fakeApi((request) =>
+      new URL(request.url).pathname === '/org/employee-directory'
+        ? apiError('Forbidden', 'org.missing_permission', 'x', 403)
+        : json({ items: [atlas], hasNext: false, hasPrev: false, nextCursor: null }),
+    );
+    const result = await loader(
+      args({ context: api.context, request: new Request(`${WEB}/projects`) }),
+    );
+    expect(result.projects).toHaveLength(1);
+    expect(result.employees).toBeNull();
   });
 
   it('names manage projects when the list is refused (AC-26)', async () => {
@@ -188,5 +215,64 @@ describe('projects action', () => {
       data: { reason: 'missing-permission', permission: 'manage projects' },
       init: { status: 403 },
     });
+  });
+
+  const memberId = employee(1, 'Olena Kovalenko').id;
+
+  it('adds a member (own-schedule-editing AC-11)', async () => {
+    const api = fakeApi(() =>
+      json({ employeeId: memberId, addedAt: '2026-12-05T09:00:00Z', addedBy: atlas.id }, 201),
+    );
+    expect(
+      await submit(api, [
+        ['intent', 'add-member'],
+        ['projectId', atlas.id],
+        ['employeeId', memberId],
+      ]),
+    ).toEqual({ ok: true, intent: 'add-member', projectId: atlas.id, employeeId: memberId });
+    const request = api.requests[0]!;
+    expect([request.method, new URL(request.url).pathname]).toEqual([
+      'POST',
+      `/projects/${atlas.id}/members`,
+    ]);
+    expect(await request.json()).toEqual({ employeeId: memberId });
+  });
+
+  it('removes a member, and says when they were already gone', async () => {
+    const removeFields: [string, string][] = [
+      ['intent', 'remove-member'],
+      ['projectId', atlas.id],
+      ['employeeId', memberId],
+    ];
+    const api = fakeApi(() =>
+      json({ employeeId: memberId, addedAt: '2026-12-05T09:00:00Z', addedBy: atlas.id }),
+    );
+    expect(await submit(api, removeFields)).toEqual({
+      ok: true,
+      intent: 'remove-member',
+      projectId: atlas.id,
+      employeeId: memberId,
+    });
+    expect([api.requests[0]!.method, new URL(api.requests[0]!.url).pathname]).toEqual([
+      'DELETE',
+      `/projects/${atlas.id}/members/${memberId}`,
+    ]);
+
+    const gone = fakeApi(() => apiError('NotFound', 'projects.member_not_found', 'x', 404));
+    expect(await submit(gone, removeFields)).toMatchObject({
+      data: { kind: 'error', error: PROJECT_MESSAGE.memberGone },
+      init: { status: 404 },
+    });
+  });
+
+  it('refuses adding a member without manage-projects, naming it', async () => {
+    const api = fakeApi(() => apiError('Forbidden', 'projects.missing_permission', 'x', 403));
+    await expect(
+      submit(api, [
+        ['intent', 'add-member'],
+        ['projectId', atlas.id],
+        ['employeeId', memberId],
+      ]),
+    ).rejects.toMatchObject({ data: { permission: 'manage projects' }, init: { status: 403 } });
   });
 });

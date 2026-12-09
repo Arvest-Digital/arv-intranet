@@ -8,7 +8,7 @@ files_hint: ["apps/web/app/features/scheduling/components/gesture-island.tsx", "
 owner: "TBD lead"
 estimate: "L"
 stage: "S2"
-status: "todo"
+status: "done"
 ---
 
 # T31 — Build the pointer gesture island over the day grid: move and edge drags with a live preview, drop to save, confirm or revert

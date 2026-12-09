@@ -5,9 +5,9 @@ import { DrizzleAllocationHistoryRepositoryLive } from './infrastructure/drizzle
 import { DrizzleImportRunRepositoryLive } from './infrastructure/drizzle-import-run-repository';
 
 // org's and projects' ports, implemented here and wired by the host (ADR-0007). Each requires
-// scheduling's repositories, `OrgApi` and `Today`.
-export { CapacityImpactCheckLive } from './application/capacity-impact-check';
+// scheduling's repositories, `OrgApi`, `ProjectsApi` and `Today`.
 export { ProjectClosingHookLive } from './application/project-closing-hook';
+export { ScheduleReflowHookLive } from './application/schedule-reflow-hook';
 
 const RepositoriesLive = Layer.mergeAll(
   DrizzleAllocationRepositoryLive,

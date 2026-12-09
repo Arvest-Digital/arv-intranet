@@ -1,11 +1,14 @@
 import { Schema } from 'effect';
 import {
+  ComputedMinutes,
+  EmployeeRef,
   FullName,
   IsoDate,
   NullableContractMinutes,
   strict,
   TeamRef,
   UserRef,
+  WorkingDayStartMinute,
   WorkingDays,
 } from './values';
 
@@ -23,6 +26,14 @@ export const EmployeeRecord = Schema.Struct({
   /** Weekly contract hours × 60; null = incomplete record. */
   contractMinutes: NullableContractMinutes,
   workingDays: WorkingDays,
+  /** When the working day starts, minutes from midnight; 540 = 09:00 (AC-27). */
+  workingDayStartMinute: WorkingDayStartMinute,
+  /**
+   * Computed, never stored: the working window end, start + daily capacity + the reserve hour
+   * (working-day-lunch ADR-0001), exact even off a 15-minute step (AC-27b); null for a record
+   * without contract hours.
+   */
+  workingDayEndMinute: Schema.NullOr(ComputedMinutes),
   employmentStart: Schema.NullOr(IsoDate),
   employmentEnd: Schema.NullOr(IsoDate),
   /** No contract hours or no start date (AC-06). */
@@ -46,6 +57,15 @@ export const EmployeeRecordPage = Schema.Struct({
 export type EmployeeRecordPage = typeof EmployeeRecordPage.Type;
 export type EmployeeRecordPageEncoded = typeof EmployeeRecordPage.Encoded;
 
+/**
+ * `listEmployeeDirectory` 200 (own-schedule-editing open question 8, ruling (a)): every employee
+ * record as id, full name and team, by name. Not paged: records number in the hundreds. Open to
+ * manage-employee-records, manage-projects and edit-allocations; carries nothing to redact.
+ */
+export const EmployeeDirectory = Schema.Struct({ items: Schema.Array(EmployeeRef) });
+export type EmployeeDirectory = typeof EmployeeDirectory.Type;
+export type EmployeeDirectoryEncoded = typeof EmployeeDirectory.Encoded;
+
 /** A field the body may leave out. JSON has no `undefined`, so only absence counts. */
 const optional = <S extends Schema.Schema.Any>(schema: S) =>
   Schema.optionalWith(schema, { exact: true });
@@ -61,6 +81,8 @@ export const EmployeeRecordCreate = strict(
     teamId: optional(Schema.NullOr(Schema.UUID)),
     contractMinutes: optional(NullableContractMinutes),
     workingDays: optional(WorkingDays),
+    /** Left out = 09:00, set in the org domain (AC-27). */
+    workingDayStartMinute: optional(WorkingDayStartMinute),
     employmentStart: optional(Schema.NullOr(IsoDate)),
     employmentEnd: optional(Schema.NullOr(IsoDate)),
   }),
@@ -79,6 +101,8 @@ export const EmployeeRecordChange = strict(
     teamId: optional(Schema.NullOr(Schema.UUID)),
     contractMinutes: optional(NullableContractMinutes),
     workingDays: optional(WorkingDays),
+    /** Changes the working hours only; capacity stays (AC-27). Left out keeps the stored start. */
+    workingDayStartMinute: optional(WorkingDayStartMinute),
     employmentStart: optional(Schema.NullOr(IsoDate)),
     employmentEnd: optional(Schema.NullOr(IsoDate)),
     /** Confirms the capacity warning (AC-19c). */

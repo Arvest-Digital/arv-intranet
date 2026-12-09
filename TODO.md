@@ -44,6 +44,14 @@ same choice as `listTeams` above). A renamed key fails closed: its holders lose 
 To check later: the same catalog test as for `TEAM_LIST_READERS` should cover `PROJECT_LIST_READERS` and
 `LEAVE_PROJECT_READERS` (T30).
 
+## `listEmployeeDirectory` names projects' and scheduling's permission keys as strings
+
+`GET /org/employee-directory` (own-schedule-editing open question 8, ruling (a)) accepts `org:manage-employee-records`,
+`projects:manage-projects` or `scheduling:edit-allocations`. Org can't import either module, so
+`modules/org/src/application/employee-records/list-employee-directory.ts` (`EMPLOYEE_DIRECTORY_READERS`) spells the two
+foreign keys out, as above. A renamed key fails closed: the members dialog loses its picker and names. The same catalog
+test should cover it.
+
 ## No-op ports must not reach production
 
 `apps/api/src/composition.ts` provides `CapacityImpactCheckNoop` (org) and `ProjectClosingHookNoop` (projects) until

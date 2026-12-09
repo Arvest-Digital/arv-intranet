@@ -1,17 +1,24 @@
 import { Either, Option } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { Segment } from './allocation';
 import { ImportFileInvalid } from './errors';
 import {
   checkImport,
   type ImportReference,
+  INTERVAL_ROW_MESSAGE,
   importWindow,
+  LEAVE_TIME_MESSAGE,
   MAX_IMPORT_ROWS,
+  RANGE_ROW_MESSAGE,
+  RATE_ROW_MESSAGE,
   readImportFile,
 } from './import-rows';
 
+/**
+ * schedule-effort-allocations rows (AC-22): a start date, a start time, an estimate in hours and an
+ * optional title; End only on leave rows; End time, Hours and Per retired.
+ */
 const HEADER =
-  'Employee,Team,Contract hours,Working days,Employment start,Employment end,Project,Project type,Start,End,Hours,Per';
+  'Employee,Team,Contract hours,Working days,Employment start,Employment end,Project,Project type,Start,Start time,Estimate,Title,End,End time,Hours,Per';
 
 /** A row in `HEADER` order; anything left out is empty. */
 const row = (cells: {
@@ -24,7 +31,11 @@ const row = (cells: {
   project?: string;
   type?: string;
   start?: string;
+  at?: string;
+  estimate?: string;
+  title?: string;
   end?: string;
+  to?: string;
   hours?: string;
   per?: string;
 }) =>
@@ -38,10 +49,25 @@ const row = (cells: {
     cells.project ?? 'Atlas',
     cells.type ?? 'client',
     cells.start ?? '2026-11-02',
-    cells.end ?? '2026-11-27',
-    cells.hours ?? '20',
-    cells.per ?? 'week',
+    cells.at ?? '09:00',
+    cells.estimate ?? '20',
+    cells.title ?? '',
+    cells.end ?? '',
+    cells.to ?? '',
+    cells.hours ?? '',
+    cells.per ?? '',
   ].join(',');
+
+/** A leave row: whole days, no time, estimate or title. */
+const leave = (cells: Parameters<typeof row>[0] = {}) =>
+  row({
+    project: 'Annual leave',
+    type: 'leave',
+    at: '',
+    estimate: '',
+    end: '2026-11-06',
+    ...cells,
+  });
 
 const csv = (...rows: string[]) => [HEADER, ...rows].join('\n');
 
@@ -49,7 +75,6 @@ const REFERENCE: ImportReference = {
   today: '2026-10-28',
   employeeNames: [],
   openProjects: [],
-  holidays: new Set(),
 };
 
 const read = (text: string) => {
@@ -69,7 +94,7 @@ describe('readImportFile', () => {
     expect(readImportFile('Employee,Team\nAda,Platform')).toEqual(
       Either.left(
         new ImportFileInvalid({
-          message: 'The header row lacks the columns «Project», «Start», «End», «Hours»',
+          message: 'The header row lacks the columns «Project», «Start»',
         }),
       ),
     );
@@ -88,7 +113,7 @@ describe('readImportFile', () => {
 
   it('matches headers ignoring case, extra spaces and order, and ignores unknown columns', () => {
     const parsed = read(
-      'HOURS ,  project,notes,employee,end,start\n8,Atlas,whatever,Ada Lovelace,2026-11-06,2026-11-02',
+      ' TITLE ,  project,notes,employee,ESTIMATE,start,Start Time\nLogin page,Atlas,whatever,Ada Lovelace,"7,5",2026-11-02,09:15',
     );
     expect(parsed.problems).toEqual([]);
     expect(parsed.rows[0]).toMatchObject({
@@ -96,9 +121,13 @@ describe('readImportFile', () => {
       employee: 'Ada Lovelace',
       project: 'Atlas',
       startsOn: '2026-11-02',
-      endsOn: '2026-11-06',
-      hoursMinutes: 480,
-      per: 'week',
+      startsAtMinute: 555,
+      estimateMinutes: 450,
+      title: 'Login page',
+      endsOn: null,
+      givesEndDate: false,
+      givesEndTime: false,
+      givesRate: false,
     });
   });
 
@@ -113,113 +142,146 @@ describe('readImportFile', () => {
     expect(parsed.rows[0]?.project).toBe('@Atlas');
   });
 
-  it('reads decimal hours with a dot or a comma, and working-day lists', () => {
-    const parsed = read(
-      csv(row({ hours: '"7,75"', per: 'day', contract: '37.5', days: '"Mon, Wed, Fri"' })),
-    );
-    expect(parsed.rows[0]?.hoursMinutes).toBe(465);
-    expect(parsed.rows[0]?.per).toBe('day');
+  it('reads decimal contract hours with a dot or a comma, and working-day lists', () => {
+    const parsed = read(csv(row({ contract: '"37,5"', days: '"Mon, Wed, Fri"' })));
     expect(parsed.rows[0]?.employeeCells).toMatchObject({
       contractMinutes: 2250,
       workingDays: [1, 3, 5],
     });
   });
 
+  it('reads start times as H:MM or HH:MM up to 24:00, with spreadsheet seconds allowed', () => {
+    const parsed = read(csv(row({ at: '7:45' }), row({ at: '13:15:00' })));
+    expect(parsed.problems).toEqual([]);
+    expect(parsed.rows.map((r) => r.startsAtMinute)).toEqual([465, 795]);
+  });
+
+  it('tells empty cells, a date range, an end time and a rate apart from unreadable ones', () => {
+    const parsed = read(
+      csv(row({ at: '', estimate: '', end: '2026-11-27', to: '13:00', hours: '8', per: 'day' })),
+    );
+    expect(parsed.problems).toEqual([]);
+    expect(parsed.rows[0]).toMatchObject({
+      startsAtMinute: null,
+      estimateMinutes: null,
+      startTimeEmpty: true,
+      estimateEmpty: true,
+      givesEndDate: true,
+      givesEndTime: true,
+      givesRate: true,
+    });
+  });
+
   it('reports unreadable cells with the column and value', () => {
     const parsed = read(
-      csv(row({ start: '02/11/2026', hours: 'eight', days: 'Funday', type: 'gig', per: 'month' })),
+      csv(
+        row({
+          start: '02/11/2026',
+          days: 'Funday',
+          type: 'gig',
+          at: '9.30',
+          estimate: 'lots',
+        }),
+      ),
     );
     expect(parsed.problems.map((p) => p.message)).toEqual([
       'Working days «Funday» are not weekdays such as «Mon-Fri»',
       'Project type «gig» is not one of client, internal, bench, training, leave',
       'Start «02/11/2026» is not a date between 2000 and 2099 (YYYY-MM-DD)',
-      'Hours «eight» is not a number of hours',
-      'Per «month» is not «day» or «week»',
+      'Start time «9.30» is not a time of day between 00:00 and 24:00 (HH:MM)',
+      'Estimate «lots» is not a number of hours',
     ]);
+    expect(read(csv(row({ at: '12:60' }))).problems).toHaveLength(1);
   });
 
   it('refuses dates that do not exist', () => {
-    expect(read(csv(row({ end: '2026-02-30' }))).problems).toHaveLength(1);
+    expect(read(csv(leave({ end: '2026-02-30' }))).problems).toHaveLength(1);
   });
 });
 
-describe('checkImport — problem rows (AC-31)', () => {
-  it('empty_hours: a work row without hours', () => {
-    expect(reasons(csv(row({ hours: '' })))).toEqual([[2, 'empty_hours']]);
-  });
-
-  it('a leave row needs no hours: it books whole working days (AC-15)', () => {
-    const result = check(csv(row({ project: 'Annual leave', type: 'leave', hours: '' })));
-    expect(result.problems).toEqual([]);
-    expect(result.plan.allocations[0]?.segment).toEqual(
-      new Segment({
-        startsOn: '2026-11-02',
-        endsOn: '2026-11-27',
-        rateMinutes: null,
-        ratePeriod: 'full-day',
-      }),
-    );
-  });
-
-  it('end_before_start: an allocation ending before it starts', () => {
-    expect(reasons(csv(row({ start: '2026-11-10', end: '2026-11-09' })))).toEqual([
-      [2, 'end_before_start'],
-    ]);
-  });
-
-  it('invalid_allocation: hours breaking the AC-09 rules, each reported', () => {
+describe('checkImport — problem rows (AC-31, AC-22)', () => {
+  it('empty_hours: a work row without its start time or estimate, saying which', () => {
     expect(
-      check(csv(row({ hours: '0' }), row({ hours: '7.1' }), row({ hours: '25', per: 'day' })))
-        .problems,
+      check(csv(row({ at: '', estimate: '' }), row({ at: '' }), row({ estimate: '' }))).problems,
     ).toEqual([
-      { row: 2, reason: 'invalid_allocation', message: 'Hours must be above zero' },
-      { row: 3, reason: 'invalid_allocation', message: 'Hours must be whole quarter hours' },
-      { row: 4, reason: 'invalid_allocation', message: 'Hours are more than 24 a day' },
+      { row: 2, reason: 'empty_hours', message: 'Start time and Estimate are empty' },
+      { row: 3, reason: 'empty_hours', message: 'Start time is empty' },
+      { row: 4, reason: 'empty_hours', message: 'Estimate is empty' },
     ]);
   });
 
-  it('invalid_allocation: more than 24 hours per working day in a week', () => {
-    expect(reasons(csv(row({ days: 'Mon', hours: '25', per: 'week' })))).toEqual([
-      [2, 'invalid_allocation'],
-    ]);
-  });
-
-  it('allows allocations that started in the past: the import brings in the current plan', () => {
-    expect(reasons(csv(row({ start: '2025-03-03', end: '2025-03-28' })))).toEqual([]);
-  });
-
-  it('outside_employment_period: dates past the employment end (AC-13)', () => {
-    const result = check(csv(row({ empEnd: '2026-11-15', end: '2026-11-27' })));
+  it('invalid_allocation: a work row with a date range is refused with an explanation (AC-22)', () => {
+    const result = check(csv(row({ end: '2026-11-27' })));
+    expect(RANGE_ROW_MESSAGE).toBe(
+      'A date range can no longer be imported for work: give the Start date, a Start time and an Estimate in hours, and leave End empty; the end is laid out over the working hours',
+    );
     expect(result.problems).toEqual([
+      { row: 2, reason: 'invalid_allocation', message: RANGE_ROW_MESSAGE },
+    ]);
+    expect(result.plan.allocations).toEqual([]);
+  });
+
+  it('invalid_allocation: a work row with a daily interval is refused with an explanation (AC-22)', () => {
+    const result = check(csv(row({ to: '13:00' }), row({ estimate: '', to: '17:00' })));
+    expect(INTERVAL_ROW_MESSAGE).toBe(
+      'A daily End time can no longer be imported: give a Start time and an Estimate in hours; the end is laid out over the working hours',
+    );
+    expect(result.problems).toEqual([
+      { row: 2, reason: 'invalid_allocation', message: INTERVAL_ROW_MESSAGE },
+      { row: 3, reason: 'empty_hours', message: 'Estimate is empty' },
+      { row: 3, reason: 'invalid_allocation', message: INTERVAL_ROW_MESSAGE },
+    ]);
+    expect(result.plan.allocations).toEqual([]);
+  });
+
+  it('invalid_allocation: an old-format row (range + interval) gets both explanations', () => {
+    expect(
+      check(csv(row({ estimate: '', end: '2026-11-27', to: '13:00' }))).problems.map(
+        (p) => p.message,
+      ),
+    ).toEqual(['Estimate is empty', INTERVAL_ROW_MESSAGE, RANGE_ROW_MESSAGE]);
+  });
+
+  it('invalid_allocation: a work row giving the retired rate (PRD §8)', () => {
+    const result = check(csv(row({ hours: '20', per: 'week' }), row({ per: 'week' })));
+    expect(result.problems).toEqual(
+      [2, 3].map((r) => ({ row: r, reason: 'invalid_allocation', message: RATE_ROW_MESSAGE })),
+    );
+    expect(result.plan.allocations).toEqual([]);
+  });
+
+  it('a leave row takes Start and End dates only: whole working days (D-11)', () => {
+    const result = check(csv(leave({ hours: '8' })));
+    expect(result.problems).toEqual([]);
+    expect(result.plan.allocations).toEqual([
       {
+        kind: 'leave',
         row: 2,
-        reason: 'outside_employment_period',
-        message:
-          '2026-11-02…2026-11-27 falls outside the employment period of «Ada Lovelace» (2025-01-06 to 2026-11-15)',
+        employee: 'Ada Lovelace',
+        projectKey: 'annual leave',
+        startsOn: '2026-11-02',
+        endsOn: '2026-11-06',
       },
     ]);
   });
 
-  it('outside_employment_period: the employment period comes from any of the employee rows', () => {
-    // Row 2 leaves the start empty; row 3 gives it, and row 2's dates fall before it.
+  it('invalid_allocation: a leave row with a time, an estimate or a title, or without an End', () => {
     expect(
-      reasons(
+      check(
         csv(
-          row({ empStart: '', start: '2026-01-05', end: '2026-01-09' }),
-          row({ empStart: '2026-06-01', start: '2026-06-01', end: '2026-06-05' }),
+          leave({ at: '09:00' }),
+          leave({ estimate: '8' }),
+          leave({ title: 'Holiday' }),
+          leave({ to: '13:00' }),
+          leave({ end: '' }),
         ),
-      ),
-    ).toEqual([[2, 'outside_employment_period']]);
-  });
-
-  it('invalid_allocation: running past the close date of an open project it reuses (AC-25)', () => {
-    expect(
-      reasons(csv(row({ project: 'atlas' })), {
-        openProjects: [{ name: 'Atlas', type: 'client', closeDate: '2026-11-20' }],
-      }),
+      ).problems,
     ).toEqual([
-      [2, 'invalid_allocation'],
-      [2, 'similar_name'],
+      { row: 2, reason: 'invalid_allocation', message: LEAVE_TIME_MESSAGE },
+      { row: 3, reason: 'invalid_allocation', message: LEAVE_TIME_MESSAGE },
+      { row: 4, reason: 'invalid_allocation', message: LEAVE_TIME_MESSAGE },
+      { row: 5, reason: 'invalid_allocation', message: LEAVE_TIME_MESSAGE },
+      { row: 6, reason: 'invalid_allocation', message: 'End is empty' },
     ]);
   });
 
@@ -239,11 +301,12 @@ describe('checkImport — problem rows (AC-31)', () => {
       [3, 'invalid_allocation'],
     ]);
     expect(
-      reasons(csv(row({ type: 'leave', hours: '' })), {
+      reasons(csv(leave({ project: 'Atlas' })), {
         openProjects: [{ name: 'Atlas', type: 'client', closeDate: null }],
       }),
     ).toEqual([
       [2, 'empty_hours'],
+      [2, 'invalid_allocation'],
       [2, 'invalid_allocation'],
     ]);
   });
@@ -305,28 +368,22 @@ describe('checkImport — problem rows (AC-31)', () => {
       },
     ]);
   });
-
-  it('reports every problem of every row, in row order, and no overbooking', () => {
-    const result = check(
-      csv(
-        row({ hours: '', start: '2026-11-10', end: '2026-11-09' }),
-        row({ employee: 'B. Lovelace', hours: '60' }),
-      ),
-    );
-    expect(result.problems.map((p) => [p.row, p.reason])).toEqual([
-      [2, 'empty_hours'],
-      [2, 'end_before_start'],
-    ]);
-    expect(result.overbookedWeeks).toEqual([]);
-  });
 });
 
 describe('checkImport — a clean file (AC-30)', () => {
   const clean = csv(
-    row({ employee: 'Ada Lovelace', project: 'Atlas', hours: '24' }),
-    row({ employee: 'Ada Lovelace', project: 'Orion', type: '', hours: '24' }),
-    row({ employee: 'Grace Hopper', contract: '', project: 'Atlas', hours: '20' }),
-    row({ employee: 'Alan Turing', project: 'Annual leave', type: 'leave', hours: '' }),
+    row({ employee: 'Ada Lovelace', project: 'Atlas', at: '10:00', estimate: '20' }),
+    row({
+      employee: 'Ada Lovelace',
+      project: 'Orion',
+      type: '',
+      start: '2026-11-04',
+      at: '14:00',
+      estimate: '4',
+      title: 'Login page',
+    }),
+    row({ employee: 'Grace Hopper', contract: '', project: 'Atlas', estimate: '7.5' }),
+    leave({ employee: 'Alan Turing', start: '2026-12-21', end: '2026-12-24' }),
   );
 
   it('plans one record per employee, one project per name and one allocation per row', () => {
@@ -344,42 +401,51 @@ describe('checkImport — a clean file (AC-30)', () => {
       ['Orion', 'internal', false],
       ['Annual leave', 'leave', true],
     ]);
-    expect(plan.allocations.map((a) => [a.row, a.employee, a.projectKey])).toEqual([
-      [2, 'Ada Lovelace', 'atlas'],
-      [3, 'Ada Lovelace', 'orion'],
-      [4, 'Grace Hopper', 'atlas'],
-      [5, 'Alan Turing', 'annual leave'],
-    ]);
-  });
-
-  it('lists the overbooked resource-weeks by name and week, in exact minutes', () => {
-    // Ada: 48 h a week on a 40 h contract → 8 h over in each of the 4 weeks.
-    const { overbookedWeeks } = check(clean);
-    expect(overbookedWeeks).toEqual(
-      ['2026-11-02', '2026-11-09', '2026-11-16', '2026-11-23'].map((weekStart) => ({
-        fullName: 'Ada Lovelace',
-        weekStart,
-        overMinutes: 8 * 60,
-      })),
-    );
-  });
-
-  it('counts public holidays against capacity', () => {
-    const { overbookedWeeks } = check(
-      csv(row({ hours: '48', start: '2026-11-02', end: '2026-11-06' })),
+    expect(plan.allocations).toEqual([
       {
-        holidays: new Set(['2026-11-04']),
+        kind: 'work',
+        row: 2,
+        employee: 'Ada Lovelace',
+        projectKey: 'atlas',
+        startsOn: '2026-11-02',
+        startsAtMinute: 600,
+        estimateMinutes: 1200,
+        title: null,
       },
-    );
-    // Capacity 32 h that week; 48 h a week is 9.6 h per working day, none on the holiday → 38.4 h.
-    expect(overbookedWeeks).toEqual([
-      { fullName: 'Ada Lovelace', weekStart: '2026-11-02', overMinutes: 6.4 * 60 },
+      {
+        kind: 'work',
+        row: 3,
+        employee: 'Ada Lovelace',
+        projectKey: 'orion',
+        startsOn: '2026-11-04',
+        startsAtMinute: 840,
+        estimateMinutes: 240,
+        title: 'Login page',
+      },
+      {
+        kind: 'work',
+        row: 4,
+        employee: 'Grace Hopper',
+        projectKey: 'atlas',
+        startsOn: '2026-11-02',
+        startsAtMinute: 540,
+        estimateMinutes: 450,
+        title: null,
+      },
+      {
+        kind: 'leave',
+        row: 5,
+        employee: 'Alan Turing',
+        projectKey: 'annual leave',
+        startsOn: '2026-12-21',
+        endsOn: '2026-12-24',
+      },
     ]);
   });
 
   it('the first explicit project type wins over earlier empty ones', () => {
     const { problems, plan } = check(
-      csv(row({ type: '' }), row({ type: 'internal', start: '2026-12-01', end: '2026-12-04' })),
+      csv(row({ type: '' }), row({ type: 'internal', start: '2026-12-01' })),
     );
     expect(problems).toEqual([]);
     expect(plan.projects.map((p) => p.type)).toEqual(['internal']);
@@ -389,7 +455,7 @@ describe('checkImport — a clean file (AC-30)', () => {
 describe('importWindow', () => {
   it('spans the rows from the Monday of the first date to the Sunday of the last', () => {
     expect(
-      importWindow(read(csv(row({ start: '2026-11-04', end: '2026-11-05' }), row({}))).rows),
+      importWindow(read(csv(row({ start: '2026-11-04' }), leave({ end: '2026-11-25' }))).rows),
     ).toEqual(Option.some({ from: '2026-11-02', to: '2026-11-29' }));
   });
 });

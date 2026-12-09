@@ -12,7 +12,7 @@ import { employeeRecords } from './schema';
 type Row = typeof employeeRecords.$inferSelect;
 
 /** A row as the domain entity; a row the entity refuses is a defect (the domain owns the rules). */
-const toEmployeeRecord = (row: Row) =>
+const toEmployeeRecord = ({ workingDayStartMinute, ...row }: Row) =>
   new EmployeeRecord({
     ...row,
     id: EmployeeId.make(row.id),
@@ -20,6 +20,7 @@ const toEmployeeRecord = (row: Row) =>
     teamId: row.teamId === null ? null : TeamId.make(row.teamId),
     workingDays: row.workingDays as ReadonlyArray<IsoWeekday>,
     lastChangedBy: UserId.make(row.lastChangedBy),
+    workingDayStart: workingDayStartMinute,
   });
 
 const selectRecords = (db: Executor, where?: SQL) =>
@@ -38,6 +39,7 @@ const columns = (input: EmployeeRecordInput) => ({
   workingDays: [...input.workingDays],
   employmentStart: input.employmentStart,
   employmentEnd: input.employmentEnd,
+  workingDayStartMinute: input.workingDayStart,
 });
 
 /** The record other than `exceptId` that holds `userId`, if any (AC-19b). */

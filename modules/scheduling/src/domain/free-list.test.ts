@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EDIT_ALLOCATIONS } from '../permissions';
-import type { EmploymentTerms, Holidays, RateSegment } from './capacity';
+import type { BookedSegment, Holidays, ScheduleTerms } from './capacity';
 import { type FreeListCandidate, freeList, freeListPeriod } from './free-list';
 import { hoursToTicks } from './ticks';
 import { employmentEndView, type Viewer } from './visibility';
@@ -18,29 +18,38 @@ const SUN2 = '2026-11-29';
 const NO_HOLIDAYS: Holidays = new Set();
 const h = hoursToTicks;
 
-const terms = (overrides: Partial<EmploymentTerms> = {}): EmploymentTerms => ({
+const terms = (overrides: Partial<ScheduleTerms> = {}): ScheduleTerms => ({
   contractMinutes: 40 * 60,
   workingDays: [1, 2, 3, 4, 5],
   employmentStart: '2020-01-01',
   employmentEnd: null,
+  reserveMinutes: 60,
   ...overrides,
 });
 
+// A `week` rate before stage 3 is now its share of the five working days as a daily interval.
 const seg = (
-  period: RateSegment['ratePeriod'],
+  period: 'day' | 'week' | 'full-day',
   hours: number | null,
   startsOn: string,
   endsOn: string,
-) => ({
+): { segments: BookedSegment[] } => ({
   segments: [
-    { startsOn, endsOn, rateMinutes: hours === null ? null : hours * 60, ratePeriod: period },
+    period === 'full-day' || hours === null
+      ? { startsOn, endsOn, startsAtMinute: null, endsAtMinute: null }
+      : {
+          startsOn,
+          endsOn,
+          startsAtMinute: 540,
+          endsAtMinute: 540 + (period === 'week' ? (hours * 60) / 5 : hours * 60),
+        },
   ],
 });
 
 const candidate = (
   resource: string,
-  allocations: ReadonlyArray<{ segments: ReadonlyArray<RateSegment> }> = [],
-  overrides: Partial<EmploymentTerms> = {},
+  allocations: ReadonlyArray<{ segments: ReadonlyArray<BookedSegment> }> = [],
+  overrides: Partial<ScheduleTerms> = {},
 ): FreeListCandidate<string> => ({ resource, terms: terms(overrides), allocations });
 
 describe('AC-04: free list period', () => {
@@ -141,5 +150,50 @@ describe('AC-21b / AC-22: weeks past the employment end', () => {
     );
     // W2: Mon–Wed 24 h capacity, 3 × 4 h allocated.
     expect(list.entries[0]?.freePerWeek.map((w) => w.free)).toEqual([h(12), h(12)]);
+  });
+});
+
+describe('AC-07: free hours are summed day by day', () => {
+  const WED = TODAY;
+  const THU = '2026-11-19';
+  const FRI = '2026-11-20';
+  const SUN = '2026-11-22';
+
+  const freeThisWeek = (allocations: ReadonlyArray<{ segments: ReadonlyArray<BookedSegment> }>) =>
+    freeList([candidate('r', allocations)], NO_HOLIDAYS, MON, 1, h(0)).entries[0]?.freePerWeek;
+
+  it.each([
+    {
+      name: '8, 8, 16, 8, 0 → Wednesday overbooked, Friday still 8 free',
+      allocations: [seg('day', 8, MON, THU), seg('day', 8, WED, WED)],
+      free: 8,
+    },
+    {
+      name: '0, 0, 16, 0, 0 → 32 free on the other days',
+      allocations: [seg('day', 16, WED, WED)],
+      free: 32,
+    },
+    {
+      name: 'week total over capacity (8, 8, 16, 8, 8) → 0',
+      allocations: [seg('day', 8, MON, FRI), seg('day', 8, WED, WED)],
+      free: 0,
+    },
+    {
+      name: '40 h laid out from Monday over 9 h windows (9, 9, 9, 9, 4) → 4 free on Friday (working-day-lunch)',
+      allocations: [seg('day', 9, MON, THU), seg('day', 4, FRI, FRI)],
+      free: 4,
+    },
+    {
+      name: 'five 9 h days (45/40, not overbooked) → 0, never negative',
+      allocations: [seg('day', 9, MON, FRI)],
+      free: 0,
+    },
+    {
+      name: 'an even 20 h week → 20 free',
+      allocations: [seg('week', 20, MON, SUN)],
+      free: 20,
+    },
+  ])('$name', ({ allocations, free }) => {
+    expect(freeThisWeek(allocations)).toEqual([{ weekStart: MON, free: h(free) }]);
   });
 });

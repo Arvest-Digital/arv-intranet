@@ -35,3 +35,10 @@ Files: `packages/contracts/src/org/employee-records.ts`, `packages/contracts/src
 ## Notes
 
 Scheduling consumes the start only through `OrgApi` (facade), never org tables.
+
+### Carried over from T14 review
+
+T14 added the AC-27b rule «start + daily capacity ends by 24:00» to every employee-record validation. The start is not editable yet (this task and [T25](t25-working-day-start-field.md) make it so), so every record sits at the 09:00 default and any record whose `contract_minutes / working days > 900` (more than 15 h a day, e.g. 60 h over 4 days or 40 h over 2 days) now fails **every** change and every import row with `WorkingDayEndsAfterMidnight`, even a change that does not touch hours or days. Deferred by the user, to settle here or in T25:
+
+- The [T17](t17-migration-org-working-day-start.md) backfill/runbook should include a pre-migration query listing such records (`contract_minutes / cardinality(working_days) > 900`) so they can be fixed or given an earlier start.
+- Option: apply the end rule only when the start, contract hours or working days change, so unrelated edits and imports of existing records keep working.

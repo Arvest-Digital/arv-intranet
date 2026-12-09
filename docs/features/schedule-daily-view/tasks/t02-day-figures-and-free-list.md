@@ -8,7 +8,7 @@ files_hint: ["modules/scheduling/src/domain/daily-figures.ts", "modules/scheduli
 owner: "TBD lead"
 estimate: "M"
 stage: "S1"
-status: "todo"
+status: "done"
 ---
 
 # T02 — Compute day cells, multi-day allocation bars and the per-day free list in scheduling/domain

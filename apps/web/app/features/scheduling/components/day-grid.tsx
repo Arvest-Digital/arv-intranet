@@ -1,0 +1,723 @@
+import type { DayViewByPerson, DayViewPersonRow, LeaveBar } from '@arv/contracts/scheduling';
+import { ClockIcon, PlaneIcon } from 'lucide-react';
+import { createContext, type ReactNode, useContext, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router';
+import { projectColorStyle } from '~/shared/lib/project-color';
+import { cn } from '~/shared/lib/utils';
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
+import {
+  dayLanes,
+  groupByProject,
+  type Membership,
+  type ProjectGroup,
+  type ProjectGroupRow,
+} from '../board';
+import {
+  type DayGridData,
+  type DayTeamGroup,
+  dayCellView,
+  dayName,
+  dayPosition,
+  groupDaysByTeam,
+  hourOverflowShare,
+  hourPlace,
+  projectDayTotals,
+  weekdayIndex,
+  weekMark,
+  workingHoursScale,
+} from '../day-view';
+import { dayColumnsScale, type Instant, type TimeScale } from '../gesture';
+import { ProjectGroupName } from './board-by-project';
+import { cellTone, OverCount } from './board-cell';
+import {
+  currentTint,
+  ExpandToggle,
+  groupCellClass,
+  groupNameClass,
+  nameCellClass,
+  PersonName,
+  rowClass,
+  weekCellClass,
+} from './board-grid';
+import { DayLeaveBar, DayWorkBar } from './day-bar';
+import { DayCellContent } from './day-cell';
+import { DaySelectCell, DaySelectionScope } from './day-selection';
+import { GestureScope } from './gesture-island';
+
+/** A day column's frame: the board's week cell, today tinted. */
+const dayClass = (date: string, today: string) => cn(weekCellClass, date === today && currentTint);
+
+/** Day columns narrow from 72px (1–2 weeks) to 48px (3–4 weeks): figures only, bars truncate. */
+const dayWidth = (days: number) => (days > 14 ? 48 : 72);
+
+/** The day columns as the rows' own time scales measure them (T17). */
+type DayColumns = {
+  readonly days: ReadonlyArray<string>;
+  readonly weeks: number;
+  /** The first day column's left edge and width, at call time (it follows scroll). */
+  readonly columns: () => { readonly left: number; readonly width: number } | null;
+};
+
+const DayColumnsContext = createContext<DayColumns | null>(null);
+
+/**
+ * The day view's table (AC-01): a sticky name column and sticky day header, one column per day.
+ * The header marks each ISO week's Monday («W47»), today and the weekend. The rows sit in the
+ * shared gesture layer (schedule-effort-allocations ADR-0003) at the hour step (`day`, T17); each
+ * person's bars read the pointer against that person's working hours (`workingHoursScale`).
+ */
+export function DayTable({
+  data,
+  today,
+  label,
+  title,
+  count,
+  dayHref,
+  children,
+}: {
+  /** The window: a day view's answer, or the own schedule's days. */
+  data: Pick<DayGridData, 'from' | 'to' | 'days'> & { readonly rows: ReadonlyArray<unknown> };
+  /** Today's date, tinted like the board's current week. */
+  today: string;
+  label: string;
+  title: string;
+  count: number;
+  /** Each day header links to that day's timeline (schedule-daily-view AC-21), when given. */
+  dayHref?: (date: string) => string;
+  children: React.ReactNode;
+}) {
+  const table = useRef<HTMLTableElement>(null);
+  // The day headers measure the columns at the moment of each pointer move, so scrolling is
+  // followed. The grid's own scale (whole days per cell) is the step and window of the outcome
+  // table; bars draw and aim through their row's scale.
+  const columns = useMemo<DayColumns>(
+    () => ({
+      days: data.days,
+      weeks: Math.max(1, Math.ceil(data.days.length / 7)),
+      columns: () => {
+        const first = table.current?.querySelector('thead th[scope="col"]');
+        const rect = first?.getBoundingClientRect();
+        return rect ? { left: rect.left, width: rect.width } : null;
+      },
+    }),
+    [data.days],
+  );
+  const scale = useMemo(() => dayColumnsScale({ scale: 'day', ...columns }), [columns]);
+  return (
+    <table
+      ref={table}
+      aria-label={label}
+      className="w-full table-fixed border-separate border-spacing-0 text-sm"
+      style={{
+        minWidth: `calc(var(--namew) + ${data.days.length * dayWidth(data.days.length)}px)`,
+      }}
+    >
+      <colgroup>
+        <col style={{ width: 'var(--namew)' }} />
+        {data.days.map((date) => (
+          <col key={date} />
+        ))}
+      </colgroup>
+      <TableHeader className="[&_tr]:border-b-0">
+        <TableRow className={rowClass}>
+          <TableHead className="sticky top-0 left-0 z-20 h-14 border-r border-b border-border bg-background px-3 text-xs font-normal text-muted-foreground">
+            <span className="flex items-center justify-between">
+              <span>{title}</span>
+              <span className="num">{count}</span>
+            </span>
+          </TableHead>
+          {data.days.map((date, i) => {
+            const mark = weekMark(date, i);
+            const weekend = weekdayIndex(date) >= 5;
+            return (
+              <TableHead
+                key={date}
+                scope="col"
+                title={`${dayName(date)} ${date.slice(0, 4)}${date === today ? ' · Today' : ''}`}
+                className={cn(
+                  'sticky top-0 z-10 h-14 overflow-hidden border-b border-l border-border bg-background px-1.5 text-xs leading-4 font-normal',
+                  mark && 'border-l-foreground/30',
+                  date === today && cn(currentTint, 'shadow-[inset_0_2px_0_var(--primary)]'),
+                )}
+              >
+                <span className="flex flex-col">
+                  <span className="num font-medium text-muted-foreground">{mark ?? ' '}</span>
+                  {dayHref ? (
+                    <Link
+                      to={dayHref(date)}
+                      aria-label={`${dayName(date)}, open the timeline`}
+                      className={cn(
+                        'num w-max rounded-sm underline-offset-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/30',
+                        weekend ? 'text-muted-foreground' : 'font-medium',
+                      )}
+                    >
+                      {dayName(date).split(' ').slice(0, 2).join(' ')}
+                    </Link>
+                  ) : (
+                    <span className={cn('num', weekend ? 'text-muted-foreground' : 'font-medium')}>
+                      {dayName(date).split(' ').slice(0, 2).join(' ')}
+                    </span>
+                  )}
+                  {date === today ? (
+                    <span className="inline-flex items-center gap-1">
+                      <ClockIcon aria-hidden="true" className="size-3" />
+                      Today
+                    </span>
+                  ) : null}
+                </span>
+              </TableHead>
+            );
+          })}
+        </TableRow>
+      </TableHeader>
+      <DayColumnsContext.Provider value={columns}>
+        <DaySelectionScope>
+          <GestureScope scale={scale}>{children}</GestureScope>
+        </DaySelectionScope>
+      </DayColumnsContext.Provider>
+    </table>
+  );
+}
+
+// ---------- project rows (schedule-effort-allocations D-15, AC-14; T17) ----------
+
+type HourPlace = { readonly start: number; readonly span: number };
+type Placed<T> = { readonly item: T; readonly place: HourPlace };
+
+const isPlaced = <T,>(p: { readonly item: T; readonly place: HourPlace | null }): p is Placed<T> =>
+  p.place !== null;
+
+/** The window's day an hour position falls on (a bar's first day shown). */
+const dayAt = (days: ReadonlyArray<string>, position: number) =>
+  days[Math.min(days.length - 1, Math.max(0, Math.floor(position)))] ?? '';
+
+/**
+ * One row under a person (D-15): its header, then one cell across every day with the bars placed
+ * at hour precision — each day cell is the person's working hours, so a bar ending at 14:00 on an
+ * 09:00–17:00 day stops 5/8 into that day. Bars that share time (old date-range rows) stack in
+ * lanes under the one header; a row with no bar still shows (the leave row).
+ *
+ * With `dayCell` the row keeps a real cell per day (the by-project rows, T19, where days are
+ * selected to create): the first lane's cells hold what `dayCell` gives, and the bars lie over the
+ * cells in a layer anchored in the first day cell and as wide as all of them.
+ */
+function DayBarRows<T>({
+  label,
+  header,
+  placed,
+  days,
+  today,
+  itemKey,
+  renderBar,
+  dayCell,
+}: {
+  /** The row's name, «Olena Kovalenko · Atlas CRM». */
+  label: string;
+  header: React.ReactNode;
+  placed: ReadonlyArray<Placed<T>>;
+  days: ReadonlyArray<string>;
+  today: string;
+  itemKey: (item: T) => string;
+  renderBar: (item: T, place: HourPlace) => React.ReactNode;
+  /** A day cell's own content, such as its selection layer. */
+  dayCell?: (date: string) => React.ReactNode;
+}) {
+  const lanes = dayLanes(placed);
+  const rows = lanes.length > 0 ? lanes : [[]];
+  const barsOf = (lane: ReadonlyArray<Placed<T>>) =>
+    lane.map(({ item, place }) => (
+      <div
+        key={itemKey(item)}
+        data-place={`${place.start.toFixed(3)}+${place.span.toFixed(3)}`}
+        className="pointer-events-auto absolute top-1 h-6 px-0.5"
+        style={{
+          left: `${(place.start / days.length) * 100}%`,
+          width: `${(place.span / days.length) * 100}%`,
+        }}
+      >
+        {renderBar(item, place)}
+      </div>
+    ));
+  if (dayCell) {
+    return (
+      <>
+        {rows.map((lane, l) => (
+          <TableRow
+            // biome-ignore lint/suspicious/noArrayIndexKey: a lane is its position
+            key={l}
+            data-row={label}
+            className={rowClass}
+          >
+            {l === 0 ? (
+              <TableHead
+                scope="row"
+                rowSpan={rows.length}
+                aria-label={label}
+                className={cn(nameCellClass, 'align-top font-normal')}
+              >
+                {header}
+              </TableHead>
+            ) : null}
+            {days.map((date, i) => (
+              <TableCell
+                key={date}
+                className={cn(
+                  'relative border-b border-l border-b-border/40 border-l-border/60 p-0 whitespace-normal',
+                  // The first lane is tall enough to leave a 24 px strip under its bars to select days
+                  // in (WCAG 2.5.8 target size); the bars lie over its top.
+                  l === 0 ? 'h-14' : 'h-8',
+                  weekMark(date, i) && i > 0 && 'border-l-foreground/30',
+                  date === today && currentTint,
+                )}
+              >
+                {l === 0 ? dayCell(date) : null}
+                {i === 0 ? (
+                  // Above the cells' selection buttons (z-[1]); its empty parts let the pointer through.
+                  <div
+                    className="pointer-events-none absolute inset-y-0 left-0 z-[2]"
+                    style={{ width: `${days.length * 100}%` }}
+                  >
+                    {barsOf(lane)}
+                  </div>
+                ) : null}
+              </TableCell>
+            ))}
+          </TableRow>
+        ))}
+      </>
+    );
+  }
+  return (
+    <>
+      {rows.map((lane, l) => (
+        <TableRow
+          // A lane has no identity beyond its place under the row header.
+          // biome-ignore lint/suspicious/noArrayIndexKey: a lane is its position
+          key={l}
+          data-row={label}
+          className={rowClass}
+        >
+          {l === 0 ? (
+            <TableHead
+              scope="row"
+              rowSpan={rows.length}
+              aria-label={label}
+              className={cn(nameCellClass, 'align-top font-normal')}
+            >
+              {header}
+            </TableHead>
+          ) : null}
+          <TableCell
+            colSpan={days.length}
+            className="relative h-8 border-b border-b-border/40 p-0 whitespace-normal"
+          >
+            <span aria-hidden="true" className="pointer-events-none absolute inset-0 flex">
+              {days.map((date, i) => (
+                <span
+                  key={date}
+                  className={cn(
+                    'h-full flex-1 border-l border-l-border/60',
+                    weekMark(date, i) && i > 0 && 'border-l-foreground/30',
+                    date === today && currentTint,
+                  )}
+                />
+              ))}
+            </span>
+            <div className="relative h-8">{barsOf(lane)}</div>
+          </TableCell>
+        </TableRow>
+      ))}
+    </>
+  );
+}
+
+/** A leave bar's whole days as a span: midnight to midnight (D-11). */
+const leaveSpan = (l: LeaveBar) => ({
+  startsAt: { date: l.startsOn, minute: 0 } satisfies Instant,
+  endsAt: { date: l.endsOn, minute: 1440 } satisfies Instant,
+});
+
+/** The row's own time scale: the person's working hours in each cell (null outside a day table). */
+function useRowScale(row: DayViewPersonRow): TimeScale | undefined {
+  const columns = useContext(DayColumnsContext);
+  return useMemo(
+    () => (columns ? workingHoursScale({ ...columns, row }) : undefined),
+    [columns, row],
+  );
+}
+
+/**
+ * One resource on the day view (D-15, AC-14): the summary row of day cells (each day against
+ * capacity, its state in text and icon; select days here to create), then one row per project with
+ * its bars at hour precision, then the leave row. Always expanded.
+ */
+export function DayPersonRows({
+  row,
+  data,
+  today,
+}: {
+  row: DayViewPersonRow;
+  data: Pick<DayViewByPerson, 'days' | 'to'>;
+  today: string;
+}) {
+  const name = row.employee.fullName;
+  const { days } = data;
+  const scale = useRowScale(row);
+  const position = useMemo(() => dayPosition(days, row), [days, row]);
+  const target = {
+    key: row.employee.id,
+    employeeId: row.employee.id,
+    employeeName: name,
+    projectId: null,
+    working: row,
+  };
+  const firstDate = days.find((d) => d >= today);
+  return (
+    <>
+      <TableRow className={rowClass}>
+        <TableHead scope="row" className={cn(nameCellClass, 'font-normal')}>
+          <PersonName row={row} board={data} />
+        </TableHead>
+        {days.map((date, i) => {
+          const cell = row.days[i];
+          if (!cell) return <TableCell key={date} className={dayClass(date, today)} />;
+          const view = dayCellView(cell);
+          return (
+            <TableCell
+              key={date}
+              aria-label={`${name}, ${dayName(date)}: ${view.description}`}
+              className={cn(dayClass(date, today), cellTone(view.kind))}
+            >
+              <DayCellContent view={view} />
+              <DaySelectCell
+                target={target}
+                date={date}
+                firstDate={firstDate}
+                days={row.days}
+                description={view.description}
+              />
+            </TableCell>
+          );
+        })}
+      </TableRow>
+      {row.projects.map((projectRow) => (
+        <DayBarRows
+          key={projectRow.project.id}
+          label={`${name} · ${projectRow.project.name}`}
+          header={
+            <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-10">
+              <span
+                aria-hidden="true"
+                className="project-block size-3 shrink-0 rounded-[2px]"
+                style={projectColorStyle(projectRow.project.id)}
+              />
+              <span className="truncate">{projectRow.project.name}</span>
+            </div>
+          }
+          placed={projectRow.allocations
+            .map((bar) => ({ item: bar, place: hourPlace(position, bar) }))
+            .filter(isPlaced)}
+          days={days}
+          today={today}
+          itemKey={(bar) => bar.id}
+          renderBar={(bar, place) => (
+            <DayWorkBar
+              bar={bar}
+              row={row}
+              from={dayAt(days, place.start)}
+              to={data.to}
+              overflow={hourOverflowShare(position, bar)}
+              scale={scale}
+            />
+          )}
+        />
+      ))}
+      <DayBarRows
+        label={`${name} · Leave`}
+        header={
+          <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-10 text-muted-foreground">
+            <PlaneIcon aria-hidden="true" className="size-3.5 shrink-0" />
+            <span>Leave</span>
+          </div>
+        }
+        placed={row.leave
+          .map((l) => ({ item: l, place: hourPlace(position, leaveSpan(l)) }))
+          .filter(isPlaced)}
+        days={days}
+        today={today}
+        itemKey={(l) => l.id}
+        renderBar={(l, place) => (
+          <DayLeaveBar
+            leave={l}
+            row={row}
+            from={dayAt(days, place.start)}
+            to={data.to}
+            scale={scale}
+          />
+        )}
+      />
+    </>
+  );
+}
+
+function DayTeamRows({
+  group,
+  data,
+  today,
+}: {
+  group: DayTeamGroup<DayViewPersonRow>;
+  data: DayViewByPerson;
+  today: string;
+}) {
+  const [open, setOpen] = useState(true);
+  return (
+    <TableBody className="[&_tr:last-child]:border-b-0">
+      <TableRow className={rowClass}>
+        <TableHead scope="rowgroup" className={cn(groupNameClass, 'font-normal')}>
+          <div className="flex h-9 min-w-0 items-center gap-2 pr-3 pl-2">
+            <ExpandToggle
+              open={open}
+              label={`team ${group.name}`}
+              onToggle={() => setOpen(!open)}
+            />
+            <span className="truncate font-semibold">{group.name}</span>
+            <span className="shrink-0 text-muted-foreground">
+              {group.rows.length} {group.rows.length === 1 ? 'person' : 'people'}
+            </span>
+          </div>
+        </TableHead>
+        {group.totals.map((total, i) => (
+          <TableCell
+            key={data.days[i]}
+            title={total.title}
+            className={cn(groupCellClass, 'px-1.5')}
+          >
+            <span className="flex min-w-0 flex-col">
+              <span className="num truncate">{total.figure}</span>
+              {total.over > 0 ? <OverCount over={total.over} /> : null}
+            </span>
+          </TableCell>
+        ))}
+      </TableRow>
+      {open
+        ? group.rows.map((row) => (
+            <DayPersonRows key={row.employee.id} row={row} data={data} today={today} />
+          ))
+        : null}
+    </TableBody>
+  );
+}
+
+/**
+ * The day view by people (AC-01; schedule-effort-allocations D-15, AC-14): resources grouped by
+ * team with each team's daily total; per resource the summary row of day cells, one row per project
+ * with its bars at hour precision, and the leave row. Editors drag a bar to move its start, or its
+ * right edge to change its estimate, by one working hour (ADR-0003, D-13), and select days in the
+ * summary row to create an allocation from them (AC-13).
+ */
+export function PeopleDayGrid({
+  data,
+  today,
+  dayHref,
+}: {
+  data: DayViewByPerson;
+  today: string;
+  dayHref?: (date: string) => string;
+}) {
+  return (
+    <DayTable
+      data={data}
+      today={today}
+      dayHref={dayHref}
+      label="Team schedule, one column per day"
+      title="People"
+      count={data.rows.length}
+    >
+      {groupDaysByTeam(data).map((group) => (
+        <DayTeamRows key={group.name} group={group} data={data} today={today} />
+      ))}
+    </DayTable>
+  );
+}
+
+function DayProjectRows({
+  group,
+  data,
+  today,
+}: {
+  group: ProjectGroup<DayViewPersonRow>;
+  data: DayViewByPerson;
+  today: string;
+}) {
+  const [open, setOpen] = useState(true);
+  const totals = projectDayTotals(group, data.days);
+  return (
+    <TableBody className="[&_tr:last-child]:border-b-0">
+      <TableRow className={rowClass}>
+        <TableHead scope="rowgroup" className={cn(groupNameClass, 'font-normal')}>
+          <ProjectGroupName group={group} open={open} onToggle={() => setOpen(!open)} />
+        </TableHead>
+        {totals.map((total, i) => {
+          const date = data.days[i] ?? '';
+          return (
+            <TableCell
+              key={date}
+              data-total={total}
+              title={
+                group.leave
+                  ? `${group.name}, ${dayName(date)}: ${total || 'nobody away'} (not counted as work hours)`
+                  : `${group.name}, ${dayName(date)}: ${total ? `${total}h` : '0h'} booked`
+              }
+              className={cn(groupCellClass, 'num px-1.5')}
+            >
+              {total}
+            </TableCell>
+          );
+        })}
+      </TableRow>
+      {open
+        ? group.rows.map((r) => (
+            <DayProjectPersonRow
+              key={r.row.employee.id}
+              group={group}
+              {...r}
+              data={data}
+              today={today}
+            />
+          ))
+        : null}
+    </TableBody>
+  );
+}
+
+/**
+ * A person under a project (T19): their bars on it at hour precision on one row, dragged at the
+ * hour step through their own working hours as on the day view by people (ADR-0003). A leave
+ * group's row holds their whole-day leave bars, «Away» when redacted (AC-21). Selecting days on the
+ * row opens «New allocation» (or leave) with the project prefilled, at the first day's working-day
+ * start with the days' working hours as the estimate (AC-13).
+ */
+function DayProjectPersonRow({
+  group,
+  row,
+  bars,
+  leave,
+  data,
+  today,
+}: ProjectGroupRow<DayViewPersonRow> & {
+  group: ProjectGroup<DayViewPersonRow>;
+  data: DayViewByPerson;
+  today: string;
+}) {
+  const { days } = data;
+  const name = row.employee.fullName;
+  const scale = useRowScale(row);
+  const position = useMemo(() => dayPosition(days, row), [days, row]);
+  const target = {
+    key: `${group.key}:${row.employee.id}`,
+    employeeId: row.employee.id,
+    employeeName: name,
+    projectId: group.type === null ? null : group.key,
+    working: row,
+  };
+  const firstDate = days.find((d) => d >= today);
+  const dayCell = (date: string) => {
+    const cell = row.days.find((c) => c.date === date);
+    return (
+      <DaySelectCell
+        target={target}
+        date={date}
+        firstDate={firstDate}
+        days={row.days}
+        description={cell ? dayCellView(cell).description : dayName(date)}
+      />
+    );
+  };
+  const label = `${group.name} · ${name}`;
+  const header = <PersonName row={row} board={data} />;
+  return group.leave ? (
+    <DayBarRows
+      label={label}
+      header={header}
+      placed={leave
+        .map((l) => ({ item: l, place: hourPlace(position, leaveSpan(l)) }))
+        .filter(isPlaced)}
+      days={days}
+      today={today}
+      itemKey={(l) => l.id}
+      renderBar={(l, place) => (
+        <DayLeaveBar
+          leave={l}
+          row={row}
+          from={dayAt(days, place.start)}
+          to={data.to}
+          scale={scale}
+        />
+      )}
+      dayCell={dayCell}
+    />
+  ) : (
+    <DayBarRows
+      label={label}
+      header={header}
+      placed={bars.map((bar) => ({ item: bar, place: hourPlace(position, bar) })).filter(isPlaced)}
+      days={days}
+      today={today}
+      itemKey={(bar) => bar.id}
+      renderBar={(bar, place) => (
+        <DayWorkBar
+          bar={bar}
+          row={row}
+          from={dayAt(days, place.start)}
+          to={data.to}
+          overflow={hourOverflowShare(position, bar)}
+          scale={scale}
+        />
+      )}
+      dayCell={dayCell}
+    />
+  );
+}
+
+/**
+ * The day view by project (AC-01b; schedule-effort-allocations D-12, T19): the same person rows
+ * regrouped — each project with its daily total (leave excluded), and per person their bars on it
+ * at hour precision. Editors drag a bar to move its start, or its right edge to change its
+ * estimate, by one working hour, as on the day view by people (ADR-0003). Rows come redacted, so
+ * leave a viewer may not name sits in one «Away» group (AC-05, AC-21). With `membership`, each open
+ * project also lists its members who are rows of the view, on empty rows when they have no work
+ * there (own-schedule-editing T12, AC-15). No group at all shows `empty` instead of a bare table.
+ */
+export function ProjectDayGrid({
+  data,
+  today,
+  dayHref,
+  membership,
+  empty = null,
+}: {
+  data: DayViewByPerson;
+  today: string;
+  dayHref?: (date: string) => string;
+  membership?: Omit<Membership, 'from'>;
+  empty?: ReactNode;
+}) {
+  const groups = groupByProject(
+    data.rows,
+    membership ? { ...membership, from: data.from } : undefined,
+  );
+  if (groups.length === 0) return empty;
+  return (
+    <DayTable
+      data={data}
+      today={today}
+      dayHref={dayHref}
+      label="Schedule by project, one column per day"
+      title="Projects"
+      count={groups.length}
+    >
+      {groups.map((group) => (
+        <DayProjectRows key={group.key} group={group} data={data} today={today} />
+      ))}
+    </DayTable>
+  );
+}

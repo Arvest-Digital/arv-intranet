@@ -1,5 +1,5 @@
 import { ApiErrorBody } from '@arv/contracts/shared';
-import { ProjectId } from '@arv/kernel';
+import { EmployeeId, ProjectId, UserId } from '@arv/kernel';
 import { toHttpError } from '@arv/platform/http';
 import { Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
@@ -7,12 +7,20 @@ import {
   CloseDateInPast,
   type ClosingAllocation,
   ClosingConfirmationRequired,
+  NotAMember,
   ProjectClosed,
   ProjectNameTaken,
   ProjectNotFound,
 } from '../domain/errors';
+import { ProjectMember } from '../domain/membership';
 import { Project } from '../domain/project';
-import { presentProject, presentProjectPage, toProjectsContractError } from './presenter';
+import {
+  presentMember,
+  presentMembers,
+  presentProject,
+  presentProjectPage,
+  toProjectsContractError,
+} from './presenter';
 
 // Expected bodies are the OpenAPI examples (openapi.yaml `components.examples`).
 const ID = ProjectId.make('01933b8e-0000-7000-8000-000000000501');
@@ -54,14 +62,17 @@ describe('projects presenter', () => {
   });
 
   it('presents a page', () => {
+    const member = EmployeeId.make('01933b8e-0000-7000-8000-000000000301');
     const page = presentProjectPage({
-      items: [{ project, status: 'open' }],
+      items: [{ project, status: 'open', memberIds: [member] }],
       hasNext: true,
       hasPrev: false,
       nextCursor: ID,
     });
     expect(page).toMatchObject({ hasNext: true, hasPrev: false, nextCursor: ID });
     expect(page.items).toHaveLength(1);
+    // own-schedule-editing T12: the members' ids go with the project.
+    expect(page.items[0]?.memberIds).toEqual([member]);
   });
 
   it('404 projects.project_not_found', () => {
@@ -130,6 +141,34 @@ describe('projects presenter', () => {
         code: 'projects.closing_confirmation_required',
         message: '3 allocations will end on 2026-11-30 and 1 will be removed',
         details: { closeDate: '2026-11-30', endingAtCloseDate: ending, removed },
+      },
+    });
+  });
+
+  it('presents a member as the id with when and by whom it was added, no name (AC-11)', () => {
+    const member = new ProjectMember({
+      projectId: ID,
+      employeeId: EmployeeId.make('01933b8e-0000-7000-8000-000000000301'),
+      addedAt: new Date('2026-12-04T09:00:00Z'),
+      addedBy: UserId.make('01933b8e-0000-7000-8000-000000000101'),
+    });
+    const dto = {
+      employeeId: '01933b8e-0000-7000-8000-000000000301',
+      addedAt: '2026-12-04T09:00:00.000Z',
+      addedBy: '01933b8e-0000-7000-8000-000000000101',
+    };
+    expect(presentMember(member)).toEqual(dto);
+    expect(presentMembers([member])).toEqual({ items: [dto] });
+  });
+
+  it('404 projects.member_not_found for removing a non-member (AC-11)', () => {
+    const employeeId = '01933b8e-0000-7000-8000-000000000301';
+    expect(http(new NotAMember({ projectId: ID, employeeId }))).toEqual({
+      status: 404,
+      error: {
+        _tag: 'NotFound',
+        code: 'projects.member_not_found',
+        message: `Project member ${employeeId} not found`,
       },
     });
   });

@@ -1,0 +1,436 @@
+import { Either, Option } from 'effect';
+import type { IsoDate } from './allocation';
+import { addDays, isWorkingDay } from './capacity';
+import {
+  type AllocationWrite,
+  changeWorkAllocation,
+  type LeaveAllocation,
+  type Overflow,
+  type QueueContext,
+  type QueueUpdate,
+  STEP_MINUTES,
+  type WorkAllocation,
+} from './effort-allocation';
+import type { AllocationRulesBroken, AllocationTermsRulesBroken, ProjectClosed } from './errors';
+import { estimateUntil, type Instant, layoutPastLimits, type Scale } from './layout';
+import { type WorkCalendar, withoutEmploymentEnd, workingSlotOn } from './work-calendar';
+
+/**
+ * Gesture outcomes with the ripple (schedule-effort-allocations ADR-0003, BRIEF D-09, D-12–D-14,
+ * D-16, D-17; AC-06, AC-08–AC-10): every position one gesture on one allocation can reach in the
+ * visible window at the view's scale, each with what letting go there would save. Each work
+ * position runs the save's own command (`changeWorkAllocation`) on the person's queue, so the
+ * preview and the save come from one rule set and cannot disagree on the same data.
+ *
+ * Steps (ADR-0003 «Steps per view»; T10 rulings):
+ * - Steps are of the person's working time (D-02): non-working time adds no distinct outcome.
+ * - `week`: one working day. A move keeps the start's minute of day on another working day; a
+ *   resize puts the end at the same minute on another working day.
+ * - `day` / `quarter`: 60 / 15 working minutes from the current start (move) or end (resize).
+ * - Starts and estimates the user drops go in quarter hours (D-01): a position off the grid (a
+ *   split part's exact start, a part-timer's 15:24 day end) is rounded down onto it, and positions
+ *   that round to the same place are listed once.
+ * - `steps` counts listed positions from the current one (negative = earlier); the current
+ *   position itself is not listed.
+ * - Leave (D-11, AC-20) steps by whole working days on every scale (the person's weekdays minus
+ *   public holidays); a move keeps its count of working days. Its outcomes are the application's
+ *   to compute (`leavePositions` lists them), since the leave save reflows the queue there.
+ */
+
+/** What the gesture drags (D-14): the whole bar, or its right edge. */
+export type GestureKind = 'move' | 'end';
+
+/** The visible window, both dates inclusive. */
+export interface GestureWindow {
+  readonly from: IsoDate;
+  readonly to: IsoDate;
+}
+
+/** What the drop would refuse at a position (closed project, period rules of the edited start). */
+export type GestureRefusal = AllocationTermsRulesBroken | AllocationRulesBroken | ProjectClosed;
+
+/** One reachable position and what letting go there would save. */
+export interface GestureStep {
+  readonly steps: number;
+  readonly start: Instant;
+  readonly end: Instant;
+  /** Null for leave, which has none (D-11). */
+  readonly estimateMinutes: number | null;
+  /** Every other allocation the save would write (D-05, D-06), in queue order. */
+  readonly shifted: ReadonlyArray<AllocationWrite>;
+  /** The save touches days before today: the drop asks to confirm (D-09, AC-06). */
+  readonly touchesPast: boolean;
+  /** The edited allocation would run past a limit: saved, needs attention (D-17, AC-08). */
+  readonly overflow: Overflow;
+  readonly refusal: GestureRefusal | null;
+}
+
+const NO_OVERFLOW: Overflow = { pastEmploymentEnd: false, pastProjectClose: false };
+const SCALE_MINUTES: Record<Exclude<Scale, 'week'>, number> = { day: 60, quarter: 15 };
+const MINUTES_PER_DAY = 1440;
+
+const cmp = (a: Instant, b: Instant): number =>
+  a.date < b.date ? -1 : a.date > b.date ? 1 : a.minute - b.minute;
+const same = (a: Instant, b: Instant) => cmp(a, b) === 0;
+const onGrid = (minute: number) => Math.floor(minute / STEP_MINUTES) * STEP_MINUTES;
+
+// ─── Working time as a line ─────────────────────────────────────────────────────────────────────
+
+interface Slot {
+  readonly date: IsoDate;
+  readonly startMinute: number;
+  readonly endMinute: number;
+  /** Working minutes of the earlier slots. */
+  readonly before: number;
+}
+
+/** The working slots from `from` to `to`, in order, with their running total. */
+const slotsOf = (calendar: WorkCalendar, from: IsoDate, to: IsoDate): Slot[] => {
+  const slots: Slot[] = [];
+  let before = 0;
+  for (let date = from; date <= to; date = addDays(date, 1)) {
+    const slot = workingSlotOn(calendar, date);
+    if (Option.isNone(slot)) continue;
+    slots.push({ date, ...slot.value, before });
+    before += slot.value.endMinute - slot.value.startMinute;
+  }
+  return slots;
+};
+
+const totalOf = (slots: ReadonlyArray<Slot>): number => {
+  const last = slots[slots.length - 1];
+  return last === undefined ? 0 : last.before + last.endMinute - last.startMinute;
+};
+
+/** Working minutes of `slots` before `at`. */
+const offsetOf = (slots: ReadonlyArray<Slot>, at: Instant): number => {
+  let offset = 0;
+  for (const s of slots) {
+    if (s.date > at.date) break;
+    const len = s.endMinute - s.startMinute;
+    offset =
+      s.before + (s.date < at.date ? len : Math.min(len, Math.max(0, at.minute - s.startMinute)));
+  }
+  return offset;
+};
+
+/**
+ * The instant `offset` working minutes into `slots`. A slot's end is the next slot's start, so an
+ * offset there names the next working instant; only the very end names a slot end.
+ */
+const instantAt = (slots: ReadonlyArray<Slot>, offset: number): Instant | null => {
+  for (const s of slots) {
+    if (offset - s.before < s.endMinute - s.startMinute) {
+      return { date: s.date, minute: s.startMinute + offset - s.before };
+    }
+  }
+  const last = slots[slots.length - 1];
+  return last !== undefined && offset === totalOf(slots)
+    ? { date: last.date, minute: last.endMinute }
+    : null;
+};
+
+/** Every instant a whole number of `step` working minutes from `anchor` within `slots`. */
+const byWorkingMinutes = (
+  slots: ReadonlyArray<Slot>,
+  anchor: Instant,
+  step: number,
+  withEnd: boolean,
+): Instant[] => {
+  const total = totalOf(slots);
+  const origin = offsetOf(slots, anchor);
+  const out: Instant[] = [];
+  for (let t = origin - Math.floor(origin / step) * step; t <= total; t += step) {
+    if (t === total && !withEnd) break;
+    const at = instantAt(slots, t);
+    if (at !== null) out.push(at);
+  }
+  return out;
+};
+
+/** One instant per working day of `slots` at `minute` of the day. */
+const byWorkingDays = (slots: ReadonlyArray<Slot>, minute: number): Instant[] =>
+  slots.map((s) => ({ date: s.date, minute }));
+
+/**
+ * Orders `positions`, drops the duplicates and the current one, and numbers them from it:
+ * the last one before `current` is −1, the first after it +1.
+ */
+const numbered = <P>(
+  positions: ReadonlyArray<P>,
+  key: (p: P) => number | Instant,
+  current: number | Instant,
+): Array<{ readonly steps: number; readonly position: P }> => {
+  const order = (a: number | Instant, b: number | Instant) =>
+    typeof a === 'number' && typeof b === 'number' ? a - b : cmp(a as Instant, b as Instant);
+  const sorted = [...positions].sort((a, b) => order(key(a), key(b)));
+  const unique = sorted.filter((p, i) => i === 0 || order(key(p), key(sorted[i - 1] as P)) !== 0);
+  const kept = unique.filter((p) => order(key(p), current) !== 0);
+  const earlier = kept.filter((p) => order(key(p), current) < 0).length;
+  return kept.map((position, i) => ({
+    steps: i < earlier ? i - earlier : i - earlier + 1,
+    position,
+  }));
+};
+
+// ─── Work ───────────────────────────────────────────────────────────────────────────────────────
+
+export interface WorkGestureInput {
+  /** The person's work queue, the edited allocation included (as the save reads it). */
+  readonly queue: ReadonlyArray<WorkAllocation>;
+  readonly allocation: WorkAllocation;
+  readonly kind: GestureKind;
+  readonly scale: Scale;
+  readonly window: GestureWindow;
+  /** The save's context; `newId` only names split parts the table never stores. */
+  readonly ctx: QueueContext;
+}
+
+/** A work allocation's start and (laid-out) end. */
+export const startOf = (a: WorkAllocation): Instant => ({
+  date: a.startsOn,
+  minute: a.startsAtMinute,
+});
+export const endOf = (a: WorkAllocation): Instant => {
+  const last = a.pieces[a.pieces.length - 1];
+  return last === undefined ? startOf(a) : { date: last.date, minute: last.endsAtMinute };
+};
+
+/** Working minutes from `a` to `b`, negative when `b` is earlier. */
+const signedMinutes = (a: Instant, b: Instant, calendar: WorkCalendar): number =>
+  cmp(b, a) >= 0 ? estimateUntil(a, b, calendar) : -estimateUntil(b, a, calendar);
+
+/** The candidate starts of a move, before the window check on the bar's end. */
+const moveStarts = (input: WorkGestureInput, calendar: WorkCalendar): Instant[] => {
+  const { allocation, scale, window } = input;
+  const start = startOf(allocation);
+  // A bar that starts before the window still shows while its end is in it: reach back its length.
+  const length = Math.max(
+    0,
+    Math.round((Date.parse(endOf(allocation).date) - Date.parse(start.date)) / 86_400_000),
+  );
+  const slots = slotsOf(calendar, addDays(window.from, -(2 * length + 7)), window.to);
+  const raw =
+    scale === 'week'
+      ? byWorkingDays(slots, start.minute)
+      : byWorkingMinutes(slots, start, SCALE_MINUTES[scale], false);
+  return raw.map((at) => ({ date: at.date, minute: onGrid(at.minute) }));
+};
+
+/** The candidate estimates of a right-edge resize whose end lands in the window. */
+const endEstimates = (input: WorkGestureInput, calendar: WorkCalendar): number[] => {
+  const { allocation, scale, window } = input;
+  const end = endOf(allocation);
+  const from = window.from > allocation.startsOn ? window.from : allocation.startsOn;
+  const slots = slotsOf(calendar, from, window.to);
+  const ends =
+    scale === 'week'
+      ? byWorkingDays(slots, end.minute)
+      : byWorkingMinutes(slots, end, SCALE_MINUTES[scale], true);
+  return ends
+    .filter((at) => at.date >= window.from && cmp(at, startOf(allocation)) > 0)
+    .map((at) => onGrid(allocation.estimateMinutes + signedMinutes(end, at, calendar)))
+    .filter((minutes) => minutes > 0);
+};
+
+const refused = (
+  steps: number,
+  start: Instant,
+  end: Instant,
+  estimateMinutes: number | null,
+  refusal: GestureRefusal,
+): GestureStep => ({
+  steps,
+  start,
+  end,
+  estimateMinutes,
+  shifted: [],
+  touchesPast: false,
+  overflow: NO_OVERFLOW,
+  refusal,
+});
+
+/**
+ * A position from the save's answer: the edited allocation as it would be stored, every other
+ * write, and the save's own `touchesPast`.
+ */
+export const stepOf = (
+  steps: number,
+  id: string,
+  update: QueueUpdate,
+  fallback: { readonly start: Instant; readonly end: Instant },
+): GestureStep => {
+  const own = update.writes.find((w) => w.allocationId === id);
+  const after = own?.after ?? null;
+  const span =
+    after === null
+      ? fallback
+      : after.kind === 'work'
+        ? { start: startOf(after), end: endOf(after) }
+        : {
+            start: { date: after.startsOn, minute: 0 },
+            end: { date: after.endsOn, minute: MINUTES_PER_DAY },
+          };
+  return {
+    steps,
+    ...span,
+    estimateMinutes: after?.kind === 'work' ? after.estimateMinutes : null,
+    shifted: update.writes.filter((w) => w.allocationId !== id),
+    touchesPast: update.touchesPast,
+    overflow: own?.overflow ?? NO_OVERFLOW,
+    refusal: null,
+  };
+};
+
+/** Only the period rules and a closed project can refuse a reachable position. */
+const isGestureRefusal = (error: { readonly _tag: string; readonly rules?: unknown }): boolean =>
+  error._tag === 'ProjectClosed' ||
+  (Array.isArray(error.rules) &&
+    error.rules.every((r) => r === 'outside_employment_period' || r === 'past_project_close_date'));
+
+/**
+ * Every position of `kind` for a work allocation at `scale` in the window, in step order, each
+ * with the save's answer there: the allocation's new start, end and estimate, what else moves,
+ * `touchesPast` and overflow — or the save's refusal (closed project, a start outside the
+ * employment period or past the project's close date). A move lists the positions whose bar shows
+ * in the window, a resize those whose end lands in it. Empty for a calendar with no working time.
+ */
+export const workGestureOutcomes = (input: WorkGestureInput): ReadonlyArray<GestureStep> => {
+  const { allocation, kind, window, ctx } = input;
+  if (window.to < window.from) return [];
+  // Positions past the employment end are listed: the save refuses them, and the table says so.
+  const calendar = withoutEmploymentEnd(ctx.calendar);
+  const closeDate = ctx.projectCloseDates.get(allocation.projectId) ?? null;
+  const save = (change: {
+    startsOn?: IsoDate;
+    startsAtMinute?: number;
+    estimateMinutes?: number;
+  }) => changeWorkAllocation(input.queue, allocation.id, allocation.version, change, ctx);
+
+  const steps: GestureStep[] = [];
+  const outcome = (
+    n: number,
+    aimed: { readonly start: Instant; readonly end: Instant; readonly estimateMinutes: number },
+    result: ReturnType<typeof save>,
+  ): GestureStep | null => {
+    if (Either.isRight(result)) return stepOf(n, allocation.id, result.right, aimed);
+    const error = result.left;
+    // The allocation's own version is sent, so it never conflicts.
+    if (error._tag === 'AllocationVersionConflict') throw error;
+    // Grid and estimate rules cannot break on a listed position; one that does is not reachable.
+    return isGestureRefusal(error)
+      ? refused(n, aimed.start, aimed.end, aimed.estimateMinutes, error)
+      : null;
+  };
+
+  if (kind === 'move') {
+    for (const { steps: n, position: start } of numbered(
+      moveStarts(input, calendar),
+      (p) => p,
+      startOf(allocation),
+    )) {
+      if (start.date > window.to) continue;
+      const aimedEnd = layoutPastLimits(start, allocation.estimateMinutes, calendar, closeDate).end;
+      // Cheap check first: the save's layout ends no earlier than the plain one (only fixed
+      // blocks push it later), so a bar whose plain end is before the window never shows in it.
+      if (aimedEnd.date < window.from) continue;
+      const step = outcome(
+        n,
+        { start, end: aimedEnd, estimateMinutes: allocation.estimateMinutes },
+        save({ startsOn: start.date, startsAtMinute: start.minute }),
+      );
+      if (
+        step !== null &&
+        step.end.date >= window.from &&
+        !same(step.end, { date: window.from, minute: 0 })
+      ) {
+        steps.push(step);
+      }
+    }
+  } else {
+    const start = startOf(allocation);
+    for (const { steps: n, position: estimateMinutes } of numbered(
+      endEstimates(input, calendar),
+      (p) => p,
+      allocation.estimateMinutes,
+    )) {
+      const aimedEnd = layoutPastLimits(start, estimateMinutes, calendar, closeDate).end;
+      const step = outcome(n, { start, end: aimedEnd, estimateMinutes }, save({ estimateMinutes }));
+      if (step !== null) steps.push(step);
+    }
+  }
+  return steps;
+};
+
+// ─── Leave ──────────────────────────────────────────────────────────────────────────────────────
+
+/** A leave position: its new whole days, `steps` working days from where it is. */
+export interface LeavePosition {
+  readonly steps: number;
+  readonly startsOn: IsoDate;
+  readonly endsOn: IsoDate;
+}
+
+/**
+ * The positions of `kind` for a leave booking in the window, by the person's working days (D-11,
+ * AC-20): a move keeps its count of working days and shows in the window; a resize moves its last
+ * day within the window, never before its first. Empty when the person has no working weekday.
+ */
+export const leavePositions = (
+  leave: Pick<LeaveAllocation, 'startsOn' | 'endsOn'>,
+  kind: GestureKind,
+  window: GestureWindow,
+  calendar: Pick<WorkCalendar, 'terms' | 'holidays'>,
+): ReadonlyArray<LeavePosition> => {
+  if (window.to < window.from || calendar.terms.workingDays.length === 0) return [];
+  const isWorking = (date: IsoDate) => isWorkingDay(calendar.terms, calendar.holidays, date);
+  // Any 7 days hold a working weekday; the window bounds how far the steps go.
+  const step = (date: IsoDate, direction: 1 | -1): IsoDate => {
+    let next = addDays(date, direction);
+    while (!isWorking(next)) next = addDays(next, direction);
+    return next;
+  };
+  let first = leave.startsOn;
+  while (!isWorking(first) && first < leave.endsOn) first = addDays(first, 1);
+  let last = leave.endsOn;
+  while (!isWorking(last) && last > first) last = addDays(last, -1);
+
+  const earlier: LeavePosition[] = [];
+  const later: LeavePosition[] = [];
+  if (kind === 'move') {
+    for (let s = first, e = last, n = -1; ; n--) {
+      s = step(s, -1);
+      e = step(e, -1);
+      if (e < window.from) break;
+      if (s <= window.to) earlier.push({ steps: n, startsOn: s, endsOn: e });
+    }
+    for (let s = first, e = last, n = 1; ; n++) {
+      s = step(s, 1);
+      e = step(e, 1);
+      if (s > window.to) break;
+      if (e >= window.from) later.push({ steps: n, startsOn: s, endsOn: e });
+    }
+  } else {
+    for (let e = last, n = -1; ; n--) {
+      e = step(e, -1);
+      if (e < leave.startsOn || e < window.from) break;
+      if (e <= window.to) earlier.push({ steps: n, startsOn: leave.startsOn, endsOn: e });
+    }
+    for (let e = last, n = 1; ; n++) {
+      e = step(e, 1);
+      if (e > window.to) break;
+      if (e >= window.from) later.push({ steps: n, startsOn: leave.startsOn, endsOn: e });
+    }
+  }
+  return [...earlier.reverse(), ...later];
+};
+
+/** A leave position the save refuses, at its aimed whole days. */
+export const refusedLeaveStep = (position: LeavePosition, refusal: GestureRefusal): GestureStep =>
+  refused(
+    position.steps,
+    { date: position.startsOn, minute: 0 },
+    { date: position.endsOn, minute: MINUTES_PER_DAY },
+    null,
+    refusal,
+  );

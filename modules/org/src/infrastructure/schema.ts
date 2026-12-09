@@ -45,6 +45,9 @@ export const employeeRecords = org.table(
     workingDays: smallint().array().notNull(),
     employmentStart: date({ mode: 'string' }),
     employmentEnd: date({ mode: 'string' }),
+    // Minutes from midnight (540 = 09:00), AC-27. No DB default: the org domain sets 09:00 for a
+    // new record; the migration's one-shot DEFAULT 540 only backfilled existing rows.
+    workingDayStartMinute: integer().notNull(),
     // Optimistic concurrency and «last changed by» (AC-19a).
     version: integer().notNull(),
     lastChangedBy: uuid().notNull(),

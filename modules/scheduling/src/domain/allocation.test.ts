@@ -9,6 +9,7 @@ import {
   bookLeave,
   changeFromToday,
   createAllocation,
+  createWorkAllocation,
   type NewAllocationTerms,
   removeFromToday,
   Segment,
@@ -26,16 +27,17 @@ const today = '2026-10-28';
 const ctx: BookingContext = {
   today,
   employment: { startsOn: '2025-01-01', endsOn: null },
-  workingDaysPerWeek: 5,
   projectCloseDate: null,
 };
 
-const seg = (
-  startsOn: string,
-  endsOn: string,
-  hours: number,
-  ratePeriod: 'day' | 'week' = 'week',
-) => new Segment({ startsOn, endsOn, rateMinutes: hours * H, ratePeriod });
+/** A daily interval from 09:00; `hours` per week before stage 3 is its share of five working days. */
+const daily = (hoursPerWeek: number) => ({
+  startsAtMinute: 9 * H,
+  endsAtMinute: 9 * H + (hoursPerWeek * H) / 5,
+});
+
+const seg = (startsOn: string, endsOn: string, hoursPerWeek: number) =>
+  new Segment({ startsOn, endsOn, ...daily(hoursPerWeek) });
 
 const allocation = (segments: readonly [Segment, ...Segment[]], version = 1) =>
   new Allocation({ id: allocationId, employeeId, projectId, version, segments });
@@ -43,11 +45,17 @@ const allocation = (segments: readonly [Segment, ...Segment[]], version = 1) =>
 /** AC-09b: 1 October–30 November at 20 hours per week. */
 const octToNov = allocation([seg('2026-10-01', '2026-11-30', 20)]);
 
-const weekly = (startsOn: string, endsOn: string, hours: number) => ({
+const weekly = (startsOn: string, endsOn: string, hoursPerWeek: number) => ({
   startsOn,
   endsOn,
-  ratePeriod: 'week' as const,
-  rateMinutes: hours * H,
+  ...daily(hoursPerWeek),
+});
+
+const timed = (startsAtMinute: number, endsAtMinute: number, startsOn = today, endsOn = today) => ({
+  startsOn,
+  endsOn,
+  startsAtMinute,
+  endsAtMinute,
 });
 
 const rulesOf = <A>(result: Either.Either<A, unknown>) => {
@@ -57,6 +65,31 @@ const rulesOf = <A>(result: Either.Either<A, unknown>) => {
     ? [...error.rules]
     : [(error as { _tag: string })._tag];
 };
+
+describe('Segment', () => {
+  it.each([
+    ['only a start', 540, null],
+    ['only an end', null, 780],
+  ])('refuses %s: the interval is both minutes or none (leave)', (_name, start, end) => {
+    expect(
+      () =>
+        new Segment({
+          startsOn: '2026-12-01',
+          endsOn: '2026-12-04',
+          startsAtMinute: start,
+          endsAtMinute: end,
+        }),
+    ).toThrow(/both null \(leave\) or both set/);
+  });
+
+  it('takes a daily interval, or none for leave', () => {
+    const at = { startsOn: '2026-12-01', endsOn: '2026-12-04' };
+    expect(new Segment({ ...at, startsAtMinute: 540, endsAtMinute: 780 }).endsAtMinute).toBe(780);
+    expect(new Segment({ ...at, startsAtMinute: null, endsAtMinute: null }).startsAtMinute).toBe(
+      null,
+    );
+  });
+});
 
 describe('addDays', () => {
   it.each([
@@ -81,39 +114,24 @@ describe('createAllocation', () => {
     expect(result.history.after).toEqual(result.segments);
   });
 
-  it('accepts a full-day (leave) rate with no hours (AC-15)', () => {
+  it('accepts a full-day (leave) segment with no interval (AC-15)', () => {
     const result = createAllocation(
       projectId,
-      { startsOn: today, endsOn: '2026-11-03', ratePeriod: 'full-day', rateMinutes: null },
+      { startsOn: today, endsOn: '2026-11-03', startsAtMinute: null, endsAtMinute: null },
       ctx,
     );
-    expect(Either.getOrThrow(result).segments[0]?.rateMinutes).toBeNull();
+    expect(Either.getOrThrow(result).segments[0]?.startsAtMinute).toBeNull();
   });
 
-  // AC-09: every input rule, one row each. 5 working days → weekly limit 120 h.
+  // AC-09, schedule-daily-view AC-24: every input rule, one row each.
   it.each<[string, NewAllocationTerms, string[]]>([
     ['end before start', weekly('2026-11-10', '2026-11-09', 20), ['end_before_start']],
-    ['zero hours', weekly(today, '2026-11-30', 0), ['hours_not_positive']],
-    [
-      'negative hours',
-      { ...weekly(today, '2026-11-30', 0), rateMinutes: -10 },
-      ['hours_not_positive', 'hours_not_quarter_hour'],
-    ],
-    [
-      'not a quarter hour',
-      { ...weekly(today, '2026-11-30', 0), rateMinutes: 20 * H + 10 },
-      ['hours_not_quarter_hour'],
-    ],
-    [
-      'more than 24 h per day',
-      { startsOn: today, endsOn: '2026-11-30', ratePeriod: 'day', rateMinutes: 24 * H + 15 },
-      ['hours_over_24_per_day'],
-    ],
-    [
-      'more than 24 h per working day per week',
-      weekly(today, '2026-11-30', 120.25),
-      ['hours_over_24_per_working_day'],
-    ],
+    ['an empty interval', timed(10 * H, 10 * H), ['interval_end_not_after_start']],
+    ['an interval ending before it starts', timed(13 * H, 9 * H), ['interval_end_not_after_start']],
+    ['a start off the quarter hour', timed(9 * H + 10, 13 * H), ['interval_off_quarter_hour']],
+    ['an end off the quarter hour', timed(9 * H, 13 * H + 5), ['interval_off_quarter_hour']],
+    ['an end past 24:00', timed(23 * H, 24 * H + 15), ['hours_over_24_per_day']],
+    ['a start before 00:00', timed(-15, 2 * H), ['hours_over_24_per_day']],
     [
       'starts before today (AC-09b)',
       weekly('2026-10-27', '2026-11-30', 20),
@@ -121,31 +139,20 @@ describe('createAllocation', () => {
     ],
     [
       'several rules at once',
-      { startsOn: '2026-11-10', endsOn: '2026-11-09', ratePeriod: 'day', rateMinutes: 0 },
-      ['end_before_start', 'hours_not_positive'],
+      timed(13 * H, 9 * H + 10, '2026-11-10', '2026-11-09'),
+      ['end_before_start', 'interval_off_quarter_hour', 'interval_end_not_after_start'],
     ],
   ])('refuses %s', (_name, terms, rules) => {
     expect(rulesOf(createAllocation(projectId, terms, ctx))).toEqual(rules);
   });
 
   it.each<[string, NewAllocationTerms]>([
-    ['a quarter hour', weekly(today, today, 0.25)],
-    [
-      'exactly 24 h per day',
-      { startsOn: today, endsOn: today, ratePeriod: 'day', rateMinutes: 24 * H },
-    ],
-    ['exactly 24 h × working days per week', weekly(today, today, 120)],
-    ['a one-day allocation starting today', weekly(today, today, 8)],
-  ])('accepts %s (AC-09 limits)', (_name, terms) => {
+    ['a quarter hour', timed(9 * H, 9 * H + 15)],
+    ['the whole day, 00:00–24:00', timed(0, 24 * H)],
+    ['an interval ending at 24:00', timed(23 * H, 24 * H)],
+    ['a one-day allocation starting today', weekly(today, today, 10)],
+  ])('accepts %s (AC-09, AC-24 limits)', (_name, terms) => {
     expect(Either.isRight(createAllocation(projectId, terms, ctx))).toBe(true);
-  });
-
-  it('uses the resource’s working days for the weekly limit (AC-09)', () => {
-    const threeDays = { ...ctx, workingDaysPerWeek: 3 };
-    expect(rulesOf(createAllocation(projectId, weekly(today, today, 72), threeDays))).toEqual([]);
-    expect(rulesOf(createAllocation(projectId, weekly(today, today, 72.25), threeDays))).toEqual([
-      'hours_over_24_per_working_day',
-    ]);
   });
 
   describe('employment period (AC-13)', () => {
@@ -193,9 +200,9 @@ describe('createAllocation', () => {
     it('keeps the project open on its close date, but not past it', () => {
       const closingToday = { ...ctx, projectCloseDate: today };
       expect(
-        Either.isRight(createAllocation(projectId, weekly(today, today, 8), closingToday)),
+        Either.isRight(createAllocation(projectId, weekly(today, today, 10), closingToday)),
       ).toBe(true);
-      expect(createAllocation(projectId, weekly(today, '2026-10-29', 8), closingToday)).toEqual(
+      expect(createAllocation(projectId, weekly(today, '2026-10-29', 10), closingToday)).toEqual(
         Either.left(
           new AllocationRulesBroken({
             rules: ['past_project_close_date'],
@@ -224,12 +231,43 @@ describe('createAllocation', () => {
   });
 });
 
+describe('createWorkAllocation (schedule-daily-view AC-23, AC-24)', () => {
+  const terms = timed(9 * H, 13 * H, '2026-11-09', '2026-11-13');
+
+  it('creates a work allocation with its daily interval on a work project', () => {
+    const update = Either.getOrThrow(createWorkAllocation(projectId, false, terms, ctx));
+    expect(update.segments).toEqual([new Segment(terms)]);
+  });
+
+  it('refuses a daily interval on a leave-type project: leave takes no time (interval_on_leave)', () => {
+    expect(rulesOf(createWorkAllocation(projectId, true, terms, ctx))).toEqual([
+      'interval_on_leave',
+    ]);
+  });
+
+  it('lists interval_on_leave with the other broken rules', () => {
+    const broken = timed(13 * H, 9 * H, '2026-10-27', '2026-11-13');
+    expect(rulesOf(createWorkAllocation(projectId, true, broken, ctx))).toEqual([
+      'starts_before_today',
+      'interval_end_not_after_start',
+      'interval_on_leave',
+    ]);
+  });
+
+  it('keeps a closed project ProjectClosed (AC-11)', () => {
+    const closed = { ...ctx, projectCloseDate: '2026-10-27' };
+    expect(rulesOf(createWorkAllocation(projectId, true, terms, closed))).toEqual([
+      'ProjectClosed',
+    ]);
+  });
+});
+
 describe('bookLeave (AC-15)', () => {
   const period = { startsOn: '2026-11-09', endsOn: '2026-11-13' };
 
   it('books one full-day segment with a created entry', () => {
     const update = Either.getOrThrow(bookLeave(projectId, true, period, ctx));
-    const leave = new Segment({ ...period, rateMinutes: null, ratePeriod: 'full-day' });
+    const leave = new Segment({ ...period, startsAtMinute: null, endsAtMinute: null });
     expect(update.segments).toEqual([leave]);
     expect(update.history).toMatchObject({ changeKind: 'created', before: null, after: [leave] });
   });
@@ -258,9 +296,7 @@ describe('bookLeave (AC-15)', () => {
 
 describe('changeFromToday (AC-09b)', () => {
   it('keeps 1–27 October at 20 h and applies 10 h from today', () => {
-    const result = Either.getOrThrow(
-      changeFromToday(octToNov, 1, { rate: { ratePeriod: 'week', rateMinutes: 10 * H } }, ctx),
-    );
+    const result = Either.getOrThrow(changeFromToday(octToNov, 1, { time: daily(10) }, ctx));
     expect(result.segments).toEqual([
       seg('2026-10-01', '2026-10-27', 20),
       seg('2026-10-28', '2026-11-30', 10),
@@ -270,6 +306,58 @@ describe('changeFromToday (AC-09b)', () => {
       effectiveFrom: today,
       before: octToNov.segments,
       after: result.segments,
+    });
+  });
+
+  it('applies a new interval from today on a started allocation, the past keeping its own (AC-23)', () => {
+    const afternoons = { startsAtMinute: 14 * H, endsAtMinute: 16 * H };
+    const result = Either.getOrThrow(changeFromToday(octToNov, 1, { time: afternoons }, ctx));
+    expect(result.segments).toEqual([
+      seg('2026-10-01', '2026-10-27', 20),
+      new Segment({ startsOn: today, endsOn: '2026-11-30', ...afternoons }),
+    ]);
+  });
+
+  it.each([
+    [
+      'an end not after the start',
+      { startsAtMinute: 13 * H, endsAtMinute: 13 * H },
+      'interval_end_not_after_start',
+    ],
+    [
+      'a time off the quarter hour',
+      { startsAtMinute: 9 * H + 5, endsAtMinute: 13 * H },
+      'interval_off_quarter_hour',
+    ],
+  ])('refuses %s (AC-24)', (_name, time, rule) => {
+    expect(rulesOf(changeFromToday(octToNov, 1, { time }, ctx))).toEqual([rule]);
+  });
+
+  describe('leave (no time of day)', () => {
+    const leave = allocation([
+      new Segment({
+        startsOn: '2026-11-09',
+        endsOn: '2026-11-13',
+        startsAtMinute: null,
+        endsAtMinute: null,
+      }),
+    ]);
+
+    it('refuses a daily interval for leave (interval_on_leave)', () => {
+      const time = { startsAtMinute: 9 * H, endsAtMinute: 13 * H };
+      expect(rulesOf(changeFromToday(leave, 1, { time }, ctx))).toEqual(['interval_on_leave']);
+    });
+
+    it('changes its dates and keeps it without an interval', () => {
+      const result = Either.getOrThrow(changeFromToday(leave, 1, { endsOn: '2026-11-20' }, ctx));
+      expect(result.segments).toEqual([
+        new Segment({
+          startsOn: '2026-11-09',
+          endsOn: '2026-11-20',
+          startsAtMinute: null,
+          endsAtMinute: null,
+        }),
+      ]);
     });
   });
 
@@ -283,9 +371,7 @@ describe('changeFromToday (AC-09b)', () => {
       seg('2026-10-01', '2026-10-13', 20),
       seg('2026-10-14', '2026-11-30', 30),
     ]);
-    const result = Either.getOrThrow(
-      changeFromToday(changedBefore, 1, { rate: { ratePeriod: 'week', rateMinutes: 10 * H } }, ctx),
-    );
+    const result = Either.getOrThrow(changeFromToday(changedBefore, 1, { time: daily(10) }, ctx));
     expect(result.segments).toEqual([
       seg('2026-10-01', '2026-10-13', 20),
       seg('2026-10-14', '2026-10-27', 30),
@@ -298,9 +384,7 @@ describe('changeFromToday (AC-09b)', () => {
       seg('2026-10-01', '2026-10-27', 20),
       seg('2026-10-28', '2026-11-30', 10),
     ]);
-    const result = Either.getOrThrow(
-      changeFromToday(changedToday, 1, { rate: { ratePeriod: 'week', rateMinutes: 15 * H } }, ctx),
-    );
+    const result = Either.getOrThrow(changeFromToday(changedToday, 1, { time: daily(15) }, ctx));
     expect(result.segments).toEqual([
       seg('2026-10-01', '2026-10-27', 20),
       seg('2026-10-28', '2026-11-30', 15),
@@ -336,10 +420,10 @@ describe('changeFromToday (AC-09b)', () => {
       ['ends_before_today'],
     ],
     [
-      'hours that break AC-09',
+      'an interval that breaks AC-24',
       octToNov,
-      { rate: { ratePeriod: 'week', rateMinutes: 10 * H + 5 } },
-      ['hours_not_quarter_hour'],
+      { time: { startsAtMinute: 9 * H, endsAtMinute: 11 * H + 5 } },
+      ['interval_off_quarter_hour'],
     ],
     [
       'an end before a future start',
@@ -389,10 +473,7 @@ describe('changeFromToday (AC-09b)', () => {
     });
 
     it.each<[string, Parameters<typeof changeFromToday>[2]]>([
-      [
-        'a rate change that keeps it past the 15th',
-        { rate: { ratePeriod: 'week', rateMinutes: 10 * H } },
-      ],
+      ['an interval change that keeps it past the 15th', { time: daily(10) }],
       ['shortening that still runs past the 15th', { endsOn: '2026-11-20' }],
     ])('refuses %s as in AC-13, naming the 15th', (_name, change) => {
       expect(changeFromToday(octToNov, 1, change, endsOn15th)).toEqual(

@@ -8,7 +8,7 @@ files_hint: ["modules/scheduling/src/application/gesture-outcomes.ts", "modules/
 owner: "TBD lead"
 estimate: "M"
 stage: "S2"
-status: "todo"
+status: "done"
 ---
 
 # T30 — Serve GET /scheduling/allocations/{id}/gesture-outcomes and harden the gesture drop on PATCH (version, confirm, permission at drop)
@@ -27,10 +27,10 @@ Files: `modules/scheduling/src/application/gesture-outcomes.ts`, `modules/schedu
 
 ## Definition of Done
 
-- [ ] Integration tests return the outcome table for an editor and 403/404 otherwise (D-1), a drop saved with the history entry (AC-13), past/employment/closed-project drops refused (AC-14, AC-16), two drops with the same version giving one success and one Conflict with current values (AC-17, QS-5), and a drop after the role lost edit-allocations refused (AC-18).
-- [ ] Unit + integration tests pass
-- [ ] Redaction matrix extended with the outcome read
-- [ ] `pnpm lint && pnpm typecheck && pnpm test` clean (+ `pnpm test:integration`)
+- [x] Integration tests return the outcome table for an editor and 403/404 otherwise (D-1), a drop saved with the history entry (AC-13), past/employment/closed-project drops refused (AC-14, AC-16), two drops with the same version giving one success and one Conflict with current values (AC-17, QS-5), and a drop after the role lost edit-allocations refused (AC-18).
+- [x] Unit + integration tests pass
+- [x] Redaction matrix extended with the outcome read
+- [x] `pnpm lint && pnpm typecheck && pnpm test` clean (+ `pnpm test:integration`)
 
 ## Notes
 

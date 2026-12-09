@@ -1,0 +1,327 @@
+import { EmployeeId, ProjectId } from '@arv/kernel';
+import { Either } from 'effect';
+import { describe, expect, it } from 'vitest';
+import { AllocationId } from './allocation';
+import type { EmploymentTerms } from './capacity';
+import { changeWorkAllocation, type QueueContext, WorkAllocation } from './effort-allocation';
+import {
+  type GestureStep,
+  type GestureWindow,
+  leavePositions,
+  type WorkGestureInput,
+  workGestureOutcomes,
+} from './gesture-outcomes';
+import { layout, type Scale } from './layout';
+import type { WorkCalendar } from './work-calendar';
+
+// Today is Wednesday 28 October 2026; the person works 09:00–17:00 Monday to Friday.
+// The queue is A (Mon 2 Nov, 8 h) → B (Tue, 8 h) → gap (Wed) → C (Thu, 8 h).
+const TODAY = '2026-10-28';
+const MON = '2026-11-02';
+const TUE = '2026-11-03';
+const WED = '2026-11-04';
+const THU = '2026-11-05';
+const FRI = '2026-11-06';
+const H = 60;
+
+const uuid = (n: number) => `01933b8e-0000-7000-8000-${String(n).padStart(12, '0')}`;
+const employeeId = EmployeeId.make(uuid(301));
+const atlas = ProjectId.make(uuid(501));
+const shut = ProjectId.make(uuid(502));
+
+const terms = (overrides: Partial<EmploymentTerms> = {}): EmploymentTerms => ({
+  contractMinutes: 40 * H,
+  workingDays: [1, 2, 3, 4, 5],
+  employmentStart: '2020-01-01',
+  employmentEnd: null,
+  ...overrides,
+});
+const calendar = (overrides: Partial<WorkCalendar> = {}): WorkCalendar => ({
+  terms: terms(),
+  holidays: new Set(),
+  leaveDays: new Set(),
+  workingDayStartMinute: 9 * H,
+  // No reserve: these cases pin the mechanics on a window of exactly the capacity (09:00–17:00);
+  // the reserve-hour window (working-day-lunch ADR-0001) is covered in work-calendar and layout.
+  reserveMinutes: 0,
+  ...overrides,
+});
+
+const work = (
+  n: number,
+  startsOn: string,
+  estimateMinutes: number,
+  { minute = 9 * H, projectId = atlas, cal = calendar() } = {},
+) =>
+  new WorkAllocation({
+    kind: 'work',
+    id: AllocationId.make(uuid(n)),
+    employeeId,
+    projectId,
+    version: 1,
+    startsOn,
+    startsAtMinute: minute,
+    estimateMinutes,
+    title: null,
+    pieces: layout({ date: startsOn, minute }, estimateMinutes, cal).pieces,
+  });
+
+let ids = 900;
+const ctx = (overrides: Partial<QueueContext> = {}): QueueContext => ({
+  today: TODAY,
+  employeeId,
+  calendar: calendar(),
+  projectCloseDates: new Map(),
+  newId: () => AllocationId.make(uuid(++ids)),
+  ...overrides,
+});
+
+const A = work(1, MON, 8 * H);
+const B = work(2, TUE, 8 * H);
+const C = work(3, THU, 8 * H);
+const QUEUE = [A, B, C];
+const WEEK: GestureWindow = { from: MON, to: '2026-11-08' };
+
+const outcomes = (overrides: Partial<WorkGestureInput> & { scale: Scale }) =>
+  workGestureOutcomes({
+    queue: QUEUE,
+    allocation: A,
+    kind: 'move',
+    window: WEEK,
+    ctx: ctx(),
+    ...overrides,
+  });
+const at = (steps: ReadonlyArray<GestureStep>, n: number) => {
+  const found = steps.find((s) => s.steps === n);
+  if (found === undefined) throw new Error(`no position at ${n} steps`);
+  return found;
+};
+const moved = (step: GestureStep) =>
+  step.shifted.map((w) => ({
+    id: w.before === null ? null : w.allocationId,
+    kind: w.history.changeKind,
+    startsOn: w.after?.startsOn,
+  }));
+
+describe('workGestureOutcomes — move', () => {
+  it('week scale: one working day per step, the start minute kept, B and C pushed (AC-09)', () => {
+    const steps = outcomes({ scale: 'week' });
+    // Mon → Tue … Fri in the window; the current Monday is not listed.
+    expect(steps.map((s) => s.steps)).toEqual([1, 2, 3, 4]);
+    const tue = at(steps, 1);
+    expect(tue.start).toEqual({ date: TUE, minute: 9 * H });
+    expect(tue.end).toEqual({ date: TUE, minute: 17 * H });
+    expect(tue.estimateMinutes).toBe(8 * H);
+    expect(tue.refusal).toBeNull();
+    expect(tue.touchesPast).toBe(false);
+    // A lands at B's start: B goes behind it and fills the gap; C, after the gap, stays.
+    expect(moved(tue)).toEqual([{ id: B.id, kind: 'shifted', startsOn: WED }]);
+  });
+
+  it('day scale: one working hour per step, splitting B or pushing C', () => {
+    const steps = outcomes({ scale: 'day' });
+    // Mon 10:00 … Fri 16:00 in working hours, and the 7 starts of the Friday before whose bar
+    // still ends inside the window (Fri 10:00 → Mon 10:00 … Fri 16:00 → Mon 16:00).
+    expect(steps).toHaveLength(5 * 8 - 1 + 7);
+    expect(steps[0]).toMatchObject({ steps: -7, start: { date: '2026-10-30', minute: 10 * H } });
+    const tue10 = at(steps, 9);
+    expect(tue10.start).toEqual({ date: TUE, minute: 10 * H });
+    expect(tue10.end).toEqual({ date: WED, minute: 10 * H });
+    // A starts inside B: B is split (D-06), its 7 h rest runs Wed 10:00–17:00 in the gap; C stays.
+    expect(moved(tue10)).toEqual([
+      { id: B.id, kind: 'split', startsOn: TUE },
+      { id: null, kind: 'created', startsOn: WED },
+    ]);
+    // Wed 10:00 runs into C, which is pushed an hour.
+    const wed10 = at(steps, 17);
+    expect(wed10.start).toEqual({ date: WED, minute: 10 * H });
+    expect(moved(wed10)).toEqual([{ id: C.id, kind: 'shifted', startsOn: THU }]);
+    const c = wed10.shifted[0]?.after;
+    expect(c?.kind === 'work' && c.startsAtMinute).toBe(10 * H);
+  });
+
+  it('quarter scale: 15 working minutes per step on a one-day window', () => {
+    const steps = outcomes({ scale: 'quarter', window: { from: TUE, to: TUE } });
+    // A shows on Tuesday from Mon 09:15 (ends Tue 09:15) up to Tue 16:45.
+    expect(steps[0]?.start).toEqual({ date: MON, minute: 9 * H + 15 });
+    expect(steps.at(-1)?.start).toEqual({ date: TUE, minute: 16 * H + 45 });
+    expect(steps.map((s) => s.steps)).toEqual(steps.map((_, i) => i + 1));
+    expect(steps).toHaveLength(32 + 31);
+  });
+
+  it('predicts exactly what the save does at every step', () => {
+    for (const scale of ['week', 'day'] as const) {
+      for (const step of outcomes({ scale })) {
+        const saved = changeWorkAllocation(
+          QUEUE,
+          A.id,
+          A.version,
+          { startsOn: step.start.date, startsAtMinute: step.start.minute },
+          ctx(),
+        );
+        if (Either.isLeft(saved)) throw saved.left;
+        expect(saved.right.writes.slice(1).map((w) => w.after?.startsOn)).toEqual(
+          step.shifted.map((w) => w.after?.startsOn),
+        );
+        expect(saved.right.touchesPast).toBe(step.touchesPast);
+      }
+    }
+  });
+
+  it('marks steps before today touchesPast (D-09, AC-06)', () => {
+    const steps = outcomes({ scale: 'week', window: { from: '2026-10-26', to: MON } });
+    const past = steps.filter((s) => s.start.date < TODAY);
+    expect(past.length).toBeGreaterThan(0);
+    for (const s of past) expect(s.touchesPast).toBe(true);
+    for (const s of steps.filter((s) => s.start.date >= TODAY)) expect(s.touchesPast).toBe(false);
+  });
+
+  it('refuses starts past the employment end and flags overflow before it (AC-08)', () => {
+    const cal = calendar({ terms: terms({ employmentEnd: WED }) });
+    const steps = outcomes({ scale: 'week', ctx: ctx({ calendar: cal }) });
+    const thu = steps.find((s) => s.start.date === THU);
+    expect(thu?.refusal).toMatchObject({
+      _tag: 'AllocationTermsRulesBroken',
+      rules: ['outside_employment_period'],
+      lastBookableDate: WED,
+    });
+    expect(thu?.shifted).toEqual([]);
+    // Wednesday is allowed: B and C are pushed past the end, and A ends on it.
+    const wed = steps.find((s) => s.start.date === WED);
+    expect(wed?.refusal).toBeNull();
+    expect(wed?.overflow).toEqual({ pastEmploymentEnd: false, pastProjectClose: false });
+  });
+
+  it('refuses every step of a project closed before today', () => {
+    const closed = work(4, FRI, 4 * H, { projectId: shut });
+    const steps = workGestureOutcomes({
+      queue: [...QUEUE, closed],
+      allocation: closed,
+      kind: 'move',
+      scale: 'week',
+      window: WEEK,
+      ctx: ctx({ projectCloseDates: new Map([[shut, '2026-10-27']]) }),
+    });
+    expect(steps.length).toBeGreaterThan(0);
+    for (const s of steps) expect(s.refusal?._tag).toBe('ProjectClosed');
+  });
+
+  it('rounds an off-grid start onto the quarter-hour grid', () => {
+    const odd = work(5, FRI, 2 * H, { minute: 9 * H + 7 });
+    const steps = workGestureOutcomes({
+      queue: [...QUEUE, odd],
+      allocation: odd,
+      kind: 'move',
+      scale: 'day',
+      window: WEEK,
+      ctx: ctx(),
+    });
+    for (const s of steps) expect(s.start.minute % 15).toBe(0);
+    expect(steps.every((s) => s.refusal === null)).toBe(true);
+  });
+});
+
+describe('workGestureOutcomes — end (right-edge resize)', () => {
+  it('week scale: the end moves a working day, the estimate by its hours (AC-10)', () => {
+    const steps = outcomes({ scale: 'week', kind: 'end' });
+    // A ends Mon 17:00: ends on Tue … Fri; nothing earlier keeps a positive estimate in the window.
+    expect(steps.map((s) => s.steps)).toEqual([1, 2, 3, 4]);
+    const tue = at(steps, 1);
+    expect(tue.start).toEqual({ date: MON, minute: 9 * H });
+    expect(tue.estimateMinutes).toBe(16 * H);
+    expect(tue.end).toEqual({ date: TUE, minute: 17 * H });
+    // Growth pushes B into the gap; C stays.
+    expect(moved(tue)).toEqual([{ id: B.id, kind: 'shifted', startsOn: WED }]);
+  });
+
+  it('day scale: an hour per step both ways; shrinking pulls B back', () => {
+    const steps = outcomes({ scale: 'day', kind: 'end' });
+    const shorter = at(steps, -1);
+    expect(shorter.estimateMinutes).toBe(7 * H);
+    expect(shorter.end).toEqual({ date: MON, minute: 16 * H });
+    expect(moved(shorter)).toEqual([{ id: B.id, kind: 'shifted', startsOn: MON }]);
+    expect(at(steps, 1).estimateMinutes).toBe(9 * H);
+    // The smallest is one hour; the largest ends Sunday's last working minute: Fri 17:00.
+    expect(steps[0]?.estimateMinutes).toBe(H);
+    expect(steps.at(-1)?.end).toEqual({ date: FRI, minute: 17 * H });
+  });
+
+  it('quarter scale: 15 minutes per step', () => {
+    const steps = outcomes({ scale: 'quarter', kind: 'end', window: { from: MON, to: MON } });
+    expect(steps.map((s) => s.estimateMinutes)).toEqual(
+      Array.from({ length: 31 }, (_, i) => (i + 1) * 15),
+    );
+  });
+
+  it('with the reserve hour, an end dragged to 18:00 gives 9 h (working-day-lunch AC-05)', () => {
+    const cal = calendar({ reserveMinutes: 60 });
+    const a = work(1, MON, 8 * H, { cal });
+    const steps = workGestureOutcomes({
+      queue: [a],
+      allocation: a,
+      kind: 'end',
+      window: { from: MON, to: MON },
+      ctx: ctx({ calendar: cal }),
+      scale: 'day',
+    });
+    const longer = at(steps, 1);
+    expect(longer.end).toEqual({ date: MON, minute: 18 * H });
+    expect(longer.estimateMinutes).toBe(9 * H);
+    expect(steps.at(-1)?.end).toEqual({ date: MON, minute: 18 * H });
+  });
+});
+
+/**
+ * ADR-0003 / T10 budget: a 4-week table in ≤ 150 ms locally. Run alone, this chain takes about
+ * 35 ms (move) and 70 ms (resize) on a laptop. `pnpm test` runs every workspace in parallel, which
+ * can slow it several times over, so the suite checks the budget with that headroom; set
+ * `GESTURE_BUDGET_MS=150` to check the bare budget when running this file alone.
+ */
+const BUDGET_MS = Number(process.env.GESTURE_BUDGET_MS ?? 600);
+
+describe('workGestureOutcomes — budget (ADR-0003: ≤ 150 ms for a 4-week table)', () => {
+  it('computes the hour-scale table of a 40-allocation contiguous chain in time', () => {
+    // 40 back-to-back working days from Monday: every step ripples the whole chain behind it.
+    const days: string[] = [];
+    for (let d = new Date(`${MON}T00:00:00Z`); days.length < 40; d.setUTCDate(d.getUTCDate() + 1)) {
+      if (d.getUTCDay() % 6 !== 0) days.push(d.toISOString().slice(0, 10));
+    }
+    const chain = days.map((date, i) => work(100 + i, date, 8 * H));
+    const head = chain[0] as WorkAllocation;
+    const window = { from: MON, to: '2026-11-29' };
+    for (const kind of ['move', 'end'] as const) {
+      const compute = () =>
+        workGestureOutcomes({
+          queue: chain,
+          allocation: head,
+          kind,
+          scale: 'day',
+          window,
+          ctx: ctx(),
+        });
+      const steps = compute();
+      expect(steps.length).toBeGreaterThan(150);
+      expect(steps.length).toBeLessThanOrEqual(200);
+      // The best of five warm runs: the cost of the computation, not of a busy test machine.
+      const runs = [0, 1, 2, 3, 4].map(() => {
+        const started = performance.now();
+        compute();
+        return performance.now() - started;
+      });
+      expect(Math.min(...runs), `${kind}: ${steps.length} steps`).toBeLessThan(BUDGET_MS);
+    }
+  });
+});
+
+describe('leavePositions', () => {
+  it('moves by working days keeping the count, and resizes the last day', () => {
+    const leave = { startsOn: MON, endsOn: TUE };
+    const cal = { terms: terms(), holidays: new Set([WED]) };
+    const moves = leavePositions(leave, 'move', WEEK, cal);
+    // Wednesday is a holiday: one step later is Tue + Thu.
+    expect(moves.find((p) => p.steps === 1)).toEqual({ steps: 1, startsOn: TUE, endsOn: THU });
+    const ends = leavePositions(leave, 'end', WEEK, cal);
+    expect(ends.map((p) => p.endsOn)).toEqual([MON, THU, FRI]);
+    expect(ends.map((p) => p.steps)).toEqual([-1, 1, 2]);
+  });
+});

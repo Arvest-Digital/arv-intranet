@@ -1,44 +1,138 @@
-import type { AllocationRule, BoardAllocation, WorkRatePeriod } from '@arv/contracts/scheduling';
-import { dayMonth, isIsoDate } from './board';
+import type {
+  AllocationMove,
+  AllocationRule,
+  AllocationSpan,
+  AllocationTermsRule,
+  BoardAllocation,
+} from '@arv/contracts/scheduling';
+import { addDays, dayMonth, isIsoDate, weekdayIndex, weekdayShort } from './board';
 
-// The allocation dialog's model (T41): what the board action answers, the field errors it maps the
-// api's rule violations to (AC-09, AC-09b, AC-13, AC-21b), and the values the form opens with.
+// The allocation dialog's model (T41; schedule-effort-allocations T14): what the board action
+// answers, the field errors it maps the api's rule violations to (AC-09, AC-13, AC-21b), and the
+// values the form opens with. Work is entered as a start (date + time) and an estimate, with an
+// optional title (D-01); the end is the api's to compute (D-02).
 
-/** The fields a refusal can sit under. */
-export type AllocationField = 'employeeId' | 'projectId' | 'startsOn' | 'endsOn' | 'rate';
+/**
+ * The fields a refusal can sit under: `time` is the work start time, `estimate` the hours, `title`
+ * the optional title; `endsOn` is leave's last day.
+ */
+export type AllocationField =
+  | 'employeeId'
+  | 'projectId'
+  | 'startsOn'
+  | 'endsOn'
+  | 'time'
+  | 'estimate'
+  | 'title';
 export type FieldErrors = Partial<Record<AllocationField, ReadonlyArray<string>>>;
 
-/** A week the save would overbook (AC-10), in exact minutes. */
-export type OverWeek = {
-  readonly weekStart: string;
-  readonly capacityMinutes: number;
-  readonly allocatedMinutes: number;
-  readonly overMinutes: number;
+/** Where an allocation runs, from its start to its computed end (OpenAPI `AllocationSpan`). */
+export type SpanValues = {
+  readonly startsOn: string;
+  /** Minutes from midnight; the computed end may fall off a whole minute (part-timers). */
+  readonly startsAtMinute: number;
+  readonly endsOn: string;
+  readonly endsAtMinute: number;
 };
 
-/** A work allocation with hours on leave days (AC-15). */
-export type OnLeave = {
+/**
+ * One allocation a save moves (OpenAPI `AllocationMove`, D-04–D-06, D-09): from `before` to
+ * `after`. `before` is null for one the save creates, `after` for one it removes.
+ */
+export type MoveValues = {
+  readonly allocationId: string | null;
+  readonly kind: AllocationMove['kind'];
   readonly projectId: string;
   readonly projectName: string;
-  readonly days: ReadonlyArray<string>;
+  readonly title: string | null;
+  readonly before: SpanValues | null;
+  readonly after: SpanValues | null;
+  readonly touchesPast: boolean;
 };
 
-/** An allocation's values as the conflict view compares them (AC-07b). */
+const spanValues = (span: AllocationSpan | null): SpanValues | null =>
+  span === null
+    ? null
+    : {
+        startsOn: span.startsAt.date,
+        startsAtMinute: span.startsAt.minute,
+        endsOn: span.endsAt.date,
+        endsAtMinute: span.endsAt.minute,
+      };
+
+/** An api move as the dialog lists it. */
+export const moveValues = (move: AllocationMove): MoveValues => ({
+  allocationId: move.allocationId,
+  kind: move.kind,
+  projectId: move.project.id,
+  projectName: move.project.name,
+  title: move.title,
+  before: spanValues(move.before),
+  after: spanValues(move.after),
+  touchesPast: move.touchesPast,
+});
+
+/** What a work save answers the form: the saved span and estimate, and what else moved. */
+export type SavedWork = {
+  readonly span: SpanValues;
+  readonly estimateMinutes: number;
+  readonly title: string | null;
+  readonly shifted: ReadonlyArray<MoveValues>;
+};
+
+/**
+ * An allocation's values as the conflict view compares them (AC-07b, AC-17): work by its start,
+ * estimate, title and computed end; leave by its days, with null times, estimate and title.
+ */
 export type AllocationValues = {
   readonly projectName: string;
   readonly startsOn: string;
   readonly endsOn: string;
-  /** Null for leave (`full-day`). */
-  readonly rateMinutes: number | null;
-  readonly ratePeriod: 'day' | 'week' | 'full-day';
+  readonly startsAtMinute: number | null;
+  readonly endsAtMinute: number | null;
+  readonly estimateMinutes: number | null;
+  readonly title: string | null;
 };
 
 /** What the board's allocation action answers the dialog. */
+/**
+ * What the form shows before saving (schedule-effort-allocations AC-01; open question 13): the
+ * computed end and what would move, or nothing to show (`ok: false`) — the save still checks.
+ */
+export type LayoutPreviewResult =
+  | {
+      readonly ok: true;
+      readonly endsOn: string;
+      readonly endsAtMinute: number;
+      readonly shifted: ReadonlyArray<MoveValues>;
+      readonly touchesPast: boolean;
+    }
+  | { readonly ok: false };
+
+/** The form's preview read: the allocation route with `preview=layout` and the form's terms. */
+export const layoutPreviewHref = (
+  base: string,
+  query: {
+    readonly startsOn: string;
+    readonly startsAtMinute: number;
+    readonly estimateMinutes: number;
+  } & (
+    | { readonly employeeId: string; readonly projectId: string }
+    | { readonly allocationId: string }
+  ),
+) =>
+  `${base}?${new URLSearchParams({
+    preview: 'layout',
+    ...Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)])),
+  })}`;
+
 export type AllocationActionResult =
   | {
       readonly ok: true;
       readonly intent: 'create' | 'change' | 'leave';
       readonly allocationId: string;
+      /** A work save from the form: the computed end and what moved (D-02, D-04, D-16). */
+      readonly saved?: SavedWork;
     }
   | {
       readonly ok: true;
@@ -53,12 +147,15 @@ export type AllocationActionResult =
       readonly fieldErrors: FieldErrors;
       readonly error?: string;
     }
-  /** Nothing saved: these weeks would be overbooked; resubmit with `confirm` (AC-10, ADR-0010). */
+  /**
+   * Nothing saved: the change touches days before today and moves these allocations, past ones
+   * included (schedule-effort-allocations D-09, D-10, AC-06); resubmit with `confirm`, which the
+   * action sends as `confirmPast`.
+   */
   | {
       readonly ok: false;
-      readonly kind: 'confirm';
-      readonly weeks: ReadonlyArray<OverWeek>;
-      readonly onLeave: ReadonlyArray<OnLeave>;
+      readonly kind: 'confirm-past';
+      readonly affected: ReadonlyArray<MoveValues>;
     }
   /** Nothing saved: someone else changed it meanwhile; these are its current values (AC-07b). */
   | {
@@ -73,22 +170,50 @@ export type AllocationActionResult =
   /** The project is closed (AC-11), the permission is missing (AC-12), it is gone, … */
   | { readonly ok: false; readonly kind: 'error'; readonly error: string };
 
+/** The longest title (AC-16). */
+export const TITLE_MAX = 200;
+
 export const ALLOCATION_MESSAGE = {
   employee: 'Choose a person',
   project: 'Choose an open project',
   leaveType: 'Choose a leave type',
   date: 'Enter a date as YYYY-MM-DD',
-  rate: 'Enter the hours',
-  quarter: 'Hours must be a multiple of 0.25',
-  positive: 'Hours must be more than 0',
-  /** AC-09: the rules the input breaks, in the user's words. */
+  /** The work form (schedule-effort-allocations D-01, T14). */
+  startTime: 'Enter the start time as HH:MM',
+  startStep: 'Start times go in 15-minute steps',
+  estimate: 'Enter the estimate in hours, e.g. 6 or 20',
+  estimatePositive: 'Enter an estimate above 0h',
+  estimateStep: 'Estimates go in 0.25h steps (15 minutes)',
+  titleTooLong: `Keep the title to ${TITLE_MAX} characters`,
+  /** schedule-effort-allocations ADR-0001 `AllocationTermsRule`, in the user's words. */
+  terms: {
+    start_off_quarter_hour: 'Start times go in 15-minute steps',
+    estimate_off_quarter_hour: 'Estimates go in 0.25h steps (15 minutes)',
+    estimate_not_positive: 'Enter an estimate above 0h',
+    title_blank: 'Enter a title, or leave it empty',
+    title_too_long: `Keep the title to ${TITLE_MAX} characters`,
+    work_on_leave_project: 'Leave is booked with «Book leave».',
+    end_date_on_work: 'Work has no end date — its end follows from the estimate.',
+  } satisfies Partial<Record<AllocationTermsRule, string>>,
+  /** The start of work outside the employment period, naming the last bookable date (AC-13). */
+  startOutsideEmployment: (last: string | null) =>
+    last
+      ? `The start is outside the employment period — the last date to allocate is ${longDate(last)}.`
+      : 'The start falls outside the employment period.',
+  startPastClose: (last: string | null) =>
+    last
+      ? `The project closes after ${longDate(last)} — start by then.`
+      : 'The start is after the project’s close date.',
+  /** AC-09, schedule-daily-view AC-24: the rules the input breaks, in the user's words. */
   rules: {
     end_before_start: 'End date is before start date',
     hours_over_24_per_day: 'More than 24h per day',
-    hours_over_24_per_working_day: 'More than 24h for each working day of the week',
+    interval_end_not_after_start: 'The end must be after the start',
+    interval_off_quarter_hour: 'Times go in 15-minute steps',
     starts_before_today: 'Past plans are not rewritten — choose a start date from today.',
     ends_before_today: 'This allocation has ended. Past plans are not rewritten.',
     not_a_leave_project: 'Leave is booked with «Book leave».',
+    interval_on_leave: 'Leave takes no time of day — book it with «Book leave».',
   } satisfies Partial<Record<AllocationRule, string>>,
   /** AC-13: naming the last date the resource can be allocated. */
   outsideEmployment: (last: string | null) =>
@@ -110,14 +235,16 @@ export const ALLOCATION_MESSAGE = {
 /** Where each broken rule is shown. */
 const RULE_FIELD: Record<AllocationRule, AllocationField> = {
   end_before_start: 'endsOn',
-  hours_over_24_per_day: 'rate',
-  hours_over_24_per_working_day: 'rate',
+  hours_over_24_per_day: 'time',
+  interval_end_not_after_start: 'time',
+  interval_off_quarter_hour: 'time',
   starts_before_today: 'startsOn',
   ends_before_today: 'endsOn',
   outside_employment_period: 'endsOn',
   past_project_close_date: 'endsOn',
   close_date_before_today: 'endsOn',
   not_a_leave_project: 'projectId',
+  interval_on_leave: 'projectId',
 };
 
 /** Every broken rule under its field, with the last bookable date where it names one (AC-09, AC-13). */
@@ -141,23 +268,141 @@ export function ruleErrors(
   return errors;
 }
 
-/** The form's hours, checked as the api will (AC-09); minutes when they pass. */
-export function parseRate(
-  raw: string,
-  period: WorkRatePeriod,
-): { ok: true; minutes: number } | { ok: false; errors: ReadonlyArray<string> } {
-  const text = raw.trim();
-  if (text === '') return { ok: false, errors: [ALLOCATION_MESSAGE.rate] };
-  const h = Number(text);
-  if (!Number.isFinite(h)) return { ok: false, errors: [ALLOCATION_MESSAGE.rate] };
-  const errors: string[] = [];
-  if (h <= 0) errors.push(ALLOCATION_MESSAGE.positive);
-  if (Math.abs(h * 4 - Math.round(h * 4)) > 1e-9) errors.push(ALLOCATION_MESSAGE.quarter);
-  if (period === 'day' && h > 24) errors.push(ALLOCATION_MESSAGE.rules.hours_over_24_per_day);
-  if (period === 'week' && h > 168) {
-    errors.push(ALLOCATION_MESSAGE.rules.hours_over_24_per_working_day);
+/** Where each broken start + estimate rule is shown (schedule-effort-allocations ADR-0001). */
+const TERMS_RULE_FIELD: Record<AllocationTermsRule, AllocationField> = {
+  start_off_quarter_hour: 'time',
+  estimate_off_quarter_hour: 'estimate',
+  estimate_not_positive: 'estimate',
+  outside_employment_period: 'startsOn',
+  past_project_close_date: 'startsOn',
+  title_blank: 'title',
+  title_too_long: 'title',
+  work_on_leave_project: 'projectId',
+  end_date_on_work: 'startsOn',
+};
+
+/** Every broken start + estimate rule under its field, naming the last bookable date (AC-13). */
+export function termsRuleErrors(
+  rules: ReadonlyArray<AllocationTermsRule>,
+  lastBookableDate: string | null,
+): FieldErrors {
+  const errors: Partial<Record<AllocationField, string[]>> = {};
+  for (const rule of rules) {
+    const message =
+      rule === 'outside_employment_period'
+        ? ALLOCATION_MESSAGE.startOutsideEmployment(lastBookableDate)
+        : rule === 'past_project_close_date'
+          ? ALLOCATION_MESSAGE.startPastClose(lastBookableDate)
+          : ALLOCATION_MESSAGE.terms[rule];
+    const field = TERMS_RULE_FIELD[rule];
+    const list = errors[field] ?? [];
+    if (!list.includes(message)) list.push(message);
+    errors[field] = list;
   }
-  return errors.length > 0 ? { ok: false, errors } : { ok: true, minutes: Math.round(h * 60) };
+  return errors;
+}
+
+/** The work form as typed (schedule-effort-allocations D-01). */
+export type WorkInput = {
+  readonly startsOn: string;
+  /** «HH:MM», 15-minute steps. */
+  readonly startsAt: string;
+  /** Hours, 0.25 h steps: «20», «6.5», «6,5». */
+  readonly estimate: string;
+  /** Optional; blank = none. */
+  readonly title: string;
+};
+
+/** The work form checked as the api will check it; the body values when it passes. */
+export type WorkTerms = {
+  readonly startsOn: string;
+  readonly startsAtMinute: number;
+  readonly estimateMinutes: number;
+  /** Null when the title was left blank. */
+  readonly title: string | null;
+};
+
+/** «20» → 1200 minutes; null when it is not a number of hours. */
+export function parseEstimate(raw: string): number | null {
+  const text = raw.trim().replace(',', '.');
+  if (!/^\d+(\.\d+)?$|^\.\d+$/.test(text)) return null;
+  return Number(text) * 60;
+}
+
+/**
+ * The start date, start time, estimate and title, checked before anything is sent (AC-09; D-01):
+ * the start on a 15-minute step, the estimate above 0 in 0.25 h steps, the title at most 200
+ * characters. The past is allowed: the api asks to confirm it (D-09).
+ */
+export function workTerms(
+  input: WorkInput,
+): { ok: true; terms: WorkTerms } | { ok: false; errors: FieldErrors } {
+  const errors: Partial<Record<AllocationField, string[]>> = {};
+  if (!isIsoDate(input.startsOn)) errors.startsOn = [ALLOCATION_MESSAGE.date];
+  const startsAtMinute = parseClock(input.startsAt);
+  if (startsAtMinute === null || startsAtMinute >= 24 * 60) {
+    errors.time = [ALLOCATION_MESSAGE.startTime];
+  } else if (startsAtMinute % 15 !== 0) errors.time = [ALLOCATION_MESSAGE.startStep];
+  const estimate = parseEstimate(input.estimate);
+  if (estimate === null) errors.estimate = [ALLOCATION_MESSAGE.estimate];
+  else if (estimate <= 0) errors.estimate = [ALLOCATION_MESSAGE.estimatePositive];
+  else if (!Number.isInteger(estimate) || estimate % 15 !== 0) {
+    errors.estimate = [ALLOCATION_MESSAGE.estimateStep];
+  }
+  const title = input.title.trim();
+  if (title.length > TITLE_MAX) errors.title = [ALLOCATION_MESSAGE.titleTooLong];
+  if (Object.keys(errors).length > 0 || startsAtMinute === null || estimate === null) {
+    return { ok: false, errors };
+  }
+  return {
+    ok: true,
+    terms: {
+      startsOn: input.startsOn,
+      startsAtMinute,
+      estimateMinutes: estimate,
+      title: title === '' ? null : title,
+    },
+  };
+}
+
+/** «20h», «6.25h», for an estimate in minutes (exact to the quarter hour, unlike `hours`). */
+export const estimateText = (minutes: number) => `${estimateHours(minutes)}h`;
+
+/** The estimate as the form shows it: 1200 → «20», 375 → «6.25». */
+export const estimateHours = (minutes: number) => String(Number((minutes / 60).toFixed(2)));
+
+/** «Wed 14:00»: an instant on the allocation's calendar, as the form names a computed end (AC-01). */
+export const instantText = (date: string, minute: number) =>
+  `${weekdayShort(date)} ${clockText(Math.round(minute))}`;
+
+/** «Mon 16 Nov, 10:00 – Wed 18 Nov, 14:00». */
+export const spanText = (span: SpanValues) =>
+  `${weekdayDate(span.startsOn)}, ${clockText(Math.round(span.startsAtMinute))} – ${weekdayDate(span.endsOn)}, ${clockText(Math.round(span.endsAtMinute))}`;
+
+/** «09:00» → 540; «24:00» → 1440 (schedule-daily-view ADR-0002). Null when it is not a time. */
+export function parseClock(raw: string): number | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(raw.trim());
+  if (!match) return null;
+  const minute = Number(match[1]) * 60 + Number(match[2]);
+  return Number(match[2]) < 60 && minute <= 24 * 60 ? minute : null;
+}
+
+/** 540 → «09:00»; 1440 → «24:00». */
+export const clockText = (minute: number) =>
+  `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+
+/** The starts the form offers: «00:00» to «23:45», in 15-minute steps (D-01). */
+export const START_TIMES: ReadonlyArray<string> = Array.from({ length: 96 }, (_, i) =>
+  clockText(i * 15),
+);
+
+/** Monday to Friday from `startsOn` to `endsOn` (a year at most: longer is the api's to refuse). */
+export function weekdayCount(startsOn: string, endsOn: string): number {
+  let count = 0;
+  for (let day = startsOn, n = 0; day <= endsOn && n < 366; day = addDays(day, 1), n += 1) {
+    if (weekdayIndex(day) < 5) count += 1;
+  }
+  return count;
 }
 
 /** The dates, checked before they reach the api (AC-09). */
@@ -172,15 +417,25 @@ export function dateErrors(startsOn: string, endsOn: string): FieldErrors {
   };
 }
 
-/** «20h / week», «8h / day», «Full days». */
-export function rateText(rateMinutes: number | null, ratePeriod: AllocationValues['ratePeriod']) {
-  if (ratePeriod === 'full-day' || rateMinutes === null) return 'Full days';
-  const h = rateMinutes / 60;
-  return `${Number.isInteger(h) ? h : h.toFixed(2).replace(/0$/, '')}h / ${ratePeriod}`;
-}
+/** A segment's daily interval length in minutes (its hours per day); null for leave (no interval). */
+export const intervalMinutes = (segment: {
+  readonly startsAtMinute: number | null;
+  readonly endsAtMinute: number | null;
+}): number | null =>
+  segment.startsAtMinute === null || segment.endsAtMinute === null
+    ? null
+    : segment.endsAtMinute - segment.startsAtMinute;
 
-/** Hours as the rate input shows them: «20», «7.5», «7.25». */
-export const rateHours = (rateMinutes: number) => String(rateMinutes / 60);
+/** «09:00–13:00». */
+export const intervalText = (startsAtMinute: number, endsAtMinute: number) =>
+  `${clockText(startsAtMinute)}–${clockText(endsAtMinute)}`;
+
+/** «09:00–13:00 (4h/day)»; «Full days» for leave. */
+export function timeText(startsAtMinute: number | null, endsAtMinute: number | null) {
+  if (startsAtMinute === null || endsAtMinute === null) return 'Full days';
+  const perDay = Number(((endsAtMinute - startsAtMinute) / 60).toFixed(2));
+  return `${intervalText(startsAtMinute, endsAtMinute)} (${perDay}h/day)`;
+}
 
 /** «15 Dec 2026». */
 export const longDate = (iso: string) => `${dayMonth(iso)} ${iso.slice(0, 4)}`;
@@ -194,6 +449,9 @@ export function changedAtText(at: Date | string): string {
   const iso = (typeof at === 'string' ? new Date(at) : at).toISOString();
   return `${longDate(iso.slice(0, 10))}, ${iso.slice(11, 16)}`;
 }
+
+/** «Wed 25 Nov». */
+export const weekdayDate = (iso: string) => `${weekdayShort(iso)} ${dayMonth(iso)}`;
 
 /** The first name, for sentences: «Olena». */
 export const firstName = (fullName: string) => fullName.split(/\s+/)[0] ?? fullName;
@@ -210,8 +468,8 @@ export function allocationTerms(allocation: BoardAllocation, today: string) {
   return {
     startsOn: first?.startsOn ?? today,
     endsOn: last?.endsOn ?? today,
-    rateMinutes: current?.rateMinutes ?? null,
-    ratePeriod: current?.ratePeriod ?? 'week',
+    startsAtMinute: current?.startsAtMinute ?? null,
+    endsAtMinute: current?.endsAtMinute ?? null,
     /** Started before today: the start can't change and a change applies from today (AC-09b). */
     started: (first?.startsOn ?? today) < today,
     /** Ended before today: nothing about it can change (AC-09b). */
@@ -226,3 +484,61 @@ export type AllocationTarget = {
   /** The person's employment end, when the viewer may see it (AC-21b). */
   readonly employmentEnd: string | null;
 };
+
+/**
+ * Dates a form opens with (a selection, a week cell): the selected start, before today too (a
+ * save there asks to confirm, D-09; owner ruling 2026-12-04), `today` without one, and an end
+ * before that start dropped.
+ */
+export const prefilledDates = (
+  startsOn: string | null | undefined,
+  endsOn: string | null | undefined,
+  today: string,
+): { readonly startsOn: string; readonly endsOn: string } => {
+  const start = startsOn || today;
+  return { startsOn: start, endsOn: endsOn && endsOn >= start ? endsOn : '' };
+};
+
+/**
+ * A work allocation's whole span, estimate and title (schedule-effort-allocations D-01, D-18): what
+ * the edit form opens with. The views still draw the flat allocation list (`person-rows.ts`, until
+ * T16–T20), whose segments cover the window only, so the bridge carries these alongside.
+ */
+export type WorkEffort = SpanValues & {
+  readonly estimateMinutes: number;
+  readonly title: string | null;
+};
+
+type WithEffort = BoardAllocation & { readonly effort: WorkEffort };
+
+/** An allocation with its whole span, estimate and title attached for the edit form. */
+export const withEffort = (allocation: BoardAllocation, effort: WorkEffort): WithEffort => ({
+  ...allocation,
+  effort,
+});
+
+const hasEffort = (allocation: BoardAllocation): allocation is WithEffort =>
+  'effort' in allocation && typeof allocation.effort === 'object' && allocation.effort !== null;
+
+/**
+ * A work allocation's span, estimate and title: as the read answered it, or, for an allocation
+ * built without them, read off its segments (the daily time on each weekday of each segment).
+ */
+export function effortOf(allocation: BoardAllocation): WorkEffort {
+  if (hasEffort(allocation)) return allocation.effort;
+  const segments = allocation.segments;
+  const first = segments[0];
+  const last = segments[segments.length - 1];
+  const estimateMinutes = segments.reduce(
+    (sum, s) => sum + (intervalMinutes(s) ?? 0) * weekdayCount(s.startsOn, s.endsOn),
+    0,
+  );
+  return {
+    startsOn: first?.startsOn ?? '',
+    startsAtMinute: first?.startsAtMinute ?? 0,
+    endsOn: last?.endsOn ?? '',
+    endsAtMinute: last?.endsAtMinute ?? 0,
+    estimateMinutes,
+    title: null,
+  };
+}

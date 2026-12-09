@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fakeApi, json } from '../../../test/fake-api';
 import { HOLIDAY_MESSAGE } from '../holiday';
-import { olena, page } from '../test-data';
+import { page } from '../test-data';
 import { action, loader } from './holidays';
 
 const WEB = 'http://web.test';
@@ -60,24 +60,24 @@ describe('holidays action', () => {
     });
   });
 
-  it('answers with the weeks to confirm, then resends with confirm (AC-19c, AC-27)', async () => {
+  it('answers with what would move, then resends with confirm (AC-27, T21)', async () => {
     const api = fakeApi(() =>
       apiError('ConfirmationRequired', 'org.capacity_confirmation_required', 'x', 409, {
-        overbookedWeeks: [
-          {
-            employee: { id: olena.id, fullName: olena.fullName, team: null },
-            weekStart: '2026-12-21',
-            overMinutes: 480,
-          },
-        ],
+        reflow: { allocations: 5, people: 2 },
       }),
     );
     expect(await submit(api, addFields)).toMatchObject({
-      data: {
-        ok: false,
-        kind: 'confirm',
-        weeks: [{ employeeName: 'Olena Kovalenko', weekStart: '2026-12-21', overMinutes: 480 }],
-      },
+      data: { ok: false, kind: 'confirm', reflow: { allocations: 5, people: 2 } },
+    });
+
+    // An old body without the counts is not a confirmation: shown as the api's message.
+    const old = fakeApi(() =>
+      apiError('ConfirmationRequired', 'org.capacity_confirmation_required', 'x', 409, {
+        overbookedWeeks: [],
+      }),
+    );
+    expect(await submit(old, addFields)).toMatchObject({
+      data: { ok: false, kind: 'error', error: 'x' },
     });
 
     const confirmed = fakeApi(() => json(christmas, 201));

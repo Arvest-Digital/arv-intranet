@@ -8,7 +8,7 @@ files_hint: ["apps/web/app/features/scheduling/components/gesture-island.tsx", "
 owner: "TBD lead"
 estimate: "M"
 stage: "S2"
-status: "todo"
+status: "done"
 ---
 
 # T32 — Add keyboard move and stretch to the gesture island (arrow keys, confirm, Escape to cancel)

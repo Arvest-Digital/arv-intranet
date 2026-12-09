@@ -6,24 +6,43 @@ import {
 } from '@arv/contracts/org';
 import { ProjectPage } from '@arv/contracts/projects';
 import {
-  Allocation,
+  AllocationDetail,
   AllocationHistoryPage,
-  Board,
+  AllocationSaveResult,
+  BoardByPerson as Board,
+  type BoardPersonRow,
+  DayViewByPerson as DayView,
   FreeList,
+  GestureStepTable,
   ImportStatus,
-  MySchedule,
+  LayoutPreview,
+  MyDayViewByPerson as MyDayView,
+  MyScheduleByPerson as MySchedule,
+  MyTimelineByPerson as MyTimeline,
+  TimelineByPerson as Timeline,
 } from '@arv/contracts/scheduling';
 import { ApiErrorBody } from '@arv/contracts/shared';
 import { Schema } from 'effect';
 import { beforeAll, describe, expect, it } from 'vitest';
 import openapi from '../../../../../docs/features/resource-scheduling/contracts/openapi.yaml?raw';
+// The schedule-daily-view delta still holds the stage 2 read `getGestureOutcomes` (T30), which the
+// base contract gets only once stage 2 ships (T27 folded stages 1 and 3). Reading both keeps every
+// read enumerated.
+import dailyViewOpenapi from '../../../../../docs/features/schedule-daily-view/contracts/openapi.yaml?raw';
 import { api, resetDb } from '../../helpers';
 import {
+  addDays,
   COMBOS,
   day,
   END,
   type Fixture,
   type Flag,
+  LATE_END,
+  LATE_START,
+  LATE_TITLE,
+  LEAVE_MONDAY,
+  lastWorkdayFrom,
+  mondayOf,
   type ResourceFixture,
   seedFixture,
   type Viewer,
@@ -52,6 +71,15 @@ beforeAll(async () => {
 const holds = (v: Viewer, flag: Flag) => v.holds.has(flag);
 /** Board, free list, an allocation and its history (AC-03; edit includes view, AC-12b). */
 const mayViewBoard = (v: Viewer) => holds(v, 'V') || holds(v, 'E');
+/** One allocation and its history, also for its owner (own-schedule-editing AC-09, T05). */
+const mayReadAllocation = (v: Viewer, r: ResourceFixture) => mayViewBoard(v) || r === v.own;
+/**
+ * Layout preview, gesture outcomes and saves: edit-allocations, or the owner of a work allocation
+ * (own-schedule-editing T05) they can see — one wholly after an end they may not see answers as a
+ * missing one (T06, AC-10).
+ */
+const mayWrite = (v: Viewer, r: ResourceFixture, id: string) =>
+  holds(v, 'E') || (r === v.own && id !== r.leave && (id !== r.late || maySeeEnd(v)));
 /** Employment end, allocations after it and needing-attention marks (AC-22). */
 const maySeeEnd = (v: Viewer) => holds(v, 'M') || holds(v, 'E');
 /** A leave's type: see-leave-reasons, or the resource's own leave (AC-29). */
@@ -95,6 +123,39 @@ const expectNoSickLeave = (v: Viewer, text: string) => {
   expect(text).not.toContain(f.sick.id);
 };
 
+/** `late` lies wholly after the end: its title shows only to viewers who may see it (AC-21). */
+const expectNoLateTitle = (v: Viewer, text: string) => {
+  if (!maySeeEnd(v)) expect(text).not.toContain(LATE_TITLE);
+};
+
+/** Keys of a window's own bounds, which may lie past the end without saying anything about it. */
+const WINDOW_KEYS = new Set(['from', 'to']);
+
+/**
+ * An answer to an owner who may not see their employment end (own-schedule-editing AC-10): no date
+ * after it anywhere but the window's bounds, nothing marked past it, no last bookable day (which
+ * would be the end itself), and nothing of `late`.
+ */
+const expectNothingPastEnd = (v: Viewer, text: string) => {
+  if (maySeeEnd(v)) return;
+  expect(text).not.toContain('"pastEmploymentEnd":true');
+  expect(text).not.toContain(v.own.late);
+  expect(text).not.toContain(LATE_TITLE);
+  const walk = (value: unknown, key: string): void => {
+    if (typeof value === 'string') {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(value) && !WINDOW_KEYS.has(key)) {
+        expect(value <= END, `${key}: ${value}`).toBe(true);
+      }
+      if (key === 'lastBookableDate') expect(value).not.toBe(END);
+    } else if (Array.isArray(value)) {
+      for (const item of value) walk(item, key);
+    } else if (value !== null && typeof value === 'object') {
+      for (const [k, v2] of Object.entries(value)) walk(v2, k);
+    }
+  };
+  walk(JSON.parse(text), '');
+};
+
 const resourceById = (id: string): ResourceFixture | undefined =>
   id === f.other.id ? f.other : f.viewers.find((viewer) => viewer.own.id === id)?.own;
 
@@ -116,8 +177,12 @@ const expectCutAtEnd = (v: Viewer, segments: ReadonlyArray<SegmentLike> | null) 
   for (const segment of segments) expect(segment.endsOn <= END, segment.endsOn).toBe(true);
 };
 
-/** One allocation of resource `r` as viewer `v` may see it. */
-const expectAllocation = (v: Viewer, r: ResourceFixture, a: AllocationLike) => {
+/**
+ * One allocation of resource `r` as viewer `v` may see it. `whole`: the answer carries every
+ * segment (an allocation read); a window read carries only the laid-out days in its window
+ * (schedule-effort-allocations: one segment per working day).
+ */
+const expectAllocation = (v: Viewer, r: ResourceFixture, a: AllocationLike, whole = false) => {
   if (a.id === r.leave) {
     expect(a.away).toBe(true);
     expect(a.project).toEqual(
@@ -131,32 +196,65 @@ const expectAllocation = (v: Viewer, r: ResourceFixture, a: AllocationLike) => {
   expect(a.needsAttention).toBe(maySeeEnd(v) ? a.id !== r.leave : null);
   expectCutAtEnd(v, a.segments);
   if (a.id === r.work) {
-    expect(a.segments.at(-1)?.endsOn).toBe(maySeeEnd(v) ? WORK_END : END);
+    const last = a.segments.at(-1)?.endsOn ?? '';
+    if (whole) expect(last).toBe(lastWorkdayFrom(maySeeEnd(v) ? WORK_END : END));
+    else if (maySeeEnd(v)) expect(last > END && last <= WORK_END, last).toBe(true);
+    else expect(last).toBe(lastWorkdayFrom(END));
   }
 };
 
-interface ScheduleLike {
+type PersonRowsLike = Pick<BoardPersonRow, 'projects' | 'leave'>;
+
+/**
+ * The project rows and the leave row of resource `r` (schedule-effort-allocations D-15) as viewer
+ * `v` may see them, flattened into allocations for the checks above. On the way: a project row
+ * holds only its own project's bars (AC-14); a bar's title follows the allocation's visibility
+ * (AC-16, AC-21); its span ends at a hidden end; each piece is marked past the end only for those
+ * who may see the marks (AC-08, AC-22).
+ */
+const flatOf = (v: Viewer, r: ResourceFixture, rows: PersonRowsLike) => [
+  ...rows.projects.flatMap((row) =>
+    row.allocations.map((bar) => {
+      expect(bar.project).toEqual(row.project);
+      expect(bar.title).toBe(bar.id === r.late ? LATE_TITLE : null);
+      if (!maySeeEnd(v)) expect(bar.endsAt.date <= END, bar.endsAt.date).toBe(true);
+      for (const piece of bar.pieces) {
+        expect(piece.needsAttention, piece.date).toBe(maySeeEnd(v) ? piece.date > END : null);
+        if (!maySeeEnd(v)) expect(piece.date <= END, piece.date).toBe(true);
+      }
+      // The bar's whole span stands in for the segments: it, too, stops at a hidden end.
+      return {
+        ...bar,
+        away: false,
+        segments: [{ startsOn: bar.startsAt.date, endsOn: bar.endsAt.date }],
+      };
+    }),
+  ),
+  ...rows.leave.map((bar) => ({
+    ...bar,
+    away: true,
+    segments: [{ startsOn: bar.startsOn, endsOn: bar.endsOn }],
+  })),
+];
+
+interface ScheduleLike extends PersonRowsLike {
   readonly cells: ReadonlyArray<{
     readonly weekStart: string;
     readonly state: string;
     readonly allocatedMinutes: number;
   }>;
-  readonly allocations: ReadonlyArray<
-    AllocationLike & {
-      readonly minutesPerWeek: ReadonlyArray<{ weekStart: string; minutes: number }>;
-    }
-  >;
 }
 
 /** A board row or my schedule: every allocation redacted, nothing counted after a hidden end. */
 const expectSchedule = (v: Viewer, r: ResourceFixture, row: ScheduleLike) => {
-  const ids = row.allocations.map((a) => a.id);
+  const allocations = flatOf(v, r, row);
+  const ids = allocations.map((a) => a.id);
   expect(ids).toContain(r.work);
   expect(ids).toContain(r.leave);
   // An allocation wholly after a hidden end is not shown at all (AC-22).
   expect(ids.includes(r.late)).toBe(maySeeEnd(v));
   expect(ids.every((id) => [r.work, r.late, r.leave].includes(id))).toBe(true);
-  for (const a of row.allocations) {
+  for (const a of allocations) {
     expectAllocation(v, r, a);
     if (!maySeeEnd(v)) {
       for (const week of a.minutesPerWeek.filter((w) => w.weekStart > END)) {
@@ -178,6 +276,180 @@ const expectSchedule = (v: Viewer, r: ResourceFixture, row: ScheduleLike) => {
   }
 };
 
+/**
+ * The two four-week day-view windows (schedule-daily-view AC-02): the first holds the week of
+ * leave and the employment end, the second the end and the `late` allocation after it.
+ */
+const DAY_WINDOWS = () => [
+  { from: LEAVE_MONDAY, to: addDays(LEAVE_MONDAY, 27) },
+  { from: mondayOf(END), to: addDays(mondayOf(END), 27) },
+];
+
+interface DayRowLike extends Omit<ScheduleLike, 'cells'> {
+  readonly employmentEnd: string | null;
+  readonly workingDayStartMinute: number | null;
+  readonly days: ReadonlyArray<{
+    readonly date: string;
+    readonly state: string;
+    readonly allocatedMinutes: number;
+    readonly capacityMinutes: number | null;
+    readonly away: boolean;
+    readonly timeOverlap: boolean;
+  }>;
+  readonly weeks: ReadonlyArray<{
+    readonly weekStart: string;
+    readonly state: string;
+    readonly allocatedMinutes: number;
+    readonly overbookedDays?: ReadonlyArray<string> | undefined;
+    readonly daysOver?: ReadonlyArray<{ readonly date: string }> | undefined;
+  }>;
+}
+
+/**
+ * A day-view row of resource `r` over `window` as viewer `v` may see it (schedule-daily-view
+ * AC-05, QG-2): leave «away» without type or project unless entitled, and for viewers who may not
+ * see the end no end date, nothing allocated, no away, no overbooking and no mark after it.
+ */
+const expectDayRow = (
+  v: Viewer,
+  r: ResourceFixture,
+  row: DayRowLike,
+  window: { readonly from: string; readonly to: string },
+) => {
+  expect(row.employmentEnd).toBe(maySeeEnd(v) ? END : null);
+  // Both windows hold working days before the end, so every viewer gets the start (T17), as the
+  // timeline gives them working hours before the end.
+  expect(row.workingDayStartMinute).toBe(540);
+  const allocations = flatOf(v, r, row);
+  const ids = allocations.map((a) => a.id);
+  expect(ids).toContain(r.work);
+  expect(ids.includes(r.leave)).toBe(
+    LEAVE_MONDAY <= window.to && addDays(LEAVE_MONDAY, 4) >= window.from,
+  );
+  // An allocation wholly after a hidden end is not shown at all (AC-22).
+  expect(ids.includes(r.late)).toBe(maySeeEnd(v) && LATE_START <= window.to);
+  expect(ids.every((id) => [r.work, r.late, r.leave].includes(id))).toBe(true);
+  for (const a of allocations) {
+    expectAllocation(v, r, a);
+    if (!maySeeEnd(v)) {
+      for (const week of a.minutesPerWeek.filter((w) => w.weekStart > END)) {
+        expect(week.minutes).toBe(0);
+      }
+    }
+  }
+
+  for (const d of row.days) {
+    // `work` and `late` overlap only on the working days of `late`, wholly after the end: marked
+    // only for viewers who may see what lies after it (AC-25, AC-05).
+    expect(d.timeOverlap, d.date).toBe(maySeeEnd(v) && lateBooks(d.date));
+    const onLeave = d.date >= LEAVE_MONDAY && d.date <= addDays(LEAVE_MONDAY, 4);
+    if (onLeave) expect(d.away, d.date).toBe(true);
+  }
+  const daysAfter = row.days.filter((d) => d.date > END);
+  expect(daysAfter.length).toBeGreaterThan(0);
+  const weeksAfter = row.weeks.filter((w) => w.weekStart > END);
+  if (maySeeEnd(v)) {
+    // Work runs past the end on working days: those days need attention (AC-21b), when any.
+    const worked = daysAfter.filter((d) => d.allocatedMinutes > 0);
+    for (const d of worked) expect(d.state, d.date).toBe('needs-attention');
+  } else {
+    for (const d of daysAfter) {
+      expect(d, d.date).toMatchObject({
+        allocatedMinutes: 0,
+        capacityMinutes: 0,
+        away: false,
+        state: 'non-working',
+        // No working window after a hidden end (working-day-lunch ADR-0001 D1).
+        workingHours: null,
+      });
+    }
+    for (const w of weeksAfter) {
+      expect(w.allocatedMinutes).toBe(0);
+      expect(['overbooked', 'needs-attention']).not.toContain(w.state);
+    }
+    for (const w of row.weeks) {
+      for (const date of w.overbookedDays ?? []) expect(date <= END, date).toBe(true);
+      // The hours over of each day come from the same redacted days (T34).
+      for (const day of w.daysOver ?? []) expect(day.date <= END, day.date).toBe(true);
+    }
+  }
+};
+
+/** `late` books `date`: one of its days, a weekday that is not the fixture's public holiday. */
+const lateBooks = (date: string) => {
+  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return (
+    date >= LATE_START && date <= LATE_END && weekday !== 0 && weekday !== 6 && date !== HOLIDAY
+  );
+};
+const HOLIDAY = day(60);
+
+/** The first day `late` books: a working day after the end, where `work` and `late` overlap. */
+const FIRST_LATE_DAY = () => {
+  let date = LATE_START;
+  while (!lateBooks(date)) date = addDays(date, 1);
+  return date;
+};
+
+interface TimelineRowLike extends PersonRowsLike {
+  readonly employmentEnd: string | null;
+  readonly day: { readonly date: string; readonly state: string; readonly timeOverlap: boolean };
+  readonly workingHours: { readonly startMinute: number; readonly endMinute: number } | null;
+  readonly freeTime: ReadonlyArray<unknown>;
+}
+
+/**
+ * The timeline row of resource `r` on the leave Monday, before the end, as viewer `v` may see it
+ * (schedule-daily-view AC-21, AC-22, AC-29): working hours 09:00–18:00 (with the reserve hour,
+ * working-day-lunch ADR-0001) filled by the leave, «away»
+ * without type or project unless entitled, `work` drawn over it inside the working hours.
+ */
+const expectTimelineLeaveDay = (v: Viewer, r: ResourceFixture, row: TimelineRowLike) => {
+  expect(row.employmentEnd).toBe(maySeeEnd(v) ? END : null);
+  expect(row.workingHours).toEqual({ startMinute: 540, endMinute: 1080 });
+  const allocations = flatOf(v, r, row);
+  expect(allocations.map((a) => a.id).sort()).toEqual([r.work, r.leave].sort());
+  for (const a of allocations) expectAllocation(v, r, a);
+  // The work's piece of the day, inside the working hours.
+  expect(row.projects.flatMap((p) => p.allocations.flatMap((b) => b.pieces))).toEqual([
+    {
+      date: LEAVE_MONDAY,
+      startMinute: 540,
+      endMinute: 780,
+      needsAttention: maySeeEnd(v) ? false : null,
+    },
+  ]);
+  // Work on a leave day is overbooked, never an overlap (AC-22).
+  expect(row.day).toMatchObject({ state: 'overbooked', timeOverlap: false });
+};
+
+/**
+ * The resource's own timeline on a day after the end (AC-29): for a viewer who may not see the
+ * end, no end date, no blocks, no working hours, no overlap; otherwise both allocations, outside
+ * any working hours, and their overlap.
+ */
+const expectTimelineAfterEnd = (v: Viewer, r: ResourceFixture, row: TimelineRowLike) => {
+  expect(row.workingHours).toBeNull();
+  expect(row.freeTime).toEqual([]);
+  if (maySeeEnd(v)) {
+    expect(row.employmentEnd).toBe(END);
+    const allocations = flatOf(v, r, row);
+    expect(allocations.map((a) => a.id).sort()).toEqual([r.work, r.late].sort());
+    // Both past the end: every piece of the day needs attention (AC-08).
+    expect(
+      row.projects.flatMap((p) =>
+        p.allocations.flatMap((b) => b.pieces.map((x) => x.needsAttention)),
+      ),
+    ).toEqual([true, true]);
+    expect(row.day).toMatchObject({ state: 'needs-attention', timeOverlap: true });
+  } else {
+    expect(row.employmentEnd).toBeNull();
+    expect(row.projects).toEqual([]);
+    expect(row.leave).toEqual([]);
+    expect(row.day).toMatchObject({ state: 'non-working', timeOverlap: false });
+  }
+};
+
 // ── the matrix: one check per read operation of openapi.yaml ────────────────────────────────
 
 type ReadCheck = (v: Viewer) => Promise<void>;
@@ -186,6 +458,7 @@ const MATRIX: Record<string, ReadCheck> = {
   async getBoard(v) {
     const res = await get('/scheduling/board', v);
     expectNoSickLeave(v, res.text);
+    expectNoLateTitle(v, res.text);
     if (!mayViewBoard(v)) return expectForbidden(res, 'scheduling');
     expectStatus(res, 200);
     const board = decode(Board, res.text);
@@ -233,10 +506,122 @@ const MATRIX: Record<string, ReadCheck> = {
     expect(res.text).not.toContain(f.other.id);
     expectNoSickLeave(v, res.text);
     expect(res.text).not.toContain('employmentEnd');
+    expectNoLateTitle(v, res.text);
     const mine = decode(MySchedule, res.text);
     expect(mine.employee.id).toBe(v.own.id);
+    // own-schedule-editing AC-03, AC-12: everyone edits their own; a planner is offered every open
+    // work project, an employee their member projects (none until T04). Never a leave type.
+    expect(mine.canEdit).toBe(true);
+    expect(mine.projectOptions).toEqual(
+      holds(v, 'E') ? [{ ...f.atlas, type: 'client', closeDate: null }] : [],
+    );
     // The resource always sees their own leave type (AC-29); the end only with M or E (AC-22).
     expectSchedule(v, v.own, mine);
+  },
+
+  // schedule-daily-view AC-01–AC-05: the board's audience, the board's redaction, by day.
+  async getDayView(v) {
+    for (const window of DAY_WINDOWS()) {
+      const res = await get(`/scheduling/day-view?from=${window.from}&weeks=4`, v);
+      expectNoSickLeave(v, res.text);
+      expectNoLateTitle(v, res.text);
+      if (!mayViewBoard(v)) return expectForbidden(res, 'scheduling');
+      expectStatus(res, 200);
+      const view = decode(DayView, res.text);
+      expect([view.from, view.to]).toEqual([window.from, window.to]);
+      const rowIds = view.rows.map((row) => row.employee.id);
+      expect(rowIds).toContain(v.own.id);
+      expect(rowIds).toContain(f.other.id);
+      for (const row of view.rows) {
+        const r = resourceById(row.employee.id);
+        expect(r, row.employee.fullName).toBeDefined();
+        expectDayRow(v, r!, row, window);
+      }
+    }
+
+    // Narrowing by a leave project only works with see-leave-reasons (AC-01b, AC-29).
+    const narrowed = await get(
+      `/scheduling/day-view?from=${LEAVE_MONDAY}&weeks=1&projectId=${f.sick.id}`,
+      v,
+    );
+    expectStatus(narrowed, 200);
+    expectNoSickLeave(v, narrowed.text);
+    expect(decode(DayView, narrowed.text).rows.map((row) => row.employee.id)).toEqual(
+      holds(v, 'L') ? [f.other.id] : [],
+    );
+  },
+
+  // schedule-daily-view AC-04, AC-12: any resource, own row only, own leave type always shown.
+  async getMyDayView(v) {
+    for (const window of DAY_WINDOWS()) {
+      const res = await get(`/scheduling/my-schedule/day-view?from=${window.from}&weeks=4`, v);
+      expectStatus(res, 200);
+      expect(res.text).not.toContain(f.other.id);
+      expectNoSickLeave(v, res.text);
+      const mine = decode(MyDayView, res.text);
+      expectNoLateTitle(v, res.text);
+      expect([mine.from, mine.to]).toEqual([window.from, window.to]);
+      expect(mine.row.employee.id).toBe(v.own.id);
+      expectDayRow(v, v.own, mine.row, window);
+    }
+  },
+
+  // schedule-daily-view AC-21, AC-22, AC-29: the board's audience and redaction, one day at its times.
+  async getTimeline(v) {
+    const res = await get(`/scheduling/timeline?date=${LEAVE_MONDAY}`, v);
+    expectNoSickLeave(v, res.text);
+    expectNoLateTitle(v, res.text);
+    if (!mayViewBoard(v)) return expectForbidden(res, 'scheduling');
+    expectStatus(res, 200);
+    const timeline = decode(Timeline, res.text);
+    expect(timeline.date).toBe(LEAVE_MONDAY);
+    const rowIds = timeline.rows.map((row) => row.employee.id);
+    expect(rowIds).toContain(v.own.id);
+    expect(rowIds).toContain(f.other.id);
+    for (const row of timeline.rows) {
+      const r = resourceById(row.employee.id);
+      expect(r, row.employee.fullName).toBeDefined();
+      expectTimelineLeaveDay(v, r!, row);
+    }
+
+    // After the end, nobody in the fixture is employed: no rows, so no blocks or working hours.
+    const after = await get(`/scheduling/timeline?date=${FIRST_LATE_DAY()}`, v);
+    expectStatus(after, 200);
+    expect(decode(Timeline, after.text).rows).toEqual([]);
+    for (const r of [v.own, f.other]) expect(after.text).not.toContain(r.late);
+
+    // Narrowing by a leave project only works with see-leave-reasons (AC-21, AC-29).
+    const narrowed = await get(
+      `/scheduling/timeline?date=${LEAVE_MONDAY}&projectId=${f.sick.id}`,
+      v,
+    );
+    expectStatus(narrowed, 200);
+    expectNoSickLeave(v, narrowed.text);
+    expect(decode(Timeline, narrowed.text).rows.map((row) => row.employee.id)).toEqual(
+      holds(v, 'L') ? [f.other.id] : [],
+    );
+  },
+
+  // schedule-daily-view AC-29, AC-30: any resource, own row only, own leave type always shown.
+  async getMyTimeline(v) {
+    const leaveDay = await get(`/scheduling/my-schedule/timeline?date=${LEAVE_MONDAY}`, v);
+    expectStatus(leaveDay, 200);
+    expect(leaveDay.text).not.toContain(f.other.id);
+    expectNoSickLeave(v, leaveDay.text);
+    expectNoLateTitle(v, leaveDay.text);
+    const mine = decode(MyTimeline, leaveDay.text);
+    expect(mine.row.employee.id).toBe(v.own.id);
+    expectTimelineLeaveDay(v, v.own, mine.row);
+
+    const after = await get(`/scheduling/my-schedule/timeline?date=${FIRST_LATE_DAY()}`, v);
+    expectStatus(after, 200);
+    expect(after.text).not.toContain(f.other.id);
+    if (!maySeeEnd(v)) {
+      expect(after.text).not.toContain(END);
+      expect(after.text).not.toContain(v.own.late);
+      expect(after.text).not.toContain(LATE_TITLE);
+    }
+    expectTimelineAfterEnd(v, v.own, decode(MyTimeline, after.text).row);
   },
 
   async getAllocation(v) {
@@ -244,7 +629,12 @@ const MATRIX: Record<string, ReadCheck> = {
       for (const id of [r.work, r.late, r.leave]) {
         const res = await get(`/scheduling/allocations/${id}`, v);
         expectNoSickLeave(v, res.text);
-        if (!mayViewBoard(v)) {
+        if (!mayReadAllocation(v, r)) {
+          expectForbidden(res, 'scheduling');
+          continue;
+        }
+        if (id === r.late && !maySeeEnd(v) && !mayViewBoard(v)) {
+          // The owner gets the answer they get for a foreign or missing id (T05).
           expectForbidden(res, 'scheduling');
           continue;
         }
@@ -255,9 +645,81 @@ const MATRIX: Record<string, ReadCheck> = {
           continue;
         }
         expectStatus(res, 200);
-        const allocation = decode(Allocation, res.text);
-        expect(allocation.employee.id).toBe(r.id);
-        expectAllocation(v, r, allocation);
+        const detail = decode(AllocationDetail, res.text);
+        expect(detail.employee.id).toBe(r.id);
+        // Work by its laid-out days, leave by its whole days (schedule-effort-allocations T08).
+        expectAllocation(
+          v,
+          r,
+          {
+            ...detail,
+            segments: detail.away
+              ? [{ startsOn: detail.startsOn, endsOn: detail.endsOn }]
+              : detail.pieces.map((p) => ({ startsOn: p.date, endsOn: p.date })),
+          },
+          true,
+        );
+      }
+    }
+  },
+
+  // schedule-effort-allocations ADR-0003 (T10): edit-allocations, which sees employment ends, or the
+  // owner of the work (own-schedule-editing T05), who sees nothing past an end hidden from them
+  // (AC-10, T06). A leave type never shows: the steps name only the work they move (AC-21).
+  async getGestureOutcomes(v) {
+    for (const r of [v.own, f.other]) {
+      for (const id of [r.work, r.late, r.leave]) {
+        for (const [kind, scale] of [
+          ['move', 'week'],
+          ['end', 'day'],
+        ] as const) {
+          const res = await get(
+            `/scheduling/allocations/${id}/gesture-outcomes?kind=${kind}&scale=${scale}&from=${LEAVE_MONDAY}&weeks=4`,
+            v,
+          );
+          expectNoSickLeave(v, res.text);
+          if (!mayWrite(v, r, id)) {
+            expectForbidden(res, 'scheduling');
+            continue;
+          }
+          expectStatus(res, 200);
+          expectNothingPastEnd(v, res.text);
+          const outcomes = decode(GestureStepTable, res.text);
+          expect(outcomes).toMatchObject({ allocationId: id, kind, scale, from: LEAVE_MONDAY });
+          // Only work allocations move, so no leave project is ever named.
+          for (const position of outcomes.positions) {
+            for (const moved of position.shifted) expect(moved.project.type).not.toBe('leave');
+          }
+        }
+      }
+    }
+  },
+
+  // schedule-effort-allocations T27 (AC-01): the form's end before saving, edit-allocations or the
+  // owner of the work (own-schedule-editing T05; nothing past a hidden end, AC-10, T06).
+  // Like the gesture table it names only work allocations it would move, so no leave type shows;
+  // a rule the moved start breaks answers 400 as the save does, which leaks nothing either.
+  async getLayoutPreview(v) {
+    for (const r of [v.own, f.other]) {
+      // 8 h stays before the end; 200 h runs past it, an overflow hidden from some owners (AC-10).
+      for (const [id, estimate] of [r.work, r.late].flatMap((id) => [
+        [id, 480] as const,
+        [id, 12_000] as const,
+      ])) {
+        const res = await get(
+          `/scheduling/layout-preview?allocationId=${id}&startsOn=${LEAVE_MONDAY}&startsAtMinute=540&estimateMinutes=${estimate}`,
+          v,
+        );
+        expectNoSickLeave(v, res.text);
+        if (!mayWrite(v, r, id)) {
+          expectForbidden(res, 'scheduling');
+          continue;
+        }
+        expect([200, 400]).toContain(res.status);
+        expectNothingPastEnd(v, res.text);
+        if (res.status !== 200) continue;
+        const preview = decode(LayoutPreview, res.text);
+        for (const moved of preview.shifted) expect(moved.project.type).not.toBe('leave');
       }
     }
   },
@@ -267,7 +729,7 @@ const MATRIX: Record<string, ReadCheck> = {
       for (const id of [r.work, r.late, r.leave]) {
         const res = await get(`/scheduling/allocations/${id}/history`, v);
         expectNoSickLeave(v, res.text);
-        if (!mayViewBoard(v)) {
+        if (!mayReadAllocation(v, r)) {
           expectForbidden(res, 'scheduling');
           continue;
         }
@@ -291,7 +753,7 @@ const MATRIX: Record<string, ReadCheck> = {
         expectCutAtEnd(v, entry!.before);
         expectCutAtEnd(v, entry!.after);
         if (id === r.work) {
-          expect(entry!.after?.at(-1)?.endsOn).toBe(maySeeEnd(v) ? WORK_END : END);
+          expect(entry!.after?.at(-1)?.endsOn).toBe(lastWorkdayFrom(maySeeEnd(v) ? WORK_END : END));
         }
       }
     }
@@ -377,13 +839,14 @@ const readOperations = (yaml: string): string[] => {
 
 describe('the matrix covers every read operation of openapi.yaml', () => {
   it('enumerates them all, each once', () => {
-    const inContract = readOperations(openapi).sort();
-    expect(inContract).toContain('getBoard');
-    expect(new Set(inContract).size).toBe(inContract.length);
+    const base = readOperations(openapi);
+    expect(base).toContain('getBoard');
+    expect(new Set(base).size).toBe(base.length);
+    const inContract = [...new Set([...base, ...readOperations(dailyViewOpenapi)])].sort();
     expect([...Object.keys(MATRIX), ...Object.keys(NOT_YET_MOUNTED)].sort()).toEqual(inContract);
   });
 
-  it.each(Object.entries(NOT_YET_MOUNTED))(
+  it.skipIf(Object.keys(NOT_YET_MOUNTED).length === 0).each(Object.entries(NOT_YET_MOUNTED))(
     '%s is not mounted yet (%o) — move it into MATRIX once it is',
     async (_, { path }) => {
       const res = await get(path, f.viewers.at(-1)!);
@@ -401,5 +864,50 @@ describe('the matrix covers every read operation of openapi.yaml', () => {
 describe.each(Object.entries(MATRIX))('%s', (_, check) => {
   it.each(COMBOS.map((combo, i) => [combo.label, i] as const))('viewer holding %s', (_, i) =>
     check(f.viewers[i]!),
+  );
+});
+
+/**
+ * own-schedule-editing AC-10 (T06): a save's answer, its past confirmation included, shows the
+ * writer what their reads show. Each viewer retitles their own `work` (which ran before today, so
+ * it asks to confirm first); `late` and the other resource are refused unless edit-allocations.
+ * Runs after the read matrix: it changes the fixture.
+ */
+describe('save results (own-schedule-editing AC-10)', () => {
+  const patch = (v: Viewer, id: string, json: unknown) =>
+    api(`/scheduling/allocations/${id}`, {
+      method: 'PATCH',
+      headers: { authorization: `Bearer ${v.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(json),
+    }).then(async (res) => ({ status: res.status, text: await res.text() }));
+
+  it.each(COMBOS.map((combo, i) => [combo.label, i] as const))(
+    'viewer holding %s',
+    async (_, i) => {
+      const v = f.viewers[i]!;
+      for (const r of [v.own, f.other]) {
+        for (const id of [r.work, r.late]) {
+          if (mayWrite(v, r, id)) continue;
+          // A wrong version: only the access check can answer 403.
+          expectForbidden(await patch(v, id, { version: 99, title: 'Not mine' }), 'scheduling');
+        }
+      }
+      if (!mayWrite(v, v.own, v.own.work)) return;
+
+      const asked = await patch(v, v.own.work, { version: 1, title: 'Mine' });
+      expectNoSickLeave(v, asked.text);
+      expectNothingPastEnd(v, asked.text);
+      expect(asked.status).toBe(409);
+
+      const saved = await patch(v, v.own.work, { version: 1, title: 'Mine', confirmPast: true });
+      expectStatus(saved, 200);
+      expectNoSickLeave(v, saved.text);
+      expectNothingPastEnd(v, saved.text);
+      const { allocation } = decode(AllocationSaveResult, saved.text);
+      if (allocation.away) throw new Error('saved work answered as leave');
+      expect(allocation.title).toBe('Mine');
+      expect(allocation.needsAttention).toBe(maySeeEnd(v) ? true : null);
+      expect(allocation.endsAt.date <= END).toBe(!maySeeEnd(v));
+    },
   );
 });
