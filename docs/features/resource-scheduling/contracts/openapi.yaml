@@ -37,6 +37,11 @@
 # question 8, ruled (a), T07). That delta is now history; this file is the contract.
 #
 # Changelog (`info.version`):
+#   0.5.0 (2026-12-09) — schedule-effort-allocations T30 (D-20, AC-23; delta in its
+#     contracts/openapi.yaml): neighbouring parts of one split join back. `ChangeKind` and
+#     `AllocationMoveKind` gain `joined`; `AllocationHistoryEntry` gains the required `joinedInto`
+#     (the part a `removed` entry's allocation joined; null otherwise). Not additive for a strict
+#     client: api and web ship together.
 #   0.4.0 (2026-12-05) — the own-schedule-editing fold above (T11, additive): `MySchedule`,
 #     `MyDayView` and `MyTimeline` gain the required `canEdit` and `projectOptions` (`ProjectOption`);
 #     `createAllocation`, `updateAllocation`, `removeAllocation`, `getGestureOutcomes` and
@@ -60,7 +65,7 @@ openapi: 3.1.0
 
 info:
   title: Resource scheduling API
-  version: 0.4.0
+  version: 0.5.0
   description: |
     Planning who works on what lives in a spreadsheet and in tracker tickets, with no combined view
     per person, so the people who plan cannot answer «who is free in the next 2 weeks?» without a
@@ -2603,9 +2608,11 @@ components:
       description: |
         What a save does to one allocation: the edited one is `created`, `changed` or `removed`; a
         neighbour the queue moved is `shifted`; an allocation the new start fell inside is `split`,
-        and its second part is `created` (AC-03).
+        and its second part is `created` (AC-03). Two neighbouring parts of one split join
+        (schedule-effort-allocations D-20, AC-23): the earlier is `joined` (it takes the later one's
+        estimate), the later `removed`.
       type: string
-      enum: [created, changed, removed, split, shifted]
+      enum: [created, changed, removed, split, shifted, joined]
     AllocationMove:
       x-stage: effort-allocations
       description: |
@@ -2745,12 +2752,14 @@ components:
       description: |
         AC-16. From schedule-effort-allocations: `split` — cut by another allocation's start (D-06);
         `shifted` — moved by another allocation's save (D-04, D-05); `reflowed` — moved by a
-        working-time change such as leave, a public holiday or new employee terms (D-07).
+        working-time change such as leave, a public holiday or new employee terms (D-07); `joined` —
+        took the next part of the same split when the two became neighbours (D-20, AC-23), the part
+        it took being `removed` with `joinedInto`.
       type: string
-      enum: [created, imported, changed, split, shifted, reflowed, trimmed, removed]
+      enum: [created, imported, changed, split, shifted, reflowed, trimmed, joined, removed]
     AllocationHistoryEntry:
       type: object
-      required: [id, allocationId, employee, project, away, changeKind, effectiveFrom, before, after, beforeSpan, afterSpan, splitOf, changedBy, createdAt]
+      required: [id, allocationId, employee, project, away, changeKind, effectiveFrom, before, after, beforeSpan, afterSpan, splitOf, joinedInto, changedBy, createdAt]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -2790,6 +2799,12 @@ components:
             split off from, set only on the `created` entry of a part a split made; null otherwise.
             A part keeps its origin's project and title, so the entry's own `project` and
             `afterSpan.title` name the origin under the same redaction.
+        joinedInto:
+          type: [string, "null"]
+          format: uuid
+          description: |
+            schedule-effort-allocations (D-20, AC-23, T30): the part this one joined, set only on the
+            `removed` entry of a part a join took («removed via join»); null otherwise.
         changedBy: { $ref: "#/components/schemas/UserRef" }
         createdAt: { type: string, format: date-time, description: When the change was made }
     HistorySpan:
@@ -4139,6 +4154,7 @@ components:
             beforeSpan: null
             afterSpan: { startsAt: { date: "2026-12-02", minute: 540 }, endsAt: { date: "2026-12-02", minute: 1020 }, estimateMinutes: 480, title: null }
             splitOf: null
+            joinedInto: null
             changedBy: { id: 01933b8e-0000-7000-8000-000000000102, name: Test User 2 }
             createdAt: "2026-11-27T09:00:00Z"
           - id: 01933b8e-0000-7000-8000-000000000702
@@ -4156,6 +4172,7 @@ components:
             beforeSpan: { startsAt: { date: "2026-12-02", minute: 540 }, endsAt: { date: "2026-12-02", minute: 1020 }, estimateMinutes: 480, title: null }
             afterSpan: { startsAt: { date: "2026-12-02", minute: 840 }, endsAt: { date: "2026-12-03", minute: 840 }, estimateMinutes: 480, title: null }
             splitOf: null
+            joinedInto: null
             changedBy: { id: 01933b8e-0000-7000-8000-000000000103, name: Test User 3 }
             createdAt: "2026-11-28T09:00:00Z"
         hasNext: false

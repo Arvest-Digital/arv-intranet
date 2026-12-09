@@ -265,8 +265,8 @@ paths:
         resource-scheduling contract; only the entry changes: the new change kinds and, for a work
         allocation, its start, end, estimate and title before and after (`beforeSpan`,
         `afterSpan`), and on a split part's creation the allocation it was split off from
-        (`splitOf`, D-06). Past an employment end the viewer may not see, spans stop at that end
-        like `before` / `after`.
+        (`splitOf`, D-06), and on a part a join took the part it joined (`joinedInto`, D-20). Past
+        an employment end the viewer may not see, spans stop at that end like `before` / `after`.
       operationId: listAllocationHistory
       responses:
         "200":
@@ -503,9 +503,11 @@ components:
         CHANGED (BRIEF §3 «History», ADR-0001). `split` — cut by another allocation's start (D-06);
         `shifted` — moved by someone else's save (D-04, D-05); `reflowed` — moved by a holiday,
         leave or working-time change (D-07); `trimmed` — estimate cut at a project close or
-        employment end (D-17).
+        employment end (D-17); `joined` — took the next part of the same split when the two became
+        neighbours in the person's chain (D-20, AC-23; T30). The part it took is `removed` with
+        `joinedInto`.
       type: string
-      enum: [created, imported, changed, split, shifted, reflowed, trimmed, removed]
+      enum: [created, imported, changed, split, shifted, reflowed, trimmed, joined, removed]
     HistorySpan:
       description: |
         NEW (T21, AC-16). A work allocation as a history entry shows it: start, computed end,
@@ -525,11 +527,11 @@ components:
     AllocationHistoryEntry:
       description: |
         CHANGED (T21). The resource-scheduling entry plus `beforeSpan` / `afterSpan`, and
-        `splitOf` (owner ruling 2026-11-29). `before` /
+        `splitOf` (owner ruling 2026-11-29), and `joinedInto` (D-20, T30). `before` /
         `after` stay: a work allocation's laid-out days (one segment per day), leave's whole days.
         `effectiveFrom` is always null from this feature on.
       type: object
-      required: [id, allocationId, employee, project, away, changeKind, effectiveFrom, before, after, beforeSpan, afterSpan, splitOf, changedBy, createdAt]
+      required: [id, allocationId, employee, project, away, changeKind, effectiveFrom, before, after, beforeSpan, afterSpan, splitOf, joinedInto, changedBy, createdAt]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -567,6 +569,13 @@ components:
             entry of a part a split made, so the panel reads «Split off from …»; null otherwise.
             The part keeps its origin's project and title, so the entry's own `project` and
             `afterSpan.title` name it, under the same redaction.
+        joinedInto:
+          type: [string, "null"]
+          format: uuid
+          description: |
+            ADDED (T30, D-20, AC-23). The part this one joined: set only on the `removed` entry of
+            a part a join took, so the panel reads «Joined» («removed via join»); null otherwise.
+            The kept part's own entry is `joined`, with its estimate before and after.
         changedBy: { $ref: "../../schedule-daily-view/contracts/openapi.yaml#/components/schemas/UserRef" }
         createdAt: { type: string, format: date-time }
     AllocationHistoryPage:
@@ -598,8 +607,14 @@ components:
         pastEmploymentEnd: { type: boolean }
         pastProjectClose: { type: boolean }
     AllocationMoveKind:
+      description: |
+        `joined` (T30, D-20, AC-23): the earlier of two neighbouring parts of one split, which takes
+        the later one's estimate; the later one is `removed`. Gesture steps and layout previews
+        show the join the same way. When the edited allocation itself is the later part, the
+        save answers the part it joined as `allocation`, and a gesture step's span and estimate
+        are that part's.
       type: string
-      enum: [created, changed, removed, split, shifted]
+      enum: [created, changed, removed, split, shifted, joined]
     AllocationMove:
       description: |
         One work allocation a save or gesture step moves. `allocationId` null for a part not yet
