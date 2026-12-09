@@ -32,13 +32,14 @@ T10's first axe run on the projects page found that the unpressed choices of the
 
 ## As built
 
-- **Colour.** The unpressed choices of `Segmented` (`apps/web/app/features/projects/components/project-list.tsx`) draw their text in `text-foreground/65` instead of `text-muted-foreground`. Local class change, no theme token changed. Pressed choices keep `bg-secondary` and full `text-foreground`; hover still goes to `text-foreground`.
+- **Colour.** The unpressed choices of `Segmented` (`apps/web/app/features/projects/components/project-list.tsx`) draw their text in `text-foreground/65` instead of `text-muted-foreground`. Local class change, no theme token changed. Hover still goes to `text-foreground`.
+- **Pressed choice** (owner ruling 2026-12-09): in light theme `bg-secondary` on the `bg-input/50` track was about 1.03:1, so the pressed choice stood out only by its text. It now looks like a shadcn tab: `bg-background` with `shadow-sm` (dark: `border-input`, `bg-input/30`), full `text-foreground`.
 - **Contrast** (13px medium text, AA needs 4.5:1; track `bg-input/50` over the page `--background`, computed from the oklch tokens in `app/app.css`):
 
-  | Theme | Before (`muted-foreground`) | After (`foreground/65`) | Pressed (`foreground` on `secondary`) |
+  | Theme | Before (`muted-foreground`) | After (`foreground/65`) | Pressed before (`foreground` on `secondary`) |
   |---|---|---|---|
   | Light | 4.23:1 (fails) | 6.2:1 | 18.2:1 |
   | Dark | 6.5:1 | 6.8:1 | 14.5:1 |
 
 - **Spec.** `own-schedule-editing.spec.ts`: the projects-page audit is the shared `expectNoAxeViolations(page)` (same WCAG tags), with no `exclude('main fieldset')`. The e2e run happens at merge.
-- **Not done here.** The Team filter of the employee records list (`apps/web/app/features/org/components/employee-record-list.tsx`) uses the same classes on the same track, so it fails the same way in light theme; no spec audits it yet.
+- **Team filter** (owner ruling 2026-12-09): the employee records list (`apps/web/app/features/org/components/employee-record-list.tsx`) had the same classes and failed the same way in light theme; it now carries the same unpressed and pressed classes. No spec audits it yet.

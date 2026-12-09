@@ -266,7 +266,7 @@ function Segmented<V extends string>({
           type="button"
           aria-pressed={value === choice}
           onClick={() => onChange(choice)}
-          className="h-6.5 cursor-pointer rounded-sm px-2.5 text-[13px] font-medium text-foreground/65 outline-none transition-colors duration-150 ease-out hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/30 aria-pressed:bg-secondary aria-pressed:text-foreground"
+          className="h-6.5 cursor-pointer rounded-sm border border-transparent px-2.5 text-[13px] font-medium text-foreground/65 outline-none transition-[color,background-color,box-shadow] duration-150 ease-out hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/30 aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm dark:aria-pressed:border-input dark:aria-pressed:bg-input/30"
         >
           {text}
         </button>
