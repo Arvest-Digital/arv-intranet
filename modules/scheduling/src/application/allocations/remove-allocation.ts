@@ -5,10 +5,17 @@ import {
   type AllocationWrite,
   removeLeave,
   removeWorkAllocation,
+  splitPartsOf,
 } from '../../domain/effort-allocation';
 import { AllocationNotFound } from '../../domain/errors';
 import { AllocationRepository } from '../ports';
-import { failuresSeenBy, requireAllocationWriter, requireOwnWork, shiftedSeenBy } from '../viewer';
+import {
+  failuresSeenBy,
+  requireAllocationWriter,
+  requireOwnWork,
+  shiftedSeenBy,
+  writerSeesUntil,
+} from '../viewer';
 import { withCurrentValues } from './conflict';
 import { changedBy, loadProject } from './context';
 import {
@@ -22,9 +29,19 @@ import {
 /** What a removal did (contract `AllocationRemovalResult`). */
 export interface AllocationRemoved {
   readonly allocationId: AllocationId;
-  /** The allocations it pulled back (work, AC-05) or reflowed (leave, AC-20), in queue order. */
+  /**
+   * The allocations it pulled back (work, AC-05) or reflowed (leave, AC-20), in queue order; with
+   * scope `split`, the other parts it removed come first (`removed`, D-21).
+   */
   readonly shifted: ReadonlyArray<AllocationWrite>;
 }
+
+/**
+ * What a removal takes (D-21, AC-24): `allocation`, the one asked for; `split`, every part of its
+ * split the remover may see (`splitPartsOf`), in one save. An allocation never split, whose other
+ * parts are gone, or leave: `split` removes just it.
+ */
+export type RemovalScope = 'allocation' | 'split';
 
 /**
  * Removes an allocation whole, past days included (schedule-effort-allocations AC-05, AC-06,
@@ -41,9 +58,18 @@ export interface AllocationRemoved {
  * - Leave: the person's work is reflowed into the freed days from today on (D-07, D-08, D-11),
  *   `reflowed`. Removing leave that covered days before today → `PastChangeNeedsConfirmation`
  *   unless `confirmPast` (ADR-0003 «Drop», 2026-11-28).
+ * - Scope `split` (D-21, AC-24): the other parts of its split go in the same save, each `removed`,
+ *   the chain closing up behind each; only `version` of `id` is checked, the others are taken as
+ *   read under the lock. An owner removes only parts they may see: none wholly after an employment
+ *   end hidden from them (resource-scheduling AC-22, own-schedule-editing AC-10).
  * - Under the person's lock, in one unit of work.
  */
-export const removeAllocation = (id: AllocationId, version: number, confirmPast?: boolean) =>
+export const removeAllocation = (
+  id: AllocationId,
+  version: number,
+  confirmPast?: boolean,
+  scope: RemovalScope = 'allocation',
+) =>
   Effect.gen(function* () {
     const writer = yield* requireAllocationWriter;
     const actor = yield* changedBy;
@@ -62,11 +88,20 @@ export const removeAllocation = (id: AllocationId, version: number, confirmPast?
         const writes =
           current.kind === 'work'
             ? yield* Effect.gen(function* () {
+                const until = writerSeesUntil(writer);
+                const also =
+                  scope === 'split'
+                    ? splitPartsOf(queue.work, id)
+                        .filter((part) => part.id !== id)
+                        .filter((part) => until === null || part.startsOn <= until)
+                        .map((part) => part.id)
+                    : [];
                 const update = yield* removeWorkAllocation(
                   queue.work,
                   id,
                   version,
                   queue.context(),
+                  also,
                 );
                 yield* requirePastConfirmation(update, confirmPast);
                 yield* storeWrites(queue, update.writes, actor);

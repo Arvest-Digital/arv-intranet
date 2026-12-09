@@ -126,6 +126,25 @@ export const layoutPreviewHref = (
     ...Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)])),
   })}`;
 
+/** One part of a split as the Remove dialog lists it (schedule-effort-allocations D-21). */
+export type SplitPartValues = {
+  readonly allocationId: string;
+  readonly span: SpanValues;
+  readonly estimateMinutes: number;
+};
+
+/**
+ * The Remove dialog's read (D-21, AC-24): every part of the allocation's split, itself included,
+ * in time order, or nothing to offer (`ok: false`): the dialog then removes the one allocation.
+ */
+export type SplitPartsResult =
+  | { readonly ok: true; readonly parts: ReadonlyArray<SplitPartValues> }
+  | { readonly ok: false };
+
+/** The Remove dialog's read: the allocation route with `parts=split`. */
+export const splitPartsHref = (base: string, allocationId: string) =>
+  `${base}?${new URLSearchParams({ parts: 'split', allocationId })}`;
+
 export type AllocationActionResult =
   | {
       readonly ok: true;

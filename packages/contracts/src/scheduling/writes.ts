@@ -109,10 +109,21 @@ export const AllocationTermsChange = strict(
 );
 export type AllocationTermsChange = typeof AllocationTermsChange.Type;
 
-/** `removeAllocation` query from this feature on: the version, and the past confirmation as a query string. */
+/**
+ * `removeAllocation` `scope` (D-21, AC-24): `allocation` (the default) removes the allocation
+ * alone; `split` removes every part of its split the caller may see, in one save.
+ */
+export const AllocationRemovalScope = Schema.Literal('allocation', 'split');
+export type AllocationRemovalScope = typeof AllocationRemovalScope.Type;
+
+/**
+ * `removeAllocation` query from this feature on: the version, the past confirmation as a query
+ * string, and what to remove (`scope`, D-21).
+ */
 export const AllocationTermsRemovalQuery = Schema.Struct({
   version: Schema.NumberFromString.pipe(Schema.int(), Schema.greaterThanOrEqualTo(1)),
   confirmPast: Schema.optional(Schema.transformLiterals(['true', true], ['false', false])),
+  scope: Schema.optional(AllocationRemovalScope),
 });
 export type AllocationTermsRemovalQuery = typeof AllocationTermsRemovalQuery.Type;
 
@@ -128,7 +139,10 @@ export const AllocationSaveResult = Schema.Struct({
 export type AllocationSaveResult = typeof AllocationSaveResult.Type;
 export type AllocationSaveResultEncoded = typeof AllocationSaveResult.Encoded;
 
-/** `removeAllocation` 200 from this feature on (D-05, AC-05): the chain pulled back behind it. */
+/**
+ * `removeAllocation` 200 from this feature on (D-05, AC-05): the chain pulled back behind it. With
+ * scope `split`, the other parts removed are listed first, `removed` with `after` null (D-21).
+ */
 export const AllocationRemovalResult = Schema.Struct({
   allocationId: Schema.UUID,
   shifted: Schema.Array(AllocationMove),

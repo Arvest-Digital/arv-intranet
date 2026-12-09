@@ -8,6 +8,8 @@ import {
   type AllocationRuleViolations,
   AllocationSaveResult as AllocationSaveResultDto,
   type AllocationSaveResultEncoded,
+  AllocationSplitParts as AllocationSplitPartsDto,
+  type AllocationSplitPartsEncoded,
   type AllocationTermsConflictDetailsEncoded,
   type AllocationTermsRuleViolations,
   BoardByPerson,
@@ -52,6 +54,7 @@ import type { MySchedule, OwnEditing } from '../application/my-schedule';
 import type { Page } from '../application/page';
 import type { StoredImportRun } from '../application/ports';
 import type { ChangerRef, Refs, WithRefs } from '../application/refs';
+import type { SplitParts } from '../application/split-parts';
 import type { Segment } from '../domain/allocation';
 import type { AllocationWrite, Allocation as EffortAllocation } from '../domain/effort-allocation';
 import type {
@@ -387,6 +390,22 @@ export const presentRemovalResult = ({ value, refs }: WithRefs<AllocationRemoved
   };
   return Schema.encodeSync(AllocationRemovalResultDto)(
     Schema.decodeSync(AllocationRemovalResultDto)(encoded),
+  );
+};
+
+/** OpenAPI `AllocationSplitParts` (schedule-effort-allocations D-21, AC-24). */
+export const presentSplitParts = (value: SplitParts) => {
+  const encoded: AllocationSplitPartsEncoded = {
+    allocationId: value.allocationId,
+    parts: value.parts.map((part) => ({
+      allocationId: part.id,
+      version: part.version,
+      ...spanOf(part),
+      estimateMinutes: part.estimateMinutes,
+    })),
+  };
+  return Schema.encodeSync(AllocationSplitPartsDto)(
+    Schema.decodeSync(AllocationSplitPartsDto)(encoded),
   );
 };
 

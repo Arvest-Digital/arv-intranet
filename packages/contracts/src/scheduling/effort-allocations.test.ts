@@ -7,6 +7,7 @@ import {
   AllocationBar,
   AllocationDetail,
   AllocationMove,
+  AllocationSplitParts,
   BoardByPerson,
   BoardPersonRow,
   DayViewByPerson,
@@ -353,6 +354,14 @@ describe('schedule-effort-allocations writes', () => {
     );
     expect(Either.isLeft(decode({ version: '3', confirmPast: 'yes' }))).toBe(true);
     expect(Either.isLeft(decode({}))).toBe(true);
+    // D-21, AC-24: what a removal takes; left out = the allocation alone.
+    expect(decode({ version: '3', scope: 'split' })).toEqual(
+      Either.right({ version: 3, scope: 'split' }),
+    );
+    expect(decode({ version: '3', scope: 'allocation' })).toEqual(
+      Either.right({ version: 3, scope: 'allocation' }),
+    );
+    expect(Either.isLeft(decode({ version: '3', scope: 'all' }))).toBe(true);
     roundTrips(AllocationRemovalResult, {
       allocationId: '01933b8e-0000-7000-8000-000000000601',
       shifted: [shiftedOne],
@@ -631,5 +640,42 @@ describe('schedule-effort-allocations gesture outcome table', () => {
     expect(Either.isLeft(decode({ scale: 'day' }))).toBe(true);
     expect(Either.isLeft(decode({ kind: 'end-edge', scale: 'day' }))).toBe(true);
     expect(Either.isLeft(decode({ kind: 'move', scale: 'day', weeks: '1.5' }))).toBe(true);
+  });
+});
+
+describe('schedule-effort-allocations split parts (D-21, AC-24)', () => {
+  // components.examples.AllocationSplitParts
+  const example = {
+    allocationId: '01933b8e-0000-7000-8000-000000000611',
+    parts: [
+      {
+        allocationId: '01933b8e-0000-7000-8000-000000000610',
+        version: 2,
+        startsAt: { date: '2026-12-07', minute: 540 },
+        endsAt: { date: '2026-12-07', minute: 780 },
+        estimateMinutes: 240,
+      },
+      {
+        allocationId: '01933b8e-0000-7000-8000-000000000611',
+        version: 1,
+        startsAt: { date: '2026-12-08', minute: 540 },
+        endsAt: { date: '2026-12-08', minute: 1020 },
+        estimateMinutes: 480,
+      },
+    ],
+  };
+
+  it('round-trips the AllocationSplitParts example, and none for leave', () => {
+    roundTrips(AllocationSplitParts, example);
+    roundTrips(AllocationSplitParts, { allocationId: example.allocationId, parts: [] });
+  });
+
+  it('refuses a part without a version or with a version of 0', () => {
+    const first = example.parts[0] as (typeof example.parts)[number];
+    const { version: _, ...noVersion } = first;
+    expect(fails(AllocationSplitParts, { ...example, parts: [noVersion] })).toBe(true);
+    expect(fails(AllocationSplitParts, { ...example, parts: [{ ...first, version: 0 }] })).toBe(
+      true,
+    );
   });
 });

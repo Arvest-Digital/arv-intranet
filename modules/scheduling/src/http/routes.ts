@@ -37,6 +37,7 @@ import { previewLayout } from '../application/layout-preview';
 import { bookLeave } from '../application/leave';
 import { getMyDayView, getMySchedule, getMyTimeline } from '../application/my-schedule';
 import { withRefs } from '../application/refs';
+import { listSplitParts } from '../application/split-parts';
 import { getTimeline } from '../application/timeline';
 import { AllocationId, type IsoDate } from '../domain/allocation';
 import {
@@ -62,6 +63,7 @@ import {
   presentMySchedule,
   presentRemovalResult,
   presentSaveResult,
+  presentSplitParts,
   projectsOfWrites,
 } from './presenter';
 
@@ -288,6 +290,19 @@ export const schedulingRoutes = new Hono<HttpEnv>()
       ),
     );
   })
+  // The parts «Remove» offers to remove together (schedule-effort-allocations D-21, AC-24).
+  .get(
+    '/scheduling/allocations/:allocationId/split-parts',
+    validate('param', AllocationIdPath),
+    (c) =>
+      runEffect(
+        c,
+        listSplitParts(AllocationId.make(c.req.valid('param').allocationId)).pipe(
+          Effect.map(presentSplitParts),
+          mapSchedulingErrors,
+        ),
+      ),
+  )
   .get('/scheduling/allocations/:allocationId', validate('param', AllocationIdPath), (c) =>
     runEffect(
       c,
@@ -343,13 +358,14 @@ export const schedulingRoutes = new Hono<HttpEnv>()
     validate('param', AllocationIdPath),
     validate('query', AllocationTermsRemovalQuery),
     (c) => {
-      const { version, confirmPast } = c.req.valid('query');
+      const { version, confirmPast, scope } = c.req.valid('query');
       return runEffect(
         c,
         removeAllocation(
           AllocationId.make(c.req.valid('param').allocationId),
           version,
           confirmPast,
+          scope,
         ).pipe(
           Effect.flatMap(
             withRefs((removed) => ({ projectIds: projectsOfWrites(removed.shifted) })),

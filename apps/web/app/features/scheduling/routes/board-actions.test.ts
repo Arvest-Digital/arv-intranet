@@ -611,6 +611,76 @@ describe('the form’s end before saving (AC-01; open question 13)', () => {
   });
 });
 
+describe('split parts and removing them all (schedule-effort-allocations D-21, AC-24)', () => {
+  const OTHER = '01933b8e-0000-7000-8000-000000000703';
+
+  it('reads the parts of the split for the Remove dialog, as spans', async () => {
+    const api = fakeApi(() =>
+      json({
+        allocationId: ALLOCATION,
+        parts: [
+          {
+            allocationId: OTHER,
+            version: 2,
+            startsAt: { date: '2026-11-16', minute: 540 },
+            endsAt: { date: '2026-11-16', minute: 780 },
+            estimateMinutes: 240,
+          },
+          {
+            allocationId: ALLOCATION,
+            version: 1,
+            startsAt: { date: '2026-11-23', minute: 540 },
+            endsAt: { date: '2026-11-23', minute: 780 },
+            estimateMinutes: 240,
+          },
+        ],
+      }),
+    );
+    const res = await readTable(api, `parts=split&allocationId=${ALLOCATION}`);
+    expect(await res.json()).toEqual({
+      ok: true,
+      parts: [
+        {
+          allocationId: OTHER,
+          span: {
+            startsOn: '2026-11-16',
+            startsAtMinute: 540,
+            endsOn: '2026-11-16',
+            endsAtMinute: 780,
+          },
+          estimateMinutes: 240,
+        },
+        { allocationId: ALLOCATION, span: SAVED_SPAN, estimateMinutes: 240 },
+      ],
+    });
+    expect(new URL(api.requests[0]!.url).pathname).toBe(
+      `/scheduling/allocations/${ALLOCATION}/split-parts`,
+    );
+  });
+
+  it('answers nothing to offer for a bad id or a refusal', async () => {
+    const api = fakeApi(() =>
+      apiError('Forbidden', 'scheduling.missing_permission', 'Missing permission', 403),
+    );
+    expect(await (await readTable(api, 'parts=split&allocationId=42')).json()).toEqual({
+      ok: false,
+    });
+    expect(api.requests).toHaveLength(0);
+    expect(await (await readTable(api, `parts=split&allocationId=${ALLOCATION}`)).json()).toEqual({
+      ok: false,
+    });
+  });
+
+  it('sends scope=split for «All N parts», nothing for one allocation', async () => {
+    const api = fakeApi(() => json({ allocationId: ALLOCATION, shifted: [] }));
+    await submit(api, { intent: 'remove', allocationId: ALLOCATION, version: '2', scope: 'split' });
+    await submit(api, { intent: 'remove', allocationId: ALLOCATION, version: '2' });
+    const [all, one] = api.requests.map((r) => new URL(r.url).searchParams);
+    expect(all!.get('scope')).toBe('split');
+    expect(one!.get('scope')).toBeNull();
+  });
+});
+
 describe('allocation action: gesture drop (AC-09, AC-10, AC-06, AC-17)', () => {
   const drop = {
     intent: 'gesture',

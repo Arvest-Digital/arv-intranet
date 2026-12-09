@@ -526,6 +526,31 @@ export type AllocationMoveEncoded = typeof AllocationMove.Encoded;
 const AllocationVersion = Schema.Int.pipe(Schema.greaterThanOrEqualTo(1));
 
 /**
+ * OpenAPI `AllocationSplitPart` (schedule-effort-allocations D-21): one part of a split as the
+ * Remove dialog lists it, with the version it was read at.
+ */
+export const AllocationSplitPart = Schema.Struct({
+  allocationId: Schema.UUID,
+  version: AllocationVersion,
+  startsAt: AllocationInstant,
+  endsAt: AllocationInstant,
+  estimateMinutes: Minutes,
+});
+export type AllocationSplitPart = typeof AllocationSplitPart.Type;
+
+/**
+ * OpenAPI `AllocationSplitParts` (`listSplitParts` 200, D-21, AC-24): every part of the split the
+ * allocation belongs to, itself included, in time order, as the caller may see them. One part for
+ * an allocation never split or whose other parts are gone; none for leave.
+ */
+export const AllocationSplitParts = Schema.Struct({
+  allocationId: Schema.UUID,
+  parts: Schema.Array(AllocationSplitPart),
+});
+export type AllocationSplitParts = typeof AllocationSplitParts.Type;
+export type AllocationSplitPartsEncoded = typeof AllocationSplitParts.Encoded;
+
+/**
  * OpenAPI `BarPiece` (D-17, AC-08, ADR-0001 ruling 1): a layout piece on a bar, marked when it lies
  * past the employment end or the project close date — the «part past the limit» of a bar.
  * `needsAttention` null when the viewer may not see the mark (resource-scheduling AC-22).
