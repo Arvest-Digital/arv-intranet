@@ -355,13 +355,37 @@ describe('schedule-effort-allocations writes', () => {
     expect(Either.isLeft(decode({ version: '3', confirmPast: 'yes' }))).toBe(true);
     expect(Either.isLeft(decode({}))).toBe(true);
     // D-21, AC-24: what a removal takes; left out = the allocation alone.
-    expect(decode({ version: '3', scope: 'split' })).toEqual(
-      Either.right({ version: 3, scope: 'split' }),
-    );
     expect(decode({ version: '3', scope: 'allocation' })).toEqual(
       Either.right({ version: 3, scope: 'allocation' }),
     );
     expect(Either.isLeft(decode({ version: '3', scope: 'all' }))).toBe(true);
+    // Ruling 2026-12-09: `scope=split` carries the listed parts with their versions.
+    const p1 = '01933b8e-0000-7000-8000-000000000601';
+    const p2 = '01933b8e-0000-7000-8000-000000000602';
+    expect(decode({ version: '3', scope: 'split', parts: `${p1}:3,${p2}:1` })).toEqual(
+      Either.right({
+        version: 3,
+        scope: 'split',
+        parts: [
+          { allocationId: p1, version: 3 },
+          { allocationId: p2, version: 1 },
+        ],
+      }),
+    );
+    expect(
+      Schema.encodeSync(AllocationTermsRemovalQuery)({
+        version: 3,
+        scope: 'split',
+        parts: [{ allocationId: p1, version: 3 }],
+      }),
+    ).toEqual({ version: '3', scope: 'split', parts: `${p1}:3` });
+    // Without the parts, with parts for one allocation, or with a malformed part: refused.
+    expect(Either.isLeft(decode({ version: '3', scope: 'split' }))).toBe(true);
+    expect(Either.isLeft(decode({ version: '3', parts: `${p1}:3` }))).toBe(true);
+    expect(Either.isLeft(decode({ version: '3', scope: 'split', parts: '' }))).toBe(true);
+    expect(Either.isLeft(decode({ version: '3', scope: 'split', parts: `${p1}:0` }))).toBe(true);
+    expect(Either.isLeft(decode({ version: '3', scope: 'split', parts: `${p1}` }))).toBe(true);
+    expect(Either.isLeft(decode({ version: '3', scope: 'split', parts: 'nope:1' }))).toBe(true);
     roundTrips(AllocationRemovalResult, {
       allocationId: '01933b8e-0000-7000-8000-000000000601',
       shifted: [shiftedOne],

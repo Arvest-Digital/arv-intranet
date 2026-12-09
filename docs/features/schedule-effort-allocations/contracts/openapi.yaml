@@ -156,13 +156,21 @@ paths:
 
         ADDED (T31, D-21, AC-24): `scope=split` removes every part of the allocation's split
         (`listSplitParts`) in one save, under the person's lock: parts before today too, the chain
-        closing up behind each part (AC-05), each part `removed` in its history. Only `version` of
-        the allocation in the path is checked; the other parts are taken as read under the lock.
-        The other parts removed are listed first in `shifted` (`kind: removed`, `after: null`).
-        Touching days before today asks `scheduling.past_change_needs_confirmation` first, listing
-        every part and everything that moves (D-09). Same permissions as removing one part; an owner
-        who may not see their employment end removes no part wholly after it (AC-22). For an
-        allocation never split, whose other parts are gone, or leave, `split` removes it alone.
+        closing up behind each part (AC-05), each part `removed` in its history. The other parts
+        removed are listed first in `shifted` (`kind: removed`, `after: null`). Touching days
+        before today asks `scheduling.past_change_needs_confirmation` first, listing every part and
+        everything that moves (D-09). Same permissions as removing one part; an owner who may not
+        see their employment end removes no part wholly after it (AC-22). For an allocation never
+        split, whose other parts are gone, or leave, `split` removes it alone.
+
+        ADDED (T31 follow-up, owner ruling 2026-12-09; base 0.7.0): `scope=split` requires `parts`,
+        the parts the dialog listed with the versions it showed. If the parts the caller may see
+        now differ in set (a part split off since, or gone) or in any version, the answer is 409
+        `scheduling.version_conflict` with the path allocation's current values (as AC-07b) and
+        nothing is removed; the dialog reads the parts again and the user confirms again. The past
+        confirmation's re-send carries the same `parts`. Parts hidden from an owner (after an
+        employment end they may not see) are neither listed nor compared. `scope=split` without
+        `parts`, or `parts` without it: 400.
       operationId: removeAllocation
       parameters:
         - in: query
@@ -176,12 +184,21 @@ paths:
           name: scope
           description: "ADDED (T31, D-21): `allocation` (default) removes this one; `split` every part of its split"
           schema: { $ref: "#/components/schemas/AllocationRemovalScope" }
+        - in: query
+          name: parts
+          description: "ADDED (T31 follow-up): required with `scope=split`; the parts listed with their versions"
+          schema: { $ref: "#/components/schemas/ListedSplitParts" }
       responses:
         "200":
           description: Removed
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AllocationRemovalResult" }
+        "400":
+          description: "`platform.validation_failed` (`scope=split` without `parts`, or `parts` without it)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorBody" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -734,6 +751,13 @@ components:
       description: ADDED (T31, D-21). What `removeAllocation` removes.
       type: string
       enum: [allocation, split]
+    ListedSplitParts:
+      description: |
+        ADDED (T31 follow-up, owner ruling 2026-12-09). `removeAllocation` `parts`: every part the
+        Remove dialog listed, the path allocation included, each `{allocationId}:{version}`,
+        comma-separated, in any order.
+      type: string
+      pattern: "^[0-9a-fA-F-]{36}:[1-9][0-9]*(,[0-9a-fA-F-]{36}:[1-9][0-9]*)*$"
     AllocationSplitPart:
       description: ADDED (T31, D-21). One part of a split, as the Remove dialog lists it.
       type: object
