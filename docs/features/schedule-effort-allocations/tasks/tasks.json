@@ -573,6 +573,30 @@
         "docs/features/schedule-effort-allocations/contracts/openapi.yaml",
         "e2e/tests/scheduling/effort-allocations.spec.ts"
       ]
+    },
+    {
+      "id": "T31",
+      "title": "Remove a split allocation as a whole: «All N parts» in the Remove dialog, with the past-change confirmation (D-21, AC-24; finding S-8)",
+      "layer": "app",
+      "deps": ["T30"],
+      "acs": ["AC-05", "AC-06", "AC-24"],
+      "dod": "Application tests: remove all parts in one save (history `removed` per part, chain closes up), past parts need the confirmation and cancel changes nothing, «only this part» unchanged, a never-split allocation unchanged, an owner removing their own split work, a part hidden by an employment end not listed. Contract delta and presenter tests. Web tests for the dialog (default «All N parts», list of parts, «Only this part»). Integration test for the whole remove in one transaction under the per-employee lock. e2e: split by a drag, Remove → all parts gone. `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration && pnpm test:e2e` clean.",
+      "files_hint": [
+        "modules/scheduling/src/application/allocations/remove-allocation.ts",
+        "modules/scheduling/src/domain/effort-allocation.ts",
+        "modules/scheduling/src/http/routes.ts",
+        "modules/scheduling/src/http/presenter.ts",
+        "packages/contracts/src/scheduling/",
+        "apps/web/app/features/scheduling/components/allocation-dialog.tsx",
+        "apps/web/app/features/scheduling/components/allocation-popover.tsx",
+        "docs/features/schedule-effort-allocations/contracts/openapi.yaml",
+        "docs/features/resource-scheduling/contracts/openapi.yaml",
+        "apps/api/test/integration/scheduling/",
+        "e2e/tests/scheduling/effort-allocations.spec.ts"
+      ],
+      "estimate": "M",
+      "stage": "S4",
+      "status": "todo"
     }
   ]
 }
