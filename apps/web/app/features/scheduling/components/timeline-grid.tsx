@@ -117,21 +117,43 @@ const gridLines = (axis: TimelineAxis, quarters: boolean): React.CSSProperties =
     : { backgroundImage: hour, backgroundSize: `${100 / hourCount}% 100%` };
 };
 
+/** Where 08:00 sits along the axis, as a share of its width. */
+const openShare = (axis: TimelineAxis) =>
+  (AXIS_OPEN_AT - axis.startMinute) / (axis.endMinute - axis.startMinute);
+
 /**
- * Scrolls the timeline's scroller (the table's parent) once, on mount, so 08:00 sits at the left
- * edge of the track, just right of the sticky name column (AC-21 as amended, S-3). Later updates
- * (another day, a save) keep where the reader scrolled to. The name column scrolls with the table's
- * content but stays stuck at the left, so the axis' x = width × share is the scroll offset.
+ * Opens the timeline's scroller (the table's parent) at 08:00, so 08:00 sits at the left edge of
+ * the track, just right of the sticky name column (AC-21 as amended, S-3). The name column scrolls
+ * with the table's content but stays stuck at the left, so the axis' x = width × share is the
+ * scroll offset.
+ *
+ * Two halves, so the first paint already shows 08:00 (no jump from 00:00 after hydration):
+ * - On a server-rendered page, `OpenAtWorkingDayScript`, an inline script right after the table,
+ *   scrolls while the HTML is parsed, before the browser paints and before hydration.
+ * - On a client render (navigating to the timeline from another page), React does not run inline
+ *   scripts; this layout effect scrolls on mount, before the browser paints.
+ * The effect leaves a scroller that is already scrolled alone (the script did it, or the reader
+ * moved it before hydration). Later updates (another day, a save) keep the same table, so the
+ * reader's scroll stays.
  */
 function useOpenAtWorkingDay(table: React.RefObject<HTMLTableElement | null>, axis: TimelineAxis) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: on the first render only, by design
   useLayoutEffect(() => {
     const scroller = table.current?.parentElement;
     const track = table.current?.querySelector<HTMLElement>('thead th[data-axis]');
-    if (!scroller || !track) return;
-    const share = (AXIS_OPEN_AT - axis.startMinute) / (axis.endMinute - axis.startMinute);
-    scroller.scrollLeft = track.getBoundingClientRect().width * share;
+    if (!scroller || !track || scroller.scrollLeft !== 0) return;
+    scroller.scrollLeft = track.getBoundingClientRect().width * openShare(axis);
   }, []);
+}
+
+/**
+ * The server-rendered half of `useOpenAtWorkingDay`: scrolls the table's parent to 08:00 as soon
+ * as the parser reaches it. Static apart from the share, a number of our own.
+ */
+function OpenAtWorkingDayScript({ axis }: { axis: TimelineAxis }) {
+  const script = `(function(s){var t=s&&s.previousElementSibling,p=s&&s.parentElement,a=t&&t.querySelector('thead th[data-axis]');if(p&&a)p.scrollLeft=a.getBoundingClientRect().width*${openShare(axis)}})(document.currentScript)`;
+  // biome-ignore lint/security/noDangerouslySetInnerHtml: static script, must run before first paint
+  return <script dangerouslySetInnerHTML={{ __html: script }} />;
 }
 
 /** A track's height for `lanes` lanes of blocks. */
@@ -189,66 +211,69 @@ export function TimelineGrid({
   const trackWidth = ((axis.endMinute - axis.startMinute) / 60) * MIN_HOUR_WIDTH;
   const range = `${clockOf(axis.startMinute)}–${clockOf(axis.endMinute)}`;
   return (
-    <table
-      ref={table}
-      aria-label={label ?? `Timeline for ${timelineDayName(date)}, one row per person`}
-      className="w-full table-fixed border-separate border-spacing-0 text-sm"
-      style={{ minWidth: `calc(var(--namew) + ${trackWidth + FIGURE_WIDTH}px)` }}
-    >
-      <colgroup>
-        <col style={{ width: 'var(--namew)' }} />
-        <col />
-        <col style={{ width: FIGURE_WIDTH }} />
-      </colgroup>
-      <TableHeader className="[&_tr]:border-b-0">
-        <TableRow className={rowClass}>
-          <TableHead className="sticky top-0 left-0 z-20 h-10 border-r border-b border-border bg-background px-3 text-xs font-normal text-muted-foreground">
-            <span className="flex items-center justify-between">
-              <span>People</span>
-              <span className="num">{data.rows.length}</span>
-            </span>
-          </TableHead>
-          <TableHead
-            scope="col"
-            data-axis
-            className="sticky top-0 z-10 h-10 border-b border-l border-border bg-background p-0 text-xs font-normal"
-          >
-            <span className="sr-only">Time of day {range}</span>
-            <div aria-hidden="true" className="relative h-full" style={gridLines(axis, true)}>
-              {axis.hours.map((minute) => (
-                <span
-                  key={minute}
-                  className="num absolute top-1.5 pl-1 text-muted-foreground"
-                  style={{ left: placeOf({ startMinute: minute, endMinute: minute }, axis).left }}
-                >
-                  {clockOf(minute)}
-                </span>
-              ))}
-            </div>
-          </TableHead>
-          <TableHead
-            scope="col"
-            data-day-figure
-            className="sticky top-0 z-10 h-10 border-b border-l border-border bg-background px-1.5 text-xs font-normal text-muted-foreground sm:right-0 sm:z-20"
-          >
-            Day
-          </TableHead>
-        </TableRow>
-      </TableHeader>
-      <GestureScope scale={scale}>
-        {days.map(({ row, day }) => (
-          <TimelinePerson
-            key={row.employee.id}
-            row={row}
-            day={day}
-            date={date}
-            axis={axis}
-            scales={scalesOf.get(row.employee.id)}
-            onSelect={select}
-          />
-        ))}
-      </GestureScope>
-    </table>
+    <>
+      <table
+        ref={table}
+        aria-label={label ?? `Timeline for ${timelineDayName(date)}, one row per person`}
+        className="w-full table-fixed border-separate border-spacing-0 text-sm"
+        style={{ minWidth: `calc(var(--namew) + ${trackWidth + FIGURE_WIDTH}px)` }}
+      >
+        <colgroup>
+          <col style={{ width: 'var(--namew)' }} />
+          <col />
+          <col style={{ width: FIGURE_WIDTH }} />
+        </colgroup>
+        <TableHeader className="[&_tr]:border-b-0">
+          <TableRow className={rowClass}>
+            <TableHead className="sticky top-0 left-0 z-20 h-10 border-r border-b border-border bg-background px-3 text-xs font-normal text-muted-foreground">
+              <span className="flex items-center justify-between">
+                <span>People</span>
+                <span className="num">{data.rows.length}</span>
+              </span>
+            </TableHead>
+            <TableHead
+              scope="col"
+              data-axis
+              className="sticky top-0 z-10 h-10 border-b border-l border-border bg-background p-0 text-xs font-normal"
+            >
+              <span className="sr-only">Time of day {range}</span>
+              <div aria-hidden="true" className="relative h-full" style={gridLines(axis, true)}>
+                {axis.hours.map((minute) => (
+                  <span
+                    key={minute}
+                    className="num absolute top-1.5 pl-1 text-muted-foreground"
+                    style={{ left: placeOf({ startMinute: minute, endMinute: minute }, axis).left }}
+                  >
+                    {clockOf(minute)}
+                  </span>
+                ))}
+              </div>
+            </TableHead>
+            <TableHead
+              scope="col"
+              data-day-figure
+              className="sticky top-0 z-10 h-10 border-b border-l border-border bg-background px-1.5 text-xs font-normal text-muted-foreground sm:right-0 sm:z-20"
+            >
+              Day
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <GestureScope scale={scale}>
+          {days.map(({ row, day }) => (
+            <TimelinePerson
+              key={row.employee.id}
+              row={row}
+              day={day}
+              date={date}
+              axis={axis}
+              scales={scalesOf.get(row.employee.id)}
+              onSelect={select}
+            />
+          ))}
+        </GestureScope>
+      </table>
+      <OpenAtWorkingDayScript axis={axis} />
+    </>
   );
 }
 
