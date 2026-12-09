@@ -1,10 +1,11 @@
 import {
+  EmployeeDirectory,
   EmployeeRecord,
   EmployeeRecordPage,
   PublicHolidayPage,
   TeamPage,
 } from '@arv/contracts/org';
-import { ProjectPage } from '@arv/contracts/projects';
+import { ProjectMemberList, ProjectPage } from '@arv/contracts/projects';
 import {
   AllocationDetail,
   AllocationHistoryPage,
@@ -91,6 +92,10 @@ const mayListLeaveProjects = (v: Viewer) => holds(v, 'L') || holds(v, 'E') || ho
 const mayListTeams = (v: Viewer) => holds(v, 'V') || holds(v, 'E') || holds(v, 'M');
 /** `listEmployeeRecords`, `getEmployeeRecord`. */
 const mayReadRecords = (v: Viewer) => holds(v, 'M');
+/** `listProjectMembers` (own-schedule-editing AC-11; read-only for planners, its open question 1). */
+const mayListMembers = (v: Viewer) => holds(v, 'P') || holds(v, 'E');
+/** `listEmployeeDirectory` (own-schedule-editing open question 8, ruling (a)). */
+const mayReadDirectory = (v: Viewer) => holds(v, 'M') || holds(v, 'P') || holds(v, 'E');
 
 // ── request and assertion helpers ───────────────────────────────────────────────────────────
 
@@ -105,12 +110,16 @@ const decode = <S extends Schema.Schema.AnyNoContext>(schema: S, text: string) =
 const expectStatus = (res: { status: number; text: string }, status: number) =>
   expect(res.status, res.text).toBe(status);
 
-const expectForbidden = (res: { status: number; text: string }, module: string) => {
+const expectForbidden = (
+  res: { status: number; text: string },
+  module: string,
+  /** The permission the refusal names, where the contract says which. */
+  names?: string,
+) => {
   expectStatus(res, 403);
-  expect(decode(ApiErrorBody, res.text).error).toMatchObject({
-    _tag: 'Forbidden',
-    code: `${module}.missing_permission`,
-  });
+  const { error } = decode(ApiErrorBody, res.text);
+  expect(error).toMatchObject({ _tag: 'Forbidden', code: `${module}.missing_permission` });
+  if (names) expect(error.details?.missingPermissions).toContain(names);
 };
 
 /**
@@ -805,6 +814,61 @@ const MATRIX: Record<string, ReadCheck> = {
         : [f.atlas.name],
     );
     if (!mayListLeaveProjects(v)) expectNoSickLeave(v, res.text);
+  },
+
+  // own-schedule-editing AC-11: ids and who added them, nothing of anyone's schedule, employment or
+  // leave. Readers get the list (the other resource, on Atlas; none on a leave project) or a 404 for
+  // an unknown project; everyone else 403 naming manage-projects, whether the project exists or not.
+  async listProjectMembers(v) {
+    const unknown = '01933b8e-0000-7000-8000-00000000dead';
+    for (const project of [f.atlas.id, f.sick.id, unknown]) {
+      const res = await get(`/projects/${project}/members`, v);
+      expectNoSickLeave(v, res.text);
+      expect(res.text).not.toContain(END);
+      if (!mayListMembers(v)) {
+        expectForbidden(res, 'projects', 'projects:manage-projects');
+        continue;
+      }
+      if (project === unknown) {
+        expectStatus(res, 404);
+        expect(decode(ApiErrorBody, res.text).error.code).toBe('projects.project_not_found');
+        continue;
+      }
+      expectStatus(res, 200);
+      const { items } = decode(ProjectMemberList, res.text);
+      expect(items.map(({ employeeId, addedBy }) => ({ employeeId, addedBy }))).toEqual(
+        project === f.atlas.id ? [{ employeeId: f.other.id, addedBy: f.plannerId }] : [],
+      );
+      // Only the contract's fields: an employee id, when and by whom.
+      for (const member of JSON.parse(res.text).items) {
+        expect(Object.keys(member).sort()).toEqual(['addedAt', 'addedBy', 'employeeId']);
+      }
+    }
+  },
+
+  // own-schedule-editing T07 (open question 8): every employee as id, name and team; no employment
+  // dates, contract or login, so nothing to redact — and nothing else may appear (AC-22).
+  async listEmployeeDirectory(v) {
+    const res = await get('/org/employee-directory', v);
+    expectNoSickLeave(v, res.text);
+    if (!mayReadDirectory(v)) return expectForbidden(res, 'org', 'org:manage-employee-records');
+    expectStatus(res, 200);
+    expect(res.text).not.toContain(END);
+    expect(res.text).not.toContain('employmentEnd');
+    const { items } = decode(EmployeeDirectory, res.text);
+    const all = [f.other, ...f.viewers.map((viewer) => viewer.own)];
+    expect(items.map((ref) => ref.id).sort()).toEqual(all.map((r) => r.id).sort());
+    for (const r of all) {
+      expect(items.find((ref) => ref.id === r.id)).toEqual({
+        id: r.id,
+        fullName: r.fullName,
+        team: { id: f.teamId, name: 'Platform' },
+      });
+    }
+    for (const ref of JSON.parse(res.text).items) {
+      expect(Object.keys(ref).sort()).toEqual(['fullName', 'id', 'team']);
+      expect(Object.keys(ref.team).sort()).toEqual(['id', 'name']);
+    }
   },
 
   // AC-32: edit-allocations only; names nobody's schedule, so nothing to redact.
