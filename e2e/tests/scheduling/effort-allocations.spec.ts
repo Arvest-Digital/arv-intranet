@@ -637,6 +637,62 @@ test('a drag that splits an allocation and a drag back that joins its parts agai
   await expect(history.first()).toContainText('Joined with the next part of the same split');
 });
 
+test('a drag that splits an allocation, then Remove takes all its parts by default and the chain closes up (AC-24, AC-05)', async ({
+  page,
+  baseURL,
+}) => {
+  // Alpha's 27 h run Monday to Wednesday; Beta's 9 h sit on Friday after a free Thursday.
+  const { token, ids } = await seedPlan((p) => [
+    [p.alpha, effortSeed(nextMonday, 27)],
+    [p.beta, effortSeed(nextFriday, 9)],
+  ]);
+  const [alpha, beta] = ids as [string, string];
+  await signIn(page, baseURL, token);
+  await open(page, WEEK);
+
+  // Beta onto Tuesday splits Alpha into Monday and Wednesday–Thursday (AC-03).
+  const bar = gestureBar(page, beta);
+  await expect(bar).toBeVisible();
+  const { y, height } = await boxOf(bar);
+  const row = y + height / 2;
+  const fromX = await weekX(page, beta, at(nextFriday, 12 * H));
+  const toX = await weekX(page, beta, at(nextTuesday, 12 * H));
+  await page.mouse.move(fromX, row);
+  await page.mouse.down();
+  await page.mouse.move(fromX + 8, row, { steps: 2 });
+  await page.mouse.move(toX, row, { steps: 8 });
+  await expect(gesturePreview(page)).toBeVisible();
+  await page.mouse.up();
+  await expect(savedNotice(page)).toHaveText(
+    `${BETA} for ${A} now runs ${timeSpan(at(nextTuesday, 9 * H), at(nextTuesday, 18 * H))}.`,
+  );
+  await open(page, WEEK);
+  const first = weekBar(page, ALPHA, 9, spanName(nextMonday, 9 * H, nextMonday, 18 * H));
+  await expect(first).toBeVisible();
+
+  // Remove on the first part offers «All 2 parts (27h)», chosen, with each part's day and time.
+  const details = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('button', { name: 'History' }) });
+  await clickToOpen(first, details);
+  await details.getByRole('button', { name: 'Remove' }).click();
+  const remove = page.getByRole('alertdialog', { name: 'Remove allocation?' });
+  const all = remove.getByRole('radio', { name: /All 2 parts \(27h\)/ });
+  await expect(all).toBeChecked();
+  await expect(remove.getByRole('radio', { name: 'Only this part' })).not.toBeChecked();
+  await expect(remove.getByRole('list', { name: 'Parts' }).getByRole('listitem')).toHaveCount(2);
+  await remove.getByRole('button', { name: 'Remove' }).click();
+  await expect(remove).toBeHidden();
+
+  // Both parts gone; Beta closes up to Monday (AC-05).
+  await open(page, WEEK);
+  await expect(gestureBar(page, alpha)).toHaveCount(0);
+  await expect(rowOf(page, ALPHA).getByRole('button', { name: /estimate/ })).toHaveCount(0);
+  await expect(
+    weekBar(page, BETA, 9, spanName(nextMonday, 9 * H, nextMonday, 18 * H)),
+  ).toBeVisible();
+});
+
 test('a change touching days before today lists every allocation that moves; cancel keeps everything, confirm saves (AC-06)', async ({
   page,
   baseURL,
