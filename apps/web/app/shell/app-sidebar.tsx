@@ -13,9 +13,9 @@ const MOTION = 'duration-150 ease-out motion-reduce:transition-none';
 /**
  * The section's side navigation (V2). Expanded it is a 232px panel; collapsed, a 56px rail of
  * icons that opens over the page on hover or keyboard focus (`:focus-visible`, so a click on
- * «Collapse» doesn't hold it open). Right after «Collapse» the pointer is still over the panel, so
- * the hover peek waits until it has left (`data-suppress-peek`); focus still opens it. Phones always get the rail, which
- * its own button opens over the page. Labels stay in the DOM, so every link keeps its name.
+ * «Collapse» doesn't hold it open). Right after a click on «Collapse» the pointer is still over the
+ * panel, so the hover peek waits until it has left (`data-suppress-peek`); focus still opens it.
+ * Phones always get the rail, which its own button opens over the page. Labels stay in the DOM, so every link keeps its name.
  */
 export function AppSidebar({
   me,
@@ -30,7 +30,7 @@ export function AppSidebar({
 }) {
   // Phones only: the rail opened over the page until the next pick.
   const [phoneOpen, setPhoneOpen] = useState(false);
-  // Set by «Collapse», cleared once the pointer leaves the panel: no hover peek until then.
+  // Set by a click on «Collapse», cleared once the pointer leaves the panel: no hover peek until then.
   const [suppressPeek, setSuppressPeek] = useState(false);
   const collapsed = state === 'collapsed';
   const hoverPeek = collapsed && !suppressPeek;
@@ -78,8 +78,10 @@ export function AppSidebar({
             className="max-sm:hidden"
             aria-expanded={!collapsed}
             aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
-            onClick={() => {
-              setSuppressPeek(!collapsed);
+            onClick={(event) => {
+              // A pointer click (`detail` > 0) leaves the pointer over the panel; Enter or Space
+              // doesn't, so a keyboard «Collapse» keeps the hover peek.
+              setSuppressPeek(!collapsed && event.detail > 0);
               onStateChange(collapsed ? 'expanded' : 'collapsed');
             }}
           >

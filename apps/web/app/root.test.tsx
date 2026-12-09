@@ -177,6 +177,17 @@ describe('collapsing the side navigation', () => {
     expect(peeksOnFocus(aside)).toBe(true);
   });
 
+  it('keeps the hover peek after «Collapse» from the keyboard: the pointer is not over the panel', async () => {
+    const user = userEvent.setup();
+    renderShell(PATHS.mySchedule, []);
+    const aside = await sideNav();
+    within(aside).getByRole('button', { name: 'Collapse navigation' }).focus();
+    await user.keyboard('{Enter}');
+    await within(aside).findByRole('button', { name: 'Expand navigation' });
+    expect(aside.hasAttribute('data-suppress-peek')).toBe(false);
+    expect(peeksOnHover(aside)).toBe(true);
+  });
+
   it('peeks on hover and on focus when it starts collapsed', async () => {
     renderShell(PATHS.mySchedule, [], 'collapsed');
     const aside = await sideNav();
