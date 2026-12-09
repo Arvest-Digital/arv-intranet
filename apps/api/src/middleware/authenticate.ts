@@ -65,14 +65,15 @@ export const authenticate = (
     const exit = await Effect.runPromiseExit(
       Effect.gen(function* () {
         // Connect up front, so the connection is timed apart from the check. Without a token
-        // nothing is queried, so nothing connects. A failure is a defect, as in the check (QG-1).
+        // nothing is queried, so nothing connects and `dbConnectMs` stays 0 by construction
+        // (T30). A failure is a defect, as in the check (QG-1).
         if (Option.isSome(token)) {
           yield* Effect.flatMap(Database, connectDatabase).pipe(
             Effect.provide(database),
             Effect.orDie,
           );
+          connectedAt = performance.now();
         }
-        connectedAt = performance.now();
         return yield* Effect.flatMap(IdentityApi, (identity) => identity.resolveActor(token)).pipe(
           Effect.provide(identityLayer(c.env, database)),
         );

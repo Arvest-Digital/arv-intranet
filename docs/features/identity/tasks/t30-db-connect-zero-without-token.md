@@ -25,7 +25,14 @@ Flaky integration test «opens no connection without a token: dbConnect is 0 (T2
 
 ## Definition of Done
 
-- [ ] `dbConnect;dur=0` without a token, by construction.
+- [x] `dbConnect;dur=0` without a token, by construction.
 - [ ] The T28 test passes in repeated runs (for example 20 runs of the host file).
 - [ ] `docs/findings.md` row G-4 points to T30.
 - [ ] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration` clean.
+
+## As built
+
+- **Fix.** `authenticate` (`apps/api/src/middleware/authenticate.ts`) now takes `connectedAt = performance.now()` inside the `if (Option.isSome(token))` branch, right after `connectDatabase`. Without a token `connectedAt` stays `startedAt`, so `dbConnectMs` is 0 by construction. The `api.access_check` log line and `Server-Timing: accessCheck;dur=…, dbConnect;dur=…` keep their shape; with a token nothing changes.
+- **Unit test.** `apps/api/src/middleware/authenticate.test.ts`: the middleware over a stand-in identity that answers Anonymous, with `performance.now` stubbed to advance 5ms per read; no token → 401 with `accessCheck;dur=5, dbConnect;dur=0` and the same values in the log line. It fails on the previous code (`dbConnect;dur=5`), so the fix no longer depends on timing.
+- **Integration.** The T28 test in `apps/api/test/integration/host/authenticate.test.ts` is unchanged. The integration suite (and the 20-run check of the host file) runs at merge; this branch ran `pnpm lint && pnpm typecheck && pnpm test`, all clean.
+- `docs/findings.md` row G-4 is left to the coordinator.
