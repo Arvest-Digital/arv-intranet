@@ -723,14 +723,21 @@ function FormBody({
   );
 }
 
-/** «Mon 16 Nov, 10:00 – Wed 18 Nov, 14:00 → Tue 17 Nov, 10:00 – Thu 19 Nov, 14:00». */
+/**
+ * «Mon 16 Nov, 10:00 – Wed 18 Nov, 14:00 → Tue 17 Nov, 10:00 – Thu 19 Nov, 14:00», old above new so
+ * the column stays one span wide.
+ */
 function MoveSpan({ move }: { move: MoveValues }) {
   return (
     <>
-      {move.before ? <span className="num">{spanText(move.before)}</span> : 'New'}
-      <span aria-hidden="true"> → </span>
-      <span className="sr-only"> to </span>
-      {move.after ? <span className="num">{spanText(move.after)}</span> : 'Removed'}
+      <span className="block text-muted-foreground">
+        {move.before ? <span className="num">{spanText(move.before)}</span> : 'New'}
+      </span>
+      <span className="block">
+        <span aria-hidden="true"> → </span>
+        <span className="sr-only"> to </span>
+        {move.after ? <span className="num">{spanText(move.after)}</span> : 'Removed'}
+      </span>
     </>
   );
 }
@@ -741,22 +748,17 @@ const moveKey = (move: MoveValues) =>
     '-',
   );
 
-/** The allocations a save moves: person, project (and title), old → new span (D-09, D-16). */
-function MovesTable({
-  label,
-  personName,
-  moves,
-}: {
-  label: string;
-  personName: string;
-  moves: ReadonlyArray<MoveValues>;
-}) {
+/**
+ * The allocations a save moves: project (and title), old → new span (D-09, D-16). Every row is the
+ * same person, so the person is named once, in the view's description, not in a column. `min-w-0`
+ * keeps the table inside the dialog's grid: long titles wrap instead of widening the dialog.
+ */
+function MovesTable({ label, moves }: { label: string; moves: ReadonlyArray<MoveValues> }) {
   return (
-    <div className="overflow-auto rounded-lg border border-border">
+    <div className="min-w-0 overflow-auto rounded-lg border border-border">
       <Table aria-label={label}>
         <TableHeader>
           <TableRow className="hover:bg-transparent">
-            <TableHead>Person</TableHead>
             <TableHead>Project</TableHead>
             <TableHead>Old → new</TableHead>
           </TableRow>
@@ -764,11 +766,12 @@ function MovesTable({
         <TableBody>
           {moves.map((move) => (
             <TableRow key={moveKey(move)}>
-              <TableCell>{personName}</TableCell>
-              <TableCell>
-                <span className="flex items-center gap-2">
-                  <ProjectSwatch projectId={move.projectId} />
-                  <span className="min-w-0">
+              <TableCell className="whitespace-normal">
+                <span className="flex items-start gap-2">
+                  <span className="flex h-5 items-center">
+                    <ProjectSwatch projectId={move.projectId} />
+                  </span>
+                  <span className="min-w-0 break-words">
                     {move.projectName}
                     {move.title ? (
                       <span className="text-muted-foreground"> · {move.title}</span>
@@ -823,11 +826,11 @@ export function PastChangeView({
       <DialogHeader>
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription id={descId}>
-          This change touches days before today and moves {count(affected.length, 'allocation')}.
-          Nothing is saved until you confirm.
+          This change touches days before today and moves {count(affected.length, 'allocation')} of{' '}
+          {personName}. Nothing is saved until you confirm.
         </DialogDescription>
       </DialogHeader>
-      <MovesTable label="Allocations that move" personName={personName} moves={affected} />
+      <MovesTable label="Allocations that move" moves={affected} />
       <DialogFooter>
         <Button variant="outline" onClick={onBack}>
           {backLabel}
@@ -891,7 +894,7 @@ function SavedView({
           <p className="text-[13px]">
             {count(saved.shifted.length, 'other allocation')} moved to make room:
           </p>
-          <MovesTable label="Moved allocations" personName={personName} moves={saved.shifted} />
+          <MovesTable label="Moved allocations" moves={saved.shifted} />
         </div>
       ) : (
         <p className="text-[13px] text-muted-foreground">No other allocation moved.</p>

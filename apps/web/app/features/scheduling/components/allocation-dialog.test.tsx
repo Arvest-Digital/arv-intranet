@@ -166,7 +166,7 @@ describe('AllocationDialog: create (schedule-effort-allocations D-01)', () => {
     const moved = within(saved).getByRole('table', { name: 'Moved allocations' });
     const cobalt = within(moved).getByRole('row', { name: /Cobalt billing/ });
     expect(cobalt.textContent).toBe(
-      'Olena KovalenkoCobalt billing · InvoicesWed 25 Nov, 14:00 – Thu 26 Nov, 13:00 →  to Thu 26 Nov, 09:00 – Thu 26 Nov, 17:00',
+      'Cobalt billing · InvoicesWed 25 Nov, 14:00 – Thu 26 Nov, 13:00 →  to Thu 26 Nov, 09:00 – Thu 26 Nov, 17:00',
     );
     expect(onDone).not.toHaveBeenCalled();
     await user.click(within(saved).getByRole('button', { name: 'Done' }));
@@ -416,8 +416,8 @@ describe('AllocationDialog: edit', () => {
     const table = within(confirm).getByRole('table', { name: 'Allocations that move' });
     const rows = within(table).getAllByRole('row').slice(1);
     expect(rows.map((r) => r.textContent)).toEqual([
-      'Olena KovalenkoAtlas CRM · DiscoveryMon 16 Nov, 09:00 – Fri 27 Nov, 17:00 →  to Fri 13 Nov, 09:00 – Thu 26 Nov, 17:00',
-      'Olena KovalenkoCobalt billing · InvoicesWed 25 Nov, 14:00 – Thu 26 Nov, 13:00 →  to Thu 26 Nov, 09:00 – Thu 26 Nov, 17:00',
+      'Atlas CRM · DiscoveryMon 16 Nov, 09:00 – Fri 27 Nov, 17:00 →  to Fri 13 Nov, 09:00 – Thu 26 Nov, 17:00',
+      'Cobalt billing · InvoicesWed 25 Nov, 14:00 – Thu 26 Nov, 13:00 →  to Thu 26 Nov, 09:00 – Thu 26 Nov, 17:00',
     ]);
     expect(forms[0]!.get('confirm')).toBeNull();
     expect(forms[0]!.get('version')).toBe('3');
