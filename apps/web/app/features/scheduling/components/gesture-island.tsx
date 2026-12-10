@@ -475,13 +475,20 @@ function GestureBarIsland({
     };
   }, [active, state?.phase, cancel]);
 
+  /**
+   * The pointer read for a gesture of `kind`: a by-clock move may aim at any time of day (overtime
+   * AC-11); its grab and aim are read alike, so only their distance counts.
+   */
+  const pointAt = (clientX: number, kind: GestureKind) =>
+    scale.at(clientX, kind === 'move' && target.origin.byClock === true ? { anyTime: true } : {});
+
   /** Where the pointer at `clientX` aims: by steps on a stepping scale, else at an instant. */
-  const aimAt = (clientX: number): Aim | null => {
+  const aimAt = (clientX: number, kind: GestureKind): Aim | null => {
     if (scale.stepAt) {
       const steps = scale.stepAt(clientX);
       return steps === null ? null : { by: 'steps', steps };
     }
-    const at = scale.at(clientX);
+    const at = pointAt(clientX, kind);
     return at ? { by: 'point', at } : null;
   };
 
@@ -541,13 +548,13 @@ function GestureBarIsland({
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     const p = press.current;
     if (!p || event.pointerId !== p.pointerId) return;
-    const aim = aimAt(event.clientX);
+    const aim = aimAt(event.clientX, p.kind);
     if (!aim) return;
     if (!p.started) {
       // Only the horizontal travel counts: a gesture changes time only (D-12).
       if (Math.abs(event.clientX - p.x) < DRAG_THRESHOLD) return;
       p.started = true;
-      const grab = p.kind === 'move' && !scale.stepAt ? scale.at(p.x) : null;
+      const grab = p.kind === 'move' && !scale.stepAt ? pointAt(p.x, p.kind) : null;
       controls.start(gestureOfKind(p.kind, grab, false), aim);
     }
     p.last = aim;
@@ -565,7 +572,7 @@ function GestureBarIsland({
       controlOf(root.current)?.click();
       return;
     }
-    const aim = aimAt(event.clientX) ?? p.last;
+    const aim = aimAt(event.clientX, p.kind) ?? p.last;
     if (aim) controls.aim(aim);
     controls.drop();
   };

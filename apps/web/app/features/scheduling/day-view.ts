@@ -172,22 +172,52 @@ const workingHoursOf = (cell: DayCell | undefined) => {
     : null;
 };
 
+/** Clock time booked on one day, in minutes of that day (overtime D-01). */
+type ClockTime = { readonly date: string; readonly start: number; readonly end: number };
+
+/**
+ * The clock time a by-clock span takes on its start day (overtime D-01: the start day is open
+ * 00:00–24:00, later days are the working window); none for ordinary work. A gesture widens the
+ * cells with it, so an aimed evening on a day without by-clock work draws inside the cell.
+ */
+const clockTimeOf = (span: Span): ClockTime[] =>
+  span.byClock === true
+    ? [
+        {
+          date: span.startsAt.date,
+          start: span.startsAt.minute,
+          end: span.endsAt.date === span.startsAt.date ? span.endsAt.minute : 1440,
+        },
+      ]
+    : [];
+
 /**
  * Each day's cell span: its working window, widened to any piece booked by the clock that day
  * (overtime D-01: an evening block 18:00–21:00 on a 09:00–18:00 day draws inside the cell instead
- * of collapsing at its edge). A day without a window spreads the whole day already.
+ * of collapsing at its edge), and to `extra` clock time (a by-clock span a gesture aims at). A day
+ * without a window spreads the whole day already.
  */
-function cellHours(row: WorkingRow): Map<string, { start: number; length: number } | null> {
+function cellHours(
+  row: WorkingRow,
+  extra: ReadonlyArray<ClockTime> = [],
+): Map<string, { start: number; length: number } | null> {
   const byClock = new Map<string, { start: number; end: number }>();
-  for (const bar of (row.projects ?? []).flatMap((p) => p.allocations)) {
-    if (bar.byClock !== true) continue;
-    for (const piece of bar.pieces) {
-      const seen = byClock.get(piece.date);
-      byClock.set(piece.date, {
-        start: Math.min(seen?.start ?? piece.startMinute, piece.startMinute),
-        end: Math.max(seen?.end ?? piece.endMinute, piece.endMinute),
-      });
-    }
+  const pieces = (row.projects ?? [])
+    .flatMap((p) => p.allocations)
+    .filter((bar) => bar.byClock === true)
+    .flatMap((bar) =>
+      bar.pieces.map((piece) => ({
+        date: piece.date,
+        start: piece.startMinute,
+        end: piece.endMinute,
+      })),
+    );
+  for (const piece of [...pieces, ...extra]) {
+    const seen = byClock.get(piece.date);
+    byClock.set(piece.date, {
+      start: Math.min(seen?.start ?? piece.start, piece.start),
+      end: Math.max(seen?.end ?? piece.end, piece.end),
+    });
   }
   return new Map(
     row.days.map((cell) => {
@@ -226,9 +256,13 @@ export function dayColumnAt(
  * 09:00–18:00 day lies 5/9 into its cell. A day without working hours (weekend, holiday, an
  * incomplete record) spreads the whole day over its cell.
  */
-export function dayPosition(days: ReadonlyArray<string>, row: WorkingRow): (at: Instant) => number {
+export function dayPosition(
+  days: ReadonlyArray<string>,
+  row: WorkingRow,
+  extra: ReadonlyArray<ClockTime> = [],
+): (at: Instant) => number {
   const index = new Map(days.map((date, i) => [date, i]));
-  const cells = cellHours(row);
+  const cells = cellHours(row, extra);
   const first = days[0] ?? '';
   const last = days[days.length - 1] ?? '';
   return (at) => {
@@ -245,6 +279,11 @@ export function dayPosition(days: ReadonlyArray<string>, row: WorkingRow): (at: 
  * The gesture layer's time scale on one person's day columns (ADR-0003, T17): the hour step
  * (`day`), and a pointer read against that person's working hours in each cell — the inverse of
  * `dayPosition`. `columns` measures the first day column at call time (it follows scroll).
+ *
+ * A by-clock move (overtime AC-11) reads the pointer over each day's whole 00:00–24:00, so an
+ * evening is reachable on any day, not only where the row already holds by-clock work; and a
+ * by-clock span is drawn on cells widened to its own clock time, so an aimed evening draws inside
+ * its day's cell instead of collapsing at the edge.
  */
 export function workingHoursScale({
   days,
@@ -265,22 +304,24 @@ export function workingHoursScale({
     scale: 'day',
     from: first,
     weeks,
-    at: (clientX) => {
+    at: (clientX, options) => {
       const c = columns();
       if (!c || c.width <= 0 || days.length === 0) return null;
       // Left of the window it counts days before it (`dayColumnAt`); their cells are not read,
       // so they take the window's usual working hours.
       const { date, share } = dayColumnAt(days, c, clientX);
-      const hours = date < first ? usual : (cells.get(date) ?? null);
+      const hours =
+        options?.anyTime === true ? null : date < first ? usual : (cells.get(date) ?? null);
       const minute = hours ? hours.start + share * hours.length : share * 1440;
       return { date, minute: Math.min(1439, Math.round(minute)) };
     },
     extent: (span: Span) => {
       const c = columns();
       if (!c || c.width <= 0 || days.length === 0) return null;
+      const place = span.byClock === true ? dayPosition(days, row, clockTimeOf(span)) : position;
       return {
-        left: c.left + position(span.startsAt) * c.width,
-        right: c.left + position(span.endsAt) * c.width,
+        left: c.left + place(span.startsAt) * c.width,
+        right: c.left + place(span.endsAt) * c.width,
       };
     },
   };

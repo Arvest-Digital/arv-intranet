@@ -60,8 +60,12 @@ export type TimeScale = {
   /** The window's first day and its number of weeks, as the view read them. */
   readonly from: string;
   readonly weeks: number;
-  /** The instant under `clientX`, kept inside the window (no auto-scroll); null before layout. */
-  readonly at: (clientX: number) => Instant | null;
+  /**
+   * The instant under `clientX`, kept inside the window (no auto-scroll); null before layout.
+   * `anyTime`: a by-clock move (overtime AC-11) may aim at any time of day, so a view whose cells
+   * are working windows reads every day as 00:00–24:00; other views ignore it.
+   */
+  readonly at: (clientX: number, options?: { readonly anyTime?: boolean }) => Instant | null;
   /** Where `span` is drawn, clipped to the window; null before layout. */
   readonly extent: (span: Span) => Extent | null;
   /**

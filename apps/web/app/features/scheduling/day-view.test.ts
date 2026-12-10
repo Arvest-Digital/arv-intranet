@@ -210,6 +210,26 @@ describe('workingHoursScale', () => {
     const span = { startsAt: at('2026-11-16', 540), endsAt: at('2026-11-17', 810) };
     expect(scale.extent(span)).toEqual({ left: 0, right: 150 });
   });
+
+  it('draws an aimed by-clock evening inside a day without by-clock work (overtime AC-11)', () => {
+    // O moved to Tue 19:00–22:00; Tue holds no by-clock work, so its cell widens to 09:00–22:00.
+    const evening = {
+      startsAt: at('2026-11-17', 1140),
+      endsAt: at('2026-11-17', 1320),
+      byClock: true,
+    };
+    const extent = scale.extent(evening);
+    expect(extent?.left).toBeCloseTo(100 + (10 / 13) * 100);
+    expect(extent?.right).toBeCloseTo(200);
+    // The same span as ordinary work keeps the window and collapses at its edge.
+    expect(scale.extent({ ...evening, byClock: false })).toEqual({ left: 200, right: 200 });
+  });
+
+  it('reads the pointer over the whole day for a by-clock move (overtime AC-11)', () => {
+    // Three quarters into Tuesday: 18:00 by the clock, not 15:45 of the working window.
+    expect(scale.at(175, { anyTime: true })).toEqual(at('2026-11-17', 1080));
+    expect(scale.at(175)).toEqual(at('2026-11-17', 945));
+  });
 });
 
 describe('selectionTerms (AC-13)', () => {
