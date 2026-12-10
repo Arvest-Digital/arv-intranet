@@ -28,8 +28,8 @@ export type LayoutPreviewInput = {
   readonly startsAtMinute: number;
   readonly estimateMinutes: number;
   /**
-   * Laid out by the clock (overtime D-01). Left out: a create previews ordinary work, a change
-   * keeps the allocation's mode.
+   * Laid out by the clock (overtime D-01). Left out: a create previews by the clock (D-07), a
+   * change keeps the allocation's mode.
    */
   readonly byClock?: boolean;
 } & (
@@ -111,7 +111,8 @@ const computePreview = (writer: AllocationWriter, input: LayoutPreviewInput) =>
         startsAtMinute: input.startsAtMinute,
         estimateMinutes: input.estimateMinutes,
         title: null,
-        byClock: input.byClock ?? false,
+        // A create without a mode previews by the clock, as the create defaults (overtime D-07).
+        byClock: input.byClock ?? true,
       },
       queue.context(),
     );

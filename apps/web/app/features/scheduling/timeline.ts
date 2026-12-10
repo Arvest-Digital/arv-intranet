@@ -382,26 +382,7 @@ export type TimeSelection = {
   readonly date: string;
   readonly startMinute: number;
   readonly endMinute: number;
-  /**
-   * The range reaches outside the person's working window (or the day has none): the form opens
-   * with «Any time (outside working hours)» ticked (overtime BRIEF «Form»).
-   */
-  readonly byClock?: boolean;
 };
-
-/**
- * Whether a selected range needs booking by the clock (overtime D-01, BRIEF «Form»): it starts
- * before or ends after the day's working window, or the day has none (a weekend, a public
- * holiday). An incomplete record has no working time either way, so nothing is ticked for it.
- */
-export function outsideWindow(
-  range: TimeSpan,
-  hours: TimeSpan | null,
-  incomplete: boolean,
-): boolean {
-  if (hours === null) return !incomplete;
-  return range.startMinute < hours.startMinute || range.endMinute > hours.endMinute;
-}
 
 const QUARTER = 15;
 

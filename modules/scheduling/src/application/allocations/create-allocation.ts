@@ -29,8 +29,9 @@ export interface AllocationCreateInput {
   readonly estimateMinutes: number;
   readonly title: string | null;
   /**
-   * Laid out by the clock (overtime D-01): its start day is open 00:00–24:00 and it must end by
-   * 24:00 (`ends_after_midnight`, AC-04). Left out = ordinary work.
+   * Laid out by the clock (overtime D-01): its start day is open 00:00–24:00, the rest goes on over
+   * the working window of the next working days. Left out = by the clock (D-07); `false` = ordinary
+   * work over the working window.
    */
   readonly byClock?: boolean;
   /** The user saw what a create touching days before today moves, and confirms it (AC-06). */
@@ -76,7 +77,7 @@ export const createAllocation = (input: AllocationCreateInput) =>
             startsAtMinute: input.startsAtMinute,
             estimateMinutes: input.estimateMinutes,
             title: input.title,
-            byClock: input.byClock ?? false,
+            byClock: input.byClock ?? true,
           },
           queue.context(),
         );

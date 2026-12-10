@@ -91,11 +91,6 @@ export type AllocationDialogState =
       readonly estimateMinutes?: number | null;
       /** A project to start with (a day-view selection in a project's row). */
       readonly projectId?: string | null;
-      /**
-       * Open with «Any time (outside working hours)» ticked: a timeline selection reaching outside
-       * the working window (overtime BRIEF «Form»).
-       */
-      readonly byClock?: boolean;
       /** Opened from days selected on the day view (schedule-daily-view AC-09). */
       readonly fromSelection?: boolean;
     }
@@ -221,7 +216,8 @@ function initialValues(
       startsAt: state.startsAtMinute == null ? '' : clockText(state.startsAtMinute),
       estimate: state.estimateMinutes == null ? '' : estimateHours(state.estimateMinutes),
       title: '',
-      byClock: state.byClock === true,
+      // «Any time» is the default for new work, from every create path (overtime D-07).
+      byClock: true,
     };
   }
   const effort = effortOf(state.target.allocation);
@@ -314,9 +310,6 @@ function FormBody({
   const result = fetcher.state === 'idle' ? fetcher.data : undefined;
   const failure = result && !result.ok ? result : null;
   const submitting = fetcher.state !== 'idle';
-  // By the clock past 24:00 of its start day: refused at save, so said and held back now (AC-04).
-  const pastMidnight =
-    values.byClock && preview?.ok === false && preview.endsAfterMidnight === true;
 
   const resource = editing
     ? { fullName: editing.employeeName }
@@ -452,13 +445,7 @@ function FormBody({
 
   const shownErrors: FieldErrors =
     checked ?? (failure?.kind === 'invalid' && view === 'form' ? failure.fieldErrors : {});
-  const errors: FieldErrors =
-    pastMidnight && !shownErrors.estimate?.includes(ALLOCATION_MESSAGE.byClockEnd)
-      ? {
-          ...shownErrors,
-          estimate: [...(shownErrors.estimate ?? []), ALLOCATION_MESSAGE.byClockEnd],
-        }
-      : shownErrors;
+  const errors: FieldErrors = shownErrors;
   const alertError =
     view === 'form' && failure
       ? failure.kind === 'error'
@@ -674,7 +661,7 @@ function FormBody({
         errors={errors.estimate}
         hint={
           values.byClock
-            ? '0.25h steps · laid out by the clock from the start, to 24:00 at most'
+            ? '0.25h steps · laid out by the clock from the start; past 24:00 it goes on over the next working days'
             : '0.25h steps · laid out over the person’s working hours'
         }
       >
@@ -749,7 +736,7 @@ function FormBody({
           </div>
         ) : null}
         <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
-        <Button type="submit" disabled={submitting || closed !== null || pastMidnight}>
+        <Button type="submit" disabled={submitting || closed !== null}>
           {submitting ? 'Saving…' : editing ? 'Save changes' : 'Create allocation'}
         </Button>
       </DialogFooter>

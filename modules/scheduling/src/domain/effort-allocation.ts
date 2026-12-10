@@ -9,7 +9,7 @@ import {
   AllocationVersionConflict,
   ProjectClosed,
 } from './errors';
-import { type DayPiece, fitsBeforeMidnight, type Instant } from './layout';
+import type { DayPiece, Instant } from './layout';
 import {
   type QueuedAllocation,
   type ReflowChange,
@@ -17,7 +17,7 @@ import {
   type ReflowResult,
   reflow,
 } from './reflow';
-import { isOpenByClock, type WorkCalendar } from './work-calendar';
+import type { WorkCalendar } from './work-calendar';
 
 /**
  * The Allocation aggregate on start + estimate + title (schedule-effort-allocations ADR-0001, BRIEF
@@ -242,43 +242,6 @@ const titleRules = (title: string | null): AllocationTermsRule[] =>
       : title.length > TITLE_MAX_LENGTH
         ? ['title_too_long']
         : [];
-
-/**
- * Overtime D-03, AC-04: a by-clock allocation must end by 24:00 of its start day. Asked only when
- * the start day is open by the clock; on leave (or outside the employment) it is laid out like
- * ordinary work from the next working time (BRIEF defaults), so there is nothing to cross.
- */
-const midnightRules = (
-  byClock: boolean,
-  start: Instant,
-  estimateMinutes: number,
-  calendar: WorkCalendar,
-): AllocationTermsRule[] =>
-  byClock && isOpenByClock(calendar, start.date) && !fitsBeforeMidnight(start, estimateMinutes)
-    ? ['ends_after_midnight']
-    : [];
-
-/**
- * Overtime D-03 on the layout the save made: the edited allocation, laid out by the clock from an
- * open start day, and the parts fixed blocks cut from it end by 24:00 of its start day. The terms
- * check (`midnightRules`) reads the requested start and estimate; the layout can start later (a
- * mode change starts at the end of the allocation before it) or skip a fixed block on the clock
- * day, and then runs past midnight although the terms fit.
- */
-const crossesMidnight = (
-  update: QueueUpdate<WorkAllocation>,
-  ownId: string,
-  calendar: WorkCalendar,
-): boolean => {
-  const own = update.allocation;
-  if (own === null || !own.byClock || !isOpenByClock(calendar, own.startsOn)) return false;
-  return update.writes.some(
-    (w) =>
-      w.after?.kind === 'work' &&
-      (w.allocationId === ownId || w.history.splitOf === ownId) &&
-      w.after.pieces.some((p) => p.date > own.startsOn),
-  );
-};
 
 const minDate = (a: IsoDate | null, b: IsoDate | null): IsoDate | null =>
   a === null ? b : b === null ? a : a < b ? a : b;
@@ -537,17 +500,6 @@ export const createWorkAllocation = (
       ...titleRules(terms.title),
       ...(terms.isLeaveProject ? (['work_on_leave_project'] as const) : []),
     ];
-    // Only once the start and estimate are well-formed: the midnight rule reads them.
-    if (rules.length === 0) {
-      rules.push(
-        ...midnightRules(
-          terms.byClock ?? false,
-          { date: terms.startsOn, minute: terms.startsAtMinute },
-          terms.estimateMinutes,
-          ctx.calendar,
-        ),
-      );
-    }
     if (rules.length > 0) return yield* termsBroken(rules, period.lastBookableDate);
     const id = ctx.newId();
     const update = runReflow(
@@ -568,9 +520,6 @@ export const createWorkAllocation = (
       id,
       ctx,
     );
-    if (crossesMidnight(update, id, ctx.calendar)) {
-      return yield* termsBroken(['ends_after_midnight'], null);
-    }
     return update;
   });
 
@@ -630,18 +579,6 @@ export const changeWorkAllocation = (
       ...period.rules,
       ...(titleChanged ? titleRules(title) : []),
     ];
-    // A by-clock layout the change touches must end by 24:00 (overtime D-03); one a ripple carried
-    // past it keeps its place while only its title changes.
-    if (rules.length === 0 && (startChanged || estimateChanged || modeChanged)) {
-      rules.push(
-        ...midnightRules(
-          byClock,
-          { date: startsOn, minute: startsAtMinute },
-          estimateMinutes,
-          ctx.calendar,
-        ),
-      );
-    }
     if (rules.length > 0) return yield* termsBroken(rules, period.lastBookableDate);
 
     if (!startChanged && !estimateChanged && !titleChanged && !modeChanged) {
@@ -677,9 +614,6 @@ export const changeWorkAllocation = (
         ? { kind: 'relayout', id }
         : { kind: 'resizeEnd', id, estimateMinutes };
     const update = runReflow(input, queue, operation, id, ctx);
-    if (crossesMidnight(update, id, ctx.calendar)) {
-      return yield* termsBroken(['ends_after_midnight'], null);
-    }
     if (!titlePast) return update;
     return {
       ...update,

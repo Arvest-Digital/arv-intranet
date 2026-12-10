@@ -198,8 +198,6 @@ function TimelineScreen({
       estimateMinutes: selection.endMinute - selection.startMinute,
       projectId: project?.id ?? null,
       fromSelection: true,
-      // Outside the working window: booked by the clock (overtime BRIEF «Form»).
-      byClock: selection.byClock === true,
     });
   };
   const resources = useMemo<ReadonlyArray<Resource>>(

@@ -605,11 +605,6 @@ const termsRuleAnswer = (
       code: SchedulingErrorCodes.invalidAllocation,
       message: 'Work cannot be booked on a leave-type project; book it as leave',
     };
-  if (has('ends_after_midnight'))
-    return {
-      code: SchedulingErrorCodes.invalidAllocation,
-      message: 'An allocation booked by the clock must end by 24:00',
-    };
   if (has('end_date_on_work'))
     return {
       code: SchedulingErrorCodes.invalidAllocation,

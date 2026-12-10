@@ -49,6 +49,7 @@ const work = async (startsOn: string, estimateMinutes = 8 * H) =>
         startsAtMinute: 9 * H,
         estimateMinutes,
         title: null,
+        byClock: false,
       }),
     ),
   ).stored.allocation as WorkAllocation;
@@ -178,6 +179,7 @@ describe('getGestureOutcomes for an owner (own-schedule-editing AC-01, AC-07, AC
           startsAtMinute: 9 * H,
           estimateMinutes: 8 * H,
           title: null,
+          byClock: false,
         }),
       ),
     ).stored.allocation;

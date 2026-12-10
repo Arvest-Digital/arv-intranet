@@ -12,6 +12,7 @@ import { clickToOpen, open } from '../identity/session';
 import {
   addDays,
   BOARD_TABLE,
+  bookOrdinary,
   effortSeed,
   expectNoAxeViolations,
   expectTextStates,
@@ -99,6 +100,7 @@ test('a planner books 16 h for someone booked 30 h that week: no overbooking que
   await dialog.getByLabel('Start date', { exact: true }).fill(nextMonday);
   await dialog.getByLabel('Start time', { exact: true }).fill('09:00');
   await dialog.getByLabel('Estimate (hours)', { exact: true }).fill('16');
+  await bookOrdinary(dialog);
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
 
   // Saved straight away: Beta Monday 09:00–18:00 and Tuesday to 16:00 (the 09:00–18:00 window,

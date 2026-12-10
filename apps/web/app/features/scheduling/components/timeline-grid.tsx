@@ -26,7 +26,6 @@ import {
   blockLanes,
   clockOf,
   type DayBlock,
-  outsideWindow,
   placeIn,
   selectionRange,
   TIMELINE_AXIS,
@@ -466,7 +465,6 @@ function TimelinePerson({
             projectId,
             date,
             ...range,
-            byClock: outsideWindow(range, row.workingHours, row.incomplete),
           })
       : null;
   return (

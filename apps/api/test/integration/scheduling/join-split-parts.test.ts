@@ -107,6 +107,7 @@ type Setup = Awaited<ReturnType<typeof setup>>;
 
 const create = (s: Setup, overrides: Record<string, unknown> = {}, token = s.tokens[0]) =>
   send('POST', '/scheduling/allocations', token, {
+    byClock: false,
     employeeId: s.ann.id,
     projectId: s.atlas.id,
     startsOn: MON,

@@ -48,6 +48,7 @@ const work = async (startsOn: string, estimateMinutes: number, startsAtMinute = 
         startsAtMinute,
         estimateMinutes,
         title: null,
+        byClock: false,
       }),
     ),
   ).stored.allocation as WorkAllocation;
@@ -63,7 +64,7 @@ const preview = ({ allocationId, employeeId = ann, ...terms }: PreviewInput = {}
   const base = { startsOn: MON, startsAtMinute: 10 * H, estimateMinutes: 20 * H, ...terms };
   return previewLayout(
     (allocationId === undefined
-      ? { ...base, employeeId, projectId: atlas }
+      ? { ...base, employeeId, projectId: atlas, byClock: false }
       : { ...base, allocationId }) as LayoutPreviewInput,
   );
 };
@@ -162,6 +163,7 @@ describe('previewLayout for an owner (own-schedule-editing AC-04, AC-07)', () =>
           startsAtMinute: 9 * H,
           estimateMinutes: 8 * H,
           title: null,
+          byClock: false,
         }),
       ),
     ).stored.allocation as WorkAllocation;

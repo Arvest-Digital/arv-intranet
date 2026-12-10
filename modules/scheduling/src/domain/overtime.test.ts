@@ -10,16 +10,8 @@ import {
   type QueueUpdate,
   WorkAllocation,
 } from './effort-allocation';
-import { AllocationTermsRulesBroken } from './errors';
 import { workGestureOutcomes } from './gesture-outcomes';
-import {
-  type DayPiece,
-  estimateUntil,
-  fitsBeforeMidnight,
-  type Instant,
-  layout,
-  layoutPastLimits,
-} from './layout';
+import { type DayPiece, estimateUntil, type Instant, layout, layoutPastLimits } from './layout';
 import { type QueuedAllocation, type ReflowedAllocation, reflow } from './reflow';
 import { isOpenByClock, type WorkCalendar } from './work-calendar';
 
@@ -195,12 +187,11 @@ describe('overtime — layout by the clock (D-01–D-03, defaults)', () => {
     expect(estimateUntil(at(MON, '15:00'), at(MON, '20:00'), calendar(), true)).toBe(5 * H);
   });
 
-  it.each<[string, Instant, number, boolean]>([
-    ['Mon 21:00 + 3 h ends at 24:00', at(MON, '21:00'), 3 * H, true],
-    ['AC-04: Mon 22:00 + 3 h runs past 24:00', at(MON, '22:00'), 3 * H, false],
-    ['Mon 00:00 + 24 h', at(MON, '00:00'), 24 * H, true],
-  ])('fitsBeforeMidnight: %s', (_, start, minutes, fits) => {
-    expect(fitsBeforeMidnight(start, minutes)).toBe(fits);
+  it("D-07: Mon 09:00 + 20 h by the clock runs to 24:00, then over Tuesday's window", () => {
+    expect(layout(at(MON, '09:00'), 20 * H, calendar(), true).pieces).toEqual([
+      piece(MON, '09:00', '24:00'),
+      piece(TUE, '09:00', '14:00'),
+    ]);
   });
 });
 
@@ -746,7 +737,7 @@ const ok = <A, E>(result: Either.Either<A, E>): A => {
 const changes = (update: QueueUpdate) =>
   update.writes.map((w) => [w.after?.id ?? w.before?.id, w.history.changeKind]);
 
-describe('overtime — the aggregate (D-01, D-03, AC-04, history)', () => {
+describe('overtime — the aggregate (D-01, D-07, AC-04, history)', () => {
   const create = (start: Instant, hours: number, byClock: boolean, cal = calendar()) =>
     createWorkAllocation(
       [],
@@ -775,18 +766,24 @@ describe('overtime — the aggregate (D-01, D-03, AC-04, history)', () => {
     expect(update.writes[0]?.history.after).not.toHaveProperty('byClock');
   });
 
-  it('AC-04: Mon 22:00 + 3 h by the clock is refused: it must end by 24:00', () => {
-    const result = create(at(MON, '22:00'), 3, true);
-    expect(result).toEqual(
-      Either.left(
-        new AllocationTermsRulesBroken({ rules: ['ends_after_midnight'], lastBookableDate: null }),
-      ),
-    );
+  it('AC-04 (D-07): Mon 22:00 + 3 h by the clock runs to 24:00 and continues on Tuesday', () => {
+    const update = ok(create(at(MON, '22:00'), 3, true));
+    expect(update.allocation?.pieces).toEqual([
+      piece(MON, '22:00', '24:00'),
+      piece(TUE, '09:00', '10:00'),
+    ]);
+    // D-07 example: Mon 09:00 + 20 h → Mon 09:00–24:00 + Tue 09:00–14:00.
+    expect(ok(create(at(MON, '09:00'), 20, true)).allocation?.pieces).toEqual([
+      piece(MON, '09:00', '24:00'),
+      piece(TUE, '09:00', '14:00'),
+    ]);
     // The same as ordinary work is laid out over the windows.
-    expect(Either.isRight(create(at(MON, '22:00'), 3, false))).toBe(true);
+    expect(ok(create(at(MON, '22:00'), 3, false)).allocation?.pieces).toEqual([
+      piece(TUE, '09:00', '12:00'),
+    ]);
   });
 
-  it('AC-03: on a leave day the save lays it out from the next working time, no midnight rule', () => {
+  it('AC-03: on a leave day the save lays it out from the next working time', () => {
     const update = ok(create(at(MON, '22:00'), 3, true, calendar({ leaveDays: new Set([MON]) })));
     expect(update.allocation?.pieces).toEqual([piece(TUE, '09:00', '12:00')]);
     expect(update.allocation?.byClock).toBe(true);
@@ -809,7 +806,7 @@ describe('overtime — the aggregate (D-01, D-03, AC-04, history)', () => {
     expect(after?.kind === 'work' ? after.pieces : []).toEqual([piece(TUE, '10:00', '13:00')]);
   });
 
-  it('a change that leaves the start and estimate alone skips the midnight rule (title only)', () => {
+  it('a title change keeps a by-clock allocation the queue pushed past 24:00 in place', () => {
     // Pushed by the queue to Tue 23:00 (D-02), it keeps its place while only its title changes.
     const o = workAllocation(2, at(TUE, '23:00'), 3, true);
     expect(o.pieces).toEqual([piece(TUE, '23:00', '24:00'), piece(WED, '09:00', '11:00')]);
@@ -817,16 +814,13 @@ describe('overtime — the aggregate (D-01, D-03, AC-04, history)', () => {
     expect(changes(update)).toEqual([[o.id, 'changed']]);
   });
 
-  it('AC-11: a resize past 24:00 is refused; up to 24:00 it is saved by the clock', () => {
+  it('AC-11 (D-07): a resize past 24:00 goes on over the next working window', () => {
     const o = workAllocation(2, at(MON, '18:00'), 3, true);
-    const refused = changeWorkAllocation([o], o.id, 1, { estimateMinutes: 7 * H }, queueCtx());
-    expect(
-      Either.isLeft(refused) &&
-        refused.left._tag === 'AllocationTermsRulesBroken' &&
-        refused.left.rules,
-    ).toEqual(['ends_after_midnight']);
-    const update = ok(changeWorkAllocation([o], o.id, 1, { estimateMinutes: 6 * H }, queueCtx()));
-    expect(update.allocation?.pieces).toEqual([piece(MON, '18:00', '24:00')]);
+    const update = ok(changeWorkAllocation([o], o.id, 1, { estimateMinutes: 7 * H }, queueCtx()));
+    expect(update.allocation?.pieces).toEqual([
+      piece(MON, '18:00', '24:00'),
+      piece(TUE, '09:00', '10:00'),
+    ]);
   });
 
   it('switching the mode relays it out from its start and records the mode in history', () => {
@@ -844,36 +838,33 @@ describe('overtime — the aggregate (D-01, D-03, AC-04, history)', () => {
     ]);
   });
 
-  it('switching to the clock where it would run past 24:00 is refused', () => {
+  it('switching to the clock where it runs past 24:00 continues on the next working day', () => {
     const x = workAllocation(1, at(MON, '22:00'), 3);
-    const result = changeWorkAllocation([x], x.id, 1, { byClock: true }, queueCtx());
-    expect(Either.isLeft(result)).toBe(true);
+    const update = ok(changeWorkAllocation([x], x.id, 1, { byClock: true }, queueCtx()));
+    expect(update.allocation?.pieces).toEqual([
+      piece(MON, '22:00', '24:00'),
+      piece(TUE, '09:00', '10:00'),
+    ]);
   });
 
-  const brokenRules = (result: Either.Either<unknown, { readonly _tag: string }>) =>
-    Either.isLeft(result) && result.left instanceof AllocationTermsRulesBroken
-      ? result.left.rules
-      : null;
-
-  it('switching to the clock checks midnight from where the layout starts, and stores that start', () => {
+  it('switching to the clock lays out from where the layout starts, and stores that start', () => {
     // X was booked at Mon 20:00 as ordinary work (Tue 09:00–13:00); O came later by the clock,
-    // Mon 18:00–21:00. Switched to the clock, X is laid out from O's end, Mon 21:00: 4 h would
-    // run past 24:00 although 20:00 + 4 h fits.
+    // Mon 18:00–21:00. Switched to the clock, X is laid out from O's end, Mon 21:00: 3 h to 24:00,
+    // the last hour on Tuesday's window.
     const x = workAllocation(1, at(MON, '20:00'), 4);
     const o = workAllocation(2, at(MON, '18:00'), 3, true);
     expect(x.pieces).toEqual([piece(TUE, '09:00', '13:00')]);
-    const refused = changeWorkAllocation([o, x], x.id, 1, { byClock: true }, queueCtx());
-    expect(brokenRules(refused)).toEqual(['ends_after_midnight']);
-    // 2 h fit: Mon 21:00–23:00, stored from 21:00 where its first piece starts.
-    const short = workAllocation(1, at(MON, '20:00'), 2);
-    const update = ok(changeWorkAllocation([o, short], short.id, 1, { byClock: true }, queueCtx()));
+    const update = ok(changeWorkAllocation([o, x], x.id, 1, { byClock: true }, queueCtx()));
     expect(update.allocation).toMatchObject({ startsOn: MON, startsAtMinute: minute('21:00') });
-    expect(update.allocation?.pieces).toEqual([piece(MON, '21:00', '23:00')]);
+    expect(update.allocation?.pieces).toEqual([
+      piece(MON, '21:00', '24:00'),
+      piece(TUE, '09:00', '10:00'),
+    ]);
   });
 
-  it('a by-clock booking that skips a fixed block must still end by 24:00', () => {
-    // F: a closed project's block Mon 20:00–22:00. O Mon 18:00 + 5 h fits by its terms (23:00),
-    // but laid out around F it would run 18–20, 22–24 and on into Tuesday.
+  it('a by-clock booking that skips a fixed block goes on past 24:00 over the window', () => {
+    // F: a closed project's block Mon 20:00–22:00. O Mon 18:00 + 5 h laid out around F runs
+    // 18–20, 22–24 and its last hour on Tuesday's window.
     const closed = ProjectId.make(uuid(502));
     const f = new WorkAllocation({
       ...workAllocation(3, at(MON, '20:00'), 2, true),
@@ -894,9 +885,15 @@ describe('overtime — the aggregate (D-01, D-03, AC-04, history)', () => {
         },
         ctx(),
       );
-    expect(brokenRules(create(5))).toEqual(['ends_after_midnight']);
-    // 4 h end at 24:00 around F: saved.
-    expect(Either.isRight(create(4))).toBe(true);
+    const update = ok(create(5));
+    const pieces = update.writes
+      .flatMap((w) => (w.after?.kind === 'work' && w.after.id !== f.id ? w.after.pieces : []))
+      .map((p) => [p.date, p.startsAtMinute, p.endsAtMinute]);
+    expect(pieces).toEqual([
+      [MON, minute('18:00'), minute('20:00')],
+      [MON, minute('22:00'), minute('24:00')],
+      [TUE, minute('09:00'), minute('10:00')],
+    ]);
   });
 });
 
@@ -924,12 +921,11 @@ describe('overtime — gestures keep the mode (AC-11)', () => {
     });
     expect(bySpan(SAT, '10:00')).toMatchObject({ end: at(SAT, '13:00') });
     expect(bySpan(MON, '17:00')).toMatchObject({ steps: -1, end: at(MON, '20:00') });
-    // Past 24:00 is not reachable (D-03): the last start of a day is 21:00.
-    expect(bySpan(TUE, '21:00')).toBeDefined();
-    expect(bySpan(TUE, '22:00')).toBeUndefined();
+    // No midnight limit (D-07): a late start runs on into the next working window.
+    expect(bySpan(TUE, '22:00')).toMatchObject({ end: at(WED, '10:00'), refusal: null });
   });
 
-  it('numbers by-clock move steps without holes where past-24:00 starts are dropped', () => {
+  it('numbers by-clock move steps through every hour of the day, past 21:00 too', () => {
     const o = workAllocation(2, at(MON, '18:00'), 3, true);
     const steps = workGestureOutcomes({
       queue: [o],
@@ -944,13 +940,14 @@ describe('overtime — gestures keep the mode (AC-11)', () => {
     const later = numbers.filter((n) => n > 0);
     expect(earlier).toEqual(earlier.map((_, i) => i - earlier.length));
     expect(later).toEqual(later.map((_, i) => i + 1));
-    // From Mon 21:00 (+3) one more step reaches Tue 00:00: 22:00 and 23:00 are dropped.
+    // From Mon 21:00 (+3) the next steps are 22:00, 23:00 and Tue 00:00 (D-07).
     const step = (n: number) => steps.find((s) => s.steps === n)?.start;
     expect(step(3)).toEqual(at(MON, '21:00'));
-    expect(step(4)).toEqual(at(TUE, '00:00'));
+    expect(step(4)).toEqual(at(MON, '22:00'));
+    expect(step(6)).toEqual(at(TUE, '00:00'));
   });
 
-  it('resizing a by-clock bar steps its end by the clock up to 24:00', () => {
+  it('resizing a by-clock bar steps its end by the clock, then over later working windows', () => {
     const o = workAllocation(2, at(MON, '18:00'), 3, true);
     const steps = workGestureOutcomes({
       queue: [o],
@@ -960,12 +957,13 @@ describe('overtime — gestures keep the mode (AC-11)', () => {
       window,
       ctx: queueCtx(),
     });
-    expect(steps.map((s) => [s.steps, s.estimateMinutes, s.end])).toEqual([
+    expect(steps.slice(0, 6).map((s) => [s.steps, s.estimateMinutes, s.end])).toEqual([
       [-2, 1 * H, at(MON, '19:00')],
       [-1, 2 * H, at(MON, '20:00')],
       [1, 4 * H, at(MON, '22:00')],
       [2, 5 * H, at(MON, '23:00')],
       [3, 6 * H, at(MON, '24:00')],
+      [4, 7 * H, at(TUE, '10:00')],
     ]);
   });
 

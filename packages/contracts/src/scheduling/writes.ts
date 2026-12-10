@@ -85,8 +85,11 @@ export const AllocationTerms = strict(
     estimateMinutes: EstimateMinutes,
     title: Schema.optional(AllocationTitle),
     /**
-     * Overtime D-01: laid out by the clock — the start day is open 00:00–24:00 (not on leave) and
-     * the allocation must end by 24:00 of it (`ends_after_midnight`). Left out = ordinary work.
+     * Overtime D-01, D-07: laid out by the clock — the start day is open 00:00–24:00 (not on leave)
+     * and whatever runs past 24:00 goes on over the working window of the next working days.
+     * Left out = by the clock (D-07, OpenAPI `default: true`; the api applies it, so the decoded
+     * body keeps it absent and the client type optional); `false` books ordinary work over the
+     * working window.
      */
     byClock: Schema.optional(Schema.Boolean),
     confirmPast: Schema.optional(Schema.Boolean),
@@ -204,9 +207,7 @@ export type AllocationRemovalResultEncoded = typeof AllocationRemovalResult.Enco
  * open at the start). There is no past rule any more: the past is confirmed, not refused (D-09).
  * `estimate_not_positive`, `title_blank` and `title_too_long` are refused by the body schemas
  * first and reach a client only from the import (T11); `work_on_leave_project`: work booked on a
- * leave-type project; `end_date_on_work`: an end date sent for work, whose end is computed;
- * `ends_after_midnight`: a by-clock allocation that would run past 24:00 of its start day
- * (overtime D-03, AC-04).
+ * leave-type project; `end_date_on_work`: an end date sent for work, whose end is computed.
  */
 export const AllocationTermsRule = Schema.Literal(
   'start_off_quarter_hour',
@@ -218,8 +219,6 @@ export const AllocationTermsRule = Schema.Literal(
   'title_too_long',
   'work_on_leave_project',
   'end_date_on_work',
-  // overtime D-03, AC-04: a by-clock allocation must end by 24:00 of its start day
-  'ends_after_midnight',
 );
 export type AllocationTermsRule = typeof AllocationTermsRule.Type;
 

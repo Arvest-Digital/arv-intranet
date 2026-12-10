@@ -58,6 +58,7 @@ const create = (input: Partial<AllocationCreateInput> = {}) =>
     startsAtMinute: 9 * H,
     estimateMinutes: FULL_DAY,
     title: null,
+    byClock: false,
     ...input,
   });
 

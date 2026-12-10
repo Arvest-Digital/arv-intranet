@@ -19,7 +19,6 @@ import {
   myTimelineHref,
   myTimelineItems,
   outsideParts,
-  outsideWindow,
   parseTimelineParams,
   selectionRange,
   TIMELINE_AXIS,
@@ -259,16 +258,6 @@ describe('a person’s bar scales on the timeline (open questions 4 and 5, 2026-
 
 describe('by the clock on the timeline (overtime D-01, BRIEF «Form», AC-11)', () => {
   const hours = { startMinute: 540, endMinute: 1080 };
-  it('ticks «Any time» for a selection reaching outside the working window or on a day without one', () => {
-    expect(outsideWindow({ startMinute: 600, endMinute: 900 }, hours, false)).toBe(false);
-    expect(outsideWindow({ startMinute: 540, endMinute: 1080 }, hours, false)).toBe(false);
-    expect(outsideWindow({ startMinute: 1080, endMinute: 1260 }, hours, false)).toBe(true);
-    expect(outsideWindow({ startMinute: 480, endMinute: 600 }, hours, false)).toBe(true);
-    // A weekend or a public holiday; an incomplete record has no working time to book by.
-    expect(outsideWindow({ startMinute: 600, endMinute: 840 }, null, false)).toBe(true);
-    expect(outsideWindow({ startMinute: 600, endMinute: 840 }, null, true)).toBe(false);
-  });
-
   it('draws a by-clock span’s start day to 24:00, later days from the working window', () => {
     const axis = { startMinute: 0, endMinute: 1440 };
     const track = () => ({ left: 0, width: 1440 });

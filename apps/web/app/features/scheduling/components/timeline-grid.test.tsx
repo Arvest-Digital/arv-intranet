@@ -722,7 +722,6 @@ describe('selecting a time range on empty space (AC-12)', () => {
     pointer('move', track, xAt(16, 28));
     pointer('up', track, xAt(16, 28));
     expect(onSelect).toHaveBeenCalledWith({
-      byClock: false,
       employeeId: '01933b8e-0000-7000-8000-000000000301',
       projectId: null,
       date: TIMELINE_DAY,
@@ -732,7 +731,7 @@ describe('selecting a time range on empty space (AC-12)', () => {
     expect(track.querySelector('[data-selection]')).toBeNull();
   });
 
-  it('ticks «Any time» for a range reaching into the evening (overtime BRIEF «Form»)', () => {
+  it('hands on a range reaching into the evening as any other (the form ticks «Any time», D-07)', () => {
     const onSelect = vi.fn();
     renderEditor({ onSelect });
     const track = rowOf('Olena Kovalenko').querySelector('[data-track]') as HTMLElement;
@@ -740,7 +739,7 @@ describe('selecting a time range on empty space (AC-12)', () => {
     pointer('move', track, xAt(21));
     pointer('up', track, xAt(21));
     expect(onSelect).toHaveBeenCalledWith(
-      expect.objectContaining({ startMinute: 1080, endMinute: 1260, byClock: true }),
+      expect.objectContaining({ startMinute: 1080, endMinute: 1260 }),
     );
   });
 

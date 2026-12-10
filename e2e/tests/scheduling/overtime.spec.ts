@@ -10,6 +10,7 @@ import { expect, type Locator, type Page, test } from '@playwright/test';
 import { withDb } from '../../db';
 import { clickToOpen, open } from '../identity/session';
 import {
+  addDays,
   BOARD_TABLE,
   DAY_TABLE,
   dayName,
@@ -25,7 +26,8 @@ import {
 // overtime end to end (docs/features/overtime/BRIEF.md): work booked «Any time (outside working
 // hours)» is laid out by the clock on its start day. Covered here: an evening on top of a full day
 // reads Overtime on the day and names it on the week (AC-01); a shifted day by the clock stays
-// within its window and reads 5/8 (AC-02); past 24:00 the form says so before saving (AC-04).
+// within its window and reads 5/8 (AC-02); past 24:00 the rest goes on over the next working
+// day's window (AC-04 as amended by D-07). «Any time» is ticked by default (D-07).
 // Dates follow today (UTC, as the web counts them).
 
 const A = 'Test Resource A';
@@ -76,7 +78,10 @@ function seedPlan(full: boolean) {
   });
 }
 
-/** «New allocation» for A on Beta from Monday at `startsAt` for `estimate` hours, by the clock. */
+/**
+ * «New allocation» for A on Beta from Monday at `startsAt` for `estimate` hours, by the clock: the
+ * form opens with «Any time» ticked (D-07).
+ */
 async function fillByClock(page: Page, startsAt: string, estimate: string): Promise<Locator> {
   const dialog = page.getByRole('dialog', { name: 'New allocation' });
   await clickToOpen(page.getByRole('button', { name: 'New allocation', exact: true }), dialog);
@@ -88,8 +93,6 @@ async function fillByClock(page: Page, startsAt: string, estimate: string): Prom
   await dialog.getByLabel('Start time', { exact: true }).fill(startsAt);
   await dialog.getByLabel('Estimate (hours)', { exact: true }).fill(estimate);
   const box = dialog.getByRole('checkbox', { name: /Any time \(outside working hours\)/ });
-  await expect(box).not.toBeChecked();
-  await box.click();
   await expect(box).toBeChecked();
   return dialog;
 }
@@ -154,14 +157,25 @@ test('a shifted day by the clock, Monday 15:00 + 5h, runs to 20:00 and reads 5/8
   await expect(monday).not.toContainText('Overtime');
 });
 
-test('by the clock past 24:00 the form says «must end by 24:00» before saving and holds the save (AC-04)', async ({
+test('by the clock past 24:00, Monday 22:00 + 3h runs to 24:00 and continues Tuesday 09:00–10:00 (AC-04, D-07)', async ({
   page,
   baseURL,
 }) => {
   await signIn(page, baseURL, await seedPlan(false));
   await open(page, DAY_VIEW);
 
+  const tuesday = addDays(nextMonday, 1);
   const dialog = await fillByClock(page, '22:00', '3');
-  await expect(dialog.getByText(/must end by 24:00/)).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Create allocation' })).toBeDisabled();
+  await expect(dialog.locator('[data-end-preview]')).toContainText('Ends Tue 10:00 (');
+  await expect(dialog.getByRole('button', { name: 'Create allocation' })).toBeEnabled();
+  await create(page, dialog);
+
+  await expect(
+    page
+      .getByRole('button', {
+        name: `${BETA} 3h estimate, ${spanName(nextMonday, 22 * H, tuesday, 10 * H)}, booked by the clock. Open details`,
+      })
+      .first(),
+  ).toBeVisible();
+  await expect(dayState(page, A, tuesday)).toContainText('1/8');
 });

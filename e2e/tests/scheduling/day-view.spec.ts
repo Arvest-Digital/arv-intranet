@@ -17,6 +17,7 @@ import { clickToOpen, open } from '../identity/session';
 import {
   addDays,
   BOARD_TABLE,
+  bookOrdinary,
   DAY_TABLE,
   dayName,
   effortSeed,
@@ -297,6 +298,7 @@ test('a planner books selected days over booked time: no overbooking question, t
   await expect(dialog.getByLabel('Estimate (hours)', { exact: true })).toHaveValue('16');
   await dialog.getByLabel('Project').click();
   await page.getByRole('option', { name: 'Test Project Beta' }).click();
+  await bookOrdinary(dialog);
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
 
   // Saved with no overbooking question (AC-18): Alpha's Wednesday part moved behind Beta, which
@@ -380,6 +382,7 @@ test('a planner selects days to open the allocation form filled in, and saves it
   await expect(dialog.getByLabel('Estimate (hours)', { exact: true })).toHaveValue('24');
   await dialog.getByLabel('Project').click();
   await page.getByRole('option', { name: 'Test Project Beta' }).click();
+  await bookOrdinary(dialog);
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
 
   // Saved: the form shows where it runs, and the bar sits on C's Beta row: 24 h over 09:00–18:00

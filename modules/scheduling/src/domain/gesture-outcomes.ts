@@ -40,8 +40,8 @@ import {
  * - By the clock (overtime AC-11): a by-clock allocation keeps its mode, and its steps are of clock
  *   time on the days a by-clock start can take (any day but leave): a move steps through every hour
  *   or quarter of those days (`week`: one such day), previewing the clock layout; a resize steps its
- *   end through the start day by the clock, then the working time of later days. Positions the save
- *   refuses as past 24:00 (D-03) are not reachable, and the steps are numbered without them. An
+ *   end through the start day by the clock, then the working time of later days. There is no
+ *   midnight limit (D-07): what runs past 24:00 goes on over the next working days' window. An
  *   ordinary allocation still steps by working time: moved into the evening it snaps to the next
  *   working time, as before.
  * - Leave (D-11, AC-20) steps by whole working days on every scale (the person's weekdays minus
@@ -227,22 +227,18 @@ const signedMinutes = (a: Instant, b: Instant, calendar: WorkCalendar): number =
 const moveStarts = (input: WorkGestureInput, calendar: WorkCalendar): Instant[] => {
   const { allocation, scale, window } = input;
   const start = startOf(allocation);
-  if (allocation.byClock) {
-    // Every listed by-clock position ends by 24:00 of its start day (the save refuses the rest,
-    // D-03), so only a start inside the window shows in it: no reach back.
-    const days = slotsOf(calendar, window.from, window.to, () => true);
-    const raw =
-      scale === 'week'
-        ? byWorkingDays(days, start.minute)
-        : byWorkingMinutes(days, start, SCALE_MINUTES[scale], false);
-    return raw.map((at) => ({ date: at.date, minute: onGrid(at.minute) }));
-  }
   // A bar that starts before the window still shows while its end is in it: reach back its length.
+  // By the clock every non-leave day is open whole (no midnight limit, D-07), so the same applies.
   const length = Math.max(
     0,
     Math.round((Date.parse(endOf(allocation).date) - Date.parse(start.date)) / 86_400_000),
   );
-  const slots = slotsOf(calendar, addDays(window.from, -(2 * length + 7)), window.to);
+  const slots = slotsOf(
+    calendar,
+    addDays(window.from, -(2 * length + 7)),
+    window.to,
+    () => allocation.byClock,
+  );
   const raw =
     scale === 'week'
       ? byWorkingDays(slots, start.minute)
@@ -365,8 +361,8 @@ export const workGestureOutcomes = (input: WorkGestureInput): ReadonlyArray<Gest
     const error = result.left;
     // The allocation's own version is sent, so it never conflicts.
     if (error._tag === 'AllocationVersionConflict') throw error;
-    // Grid and estimate rules cannot break on a listed position; the midnight rule (D-03) can,
-    // and such a position is not reachable (dropped, the rest numbered again).
+    // Grid and estimate rules cannot break on a listed position; any other rule the save could
+    // answer makes the position unreachable (dropped, the rest numbered again).
     return isGestureRefusal(error)
       ? refused(n, aimed.start, aimed.end, aimed.estimateMinutes, error)
       : null;
@@ -425,8 +421,7 @@ export const workGestureOutcomes = (input: WorkGestureInput): ReadonlyArray<Gest
 
 /**
  * `steps` (in step order) numbered again from the current position: a position the save refuses
- * as unreachable (a by-clock move past 24:00, D-03) leaves no hole, so one key press is always one
- * listed position (AC-11, AC-19).
+ * as unreachable leaves no hole, so one key press is always one listed position (AC-11, AC-19).
  */
 const renumbered = (steps: ReadonlyArray<GestureStep>): GestureStep[] => {
   const earlier = steps.filter((s) => s.steps < 0).length;

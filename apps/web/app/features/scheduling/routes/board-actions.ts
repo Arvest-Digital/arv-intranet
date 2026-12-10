@@ -191,15 +191,7 @@ async function layoutPreview(
     });
   }
   if (answer.status === 401) throw await refusalResponse(answer, request);
-  // Past 24:00 by the clock (overtime AC-04): the form says so before saving.
-  const refused = allocationFailure(answer, { work: true });
-  return previewAnswer(
-    !refused.ok &&
-      refused.kind === 'invalid' &&
-      refused.fieldErrors.estimate?.includes(ALLOCATION_MESSAGE.byClockEnd)
-      ? { ok: false, endsAfterMidnight: true }
-      : { ok: false },
-  );
+  return previewAnswer({ ok: false });
 }
 
 /**
@@ -241,7 +233,9 @@ export async function action({ request, context }: Route.ActionArgs) {
       employeeId,
       projectId,
       ...terms,
-      ...(byClock ? { byClock: true } : {}),
+      // Sent as the form says: unticked is ordinary work, since the api books by the clock when
+      // it is left out (overtime D-07).
+      ...(byClock === undefined ? {} : { byClock }),
       ...(title === null ? {} : { title }),
       ...(confirm ? { confirmPast: true } : {}),
     });

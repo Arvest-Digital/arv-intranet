@@ -18,8 +18,9 @@ import {
  * (`byClock`) takes its start day whole, 00:00–24:00, from its start, ignoring the working window,
  * on any day but leave (`isOpenByClock`). Every later day it reaches is the ordinary working window.
  * A start day that is not open (leave, outside the employment) lays it out like ordinary work from
- * the next working time. That one rule covers a booking (which must end by 24:00, D-03,
- * `fitsBeforeMidnight`) and a ripple that pushes it into the evening (D-02).
+ * the next working time. That one rule covers a booking and a ripple that pushes it into the
+ * evening (D-02): whatever runs past 24:00 goes on over the window of the next working days (D-07,
+ * no midnight limit).
  */
 
 /** A point in time: a business date and minutes from midnight, 0–1440 (1440 = 24:00). */
@@ -140,15 +141,6 @@ export const layout = (
   }
   return { pieces, end, overflowMinutes: remaining };
 };
-
-/**
- * Whether a by-clock allocation from `start` with `estimateMinutes` ends by 24:00 of its start day
- * (overtime D-03, AC-04): the save refuses one that does not (`ends_after_midnight`). Calendar-free,
- * so a form can say so before saving; the save asks only when the start day is open by the clock
- * (`isOpenByClock`), since on any other day the estimate is laid out like ordinary work.
- */
-export const fitsBeforeMidnight = (start: Instant, estimateMinutes: number): boolean =>
-  start.minute + estimateMinutes <= MINUTES_PER_DAY;
 
 /** The D-17 limits a piece can run past; null means no limit. Both dates are the last allowed. */
 export interface Limits {

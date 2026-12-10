@@ -21,6 +21,7 @@ import { type TestDb, withDb } from '../../db';
 import { clickToOpen, open } from '../identity/session';
 import {
   addDays,
+  bookOrdinary,
   effortSeed,
   escapeRe,
   expectNoAxeViolations,
@@ -219,6 +220,7 @@ test('an employee creates work only on a member project, moves it with M, change
   await form.getByLabel('Start time', { exact: true }).fill('09:00');
   await form.getByLabel('Estimate (hours)', { exact: true }).fill('4');
   await form.getByLabel('Title').fill('Review');
+  await bookOrdinary(form);
   await form.getByRole('button', { name: 'Create allocation' }).click();
   await expect(page.getByRole('dialog', { name: 'Allocation created' })).toBeVisible();
   await page.getByRole('button', { name: 'Done' }).click();

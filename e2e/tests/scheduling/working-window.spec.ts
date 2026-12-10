@@ -12,6 +12,7 @@ import { clickToOpen, open } from '../identity/session';
 import {
   addDays,
   BOARD_TABLE,
+  bookOrdinary,
   DAY_TABLE,
   dayName,
   effortSeed,
@@ -134,6 +135,7 @@ test('Monday 09:00 + 10 h fills Monday to 18:00 and ends Tuesday 10:00; Monday r
   await dialog.getByLabel('Start date', { exact: true }).fill(nextMonday);
   await dialog.getByLabel('Start time', { exact: true }).fill('09:00');
   await dialog.getByLabel('Estimate (hours)', { exact: true }).fill('10');
+  await bookOrdinary(dialog);
   // The end the form computes before saving: the window runs to 18:00.
   await expect(dialog.locator('[data-end-preview]')).toContainText('Ends Tue 10:00');
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
@@ -264,6 +266,7 @@ test('selecting 09:00–18:00 on the timeline offers 9 h, which lays out as exac
   await expect(dialog.getByLabel('Estimate (hours)', { exact: true })).toHaveValue('9');
   await dialog.getByLabel('Project').click();
   await page.getByRole('option', { name: ALPHA }).click();
+  await bookOrdinary(dialog);
   await expect(dialog.locator('[data-end-preview]')).toContainText('Ends Tue 18:00');
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
   await expect(page.getByRole('dialog', { name: 'Allocation created' })).toBeVisible();

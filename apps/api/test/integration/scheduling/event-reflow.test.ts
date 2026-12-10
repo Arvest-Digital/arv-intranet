@@ -145,6 +145,7 @@ type Setup = Awaited<ReturnType<typeof setup>>;
 
 const create = async (s: Setup, terms: Record<string, unknown>) => {
   const res = await send('POST', '/scheduling/allocations', s.tokens.planner, {
+    byClock: false,
     startsAtMinute: 9 * H,
     confirmPast: true,
     ...terms,

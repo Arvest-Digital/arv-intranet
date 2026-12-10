@@ -94,7 +94,8 @@ const LayoutPreviewTerms = {
   estimateMinutes: Schema.NumberFromString.pipe(Schema.compose(EstimateMinutes)),
   /**
    * Overtime D-01: preview the layout by the clock (`true`) or over the working window (`false`).
-   * Left out: a create previews ordinary work, a change keeps the allocation's mode.
+   * Left out: a create previews by the clock (D-07, as the create defaults), a change keeps the
+   * allocation's mode.
    */
   byClock: Schema.optional(Schema.transformLiterals(['true', true], ['false', false])),
 };

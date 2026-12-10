@@ -194,18 +194,6 @@ describe('AllocationTermsRulesBroken (schedule-effort-allocations ADR-0001)', ()
     });
   });
 
-  it('refuses a by-clock allocation past 24:00 under invalid_allocation (overtime AC-04)', () => {
-    expect(
-      answer(
-        new AllocationTermsRulesBroken({ rules: ['ends_after_midnight'], lastBookableDate: null }),
-      ),
-    ).toMatchObject({
-      code: 'scheduling.invalid_allocation',
-      message: 'An allocation booked by the clock must end by 24:00',
-      details: { rules: ['ends_after_midnight'] },
-    });
-  });
-
   it('answers a start outside the employment period with the last bookable date', () => {
     expect(
       answer(

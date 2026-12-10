@@ -67,6 +67,7 @@ const seedWork = async () =>
         // Two full days of the 09:00–18:00 window.
         estimateMinutes: 18 * H,
         title: null,
+        byClock: false,
       }),
     ),
   ).stored.allocation;

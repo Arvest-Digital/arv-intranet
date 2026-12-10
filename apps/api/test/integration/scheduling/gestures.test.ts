@@ -102,6 +102,7 @@ const setup = async () => {
   });
   const create = async (startsOn: string) => {
     const res = await send('POST', '/scheduling/allocations', s.planner, {
+      byClock: false,
       employeeId: s.ann,
       projectId: s.atlas,
       startsOn,

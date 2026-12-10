@@ -181,7 +181,7 @@ describe('AllocationDialog: create (schedule-effort-allocations D-01)', () => {
       startsAt: '10:00',
       estimate: '20',
       title: 'Login page',
-      byClock: 'false',
+      byClock: 'true',
     });
   });
 
@@ -325,7 +325,7 @@ describe('AllocationDialog: the end before saving (AC-01; open question 13)', ()
       startsOn: W48,
       startsAtMinute: '600',
       estimateMinutes: '1200',
-      byClock: 'false',
+      byClock: 'true',
     });
     // Nothing was saved.
     expect(forms).toHaveLength(0);
@@ -391,7 +391,7 @@ describe('AllocationDialog: any time, by the clock (overtime D-01, AC-02, AC-04)
   const byClockBox = (dialog: HTMLElement) =>
     within(dialog).getByRole('checkbox', { name: /Any time \(outside working hours\)/ });
 
-  it('opens unticked, and previews and saves the shifted day by the clock once ticked (AC-02)', async () => {
+  it('opens ticked by default and previews and saves the shifted day by the clock (AC-02, D-07)', async () => {
     const asked = stubPreview({
       ok: true,
       endsOn: W48,
@@ -406,13 +406,11 @@ describe('AllocationDialog: any time, by the clock (overtime D-01, AC-02, AC-04)
     const user = userEvent.setup();
     const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
     const box = byClockBox(dialog);
-    expect(box.getAttribute('aria-checked')).toBe('false');
+    expect(box.getAttribute('aria-checked')).toBe('true');
     await user.click(within(dialog).getByLabelText('Project'));
     await user.click(await screen.findByRole('option', { name: 'Atlas CRM' }));
     await user.type(within(dialog).getByLabelText('Start time'), '15:00');
     await user.type(within(dialog).getByLabelText('Estimate (hours)'), '5');
-    await user.click(box);
-    expect(box.getAttribute('aria-checked')).toBe('true');
     expect(within(dialog).getByText(/laid out by the clock from the start/)).toBeTruthy();
 
     await waitFor(() =>
@@ -433,8 +431,14 @@ describe('AllocationDialog: any time, by the clock (overtime D-01, AC-02, AC-04)
     });
   });
 
-  it('says «must end by 24:00» before saving and holds the save back (AC-04)', async () => {
-    stubPreview({ ok: false, endsAfterMidnight: true });
+  it('opens a selection ticked and lets a by-clock save run past 24:00 (AC-04, D-07)', async () => {
+    stubPreview({
+      ok: true,
+      endsOn: '2026-11-24',
+      endsAtMinute: 600,
+      shifted: [],
+      touchesPast: false,
+    });
     const { forms } = renderDialog(
       {
         mode: 'create',
@@ -444,26 +448,44 @@ describe('AllocationDialog: any time, by the clock (overtime D-01, AC-02, AC-04)
         projectId: ATLAS.id,
         startsAtMinute: 22 * 60,
         estimateMinutes: 3 * 60,
-        byClock: true,
+        fromSelection: true,
       },
-      [],
+      [{ ok: true, intent: 'create', allocationId: 'a-new' }],
     );
     const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
     expect(byClockBox(dialog).getAttribute('aria-checked')).toBe('true');
     await waitFor(() =>
-      expect(within(dialog).getByText(ALLOCATION_MESSAGE.byClockEnd)).toBeTruthy(),
+      expect(dialog.querySelector('[data-end-preview]')?.textContent).toContain('10:00'),
     );
     const save = within(dialog).getByRole('button', { name: 'Create allocation' });
-    expect(save.hasAttribute('disabled')).toBe(true);
-    expect(within(dialog).getByLabelText('Estimate (hours)').getAttribute('aria-invalid')).toBe(
-      'true',
-    );
-    // Unticked, the same terms are ordinary work again: nothing is held back.
-    const user = userEvent.setup();
-    await user.click(byClockBox(dialog));
-    expect(within(dialog).queryByText(ALLOCATION_MESSAGE.byClockEnd)).toBeNull();
     expect(save.hasAttribute('disabled')).toBe(false);
-    expect(forms).toHaveLength(0);
+    const user = userEvent.setup();
+    await user.click(save);
+    await waitFor(() => expect(forms).toHaveLength(1));
+    expect(Object.fromEntries(forms[0]!)).toMatchObject({ intent: 'create', byClock: 'true' });
+  });
+
+  it('sends byClock false once «Any time» is unticked', async () => {
+    stubPreview({ ok: false });
+    const { forms } = renderDialog(
+      {
+        mode: 'create',
+        employeeId: OLENA.id,
+        startsOn: W48,
+        endsOn: null,
+        projectId: ATLAS.id,
+        startsAtMinute: 9 * 60,
+        estimateMinutes: 2 * 60,
+      },
+      [{ ok: true, intent: 'create', allocationId: 'a-new' }],
+    );
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
+    await user.click(byClockBox(dialog));
+    expect(byClockBox(dialog).getAttribute('aria-checked')).toBe('false');
+    await user.click(within(dialog).getByRole('button', { name: 'Create allocation' }));
+    await waitFor(() => expect(forms).toHaveLength(1));
+    expect(Object.fromEntries(forms[0]!)).toMatchObject({ intent: 'create', byClock: 'false' });
   });
 
   it('opens an allocation booked by the clock ticked, and sends its mode on save', async () => {

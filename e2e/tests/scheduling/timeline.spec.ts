@@ -14,6 +14,7 @@ import { withDb } from '../../db';
 import { clickToOpen, open } from '../identity/session';
 import {
   addDays,
+  bookOrdinary,
   DAY_TABLE,
   dayName,
   effortSeed,
@@ -320,6 +321,7 @@ test('a planner selects a time range in a project row to open the form filled in
   await expect(dialog.getByLabel('Start date', { exact: true })).toHaveValue(nextTuesday);
   await expect(dialog.getByLabel('Start time', { exact: true })).toHaveValue('14:00');
   await expect(dialog.getByLabel('Estimate (hours)', { exact: true })).toHaveValue('2');
+  await bookOrdinary(dialog);
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
 
   // Saved with no question; the new block sits on A's Alpha row at its time.

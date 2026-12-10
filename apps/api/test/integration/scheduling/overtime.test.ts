@@ -3,11 +3,9 @@ import {
   AllocationDetail,
   AllocationHistoryPage,
   AllocationSaveResult,
-  AllocationTermsRuleViolations,
   DayViewByPerson,
   LayoutPreview,
 } from '@arv/contracts/scheduling';
-import { ApiErrorBody } from '@arv/contracts/shared';
 import {
   makeAccessRole,
   makeEmployeeRecord,
@@ -27,10 +25,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { api, resetDb, withDb } from '../../helpers';
 
 /**
- * Overtime — booking by the clock over HTTP (docs/features/overtime/BRIEF.md D-01–D-06, AC-01–AC-05,
+ * Overtime — booking by the clock over HTTP (docs/features/overtime/BRIEF.md D-01–D-07, AC-01–AC-05,
  * AC-12) through the real Worker and Postgres: the `byClock` field on create and change, the
- * `by_clock` column read back into bars, details and history, the midnight refusal, the queue push
- * and the employee's own schedule. Domain cases are in `modules/scheduling/src/domain/overtime.test.ts`.
+ * `by_clock` column read back into bars, details and history, the create default (D-07), work past
+ * 24:00 going on over the next working day (D-07), the queue push and the employee's own schedule. Domain cases are in `modules/scheduling/src/domain/overtime.test.ts`.
  */
 
 beforeEach(resetDb);
@@ -122,6 +120,8 @@ const terms = (s: Setup, overrides: Record<string, unknown> = {}) => ({
   startsOn: MON,
   startsAtMinute: 9 * H,
   estimateMinutes: DAY,
+  // Ordinary unless a test says otherwise: a create without a mode is by the clock (D-07).
+  byClock: false,
   ...overrides,
 });
 
@@ -237,18 +237,8 @@ describe('POST /scheduling/allocations by the clock (overtime AC-01–AC-04)', (
     expect(onLeave).toMatchObject({ pieces: [piece(THU, 9 * H, 13 * H)] });
   });
 
-  it('refuses a by-clock booking past 24:00 with «must end by 24:00», the preview too (AC-04)', async () => {
+  it('runs a by-clock booking past 24:00 on over the next working window, the preview too (AC-04, D-07)', async () => {
     const s = await setup();
-    const late = { startsAtMinute: 22 * H, estimateMinutes: 3 * H, byClock: true };
-    const res = await create(s, late);
-    expect(res.status).toBe(400);
-    const { error } = await body(ApiErrorBody, res);
-    expect(error).toMatchObject({ code: 'scheduling.invalid_allocation' });
-    expect(error.message).toContain('must end by 24:00');
-    expect(Schema.decodeUnknownSync(AllocationTermsRuleViolations)(error.details)).toEqual({
-      rules: ['ends_after_midnight'],
-    });
-
     const query = new URLSearchParams({
       employeeId: s.olena.id,
       projectId: s.atlas.id,
@@ -258,17 +248,52 @@ describe('POST /scheduling/allocations by the clock (overtime AC-01–AC-04)', (
       byClock: 'true',
     });
     const preview = await send('GET', `/scheduling/layout-preview?${query}`, s.plannerToken);
-    expect(preview.status).toBe(400);
-    expect((await body(ApiErrorBody, preview)).error.details).toEqual({
-      rules: ['ends_after_midnight'],
+    expect(preview.status, await preview.clone().text()).toBe(200);
+    expect(await body(LayoutPreview, preview)).toMatchObject({
+      endsAt: { date: TUE, minute: 10 * H },
     });
 
-    query.set('startsAtMinute', String(18 * H));
-    const fits = await send('GET', `/scheduling/layout-preview?${query}`, s.plannerToken);
-    expect(fits.status, await fits.clone().text()).toBe(200);
-    expect(await body(LayoutPreview, fits)).toMatchObject({
-      endsAt: { date: MON, minute: 21 * H },
+    const late = await created(s, {
+      startsAtMinute: 22 * H,
+      estimateMinutes: 3 * H,
+      byClock: true,
     });
+    expect(late).toMatchObject({
+      byClock: true,
+      pieces: [piece(MON, 22 * H, 24 * H), piece(TUE, 9 * H, 10 * H)],
+    });
+  });
+
+  it('books Mon 09:00 + 20 h by the clock: Mon 09:00–24:00, then Tue 09:00–14:00 (D-07)', async () => {
+    const s = await setup();
+    const long = await created(s, { estimateMinutes: 20 * H, byClock: true });
+    expect(long).toMatchObject({
+      endsAt: { date: TUE, minute: 14 * H },
+      pieces: [piece(MON, 9 * H, 24 * H), piece(TUE, 9 * H, 14 * H)],
+    });
+  });
+
+  it('books and previews a create without byClock by the clock (D-07)', async () => {
+    const s = await setup();
+    const query = new URLSearchParams({
+      employeeId: s.olena.id,
+      projectId: s.atlas.id,
+      startsOn: MON,
+      startsAtMinute: String(15 * H),
+      estimateMinutes: String(5 * H),
+    });
+    const preview = await send('GET', `/scheduling/layout-preview?${query}`, s.plannerToken);
+    expect(preview.status, await preview.clone().text()).toBe(200);
+    expect(await body(LayoutPreview, preview)).toMatchObject({
+      endsAt: { date: MON, minute: 20 * H },
+    });
+    const o = await created(s, {
+      startsAtMinute: 15 * H,
+      estimateMinutes: 5 * H,
+      byClock: undefined,
+    });
+    expect(o).toMatchObject({ byClock: true, pieces: [piece(MON, 15 * H, 20 * H)] });
+    expect(await byClockColumn(o.id)).toBe(true);
   });
 });
 
@@ -345,13 +370,18 @@ describe('own schedule by the clock (overtime AC-12)', () => {
       pieces: [piece(TUE, 19 * H, 22 * H)],
     });
 
-    const refused = await send('PATCH', `/scheduling/allocations/${o.id}`, s.ownerToken, {
+    // Past 24:00 the rest goes on over Wednesday's window (D-07).
+    const late = await send('PATCH', `/scheduling/allocations/${o.id}`, s.ownerToken, {
       version: 2,
       startsAtMinute: 23 * H,
     });
-    expect(refused.status).toBe(400);
+    expect(late.status, await late.clone().text()).toBe(200);
+    expect((await body(AllocationSaveResult, late)).allocation).toMatchObject({
+      byClock: true,
+      pieces: [piece(TUE, 23 * H, 24 * H), piece(WED, 9 * H, 11 * H)],
+    });
 
-    const removed = await send('DELETE', `/scheduling/allocations/${o.id}?version=2`, s.ownerToken);
+    const removed = await send('DELETE', `/scheduling/allocations/${o.id}?version=3`, s.ownerToken);
     expect(removed.status, await removed.clone().text()).toBe(200);
   });
 });

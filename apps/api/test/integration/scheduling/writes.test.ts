@@ -162,6 +162,8 @@ type Setup = Awaited<ReturnType<typeof setup>>;
 
 /** Ann on Atlas, a full day (9 h) from Monday 09:00. */
 const terms = (s: Setup, overrides: Record<string, unknown> = {}) => ({
+  // Ordinary work: a create without a mode is by the clock (overtime D-07).
+  byClock: false,
   employeeId: s.ann.id,
   projectId: s.atlas.id,
   startsOn: MON,

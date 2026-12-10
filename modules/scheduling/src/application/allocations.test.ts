@@ -77,6 +77,7 @@ const create = (input: Partial<AllocationCreateInput> = {}) =>
     startsAtMinute: 9 * H,
     estimateMinutes: FULL_DAY,
     title: null,
+    byClock: false,
     ...input,
   });
 
@@ -592,30 +593,27 @@ describe('by the clock (overtime D-01–D-03, D-06)', () => {
     expect(holiday.pieces).toEqual([day(THU, 10 * H, 14 * H)]);
   });
 
-  it('refuses a by-clock save past 24:00, the preview too; nothing written (AC-04)', async () => {
-    const refusal = new AllocationTermsRulesBroken({
-      rules: ['ends_after_midnight'],
-      lastBookableDate: null,
-    });
+  it('runs a by-clock save past 24:00 on into the next working day, the preview too (AC-04, D-07)', async () => {
     const late = { startsAtMinute: 22 * H, estimateMinutes: 3 * H, byClock: true };
-    expect(left(await run(create(late)))).toEqual(refusal);
-    expect(
-      left(await run(previewLayout({ employeeId: ann, projectId: atlas, startsOn: MON, ...late }))),
-    ).toEqual(refusal);
-    expect(fakes.effortAllocations()).toEqual([]);
-    // Ordinary work at the same start carries over to the next working day.
     const preview = right(
-      await run(
-        previewLayout({
-          employeeId: ann,
-          projectId: atlas,
-          startsOn: MON,
-          startsAtMinute: 22 * H,
-          estimateMinutes: 3 * H,
-        }),
-      ),
+      await run(previewLayout({ employeeId: ann, projectId: atlas, startsOn: MON, ...late })),
     );
-    expect(preview.end).toEqual({ date: TUE, minute: 12 * H });
+    expect(preview.end).toEqual({ date: TUE, minute: 10 * H });
+    const saved = await created(late);
+    expect(saved.pieces).toEqual([day(MON, 22 * H, 24 * H), day(TUE, 9 * H, 10 * H)]);
+  });
+
+  it('books and previews a create without a mode by the clock (D-07)', async () => {
+    const terms = { startsOn: MON, startsAtMinute: 15 * H, estimateMinutes: 5 * H };
+    const preview = right(
+      await run(previewLayout({ employeeId: ann, projectId: atlas, ...terms })),
+    );
+    expect(preview.end).toEqual({ date: MON, minute: 20 * H });
+    const saved = right(
+      await run(createAllocation({ employeeId: ann, projectId: atlas, title: null, ...terms })),
+    ).stored.allocation as WorkAllocation;
+    expect(saved.byClock).toBe(true);
+    expect(saved.pieces).toEqual([day(MON, 15 * H, 20 * H)]);
   });
 
   it('pushes a by-clock allocation by the clock from its new start (AC-05)', async () => {

@@ -100,6 +100,7 @@ const setup = async () => {
   });
   const create = async (startsOn: string) => {
     const res = await send('POST', '/scheduling/allocations', s.planner, {
+      byClock: false,
       employeeId: s.ann,
       projectId: s.atlas,
       startsOn,
@@ -142,6 +143,8 @@ describe('GET /scheduling/layout-preview', () => {
       startsOn: WED,
       startsAtMinute: String(10 * H),
       estimateMinutes: String(20 * H),
+      // Ordinary work: a create without a mode previews by the clock (overtime D-07).
+      byClock: 'false',
     });
     expect(res.status, await res.clone().text()).toBe(200);
     const preview = await body(LayoutPreview, res);

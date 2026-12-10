@@ -11,6 +11,7 @@ import { withDb } from '../../db';
 import { clickToOpen, open } from '../identity/session';
 import {
   addDays,
+  bookOrdinary,
   dayName,
   daySpanName,
   effortSeed,
@@ -486,6 +487,7 @@ test('a planner books Monday 10:00 + 20 h and sees it end Wednesday 12:00, with 
     estimate: '20',
     title: 'Discovery workshop',
   });
+  await bookOrdinary(dialog);
   // The form shows the computed end before saving (AC-01; open question 13, T27).
   await expect(dialog.locator('[data-end-preview]')).toContainText('Ends Wed 12:00');
   await expect(dialog.locator('[data-end-preview]')).toContainText('Nothing else moves.');
@@ -538,6 +540,7 @@ test('booking inside an allocation splits it around the new one, with no overboo
 
   const dialog = await newAllocation(page, BETA);
   await fillTerms(dialog, { startsOn: nextTuesday, time: '09:00', estimate: '9' });
+  await bookOrdinary(dialog);
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
   const saved = page.getByRole('dialog', { name: 'Allocation created' });
   await expect(saved).toBeVisible();

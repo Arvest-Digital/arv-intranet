@@ -200,3 +200,13 @@ export const savedNotice = (page: Page) =>
 /** Switches the board or the own schedule between «Days» and «Weeks». */
 export const zoomTo = (page: Page, level: 'Days' | 'Weeks') =>
   page.getByRole('navigation', { name: 'Zoom level' }).getByRole('link', { name: level }).click();
+
+/**
+ * Unticks «Any time (outside working hours)» in the allocation form: new work is booked by the
+ * clock by default (overtime D-07), so a test about the working window books it as ordinary work.
+ */
+export async function bookOrdinary(form: Locator) {
+  const box = form.getByRole('checkbox', { name: /Any time \(outside working hours\)/ });
+  await box.click();
+  await expect(box).not.toBeChecked();
+}
