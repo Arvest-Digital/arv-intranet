@@ -7,12 +7,16 @@
 # FOLDED into ../../resource-scheduling/contracts/openapi.yaml (0.8.0) in the same change; kept as
 # history. The base contract is the source of truth.
 #
+# 0.2.0 (2026-12-10) — D-07: `byClock` defaults to `true` on create (and on a create's layout
+# preview); `ends_after_midnight` is removed (no midnight limit: past 24:00 the rest goes on over the
+# next working days' window). Folded into the base contract 0.9.0.
+#
 # SCOPE — a DELTA contract over ../../resource-scheduling/contracts/openapi.yaml (0.7.0). It lists
 # only what this feature adds; every other shape is referenced from there.
 #
 # The change is ADDITIVE on the wire: one optional request field (`byClock`) on create and change,
-# one optional query parameter on the layout preview, one rule value (`ends_after_midnight`) and
-# one optional response field (`byClock`) on `AllocationBar`, `WorkAllocationDetail` (always sent
+# one optional query parameter on the layout preview, one rule value (`ends_after_midnight`; removed
+# again in 0.2.0 by D-07) and one optional response field (`byClock`) on `AllocationBar`, `WorkAllocationDetail` (always sent
 # by the api), `AllocationMove` and `HistorySpan` (sent only when true). No field, code or status is
 # removed. The overbooked state keeps its names (`overbooked`, `overbookedDays`); only the web copy
 # reads «Overtime» (D-05).
@@ -20,13 +24,14 @@ openapi: 3.1.0
 
 info:
   title: Overtime API (delta)
-  version: 0.1.0
+  version: 0.2.0
   description: |
     A work allocation may be laid out **by the clock** (D-01): its start day is open 00:00–24:00
     (unless it is leave or outside the employment; then it lays out like ordinary work), every later
     day it reaches is the working window. It stays in the person's queue: ripple, split, pull and
-    event reflow treat it like any other allocation, and keep its mode. At save it must end by 24:00
-    of its start day (D-03, `ends_after_midnight`). A day is overbooked («Overtime») above the
+    event reflow treat it like any other allocation, and keep its mode. There is no midnight limit
+    (D-07): what runs past 24:00 of its start day goes on over the next working days' window. A
+    create without `byClock` is by the clock (D-07). A day is overbooked («Overtime») above the
     working window, any work on a day without capacity included (D-04, unchanged rule).
 
 paths:
@@ -53,34 +58,18 @@ paths:
                   byClock: true
       responses:
         "201":
-          description: Saved; `allocation.byClock` is true
+          description: Saved; `allocation.byClock` is true (also when `byClock` was left out, D-07)
           content:
             application/json:
               schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/AllocationSaveResult" }
-        "400":
-          description: "Also `scheduling.invalid_allocation` with `details.rules: [ends_after_midnight]` (AC-04)"
-          content:
-            application/json:
-              schema: { $ref: "../../resource-scheduling/contracts/openapi.yaml#/components/schemas/ApiErrorBody" }
-              examples:
-                pastMidnight:
-                  value:
-                    error:
-                      _tag: ValidationError
-                      code: scheduling.invalid_allocation
-                      message: An allocation booked by the clock must end by 24:00
-                      details: { rules: [ends_after_midnight] }
 
 components:
   schemas:
     ByClock:
       description: |
-        Laid out by the clock (D-01). Request: optional on `AllocationTerms` (left out = ordinary)
+        Laid out by the clock (D-01). Request: optional on `AllocationTerms` (left out = by the clock, D-07)
         and `AllocationChange` (left out keeps the mode; `true` on leave → `interval_on_leave`).
         Response: always on `AllocationBar` and `WorkAllocationDetail`; on `AllocationMove` and
         `HistorySpan` only when true. Query: `getLayoutPreview?byClock=true|false`.
       type: boolean
-    AllocationTermsRule:
-      description: The base enum plus `ends_after_midnight` (D-03, AC-04).
-      type: string
-      enum: [start_off_quarter_hour, estimate_off_quarter_hour, outside_employment_period, past_project_close_date, estimate_not_positive, title_blank, title_too_long, work_on_leave_project, end_date_on_work, ends_after_midnight]
+      default: true

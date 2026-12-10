@@ -74,3 +74,9 @@ Draft for the owner to review before it goes out.
 ### For employees
 
 - On My Schedule you can book your own work by the clock the same way, for example an evening or a shifted day.
+
+## D-07 follow-up (2026-12-10): by the clock by default, no midnight limit
+
+- **No migration.** The column default stays `false`: existing rows, db seeds and imported rows stay ordinary. Only the api create (and its layout preview) reads a missing `byClock` as `true`.
+- **Contract 0.9.0.** `AllocationTerms.byClock` documented `default: true`; `ends_after_midnight` removed from `AllocationTermsRule` (no client depends on it after this web).
+- **Order: web first, then api.** The new web always sends `byClock` on create (`false` when «Any time» is unticked), which the old api accepts. The old web leaves `byClock` out when unticked, so against the new api its ordinary bookings would be booked by the clock; keep the gap short or ship both together.

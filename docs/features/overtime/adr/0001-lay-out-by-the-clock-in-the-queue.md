@@ -4,7 +4,7 @@ owner: "dmitro.b"
 reviewers: ["Tech Lead"]
 updated_at: "2026-12-10"
 feature_size: M
-ticket: "BRIEF D-01–D-06 (docs/features/overtime/BRIEF.md); findings S-9"
+ticket: "BRIEF D-01–D-07 (docs/features/overtime/BRIEF.md); findings S-9"
 ---
 
 # 0001 — Lay out an allocation by the clock on its start day, inside the person's queue
@@ -24,7 +24,7 @@ This ADR fixes how an allocation outside the window is stored and laid out, and 
 ## Decision drivers
 
 - BRIEF D-01: work never overlaps; ripple, split, pull and reflow keep working for every allocation (schedule-effort-allocations D-04–D-08).
-- BRIEF D-02, D-03: one layout rule whoever moves the allocation; any day except leave; never across midnight.
+- BRIEF D-02, D-03: one layout rule whoever moves the allocation; any day except leave; never across midnight (midnight part amended by D-07, see «Amendment»).
 - BRIEF D-04, D-05: the Overtime threshold is the existing window (working-day-lunch C2); the rule and its api names stay.
 - The shifted-day case (AC-02) must not read Overtime: the total stays within the window, only the hours lie outside it.
 - One additive column, contract changes additive, no new package or module edge.
@@ -48,6 +48,16 @@ This ADR fixes how an allocation outside the window is stored and laid out, and 
 - Domain: `isOpenByClock` (`work-calendar.ts`, false on leave and outside the employment), an optional `byClock` argument on `layout`, `layoutPastLimits` and `estimateUntil`, and `fitsBeforeMidnight` (`layout.ts`). Reflow entries carry the mode and keep it; a new operation `relayout` lays one allocation out again when only its mode changes (`reflow.ts`). The midnight rule is `ends_after_midnight` in `AllocationTermsRulesBroken` (`errors.ts`, `effort-allocation.ts`).
 - Which day is open by the clock: a fresh layout (insert, move, push, pull, the second part of a split, an event) opens the day it starts from; growing or joining from its own end keeps its stored start day.
 - Contract: `byClock` on create, change and the layout preview; on reads it is always sent on bars and the detail, only when true on moves and history spans. Folded into the base contract 0.8.0.
+
+### Amendment — D-07 (owner, 2026-12-10)
+
+The owner ruled «Давай сделаем все задачи по умолчанию Any time» (BRIEF D-07; options shown: tick «Any time» automatically by the estimate, always on by default, remove the midnight limit — the owner chose the default and removing the limit). This changes two parts of the decision above; option 2 itself stands.
+
+- **No midnight limit.** The save no longer refuses a by-clock allocation that runs past 24:00 of its start day: the layout lays it out by the clock to 24:00 and the rest over the working window of the next working days, the same rule a push already used (D-02). Removed: `fitsBeforeMidnight`, the `ends_after_midnight` rule (domain, presenter, contract), the preview's `endsAfterMidnight`, the web's «must end by 24:00» message and held-back save, and the gesture tables' dropping of positions past 24:00. A by-clock move now reaches back before the window like an ordinary one.
+- **By the clock is the default for new work.** The form ticks «Any time» on every create path; the api books a create without `byClock` by the clock, and previews a create without it the same way (application default; the contract field stays optional, documented `default: true`). A change without `byClock` keeps the mode; leave is never by the clock. The domain create still defaults to ordinary, so the file import, which runs it directly, books ordinary rows.
+- Base contract 0.9.0.
+
+Consequence: the «Negative» bullet on the midnight rule below no longer holds — nothing is refused at 24:00; a long by-clock booking reads Overtime on its start day and fills the following windows.
 
 ## Consequences
 
