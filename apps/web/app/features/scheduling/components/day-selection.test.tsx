@@ -239,7 +239,7 @@ describe('selecting days (AC-09)', () => {
     renderGrid(editing(), people());
     const cell = screen.getByRole('cell', { name: /^Iryna Bondar, Wed 18 Nov:/ });
     const state = cell.getAttribute('aria-label')?.replace(/^Iryna Bondar, Wed 18 Nov: /, '');
-    expect(state).toMatch(/Overbooked/);
+    expect(state).toMatch(/Overtime/);
     const button = dayButton('Wed 18 Nov', 'Iryna Bondar');
     const describedBy = button.getAttribute('aria-describedby');
     expect(describedBy && document.getElementById(describedBy)?.textContent).toBe(state);

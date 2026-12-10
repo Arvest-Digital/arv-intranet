@@ -123,7 +123,7 @@ test('a planner books 16 h for someone booked 30 h that week: no overbooking que
   await expect(nextWeek).toContainText('45/40');
   await expect(weekAfter).toContainText('Partly booked');
   await expect(weekAfter).toContainText('1/40');
-  await expect(board).not.toContainText('Overbooked');
+  await expect(board).not.toContainText('Overtime');
   await expect(weekCell(board, 'Test Resource A', thisMonday)).toContainText('Free');
   await expectTextStates(page, BOARD_TABLE, 3);
 });

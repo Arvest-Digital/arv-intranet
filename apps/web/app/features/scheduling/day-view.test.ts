@@ -26,7 +26,7 @@ describe('dayCellView', () => {
   it('shows the work on a leave day above the leave, overbooked', () => {
     const view = dayCellView(dayCell('2026-11-20', 'overbooked', 12, 8, true));
     expect(view).toMatchObject({ kind: 'overbooked', figure: 'Away · 4h', note: '+4h over' });
-    expect(view.description).toBe('Overbooked · away · 4h of work · +4h over');
+    expect(view.description).toBe('Overtime · away · 4h of work · +4h over');
   });
 
   it('reads a 9h day of 8h capacity as fully booked, not overbooked (working-day-lunch C2)', () => {

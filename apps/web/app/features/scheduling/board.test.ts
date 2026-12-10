@@ -206,7 +206,7 @@ describe('cell view', () => {
       ['Partly booked', '24/40', null],
       ['Fully booked', '40/40', null],
       // No day named: the note never reads allocated − capacity (working-day-lunch C2).
-      ['Overbooked', '48/40', null],
+      ['Overtime', '48/40', null],
       ['Non-working', '—', null],
       ['Incomplete record', '?', 'Capacity unknown'],
       ['Needs attention', '16/0', 'Past end date'],
@@ -228,13 +228,13 @@ describe('cell view', () => {
     const two = over(40, ['2026-11-18', '2026-11-20']);
     const three = over(36, ['2026-11-16', '2026-11-18', '2026-11-20']);
     expect([wed, fri, two, three].map((v) => [v.label, v.figure, v.note])).toEqual([
-      ['Overbooked', '40/40', 'Over on Wed'],
-      ['Overbooked', '28/40', 'Over on Fri'],
-      ['Overbooked', '40/40', 'Over on Wed, Fri'],
-      ['Overbooked', '36/40', 'Over on 3 days'],
+      ['Overtime', '40/40', 'Over on Wed'],
+      ['Overtime', '28/40', 'Over on Fri'],
+      ['Overtime', '40/40', 'Over on Wed, Fri'],
+      ['Overtime', '36/40', 'Over on 3 days'],
     ]);
-    expect(wed.description).toBe('Overbooked · 40h of 40h · Over on Wed');
-    expect(fri.description).toBe('Overbooked · 28h of 40h · Over on Fri');
+    expect(wed.description).toBe('Overtime · 40h of 40h · Over on Wed');
+    expect(fri.description).toBe('Overtime · 28h of 40h · Over on Fri');
     // Above capacity, the note still names the days (working-day-lunch C2: allocated − capacity
     // is not the hours over the threshold).
     expect(over(48, ['2026-11-18']).note).toBe('Over on Wed');
@@ -266,7 +266,7 @@ describe('cell view', () => {
       });
     const wed = over(40, [dayOver('2026-11-18', 8)]);
     expect(wed.note).toBe('Wed +8h');
-    expect(wed.description).toBe('Overbooked · 40h of 40h · Wed +8h');
+    expect(wed.description).toBe('Overtime · 40h of 40h · Wed +8h');
     expect(over(40, [dayOver('2026-11-18', 8), dayOver('2026-11-20', 2.5)]).note).toBe(
       'Wed +8h, Fri +2.5h',
     );

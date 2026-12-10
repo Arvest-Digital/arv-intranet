@@ -90,7 +90,7 @@ export function ImportPreviewView({
       {preview.overbookedWeeks.length > 0 ? (
         <section aria-labelledby="import-over" className="mt-6">
           <h2 id="import-over" className="font-semibold">
-            Weeks that will be overbooked
+            Weeks that will be in overtime
           </h2>
           <p className="mt-1 mb-2 text-xs text-muted-foreground">
             Allowed. Shown for information; they will appear in red on the board.

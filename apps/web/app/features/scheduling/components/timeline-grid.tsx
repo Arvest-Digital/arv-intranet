@@ -63,7 +63,7 @@ export const TIMELINE_MARK_LABEL: Record<TimelineMark, string> = {
   away: 'Away',
   'non-working': 'Non-working all day',
   'incomplete-record': 'Capacity unknown',
-  overbooked: 'Overbooked',
+  overbooked: 'Overtime',
   'booked-twice': 'Booked twice',
   'outside-working-hours': 'Outside working hours',
   continues: 'Continues',

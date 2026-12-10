@@ -136,7 +136,7 @@ export function TimelineBlockView({
     time,
     block.continuesBefore ? `continues from ${dayName(firstDay)}` : null,
     block.continuesAfter ? `continues to ${dayName(lastDay)}` : null,
-    overbooked ? 'overbooked' : null,
+    overbooked ? 'overtime' : null,
     outside.length > 0 ? 'outside working hours' : null,
     mine.length > 0 ? 'booked twice' : null,
   ]
@@ -171,7 +171,7 @@ export function TimelineBlockView({
       {overbooked ? (
         <span data-mark="overbooked" className="relative inline-flex shrink-0">
           <TriangleAlertIcon aria-hidden="true" className="size-3.5 text-overload" />
-          <span className="sr-only">Overbooked</span>
+          <span className="sr-only">Overtime</span>
         </span>
       ) : null}
       {block.away ? (
@@ -363,7 +363,7 @@ function ReadOnlyDetails({
       </dl>
       {overbooked ? (
         <Note icon={<TriangleAlertIcon className="text-overload" />}>
-          {person} is away this day: this work overbooks it.
+          {person} is away this day: this work is overtime.
         </Note>
       ) : null}
       {overlaps.map((overlap) => {

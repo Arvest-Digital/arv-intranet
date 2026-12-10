@@ -57,7 +57,7 @@ describe('board by people', () => {
       free: 'Free',
       'partly-booked': 'Partly booked',
       'fully-booked': 'Fully booked',
-      overbooked: 'Overbooked',
+      overbooked: 'Overtime',
       'non-working': 'Non-working',
       'incomplete-record': 'Incomplete record',
       'needs-attention': 'Needs attention',
@@ -92,7 +92,7 @@ describe('board by people', () => {
     const over = screen
       .getByRole('table', { name: 'Team schedule, one column per week' })
       .querySelector('[data-state="overbooked"]');
-    expect(over?.textContent).toContain('Overbooked');
+    expect(over?.textContent).toContain('Overtime');
     expect(over?.textContent).toContain('40/40');
     expect(over?.textContent).toContain('Wed +8h');
     expect(over?.textContent).not.toContain('+0h');
@@ -133,7 +133,7 @@ describe('board by people', () => {
     expect(
       screen.queryByRole('list', { name: 'Allocations for Taras Melnyk this week' }),
     ).toBeNull();
-    expect(screen.getByText('Overbooked')).toBeTruthy();
+    expect(screen.getByText('Overtime')).toBeTruthy();
   });
 });
 
@@ -355,7 +355,7 @@ describe('board editing (US-03)', () => {
     // AC-07: who changed it last; the week's overbooking from the cell.
     expect(within(details).getByText('Marko Ivanov · 10 Nov 2026, 09:00')).toBeTruthy();
     expect(
-      within(details).getByText('Taras is overbooked in W47 2026 (48/40): Wed +4h.'),
+      within(details).getByText('Taras has overtime in W47 2026 (48/40): Wed +4h.'),
     ).toBeTruthy();
     await user.click(within(details).getByRole('button', { name: 'Edit' }));
     expect(open).toHaveBeenCalledWith(
@@ -395,7 +395,7 @@ describe('board editing (US-03)', () => {
     );
     const details = await screen.findByRole('dialog', { name: 'Cobalt billing' });
     expect(
-      within(details).getByText('Taras is overbooked in W47 2026 (40/40): Wed +1h.'),
+      within(details).getByText('Taras has overtime in W47 2026 (40/40): Wed +1h.'),
     ).toBeTruthy();
     expect(within(details).queryByText(/0h over/)).toBeNull();
   });
@@ -496,7 +496,7 @@ describe('weeks board project rows (D-15, AC-14, AC-08, AC-21)', () => {
     ]);
     // The summary row keeps its states in text and icon (QS-7).
     const summary = screen.getByRole('cell', { name: /^Olena Kovalenko, W48 2026: / });
-    expect(summary.querySelector('[data-state="overbooked"]')?.textContent).toContain('Overbooked');
+    expect(summary.querySelector('[data-state="overbooked"]')?.textContent).toContain('Overtime');
     expect(summary.querySelector('svg')).toBeTruthy();
     // Each project's bars sit on that project's row only.
     const atlasRow = document.querySelector('[data-row="Olena Kovalenko · Atlas CRM"]');

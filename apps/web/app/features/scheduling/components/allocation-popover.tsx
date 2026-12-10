@@ -174,7 +174,7 @@ export function AllocationPopover({
   const overDays = cell ? daysOverText(cell) : null;
   const over =
     cell?.state === 'overbooked' && cell.capacityMinutes !== null
-      ? `${firstName(employeeName)} is overbooked in ${weekName(week)} (${hours(cell.allocatedMinutes)}/${hours(cell.capacityMinutes)})${overDays ? `: ${overDays}` : ''}.`
+      ? `${firstName(employeeName)} has overtime in ${weekName(week)} (${hours(cell.allocatedMinutes)}/${hours(cell.capacityMinutes)})${overDays ? `: ${overDays}` : ''}.`
       : null;
   return (
     <Popover>

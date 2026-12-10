@@ -66,7 +66,7 @@ describe('day view by people (AC-01)', () => {
     expect(workOnLeave.querySelector('[data-state]')?.getAttribute('data-state')).toBe(
       'overbooked',
     );
-    expect(workOnLeave.textContent).toContain('Overbooked');
+    expect(workOnLeave.textContent).toContain('Overtime');
     expect(workOnLeave.textContent).toContain('Away · 4h');
     expect(workOnLeave.textContent).toContain('+4h over');
 
@@ -74,7 +74,7 @@ describe('day view by people (AC-01)', () => {
     expect(overbooked.textContent).toContain('16/8');
     // Over its 09:00–18:00 window, not its capacity (working-day-lunch C2).
     expect(overbooked.textContent).toContain('+7h over');
-    expect(within(overbooked).getByText('Overbooked')).toBeTruthy();
+    expect(within(overbooked).getByText('Overtime')).toBeTruthy();
   });
 
   it('gives every state a text label and a lucide icon', () => {
@@ -283,7 +283,7 @@ describe('legend', () => {
       'Free',
       'Partly booked',
       'Fully booked',
-      'Overbooked',
+      'Overtime',
       'Away',
       'Non-working',
     ]) {

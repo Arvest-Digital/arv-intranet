@@ -118,10 +118,10 @@ describe('own timeline as a vertical list, phone (AC-30)', () => {
     expectMark(leave, 'away', 'Away');
     expect(leave.textContent).toContain('Sick leave');
     const work = item(/^10:00–12:00: Cobalt billing/);
-    expect(work.getAttribute('aria-label')).toContain('overbooked');
-    expectMark(work, 'overbooked', 'Overbooked');
+    expect(work.getAttribute('aria-label')).toContain('overtime');
+    expectMark(work, 'overbooked', 'Overtime');
     const day = screen.getByRole('region', { name: 'My day' });
-    expect(day.textContent).toContain('Overbooked');
+    expect(day.textContent).toContain('Overtime');
   });
 
   it('marks work outside the working hours (AC-26)', () => {

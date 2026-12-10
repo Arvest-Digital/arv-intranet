@@ -192,14 +192,14 @@ test('a day above its window is overbooked by the hours over it; the week names 
   await open(page, DAY_VIEW);
   const wednesday = dayState(page, A, nextWednesday);
   await expect(wednesday).toHaveAttribute('data-state', 'overbooked');
-  await expect(wednesday).toContainText('Overbooked');
+  await expect(wednesday).toContainText('Overtime');
   await expect(wednesday).toContainText('10/8');
   await expect(wednesday).toContainText('+1h over');
 
   // The weekly board: the week is overbooked by its Wednesday, «Wed +1h», never «+Nh over».
   await open(page, `/schedule?zoom=week&from=${nextMonday}`);
   const week = weekCell(page.getByRole('table', { name: BOARD_TABLE }), A, nextMonday);
-  await expect(week).toContainText('Overbooked');
+  await expect(week).toContainText('Overtime');
   await expect(week).toContainText('10/40');
   await expect(week).toContainText('Wed +1h');
   await expect(week).not.toContainText('h over');

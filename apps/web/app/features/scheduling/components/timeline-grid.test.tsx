@@ -253,7 +253,7 @@ describe('leave and holidays on the timeline (AC-22)', () => {
     expect(leave.querySelector('svg.lucide-plane')).not.toBeNull();
 
     const work = within(taras).getByRole('button', {
-      name: /^Cobalt billing, 2h, 10:00–12:00, overbooked/,
+      name: /^Cobalt billing, 2h, 10:00–12:00, overtime/,
     });
     expect(marksIn(work, 'overbooked')).toHaveLength(1);
     // Work on leave is never an overlap.

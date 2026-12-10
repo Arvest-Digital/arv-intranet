@@ -49,7 +49,7 @@ const STATE_LABEL: Record<string, string> = {
   free: 'Free',
   'partly-booked': 'Partly booked',
   'fully-booked': 'Fully booked',
-  overbooked: 'Overbooked',
+  overbooked: 'Overtime',
   'non-working': 'Non-working',
   'incomplete-record': 'Incomplete record',
   'needs-attention': 'Needs attention',

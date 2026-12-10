@@ -105,7 +105,7 @@ describe('own day grid, desktop (AC-12)', () => {
     expect(day('Taras Melnyk, Mon 16 Nov').textContent).toContain('4/8');
     const over = day('Taras Melnyk, Fri 20 Nov');
     expect(over.querySelector('[data-state]')?.getAttribute('data-state')).toBe('overbooked');
-    expect(over.textContent).toContain('Overbooked');
+    expect(over.textContent).toContain('Overtime');
     expect(over.textContent).toContain('Away · 4h');
     expect(over.textContent).toContain('+4h over');
 
@@ -205,7 +205,7 @@ describe('own day cards, phone (AC-12, sad §8)', () => {
 
     const friday = within(list).getByRole('listitem', { name: /^Fri 20 Nov:/ });
     expect(friday.getAttribute('data-state')).toBe('overbooked');
-    expect(friday.textContent).toContain('Overbooked');
+    expect(friday.textContent).toContain('Overtime');
     expect(friday.textContent).toContain('+4h over');
     expect(friday.textContent).toContain('Away · Sick leave');
     expect(friday.getAttribute('aria-label')).toContain('Sick leave');
@@ -346,7 +346,7 @@ describe('my schedule page, own timeline (AC-30)', () => {
       within(desktop).getByRole('button', { name: /^Sick leave, 8h, 09:00–17:00/ }),
     ).toBeTruthy();
     expect(
-      within(desktop).getByRole('button', { name: /^Cobalt billing, 2h, 10:00–12:00, overbooked/ }),
+      within(desktop).getByRole('button', { name: /^Cobalt billing, 2h, 10:00–12:00, overtime/ }),
     ).toBeTruthy();
   });
 
