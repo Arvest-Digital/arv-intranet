@@ -1,0 +1,75 @@
+---
+status: Accepted
+owner: "dmitro.b"
+reviewers: ["Tech Lead"]
+updated_at: "2026-12-10"
+feature_size: M
+ticket: "BRIEF D-01–D-06 (docs/features/overtime/BRIEF.md); findings S-9"
+---
+
+# 0001 — Lay out an allocation by the clock on its start day, inside the person's queue
+
+- **Status:** Accepted
+- **Date:** 2026-12-10
+- **Deciders:** dmitro.b (author / owner), ruling of 2026-12-10 on findings S-9
+
+## Context
+
+Since [schedule-effort-allocations ADR-0001](../../schedule-effort-allocations/adr/0001-lay-out-allocations-from-start-and-estimate-in-a-per-person-queue.md) an allocation is a start + estimate laid out back-to-back over the person's working hours, in a per-person queue that never overlaps and ripples, splits, pulls and reflows. Since [working-day-lunch ADR-0001](../../working-day-lunch/adr/0001-widen-the-working-window-by-one-hour-capacity-unchanged.md) those working hours are a window of capacity + 60 min (09:00–18:00 for 40h / 5). The layout never books outside the window, so a day can never hold more than it (BRIEF §2 F-1, F-2).
+
+The owner wants work booked at any time (BRIEF §1): a release evening or a Saturday on top of a full day (crunch), and a day shifted to 15:00–20:00 (someone away in the morning). A day whose work exceeds the window should read «Overtime». The overbooking rule already judges such a day (F-4); the queue just never produced one, except work on leave.
+
+This ADR fixes how an allocation outside the window is stored and laid out, and how it lives in the queue.
+
+## Decision drivers
+
+- BRIEF D-01: work never overlaps; ripple, split, pull and reflow keep working for every allocation (schedule-effort-allocations D-04–D-08).
+- BRIEF D-02, D-03: one layout rule whoever moves the allocation; any day except leave; never across midnight.
+- BRIEF D-04, D-05: the Overtime threshold is the existing window (working-day-lunch C2); the rule and its api names stay.
+- The shifted-day case (AC-02) must not read Overtime: the total stays within the window, only the hours lie outside it.
+- One additive column, contract changes additive, no new package or module edge.
+
+## Considered options
+
+1. **Fixed block outside the queue.** An evening or weekend booking is a block with a fixed start and end that the queue flows around, like a closed-project allocation today (schedule-effort-allocations ADR-0001, ruling 2). Ripple never moves it; the work in front of it splits around it.
+2. **A layout mode «by the clock» in the queue.** A per-allocation flag (`by_clock`). The allocation's start day is open 00:00–24:00 (unless leave), every later day it reaches is the ordinary working window. It stays in the queue: ripple, split, pull and reflow move it and lay it out again from its new start with the same rule. At save it must end by 24:00 of its start day. The gap before it is measured in clock time.
+3. **Stretch the day window.** Let a planner widen one person's window on one day (e.g. 15:00–20:00 or 09:00–21:00) as a per-day override in org or scheduling, and keep the layout over the (stretched) window unchanged.
+
+## Decision outcome
+
+**Chosen:** Option 2, by the owner on 2026-12-10 (D-01). It covers both cases with one rule and leaves the queue's guarantees in place: work never overlaps, and every allocation, ordinary or by the clock, moves the same way.
+
+- **Option 1 (fixed block)** was rejected in D-01/D-02. A fixed block does not move when the work before it grows, so A growing by an hour would split around the evening block or run into it, and the planner would have to move the evening by hand. The owner wants the queue to carry it along (AC-05: A grows, O moves to Tue 10:00–13:00, now inside the window and no longer Overtime). A fixed block would also add a second kind of fixed anchor to reflow next to closed projects and leave.
+- **Option 3 (stretch the window)** was rejected. A stretched window changes the day's working hours, not one allocation: every ordinary allocation that reflows through that day would also land in the evening, and the threshold for Overtime (the window) would grow with it, so the crunch case would never read Overtime (against D-04). It also needs a new per-day record, its owner (org or scheduling) and its own UI, which a per-allocation flag does not.
+
+### As built (2026-12-10)
+
+- Column `scheduling.allocations.by_clock boolean NOT NULL DEFAULT false` (migration `0012_scheduling_by_clock`, drizzle-generated); a leave row with `by_clock` true is a defect.
+- Domain: `isOpenByClock` (`work-calendar.ts`, false on leave and outside the employment), an optional `byClock` argument on `layout`, `layoutPastLimits` and `estimateUntil`, and `fitsBeforeMidnight` (`layout.ts`). Reflow entries carry the mode and keep it; a new operation `relayout` lays one allocation out again when only its mode changes (`reflow.ts`). The midnight rule is `ends_after_midnight` in `AllocationTermsRulesBroken` (`errors.ts`, `effort-allocation.ts`).
+- Which day is open by the clock: a fresh layout (insert, move, push, pull, the second part of a split, an event) opens the day it starts from; growing or joining from its own end keeps its stored start day.
+- Contract: `byClock` on create, change and the layout preview; on reads it is always sent on bars and the detail, only when true on moves and history spans. Folded into the base contract 0.8.0.
+
+## Consequences
+
+**Positive**
+- One rule set still answers every write and event: create, change, gestures, ripple, split, pull and reflow lay a by-clock allocation out with `byClock` and keep its mode. The no-overlap property test covers by-clock entries and the `relayout` operation.
+- The Overtime state needs no new rule: the overbooking rule (F-4) now sees days over the window because the queue can produce them. The shifted day (AC-02) stays within the window and doesn't read Overtime.
+- Additive change: one boolean column with a default, optional contract fields, one new rule value. Existing allocations keep their layout (`by_clock` false).
+
+**Negative**
+- A by-clock allocation pushed by the queue may end up inside the window (AC-05) or run into the evening up to 24:00 and then carry over to the next working day (AC-06). The planner sees the result, not a fixed evening; this is the owner's call (D-02).
+- The midnight rule applies at save only. Work the queue pushes past 24:00 is carried over, not refused; changing only its title still saves (the rule is checked when the start, estimate or mode changes).
+- Capacity reads changed: a one-day piece with a time now counts on any day, including weekends and public holidays, so a Saturday booking reads Overtime (AC-03). Older multi-day segments still count only on working days.
+- Gestures on a by-clock bar step through every hour or quarter of every non-leave day in view, and positions refused past 24:00 are dropped, so step numbers can skip.
+
+**Neutral**
+- The gap before a by-clock allocation (schedule-effort-allocations D-05) is measured in clock time, not counting closed-project blocks; before an ordinary allocation it is still working time. An evening or Saturday block that doesn't touch its predecessor stays put when that one shrinks (AC-07).
+- Names in code and api stay `overbooked` / `overbookedDays`; only the copy reads «Overtime» (D-05, CONTEXT.md «overbooking»).
+- Import is unchanged: rows are ordinary allocations.
+
+## Links
+
+- Brief: [../BRIEF.md](../BRIEF.md) §2 F-1–F-5; §3 D-01–D-06 and defaults; §4 AC-01–AC-13; §5
+- Contract: [delta](../contracts/openapi.yaml), folded into the [base contract](../../resource-scheduling/contracts/openapi.yaml) 0.8.0
+- Amends: [schedule-effort-allocations](../../schedule-effort-allocations/BRIEF.md) D-02, D-05; [working-day-lunch](../../working-day-lunch/BRIEF.md) overbooking display
+- Related ADR: [schedule-effort-allocations ADR-0001](../../schedule-effort-allocations/adr/0001-lay-out-allocations-from-start-and-estimate-in-a-per-person-queue.md), [working-day-lunch ADR-0001](../../working-day-lunch/adr/0001-widen-the-working-window-by-one-hour-capacity-unchanged.md)
