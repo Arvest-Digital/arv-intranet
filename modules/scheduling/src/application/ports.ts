@@ -85,6 +85,8 @@ export interface WorkInWindow {
   readonly startsAtMinute: number;
   readonly estimateMinutes: number;
   readonly title: string | null;
+  /** Laid out by the clock (overtime D-01). */
+  readonly byClock: boolean;
   /** Every laid-out day, in date order; never empty. */
   readonly layout: ReadonlyArray<LayoutPiece>;
 }

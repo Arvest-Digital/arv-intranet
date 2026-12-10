@@ -107,6 +107,7 @@ const effortInWindow =
               startsAtMinute: a.startsAtMinute,
               estimateMinutes: a.estimateMinutes,
               title: a.title,
+              byClock: a.byClock,
               layout: a.pieces,
             },
           }

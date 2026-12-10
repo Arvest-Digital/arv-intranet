@@ -143,6 +143,7 @@ const allocationBarDto = (refs: Refs) => (bar: AllocationBar) => ({
   startsAt: bar.startsAt,
   endsAt: bar.endsAt,
   estimateMinutes: bar.estimateMinutes,
+  byClock: bar.byClock,
   pieces: bar.pieces.map((p) => ({
     date: p.date,
     startMinute: p.startMinute,
@@ -294,6 +295,7 @@ const allocationDetailDto = (refs: Refs, a: AllocationView) => {
         ? instant(a.startsOn, a.startsAtMinute)
         : instant(last.date, last.endsAtMinute),
     estimateMinutes: a.estimateMinutes,
+    byClock: a.byClock,
     pieces: a.pieces.map((p) => ({
       date: p.date,
       startMinute: p.startsAtMinute,
@@ -355,6 +357,7 @@ const moveDto =
       kind: MOVE_KIND[w.history.changeKind],
       project: workProjectRef(refs.project(subject.projectId)),
       title: subject.kind === 'work' ? subject.title : null,
+      ...(subject.kind === 'work' && subject.byClock ? { byClock: true } : {}),
       before: w.before === null ? null : spanOf(w.before),
       after: w.after === null ? null : spanOf(w.after),
       touchesPast: w.touchesPast,
@@ -601,6 +604,11 @@ const termsRuleAnswer = (
     return {
       code: SchedulingErrorCodes.invalidAllocation,
       message: 'Work cannot be booked on a leave-type project; book it as leave',
+    };
+  if (has('ends_after_midnight'))
+    return {
+      code: SchedulingErrorCodes.invalidAllocation,
+      message: 'An allocation booked by the clock must end by 24:00',
     };
   if (has('end_date_on_work'))
     return {

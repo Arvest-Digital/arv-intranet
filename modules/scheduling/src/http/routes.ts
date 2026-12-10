@@ -278,6 +278,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
         startsOn: query.startsOn as IsoDate,
         startsAtMinute: query.startsAtMinute,
         estimateMinutes: query.estimateMinutes,
+        ...(query.byClock === undefined ? {} : { byClock: query.byClock }),
         ...('allocationId' in query
           ? { allocationId: AllocationId.make(query.allocationId) }
           : {
@@ -325,6 +326,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
         startsAtMinute: body.startsAtMinute,
         estimateMinutes: body.estimateMinutes,
         title: body.title ?? null,
+        ...(body.byClock === undefined ? {} : { byClock: body.byClock }),
         ...(body.confirmPast === undefined ? {} : { confirmPast: body.confirmPast }),
       }).pipe(
         Effect.flatMap(presentSaved),

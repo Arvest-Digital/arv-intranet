@@ -150,6 +150,8 @@ export interface AllocationBar {
   readonly endsAt: Instant;
   /** Exact minutes. */
   readonly estimateMinutes: number;
+  /** Laid out by the clock (overtime D-01): the bar carries the clock mark. */
+  readonly byClock: boolean;
   /** The laid-out days in the window, in date order. */
   readonly pieces: ReadonlyArray<BarPiece>;
   readonly allocatedPerWeek: ReadonlyArray<WeekTicks>;
@@ -324,6 +326,7 @@ const spanOf = (
     const laidOut = work.layout.reduce((sum, p) => sum + p.endsAtMinute - p.startsAtMinute, 0);
     return {
       title: work.title,
+      byClock: work.byClock,
       startsAt: { date: work.startsOn, minute: work.startsAtMinute },
       endsAt: { date: last.date, minute: last.endsAtMinute },
       estimateMinutes: cut ? Math.min(work.estimateMinutes, laidOut) : work.estimateMinutes,
@@ -349,6 +352,7 @@ const spanOf = (
   });
   return {
     title: null,
+    byClock: false,
     startsAt: { date: first.startsOn, minute: first.startsAtMinute ?? 0 },
     endsAt: { date: lastSegment.endsOn, minute: lastSegment.endsAtMinute ?? 0 },
     estimateMinutes: pieces.reduce((sum, p) => sum + pieceMinutes(p), 0),
@@ -427,6 +431,7 @@ export const personRows = (
       startsAt: span.startsAt,
       endsAt: span.endsAt,
       estimateMinutes: span.estimateMinutes,
+      byClock: span.byClock,
       pieces: span.pieces.map((piece) => ({ ...piece, needsAttention: pastLimit(piece.date) })),
       needsAttention: pastLimit(span.endsAt.date),
     };

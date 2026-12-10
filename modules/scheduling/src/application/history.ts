@@ -58,6 +58,11 @@ export interface HistorySpan {
   readonly endsAt: Instant;
   readonly estimateMinutes: number;
   readonly title: string | null;
+  /**
+   * Laid out by the clock (overtime D-01); present (true) only then, so history records the mode
+   * in before / after (overtime BRIEF «History») and ordinary entries read as before.
+   */
+  readonly byClock?: true;
 }
 
 /**
@@ -79,6 +84,7 @@ const spanOf = (terms: AllocationTerms | null, until: IsoDate | null): HistorySp
         ? Math.min(terms.estimateMinutes, laidOut)
         : terms.estimateMinutes,
     title: terms.title,
+    ...(terms.byClock === true ? { byClock: true as const } : {}),
   };
 };
 

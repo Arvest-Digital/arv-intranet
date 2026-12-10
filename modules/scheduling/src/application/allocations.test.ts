@@ -545,3 +545,140 @@ describe('what an owner sees of their own writes past a hidden employment end (o
     expect(planned.positions.some((p) => p.start.date > TUE)).toBe(true);
   });
 });
+
+describe('by the clock (overtime D-01–D-03, D-06)', () => {
+  const SAT = '2026-11-07';
+
+  it('books the start day by the clock past the window; nothing moves (AC-01)', async () => {
+    await created({ estimateMinutes: FULL_DAY });
+    const o = right(
+      await run(create({ startsAtMinute: 18 * H, estimateMinutes: 3 * H, byClock: true })),
+    );
+    expect(o.shifted).toEqual([]);
+    expect(o.stored.allocation).toMatchObject({
+      byClock: true,
+      pieces: [day(MON, 18 * H, 21 * H)],
+    });
+    expect(fakes.termsHistory().at(-1)?.entry.after).toMatchObject({ byClock: true });
+  });
+
+  it('lays a shifted day out by the clock, and ordinary work over the window (AC-02)', async () => {
+    const clock = await created({ startsAtMinute: 15 * H, estimateMinutes: 5 * H, byClock: true });
+    expect(clock.pieces).toEqual([day(MON, 15 * H, 20 * H)]);
+    const ordinary = await created({
+      startsOn: WED,
+      startsAtMinute: 15 * H,
+      estimateMinutes: 5 * H,
+    });
+    expect(ordinary.byClock).toBe(false);
+    expect(ordinary.pieces).toEqual([day(WED, 15 * H), day(THU, 9 * H, 11 * H)]);
+  });
+
+  it('books a Saturday and a public holiday by the clock (AC-03)', async () => {
+    const sat = await created({
+      startsOn: SAT,
+      startsAtMinute: 10 * H,
+      estimateMinutes: 4 * H,
+      byClock: true,
+    });
+    expect(sat.pieces).toEqual([day(SAT, 10 * H, 14 * H)]);
+    fakes.seedHoliday(THU);
+    const holiday = await created({
+      startsOn: THU,
+      startsAtMinute: 10 * H,
+      estimateMinutes: 4 * H,
+      byClock: true,
+    });
+    expect(holiday.pieces).toEqual([day(THU, 10 * H, 14 * H)]);
+  });
+
+  it('refuses a by-clock save past 24:00, the preview too; nothing written (AC-04)', async () => {
+    const refusal = new AllocationTermsRulesBroken({
+      rules: ['ends_after_midnight'],
+      lastBookableDate: null,
+    });
+    const late = { startsAtMinute: 22 * H, estimateMinutes: 3 * H, byClock: true };
+    expect(left(await run(create(late)))).toEqual(refusal);
+    expect(
+      left(await run(previewLayout({ employeeId: ann, projectId: atlas, startsOn: MON, ...late }))),
+    ).toEqual(refusal);
+    expect(fakes.effortAllocations()).toEqual([]);
+    // Ordinary work at the same start carries over to the next working day.
+    const preview = right(
+      await run(
+        previewLayout({
+          employeeId: ann,
+          projectId: atlas,
+          startsOn: MON,
+          startsAtMinute: 22 * H,
+          estimateMinutes: 3 * H,
+        }),
+      ),
+    );
+    expect(preview.end).toEqual({ date: TUE, minute: 12 * H });
+  });
+
+  it('pushes a by-clock allocation by the clock from its new start (AC-05)', async () => {
+    const a = await created({ estimateMinutes: FULL_DAY });
+    const o = await created({ startsAtMinute: 18 * H, estimateMinutes: 3 * H, byClock: true });
+    const saved = right(
+      await run(changeAllocation(a.id, { version: 1, estimateMinutes: FULL_DAY + H })),
+    );
+    expect(saved.shifted).toMatchObject([
+      { allocationId: o.id, history: { changeKind: 'shifted' } },
+    ]);
+    expect(stored(o.id)).toMatchObject({ byClock: true, pieces: [day(TUE, 10 * H, 13 * H)] });
+  });
+
+  it('switches the mode on a change, relaid out from its start; history records it', async () => {
+    const o = await created({ startsAtMinute: 15 * H, estimateMinutes: 5 * H });
+    const saved = right(await run(changeAllocation(o.id, { version: 1, byClock: true })));
+    expect(saved.stored.allocation).toMatchObject({
+      byClock: true,
+      pieces: [day(MON, 15 * H, 20 * H)],
+    });
+    const entry = fakes.termsHistory().at(-1)?.entry;
+    expect(entry).toMatchObject({ changeKind: 'changed', after: { byClock: true } });
+    expect(entry?.before).not.toHaveProperty('byClock');
+    // Leave takes no mode.
+    const leave = fakes.seedProject({ name: 'Vacation', type: 'leave' }).id;
+    const booked = right(
+      await run(bookLeave({ employeeId: ann, projectId: leave, startsOn: FRI, endsOn: FRI })),
+    );
+    expect(
+      left(
+        await run(
+          changeAllocation(booked.stored.allocation.id, {
+            version: booked.stored.allocation.version,
+            byClock: true,
+          }),
+        ),
+      ),
+    ).toMatchObject({ rules: ['interval_on_leave'] });
+  });
+
+  it('lets an employee book and move their own by-clock work (AC-12)', async () => {
+    const owner = fakes.user([]);
+    const ownerId = (owner as Extract<Actor, { _tag: 'User' }>).id;
+    const bob = fakes.seedResource({ fullName: 'Bob', userId: ownerId }).employeeId;
+    fakes.seedMember(atlas, bob);
+    const o = right(
+      await run(
+        create({ employeeId: bob, startsAtMinute: 18 * H, estimateMinutes: 3 * H, byClock: true }),
+        owner,
+      ),
+    ).stored.allocation as WorkAllocation;
+    expect(o.pieces).toEqual([day(MON, 18 * H, 21 * H)]);
+    const moved = right(
+      await run(
+        changeAllocation(o.id, { version: 1, startsOn: TUE, startsAtMinute: 19 * H }),
+        owner,
+      ),
+    );
+    expect(moved.stored.allocation).toMatchObject({
+      byClock: true,
+      pieces: [day(TUE, 19 * H, 22 * H)],
+    });
+    expect(right(await run(removeAllocation(o.id, 2), owner))).toBeDefined();
+  });
+});

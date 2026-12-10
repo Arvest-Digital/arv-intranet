@@ -27,6 +27,11 @@ export type LayoutPreviewInput = {
   readonly startsOn: IsoDate;
   readonly startsAtMinute: number;
   readonly estimateMinutes: number;
+  /**
+   * Laid out by the clock (overtime D-01). Left out: a create previews ordinary work, a change
+   * keeps the allocation's mode.
+   */
+  readonly byClock?: boolean;
 } & (
   | { readonly employeeId: EmployeeId; readonly projectId: ProjectId }
   /** A change of this work allocation: its person and project are kept. */
@@ -87,6 +92,7 @@ const computePreview = (writer: AllocationWriter, input: LayoutPreviewInput) =>
           startsOn: input.startsOn,
           startsAtMinute: input.startsAtMinute,
           estimateMinutes: input.estimateMinutes,
+          ...(input.byClock === undefined ? {} : { byClock: input.byClock }),
         },
         queue.context(),
       ).pipe(Effect.catchTag('AllocationVersionConflict', (e) => Effect.die(e)));
@@ -105,6 +111,7 @@ const computePreview = (writer: AllocationWriter, input: LayoutPreviewInput) =>
         startsAtMinute: input.startsAtMinute,
         estimateMinutes: input.estimateMinutes,
         title: null,
+        byClock: input.byClock ?? false,
       },
       queue.context(),
     );

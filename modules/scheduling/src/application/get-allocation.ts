@@ -33,6 +33,8 @@ export interface WorkAllocationView extends ViewCommon {
   readonly startsOn: IsoDate;
   readonly startsAtMinute: number;
   readonly estimateMinutes: number;
+  /** Laid out by the clock (overtime D-01). */
+  readonly byClock: boolean;
   /** The stored layout, cut at an employment end the viewer may not see (AC-22). */
   readonly pieces: ReadonlyArray<LayoutPiece>;
 }
@@ -150,6 +152,7 @@ const allocationView = (boardViewer: BoardViewer, stored: StoredEffortAllocation
         startsOn: allocation.startsOn,
         startsAtMinute: allocation.startsAtMinute,
         estimateMinutes: allocation.estimateMinutes,
+        byClock: allocation.byClock,
         pieces:
           until === null ? allocation.pieces : allocation.pieces.filter((p) => p.date <= until),
         needsAttention: end.needingAttention ? pastEnd || pastClose : null,
