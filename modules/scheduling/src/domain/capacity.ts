@@ -154,6 +154,11 @@ export const isFullDay = (segment: { readonly startsAtMinute: number | null }): 
  * full daily share (leave, following later contract changes). The employment period is not
  * applied: allocations past it stay visible and are marked needing attention (AC-21). `None` only
  * for leave on unknown contract hours.
+ *
+ * Overtime (BRIEF D-03, D-04, AC-03): a laid-out day of start + estimate work (one segment of one
+ * day with a time) counts on any day, a non-working day or public holiday included, so a Saturday
+ * booked by the clock reads over. A date range segment of the older model still books only working
+ * days.
  */
 export const allocatedOn = (
   segment: BookedSegment,
@@ -162,7 +167,17 @@ export const allocatedOn = (
   date: IsoDate,
 ): Option.Option<Ticks> => {
   if (date < segment.startsOn || date > segment.endsOn) return Option.some(ZERO_TICKS);
-  if (!isWorkingDay(terms, holidays, date)) return Option.some(ZERO_TICKS);
+  if (!isWorkingDay(terms, holidays, date)) {
+    const laidOutDay =
+      segment.startsOn === segment.endsOn &&
+      segment.startsAtMinute !== null &&
+      segment.endsAtMinute !== null;
+    return Option.some(
+      laidOutDay
+        ? minutesToTicks((segment.endsAtMinute ?? 0) - (segment.startsAtMinute ?? 0))
+        : ZERO_TICKS,
+    );
+  }
   if (segment.startsAtMinute === null || segment.endsAtMinute === null) return dailyShare(terms);
   return Option.some(minutesToTicks(segment.endsAtMinute - segment.startsAtMinute));
 };

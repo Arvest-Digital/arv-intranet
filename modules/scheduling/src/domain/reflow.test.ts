@@ -9,7 +9,12 @@ import {
   type ReflowOperation,
   reflow,
 } from './reflow';
-import { type WorkCalendar, withoutEmploymentEnd, workingSlotOn } from './work-calendar';
+import {
+  isOpenByClock,
+  type WorkCalendar,
+  withoutEmploymentEnd,
+  workingSlotOn,
+} from './work-calendar';
 
 const MON = '2026-11-16';
 const TUE = '2026-11-17';
@@ -605,6 +610,8 @@ describe('reflow — property: work never overlaps and estimates are kept', () =
         gap: FastCheck.integer({ min: 0, max: 40 }),
         estimate: FastCheck.integer({ min: 1, max: 48 }),
         closed: FastCheck.boolean(),
+        // overtime: laid out by the clock, its gap then in clock time on the same day
+        byClock: FastCheck.boolean(),
       }),
       { minLength: 1, maxLength: 7 },
     ),
@@ -612,7 +619,15 @@ describe('reflow — property: work never overlaps and estimates are kept', () =
   });
 
   const opArb = FastCheck.record({
-    kind: FastCheck.constantFrom('insert', 'move', 'resizeEnd', 'remove', 'recalculate'),
+    kind: FastCheck.constantFrom(
+      'insert',
+      'move',
+      'resizeEnd',
+      'remove',
+      'recalculate',
+      'relayout',
+    ),
+    byClock: FastCheck.boolean(),
     pick: FastCheck.nat(),
     day: FastCheck.constantFrom(...DAYS),
     quarterOfDay: FastCheck.integer({ min: 0, max: 96 }),
@@ -650,12 +665,17 @@ describe('reflow — property: work never overlaps and estimates are kept', () =
         const queue: QueuedAllocation[] = [];
         let cursor: Instant = at(MON, '09:00');
         setup.items.forEach((item, i) => {
-          const start = layoutPastLimits(cursor, quarter(item.gap), cal).end;
+          const start = item.byClock
+            ? { date: cursor.date, minute: Math.min(1440, cursor.minute + quarter(item.gap)) }
+            : layoutPastLimits(cursor, quarter(item.gap), cal).end;
           // closed projects only in the past part of the queue (they were trimmed at close)
-          const a = stored(`a${i}`, start, quarter(item.estimate) / 60, {
-            cal,
-            projectCloseDate: item.closed ? TUE : null,
-          });
+          const closeDate = item.closed ? TUE : null;
+          const estimate = quarter(item.estimate);
+          const a: QueuedAllocation = {
+            ...stored(`a${i}`, start, estimate / 60, { cal, projectCloseDate: closeDate }),
+            pieces: plain(layoutPastLimits(start, estimate, cal, closeDate, item.byClock).pieces),
+            byClock: item.byClock,
+          };
           queue.push(a);
           const last = a.pieces[a.pieces.length - 1];
           cursor = last ? { date: last.date, minute: last.endsAtMinute } : start;
@@ -673,6 +693,7 @@ describe('reflow — property: work never overlaps and estimates are kept', () =
                   start,
                   estimateMinutes: quarter(op.estimate),
                   projectCloseDate: null,
+                  byClock: op.byClock,
                 },
               }
             : op.kind === 'move'
@@ -681,7 +702,14 @@ describe('reflow — property: work never overlaps and estimates are kept', () =
                 ? { kind: 'resizeEnd', id: target.id, estimateMinutes: quarter(op.estimate) }
                 : op.kind === 'remove'
                   ? { kind: 'remove', id: target.id }
-                  : { kind: 'recalculate', before: cal, floor: op.floor };
+                  : op.kind === 'relayout'
+                    ? { kind: 'relayout', id: target.id }
+                    : { kind: 'recalculate', before: cal, floor: op.floor };
+        // A relayout follows a mode switch: the target's mode is flipped in the queue it reads.
+        const input =
+          op.kind === 'relayout'
+            ? queue.map((q) => (q.id === target.id ? { ...q, byClock: !q.byClock } : q))
+            : queue;
         const afterCal =
           op.kind === 'recalculate'
             ? calendar({
@@ -693,17 +721,19 @@ describe('reflow — property: work never overlaps and estimates are kept', () =
                 ),
               })
             : cal;
-        const result = reflow(queue, operation, context({ calendar: afterCal, today }));
+        const result = reflow(input, operation, context({ calendar: afterCal, today }));
 
         // 1. no two work allocations overlap
         expect(overlaps(result.queue)).toBeNull();
 
-        // 2. every piece lies in working time (fixed blocks and a recalculate's kept past excepted)
+        // 2. every piece lies in working time (fixed blocks and a recalculate's kept past excepted);
+        //    a by-clock allocation's piece on its own start day may lie anywhere in it (overtime)
         const unbounded = withoutEmploymentEnd(afterCal);
         for (const a of result.queue) {
           if (a.fixed) continue;
           for (const p of a.pieces) {
             if (op.kind === 'recalculate' && p.date < op.floor) continue;
+            if (a.byClock && p.date === a.start.date && isOpenByClock(unbounded, p.date)) continue;
             const slot = workingSlotOn(unbounded, p.date);
             expect(slot._tag, `${a.id} on ${p.date}`).toBe('Some');
             if (slot._tag === 'Some') {
@@ -732,6 +762,12 @@ describe('reflow — property: work never overlaps and estimates are kept', () =
         }
         for (const q of queue) {
           const edited = (op.kind === 'resizeEnd' || op.kind === 'remove') && q.id === target.id;
+          // the mode is kept: by the allocation and every part split off it
+          if (q.id !== target.id || op.kind !== 'relayout') {
+            for (const r of result.queue.filter((a) => a.id === q.id || a.splitOf === q.id)) {
+              expect(r.byClock, `${r.id} mode`).toBe(q.byClock ?? false);
+            }
+          }
           if (!edited) expect(totals.get(q.id)).toBe(q.estimateMinutes);
         }
 

@@ -149,6 +149,12 @@ const workRuleProblem = (
       };
     case 'end_date_on_work':
       return { reason: 'invalid_allocation', message: 'Work takes no end date' };
+    // Import rows are ordinary work (overtime BRIEF «Import»): kept for exhaustiveness.
+    case 'ends_after_midnight':
+      return {
+        reason: 'invalid_allocation',
+        message: 'Work by the clock must end by 24:00 of its start day',
+      };
   }
 };
 

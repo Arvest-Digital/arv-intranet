@@ -9,7 +9,7 @@ import {
   AllocationVersionConflict,
   ProjectClosed,
 } from './errors';
-import type { DayPiece, Instant } from './layout';
+import { type DayPiece, fitsBeforeMidnight, type Instant } from './layout';
 import {
   type QueuedAllocation,
   type ReflowChange,
@@ -17,7 +17,7 @@ import {
   type ReflowResult,
   reflow,
 } from './reflow';
-import type { WorkCalendar } from './work-calendar';
+import { isOpenByClock, type WorkCalendar } from './work-calendar';
 
 /**
  * The Allocation aggregate on start + estimate + title (schedule-effort-allocations ADR-0001, BRIEF
@@ -84,6 +84,11 @@ export class WorkAllocation extends Schema.Class<WorkAllocation>('WorkAllocation
    * Null for an allocation never split off.
    */
   splitRoot: Schema.optionalWith(Schema.NullOr(AllocationId), { default: () => null }),
+  /**
+   * Laid out by the clock (overtime D-01): its start day is open 00:00–24:00 (not on leave), every
+   * later day is the working window. False for ordinary work. Reflow keeps it on every relayout.
+   */
+  byClock: Schema.optionalWith(Schema.Boolean, { default: () => false }),
 }) {}
 
 /** Leave (D-11, AC-20): whole days, both dates inclusive; no time, estimate or title. */
@@ -109,6 +114,8 @@ export const WorkTerms = Schema.Struct({
   estimateMinutes: Schema.Int,
   title: Schema.NullOr(Schema.String),
   pieces: Schema.Array(LayoutPiece),
+  /** Present (true) only for by-clock work (overtime BRIEF «History»), so ordinary terms read as before. */
+  byClock: Schema.optional(Schema.Boolean),
 });
 export const LeaveTerms = Schema.Struct({
   kind: Schema.Literal('leave'),
@@ -129,6 +136,7 @@ export const termsOf = (a: Allocation): AllocationTerms =>
         estimateMinutes: a.estimateMinutes,
         title: a.title,
         pieces: a.pieces,
+        ...(a.byClock ? { byClock: true } : {}),
       }
     : { kind: 'leave', projectId: a.projectId, startsOn: a.startsOn, endsOn: a.endsOn };
 
@@ -235,6 +243,21 @@ const titleRules = (title: string | null): AllocationTermsRule[] =>
         ? ['title_too_long']
         : [];
 
+/**
+ * Overtime D-03, AC-04: a by-clock allocation must end by 24:00 of its start day. Asked only when
+ * the start day is open by the clock; on leave (or outside the employment) it is laid out like
+ * ordinary work from the next working time (BRIEF defaults), so there is nothing to cross.
+ */
+const midnightRules = (
+  byClock: boolean,
+  start: Instant,
+  estimateMinutes: number,
+  calendar: WorkCalendar,
+): AllocationTermsRule[] =>
+  byClock && isOpenByClock(calendar, start.date) && !fitsBeforeMidnight(start, estimateMinutes)
+    ? ['ends_after_midnight']
+    : [];
+
 const minDate = (a: IsoDate | null, b: IsoDate | null): IsoDate | null =>
   a === null ? b : b === null ? a : a < b ? a : b;
 
@@ -313,6 +336,7 @@ const queued = (a: WorkAllocation, ctx: QueueContext): QueuedAllocation => ({
   pieces: a.pieces,
   projectCloseDate: closeDateOf(ctx, a.projectId),
   splitRoot: a.splitRoot,
+  byClock: a.byClock,
 });
 
 const plainPieces = (pieces: ReadonlyArray<DayPiece>): LayoutPiece[] =>
@@ -361,6 +385,7 @@ const writesOf = (
         title: r.title,
         pieces: plainPieces(r.pieces),
         splitRoot: r.splitRoot as AllocationId | null,
+        byClock: r.byClock,
       },
       true,
     );
@@ -464,6 +489,8 @@ export interface NewWorkTerms {
   readonly startsAtMinute: number;
   readonly estimateMinutes: number;
   readonly title: string | null;
+  /** Laid out by the clock (overtime D-01); left out = ordinary work. */
+  readonly byClock?: boolean;
 }
 
 /**
@@ -488,6 +515,17 @@ export const createWorkAllocation = (
       ...titleRules(terms.title),
       ...(terms.isLeaveProject ? (['work_on_leave_project'] as const) : []),
     ];
+    // Only once the start and estimate are well-formed: the midnight rule reads them.
+    if (rules.length === 0) {
+      rules.push(
+        ...midnightRules(
+          terms.byClock ?? false,
+          { date: terms.startsOn, minute: terms.startsAtMinute },
+          terms.estimateMinutes,
+          ctx.calendar,
+        ),
+      );
+    }
     if (rules.length > 0) return yield* termsBroken(rules, period.lastBookableDate);
     const id = ctx.newId();
     return runReflow(
@@ -502,6 +540,7 @@ export const createWorkAllocation = (
           start: { date: terms.startsOn, minute: terms.startsAtMinute },
           estimateMinutes: terms.estimateMinutes,
           projectCloseDate: closeDate,
+          byClock: terms.byClock ?? false,
         },
       },
       id,
@@ -515,6 +554,8 @@ export interface WorkChange {
   readonly startsAtMinute?: number;
   readonly estimateMinutes?: number;
   readonly title?: string | null;
+  /** Switches the layout mode (overtime D-01): relaid out from its start with the new mode. */
+  readonly byClock?: boolean;
 }
 
 const touchesDaysBefore = (a: WorkAllocation, today: IsoDate): boolean =>
@@ -548,9 +589,11 @@ export const changeWorkAllocation = (
     const startsAtMinute = change.startsAtMinute ?? current.startsAtMinute;
     const estimateMinutes = change.estimateMinutes ?? current.estimateMinutes;
     const title = change.title === undefined ? current.title : change.title;
+    const byClock = change.byClock ?? current.byClock;
     const startChanged = startsOn !== current.startsOn || startsAtMinute !== current.startsAtMinute;
     const estimateChanged = estimateMinutes !== current.estimateMinutes;
     const titleChanged = title !== current.title;
+    const modeChanged = byClock !== current.byClock;
 
     const period = startChanged
       ? startPeriodRules(startsOn, closeDate, ctx.calendar)
@@ -561,14 +604,26 @@ export const changeWorkAllocation = (
       ...period.rules,
       ...(titleChanged ? titleRules(title) : []),
     ];
+    // A by-clock layout the change touches must end by 24:00 (overtime D-03); one a ripple carried
+    // past it keeps its place while only its title changes.
+    if (rules.length === 0 && (startChanged || estimateChanged || modeChanged)) {
+      rules.push(
+        ...midnightRules(
+          byClock,
+          { date: startsOn, minute: startsAtMinute },
+          estimateMinutes,
+          ctx.calendar,
+        ),
+      );
+    }
     if (rules.length > 0) return yield* termsBroken(rules, period.lastBookableDate);
 
-    if (!startChanged && !estimateChanged && !titleChanged) {
+    if (!startChanged && !estimateChanged && !titleChanged && !modeChanged) {
       return { allocation: current, writes: [], touchesPast: false };
     }
     const titlePast = titleChanged && touchesDaysBefore(current, ctx.today);
 
-    if (!startChanged && !estimateChanged) {
+    if (!startChanged && !estimateChanged && !modeChanged) {
       const after = new WorkAllocation({ ...current, title, version: current.version + 1 });
       const write: AllocationWrite = {
         allocationId: id,
@@ -586,12 +641,15 @@ export const changeWorkAllocation = (
       return { allocation: after, writes: [write], touchesPast: titlePast };
     }
 
-    // Reflow carries the edited allocation's title and, for a move, its new estimate.
-    const edited = new WorkAllocation({ ...current, title, estimateMinutes });
+    // Reflow carries the edited allocation's title, mode and, for a move or a mode change, its
+    // new estimate.
+    const edited = new WorkAllocation({ ...current, title, estimateMinutes, byClock });
     const input = queue.map((a) => (a.id === id ? edited : a));
     const operation: ReflowOperation = startChanged
       ? { kind: 'move', id, start: { date: startsOn, minute: startsAtMinute } }
-      : { kind: 'resizeEnd', id, estimateMinutes };
+      : modeChanged
+        ? { kind: 'relayout', id }
+        : { kind: 'resizeEnd', id, estimateMinutes };
     const update = runReflow(input, queue, operation, id, ctx);
     if (!titlePast) return update;
     return {

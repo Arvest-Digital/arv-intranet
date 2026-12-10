@@ -58,6 +58,8 @@ export const AllocationTermsRule = Schema.Literal(
   'work_on_leave_project',
   // T08: an end date sent for work, whose end is computed (the change body takes it for leave)
   'end_date_on_work',
+  // overtime D-03, AC-04: a by-clock allocation must end by 24:00 of its start day
+  'ends_after_midnight',
 );
 export type AllocationTermsRule = typeof AllocationTermsRule.Type;
 

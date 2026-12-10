@@ -36,6 +36,19 @@ import { freeSpans } from './working-hours';
  *   project and title; the later one goes (`joined`). Repeated along the queue, so a double split
  *   joins transitively. Fixed blocks never join. Under a floor (`recalculate`), a part with a
  *   piece before the floor is never joined away: events never rewrite the past.
+ * - **By the clock** (overtime BRIEF D-01–D-03, defaults; AC-05–AC-09): an allocation carries its
+ *   layout mode (`byClock`), and every layout of it uses its own mode: laid out afresh from a start
+ *   (insert, move, push, pull, a split's later part, an event), its start day is open by the clock
+ *   (`layout`); grown or joined from its own end, the start day it already has stays open. The gap
+ *   before a by-clock allocation is measured in clock time: any free clock time (not a fixed block)
+ *   between the previous one's old end and its start is a gap, so an evening or Saturday block that
+ *   does not touch the allocation before it stays put on a pull; one starting exactly at that end is
+ *   contiguous and pulled. Push is unchanged: started before the previous one's new end, it moves
+ *   there. Parts of a split by-clock allocation are by the clock, the later one from the end of what
+ *   split it; a join keeps the mode of the part that stays.
+ * - **Relayout** (`relayout`, a mode change): the allocation is laid out again from its start (or
+ *   the end of the one before it, if later) with its own mode and estimate; the chain behind is
+ *   pushed or pulled as for a resize.
  */
 
 /** A stored work allocation of the person, as the repository loads it. */
@@ -54,6 +67,11 @@ export interface QueuedAllocation {
    * number of splits (D-20). Null or left out for an allocation that was never split off.
    */
   readonly splitRoot?: string | null;
+  /**
+   * Laid out by the clock (overtime D-01): its start day is open 00:00–24:00. False or left out
+   * for an ordinary allocation, laid out over the working window only.
+   */
+  readonly byClock?: boolean;
 }
 
 /** A new allocation to insert: no layout yet. */
@@ -63,6 +81,11 @@ export type ReflowOperation =
   | { readonly kind: 'insert'; readonly allocation: NewAllocation }
   | { readonly kind: 'move'; readonly id: string; readonly start: Instant }
   | { readonly kind: 'resizeEnd'; readonly id: string; readonly estimateMinutes: number }
+  /**
+   * Lays `id` out again from its start with its own mode and estimate, as the queue holds them
+   * (overtime: its mode changed, the start did not); the chain behind is pushed or pulled.
+   */
+  | { readonly kind: 'relayout'; readonly id: string }
   /**
    * Removes `id`, and with it every allocation in `also` (the other parts of its split, D-21,
    * AC-24): removed one after the other in time order, the chain closing up behind each (AC-05).
@@ -115,6 +138,8 @@ export interface ReflowedAllocation {
   readonly splitOf: string | null;
   /** The original of the split this part comes from (D-20); null for one never split off. */
   readonly splitRoot: string | null;
+  /** Laid out by the clock (overtime D-01); a split part has its original's mode. */
+  readonly byClock: boolean;
   /** A closed project's allocation: a fixed block. */
   readonly fixed: boolean;
   /** The change touches days before today (D-09: confirm before saving). */
@@ -208,6 +233,7 @@ interface Entry {
   readonly change: ReflowChange;
   readonly splitOf: string | null;
   readonly splitRoot: string | null;
+  readonly byClock: boolean;
   readonly fixed: boolean;
   /** The stored allocation it continues (same id), null for a new one. */
   readonly stored: QueuedAllocation | null;
@@ -236,6 +262,7 @@ const fromStored = (q: QueuedAllocation, today: IsoDate, targets: ReadonlySet<st
   change: 'unchanged',
   splitOf: null,
   splitRoot: q.splitRoot ?? null,
+  byClock: q.byClock ?? false,
   fixed: !targets.has(q.id) && q.projectCloseDate !== null && q.projectCloseDate < today,
   stored: q,
 });
@@ -292,11 +319,15 @@ interface Part {
 /**
  * Lays `minutes` out from `start`, stopping at each fixed block and going on after it: one part per
  * uninterrupted stretch (each becomes its own allocation). Always at least one part.
+ *
+ * `clockDay`: the start day of a by-clock allocation (overtime D-01), open by the clock wherever
+ * on it the layout (re)starts; null for an ordinary one. Every other day is the working window.
  */
 const layAround = (
   tl: Timeline,
   start: Instant,
   minutes: number,
+  clockDay: IsoDate | null,
 ): { readonly parts: ReadonlyArray<Part>; readonly unplaced: number } => {
   const parts: Part[] = [];
   let cursor = start;
@@ -307,7 +338,7 @@ const layAround = (
     const escaped = escapeObstacles(tl, cursor);
     if (cmp(escaped, cursor) !== 0) skipped = true;
     cursor = escaped;
-    const laid = layout(cursor, remaining, tl.calendar);
+    const laid = layout(cursor, remaining, tl.calendar, cursor.date === clockDay);
     const hit = firstHit(tl, laid.pieces);
     if (hit === undefined) {
       parts.push({
@@ -352,6 +383,34 @@ const hasFreeTimeBetween = (
   }
   return false;
 };
+
+/**
+ * Free clock time from `from` to `to`, fixed blocks not counted (overtime: the gap before a
+ * by-clock allocation, measured in clock time).
+ */
+const hasFreeClockTimeBetween = (tl: Timeline, from: Instant, to: Instant): boolean => {
+  for (let date = from.date; date <= to.date; date = addDays(date, 1)) {
+    const within = {
+      startMinute: date === from.date ? from.minute : 0,
+      endMinute: date === to.date ? to.minute : 1440,
+    };
+    if (within.endMinute <= within.startMinute) continue;
+    const busy = (tl.obstacles.get(date) ?? []).map((o) => ({
+      startMinute: o.startsAtMinute,
+      endMinute: o.endsAtMinute,
+    }));
+    if (freeSpans(within, busy).length > 0) return true;
+  }
+  return false;
+};
+
+/** The clock day of an allocation laid out afresh from `from`: that day when it is by the clock. */
+const clockDayFrom = (e: Pick<Entry, 'byClock'>, from: Instant): IsoDate | null =>
+  e.byClock ? from.date : null;
+
+/** The clock day of an allocation that goes on from its own end: its own start day. */
+const ownClockDay = (e: Pick<Entry, 'byClock' | 'start'>): IsoDate | null =>
+  e.byClock ? e.start.date : null;
 
 /**
  * `base` with its layout replaced by `parts`: the first part keeps the id, later ones are new
@@ -445,8 +504,13 @@ const ripple = (
     }
     const bStart = firstStart(b);
     const overlapped = cmp(cursor, bStart) > 0;
+    // The gap before a by-clock allocation is clock time (overtime), before any other working time.
     const contiguous =
-      mode.pull && oldEnd !== null && !hasFreeTimeBetween(mode.contiguity, tl, oldEnd, bStart);
+      mode.pull &&
+      oldEnd !== null &&
+      !(b.byClock
+        ? hasFreeClockTimeBetween(tl, oldEnd, bStart)
+        : hasFreeTimeBetween(mode.contiguity, tl, oldEnd, bStart));
     let from: Instant;
     if (overlapped || contiguous) from = cursor;
     else if (mode.relayoutAll) from = later(b.start, cursor);
@@ -455,7 +519,12 @@ const ripple = (
       break;
     }
     if (mode.floor !== null) from = later(from, mode.floor);
-    const moved = fromParts(b, layAround(tl, from, b.estimateMinutes), mode.moved, ctx);
+    // Held at the floor while its start lies before it (a by-clock start on leave, laid out like
+    // ordinary work): the floor day is one of its later days, the working window.
+    const heldAtFloor =
+      mode.floor !== null && cmp(from, mode.floor) === 0 && cmp(b.start, mode.floor) < 0;
+    const clockDay = heldAtFloor ? null : clockDayFrom(b, from);
+    const moved = fromParts(b, layAround(tl, from, b.estimateMinutes, clockDay), mode.moved, ctx);
     out.push(...moved);
     oldEnd = lastEnd(b);
     cursor = lastEnd(moved[moved.length - 1] as Entry);
@@ -494,10 +563,16 @@ const insertAt = (
     const isBefore = e.pieces.length > 0 ? cmp(lastEnd(e), at) <= 0 : cmp(e.start, at) < 0;
     (isBefore ? before : after).push(e);
   }
-  const placed = fromParts(x, layAround(tl, at, x.estimateMinutes), x.change, ctx, {
-    pieces: [],
-    start: at,
-  });
+  const placed = fromParts(
+    x,
+    layAround(tl, at, x.estimateMinutes, clockDayFrom(x, at)),
+    x.change,
+    ctx,
+    {
+      pieces: [],
+      start: at,
+    },
+  );
   let cursor = lastEnd(placed[placed.length - 1] as Entry);
   const out = [...before, ...placed];
   if (inside !== undefined) {
@@ -516,7 +591,7 @@ const insertAt = (
     };
     const tail = fromParts(
       tailBase,
-      layAround(tl, cursor, tailBase.estimateMinutes),
+      layAround(tl, cursor, tailBase.estimateMinutes, clockDayFrom(tailBase, cursor)),
       'createdBySplit',
       ctx,
     );
@@ -542,9 +617,44 @@ const resizeEnd = (
       { ...x, pieces: firstMinutes(x.pieces, estimateMinutes), estimateMinutes, change: 'edited' },
     ];
   } else {
-    const grown = layAround(tl, lastEnd(x), estimateMinutes - laidMinutes);
+    const grown = layAround(tl, lastEnd(x), estimateMinutes - laidMinutes, ownClockDay(x));
     edited = fromParts(x, grown, 'edited', ctx, { pieces: x.pieces, start: x.start });
   }
+  const cursor = lastEnd(edited[edited.length - 1] as Entry);
+  return [
+    ...entries.slice(0, index),
+    ...edited,
+    ...ripple(
+      tl,
+      entries.slice(index + 1),
+      { cursor, oldEnd: lastEnd(x) },
+      manual(tl.calendar, true),
+      ctx,
+    ),
+  ];
+};
+
+const relayout = (
+  tl: Timeline,
+  entries: ReadonlyArray<Entry>,
+  index: number,
+  ctx: ReflowContext,
+): Entry[] => {
+  const x = entries[index] as Entry;
+  // Never back over the allocation before it: its start may lie before its first piece (an
+  // ordinary start in the evening), where the one before may now run by the clock.
+  const prev = entries
+    .slice(0, index)
+    .filter((e) => !e.fixed)
+    .at(-1);
+  const from = prev === undefined ? x.start : later(x.start, lastEnd(prev));
+  const edited = fromParts(
+    { ...x, change: 'edited' },
+    layAround(tl, from, x.estimateMinutes, clockDayFrom(x, from)),
+    'edited',
+    ctx,
+    { pieces: [], start: x.start },
+  );
   const cursor = lastEnd(edited[edited.length - 1] as Entry);
   return [
     ...entries.slice(0, index),
@@ -603,7 +713,7 @@ const recalculate = (
       out.push(e);
     } else if (past.length > 0) {
       // Straddles the floor: the past part is kept as stored, the rest laid out from the floor.
-      const rest = layAround(tl, floor, e.estimateMinutes - minutesOf(past));
+      const rest = layAround(tl, floor, e.estimateMinutes - minutesOf(past), ownClockDay(e));
       out.push(...fromParts(e, rest, 'reflowed', ctx, { pieces: past, start: e.start }));
     } else break;
     oldEnd = lastEnd(e);
@@ -653,10 +763,13 @@ const joinPair = (
   const from = floor !== null ? later(end, floor) : end;
   const prevUnplaced = Math.max(0, prev.estimateMinutes - minutesOf(prev.pieces));
   const change: ReflowChange = prev.stored === null ? prev.change : 'joined';
-  const [kept, ...rest] = fromParts(prev, layAround(tl, from, next.estimateMinutes), change, ctx, {
-    pieces: prev.pieces,
-    start: prev.start,
-  });
+  const [kept, ...rest] = fromParts(
+    prev,
+    layAround(tl, from, next.estimateMinutes, ownClockDay(prev)),
+    change,
+    ctx,
+    { pieces: prev.pieces, start: prev.start },
+  );
   if (kept === undefined) return [];
   const joinedFrom = [
     ...(prev.joinedFrom ?? prev.stored?.pieces ?? []),
@@ -736,6 +849,7 @@ const report = (e: Entry, ctx: ReflowContext): ReflowedAllocation => {
     change: e.change,
     splitOf: e.splitOf,
     splitRoot: e.splitRoot,
+    byClock: e.byClock,
     fixed: e.fixed,
     touchesPast: touchesPast(e, ctx.today),
     overflow: {
@@ -746,7 +860,9 @@ const report = (e: Entry, ctx: ReflowContext): ReflowedAllocation => {
 };
 
 const targetOf = (op: ReflowOperation): string | null =>
-  op.kind === 'move' || op.kind === 'resizeEnd' || op.kind === 'remove' ? op.id : null;
+  op.kind === 'move' || op.kind === 'resizeEnd' || op.kind === 'relayout' || op.kind === 'remove'
+    ? op.id
+    : null;
 
 /**
  * Applies `operation` to the person's work allocations `queue` (non-overlapping, any order) and
@@ -785,6 +901,7 @@ export const reflow = (
         ...operation.allocation,
         pieces: [],
         change: 'inserted',
+        byClock: operation.allocation.byClock ?? false,
         splitOf: null,
         splitRoot: null,
         fixed: false,
@@ -801,6 +918,9 @@ export const reflow = (
     }
     case 'resizeEnd':
       next = resizeEnd(tl, entries, index, operation.estimateMinutes, ctx);
+      break;
+    case 'relayout':
+      next = relayout(tl, entries, index, ctx);
       break;
     case 'remove': {
       for (const id of operation.also ?? []) {

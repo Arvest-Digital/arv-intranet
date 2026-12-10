@@ -81,3 +81,19 @@ export const withoutEmploymentEnd = (calendar: WorkCalendar): WorkCalendar =>
   calendar.terms.employmentEnd === null
     ? calendar
     : { ...calendar, terms: { ...calendar.terms, employmentEnd: null } };
+
+/**
+ * Whether `date` is open by the clock (overtime BRIEF D-01, D-03, defaults): the start day of an
+ * allocation laid out by the clock takes the whole day, 00:00–24:00, ignoring the working window,
+ * on any day but leave — non-working days and public holidays included — inside the employment
+ * period. A day before the employment start or after its end is not open (the layout past the
+ * limits drops the end first, so work pushed past it is still laid out and flagged).
+ */
+export const isOpenByClock = (calendar: WorkCalendar, date: IsoDate): boolean => {
+  const { employmentStart, employmentEnd } = calendar.terms;
+  return (
+    !calendar.leaveDays.has(date) &&
+    (employmentStart === null || date >= employmentStart) &&
+    (employmentEnd === null || date <= employmentEnd)
+  );
+};

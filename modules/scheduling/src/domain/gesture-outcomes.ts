@@ -13,7 +13,12 @@ import {
 } from './effort-allocation';
 import type { AllocationRulesBroken, AllocationTermsRulesBroken, ProjectClosed } from './errors';
 import { estimateUntil, type Instant, layoutPastLimits, type Scale } from './layout';
-import { type WorkCalendar, withoutEmploymentEnd, workingSlotOn } from './work-calendar';
+import {
+  isOpenByClock,
+  type WorkCalendar,
+  withoutEmploymentEnd,
+  workingSlotOn,
+} from './work-calendar';
 
 /**
  * Gesture outcomes with the ripple (schedule-effort-allocations ADR-0003, BRIEF D-09, D-12–D-14,
@@ -32,6 +37,12 @@ import { type WorkCalendar, withoutEmploymentEnd, workingSlotOn } from './work-c
  *   that round to the same place are listed once.
  * - `steps` counts listed positions from the current one (negative = earlier); the current
  *   position itself is not listed.
+ * - By the clock (overtime AC-11): a by-clock allocation keeps its mode, and its steps are of clock
+ *   time on the days a by-clock start can take (any day but leave): a move steps through every hour
+ *   or quarter of those days (`week`: one such day), previewing the clock layout; a resize steps its
+ *   end through the start day by the clock, then the working time of later days. Positions the save
+ *   refuses as past 24:00 (D-03) are not reachable. An ordinary allocation still steps by working
+ *   time: moved into the evening it snaps to the next working time, as before.
  * - Leave (D-11, AC-20) steps by whole working days on every scale (the person's weekdays minus
  *   public holidays); a move keeps its count of working days. Its outcomes are the application's
  *   to compute (`leavePositions` lists them), since the leave save reflows the queue there.
@@ -84,12 +95,23 @@ interface Slot {
   readonly before: number;
 }
 
-/** The working slots from `from` to `to`, in order, with their running total. */
-const slotsOf = (calendar: WorkCalendar, from: IsoDate, to: IsoDate): Slot[] => {
+/**
+ * The working slots from `from` to `to`, in order, with their running total. A day `byClock` says
+ * is open by the clock (overtime) is one slot of the whole day, 00:00–24:00.
+ */
+const slotsOf = (
+  calendar: WorkCalendar,
+  from: IsoDate,
+  to: IsoDate,
+  byClock: (date: IsoDate) => boolean = () => false,
+): Slot[] => {
   const slots: Slot[] = [];
   let before = 0;
   for (let date = from; date <= to; date = addDays(date, 1)) {
-    const slot = workingSlotOn(calendar, date);
+    const slot =
+      byClock(date) && isOpenByClock(calendar, date)
+        ? Option.some({ startMinute: 0, endMinute: MINUTES_PER_DAY })
+        : workingSlotOn(calendar, date);
     if (Option.isNone(slot)) continue;
     slots.push({ date, ...slot.value, before });
     before += slot.value.endMinute - slot.value.startMinute;
@@ -204,6 +226,16 @@ const signedMinutes = (a: Instant, b: Instant, calendar: WorkCalendar): number =
 const moveStarts = (input: WorkGestureInput, calendar: WorkCalendar): Instant[] => {
   const { allocation, scale, window } = input;
   const start = startOf(allocation);
+  if (allocation.byClock) {
+    // Every listed by-clock position ends by 24:00 of its start day (the save refuses the rest,
+    // D-03), so only a start inside the window shows in it: no reach back.
+    const days = slotsOf(calendar, window.from, window.to, () => true);
+    const raw =
+      scale === 'week'
+        ? byWorkingDays(days, start.minute)
+        : byWorkingMinutes(days, start, SCALE_MINUTES[scale], false);
+    return raw.map((at) => ({ date: at.date, minute: onGrid(at.minute) }));
+  }
   // A bar that starts before the window still shows while its end is in it: reach back its length.
   const length = Math.max(
     0,
@@ -222,14 +254,26 @@ const endEstimates = (input: WorkGestureInput, calendar: WorkCalendar): number[]
   const { allocation, scale, window } = input;
   const end = endOf(allocation);
   const from = window.from > allocation.startsOn ? window.from : allocation.startsOn;
-  const slots = slotsOf(calendar, from, window.to);
+  // A by-clock allocation's start day is open by the clock; later days are the working window.
+  const slots = slotsOf(
+    calendar,
+    from,
+    window.to,
+    (date) => allocation.byClock && date === allocation.startsOn,
+  );
   const ends =
     scale === 'week'
       ? byWorkingDays(slots, end.minute)
       : byWorkingMinutes(slots, end, SCALE_MINUTES[scale], true);
+  const start = startOf(allocation);
+  // By the clock: the estimate's change counted along its own layout from the start.
+  const delta = (at: Instant): number =>
+    allocation.byClock
+      ? estimateUntil(start, at, calendar, true) - estimateUntil(start, end, calendar, true)
+      : signedMinutes(end, at, calendar);
   return ends
-    .filter((at) => at.date >= window.from && cmp(at, startOf(allocation)) > 0)
-    .map((at) => onGrid(allocation.estimateMinutes + signedMinutes(end, at, calendar)))
+    .filter((at) => at.date >= window.from && cmp(at, start) > 0)
+    .map((at) => onGrid(allocation.estimateMinutes + delta(at)))
     .filter((minutes) => minutes > 0);
 };
 
@@ -333,7 +377,13 @@ export const workGestureOutcomes = (input: WorkGestureInput): ReadonlyArray<Gest
       startOf(allocation),
     )) {
       if (start.date > window.to) continue;
-      const aimedEnd = layoutPastLimits(start, allocation.estimateMinutes, calendar, closeDate).end;
+      const aimedEnd = layoutPastLimits(
+        start,
+        allocation.estimateMinutes,
+        calendar,
+        closeDate,
+        allocation.byClock,
+      ).end;
       // Cheap check first: the save's layout ends no earlier than the plain one (only fixed
       // blocks push it later), so a bar whose plain end is before the window never shows in it.
       if (aimedEnd.date < window.from) continue;
@@ -357,7 +407,13 @@ export const workGestureOutcomes = (input: WorkGestureInput): ReadonlyArray<Gest
       (p) => p,
       allocation.estimateMinutes,
     )) {
-      const aimedEnd = layoutPastLimits(start, estimateMinutes, calendar, closeDate).end;
+      const aimedEnd = layoutPastLimits(
+        start,
+        estimateMinutes,
+        calendar,
+        closeDate,
+        allocation.byClock,
+      ).end;
       const step = outcome(n, { start, end: aimedEnd, estimateMinutes }, save({ estimateMinutes }));
       if (step !== null) steps.push(step);
     }
