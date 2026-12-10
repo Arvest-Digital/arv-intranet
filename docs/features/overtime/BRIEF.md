@@ -104,18 +104,17 @@ Commits f05d225 (rename), f36a883 (domain), bc8a1e7 (migration), 1881f24 (contra
 **Rulings made while building** (beyond §3; change them here if wrong)
 
 1. A one-day piece with a time counts as allocated on any day, weekends and public holidays included; older multi-day segments still count only on working days. Without it a Saturday booking never reads Overtime (AC-03).
-2. The midnight rule applies only when the start day is open by the clock (a leave start day lays out as ordinary work), is checked on create and on a change of start, estimate or mode only, and only once the other start and estimate rules pass. A by-clock allocation the queue pushed past 24:00 still accepts a title change.
+2. The midnight rule applies only when the start day is open by the clock (a leave start day lays out as ordinary work), is checked on create and on a change of start, estimate or mode only, and only once the other start and estimate rules pass. It is checked on the terms and again on the layout the save makes: the edited allocation and the parts a fixed block cuts from it must end by 24:00 of its start day (a relayout can start later than the stored start; a fixed block on the clock day pushes the rest later). A by-clock allocation the queue pushed past 24:00 still accepts a title change.
 3. A fresh layout (insert, move, push, pull, a split's second part, an event) opens the day it starts from; growing or joining from its own end keeps its stored start day. An event holding an allocation at today while its start lies earlier lays today out over the window.
 4. The clock-time gap before a by-clock allocation does not count closed-project blocks.
-5. `relayout` starts from the allocation's own start, or from the previous allocation's end if later; the chain behind is pushed or pulled as for a resize.
-6. Gestures on a by-clock bar: a move steps through every hour or quarter of every non-leave day in view, with no reach-back; a resize steps through the start day by the clock, then later days' working time; positions refused past 24:00 are dropped, so step numbers can skip.
+5. `relayout` starts from the allocation's own start, or from the previous allocation's end if later, and stores that instant as its start; the chain behind is pushed or pulled as for a resize.
+6. Gestures on a by-clock bar: a move steps through every hour or quarter of every non-leave day in view, with no reach-back; a resize steps through the start day by the clock, then later days' working time; positions refused past 24:00 are dropped and the rest numbered again, so one key press is one listed position. On the day view a by-clock move reads the pointer over each day's whole 00:00–24:00, and its preview widens the aimed day's cell to the aimed clock time.
 7. Leave: `byClock: true` on a leave change answers `interval_on_leave`; `false` is a no-op.
 8. Contract delta folded into the base contract as 0.8.0; the delta file stays as history.
 9. Web: the midnight check comes from the server preview (it knows the leave exemption); the form shows a static Overtime hint, not a computed one (the preview returns no day loads); timeline blocks keep their «outside working hours» dotting next to the clock mark.
 
 **Known gaps** (not blocking)
 
-- During a gesture, a by-clock bar moved to another day is clamped at that day's cell edge in the day-view preview; the text preview and the saved result are right.
 - The gesture preview panel doesn't name the mode, and its step text still says «working minutes».
 - «Use current» in the version-conflict view doesn't reset the checkbox.
 - Day-view multi-day selection of weekend days doesn't tick the checkbox (the BRIEF names the timeline only).

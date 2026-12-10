@@ -41,8 +41,9 @@ import {
  *   time on the days a by-clock start can take (any day but leave): a move steps through every hour
  *   or quarter of those days (`week`: one such day), previewing the clock layout; a resize steps its
  *   end through the start day by the clock, then the working time of later days. Positions the save
- *   refuses as past 24:00 (D-03) are not reachable. An ordinary allocation still steps by working
- *   time: moved into the evening it snaps to the next working time, as before.
+ *   refuses as past 24:00 (D-03) are not reachable, and the steps are numbered without them. An
+ *   ordinary allocation still steps by working time: moved into the evening it snaps to the next
+ *   working time, as before.
  * - Leave (D-11, AC-20) steps by whole working days on every scale (the person's weekdays minus
  *   public holidays); a move keeps its count of working days. Its outcomes are the application's
  *   to compute (`leavePositions` lists them), since the leave save reflows the queue there.
@@ -364,7 +365,8 @@ export const workGestureOutcomes = (input: WorkGestureInput): ReadonlyArray<Gest
     const error = result.left;
     // The allocation's own version is sent, so it never conflicts.
     if (error._tag === 'AllocationVersionConflict') throw error;
-    // Grid and estimate rules cannot break on a listed position; one that does is not reachable.
+    // Grid and estimate rules cannot break on a listed position; the midnight rule (D-03) can,
+    // and such a position is not reachable (dropped, the rest numbered again).
     return isGestureRefusal(error)
       ? refused(n, aimed.start, aimed.end, aimed.estimateMinutes, error)
       : null;
@@ -418,7 +420,17 @@ export const workGestureOutcomes = (input: WorkGestureInput): ReadonlyArray<Gest
       if (step !== null) steps.push(step);
     }
   }
-  return steps;
+  return renumbered(steps);
+};
+
+/**
+ * `steps` (in step order) numbered again from the current position: a position the save refuses
+ * as unreachable (a by-clock move past 24:00, D-03) leaves no hole, so one key press is always one
+ * listed position (AC-11, AC-19).
+ */
+const renumbered = (steps: ReadonlyArray<GestureStep>): GestureStep[] => {
+  const earlier = steps.filter((s) => s.steps < 0).length;
+  return steps.map((s, i) => ({ ...s, steps: i < earlier ? i - earlier : i - earlier + 1 }));
 };
 
 // ─── Leave ──────────────────────────────────────────────────────────────────────────────────────

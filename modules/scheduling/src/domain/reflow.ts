@@ -47,8 +47,8 @@ import { freeSpans } from './working-hours';
  *   there. Parts of a split by-clock allocation are by the clock, the later one from the end of what
  *   split it; a join keeps the mode of the part that stays.
  * - **Relayout** (`relayout`, a mode change): the allocation is laid out again from its start (or
- *   the end of the one before it, if later) with its own mode and estimate; the chain behind is
- *   pushed or pulled as for a resize.
+ *   the end of the one before it, if later, which then becomes its start) with its own mode and
+ *   estimate; the chain behind is pushed or pulled as for a resize.
  */
 
 /** A stored work allocation of the person, as the repository loads it. */
@@ -648,12 +648,14 @@ const relayout = (
     .filter((e) => !e.fixed)
     .at(-1);
   const from = prev === undefined ? x.start : later(x.start, lastEnd(prev));
+  // Stored from where it is laid out: a by-clock start day is the day the layout starts on, and
+  // the midnight rule (D-03) reads the stored start.
   const edited = fromParts(
     { ...x, change: 'edited' },
     layAround(tl, from, x.estimateMinutes, clockDayFrom(x, from)),
     'edited',
     ctx,
-    { pieces: [], start: x.start },
+    { pieces: [], start: from },
   );
   const cursor = lastEnd(edited[edited.length - 1] as Entry);
   return [

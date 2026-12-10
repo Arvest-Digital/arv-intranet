@@ -258,6 +258,28 @@ const midnightRules = (
     ? ['ends_after_midnight']
     : [];
 
+/**
+ * Overtime D-03 on the layout the save made: the edited allocation, laid out by the clock from an
+ * open start day, and the parts fixed blocks cut from it end by 24:00 of its start day. The terms
+ * check (`midnightRules`) reads the requested start and estimate; the layout can start later (a
+ * mode change starts at the end of the allocation before it) or skip a fixed block on the clock
+ * day, and then runs past midnight although the terms fit.
+ */
+const crossesMidnight = (
+  update: QueueUpdate<WorkAllocation>,
+  ownId: string,
+  calendar: WorkCalendar,
+): boolean => {
+  const own = update.allocation;
+  if (own === null || !own.byClock || !isOpenByClock(calendar, own.startsOn)) return false;
+  return update.writes.some(
+    (w) =>
+      w.after?.kind === 'work' &&
+      (w.allocationId === ownId || w.history.splitOf === ownId) &&
+      w.after.pieces.some((p) => p.date > own.startsOn),
+  );
+};
+
 const minDate = (a: IsoDate | null, b: IsoDate | null): IsoDate | null =>
   a === null ? b : b === null ? a : a < b ? a : b;
 
@@ -528,7 +550,7 @@ export const createWorkAllocation = (
     }
     if (rules.length > 0) return yield* termsBroken(rules, period.lastBookableDate);
     const id = ctx.newId();
-    return runReflow(
+    const update = runReflow(
       queue,
       queue,
       {
@@ -546,6 +568,10 @@ export const createWorkAllocation = (
       id,
       ctx,
     );
+    if (crossesMidnight(update, id, ctx.calendar)) {
+      return yield* termsBroken(['ends_after_midnight'], null);
+    }
+    return update;
   });
 
 /** A change to a work allocation; fields left out keep their value, `title: null` clears it. */
@@ -651,6 +677,9 @@ export const changeWorkAllocation = (
         ? { kind: 'relayout', id }
         : { kind: 'resizeEnd', id, estimateMinutes };
     const update = runReflow(input, queue, operation, id, ctx);
+    if (crossesMidnight(update, id, ctx.calendar)) {
+      return yield* termsBroken(['ends_after_midnight'], null);
+    }
     if (!titlePast) return update;
     return {
       ...update,
