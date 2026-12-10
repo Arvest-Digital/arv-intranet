@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  boolean,
   date,
   index,
   integer,
@@ -33,6 +34,9 @@ export const allocations = scheduling.table(
     // splits (D-20). Parts with the same root join back when they become neighbours. Null for an
     // allocation never split off, and for leave. No foreign key: the original may be gone.
     splitRoot: uuid(),
+    // Laid out by the clock (overtime D-01): the start day is open 00:00–24:00, later days are the
+    // working window. False for ordinary work, for leave and for imported rows.
+    byClock: boolean().notNull().default(false),
     // Optimistic concurrency (AC-07b) and «last changed by» (AC-07).
     version: integer().notNull(),
     lastChangedBy: uuid().notNull(),

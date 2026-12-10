@@ -1,0 +1,1 @@
+ALTER TABLE "scheduling"."allocations" ADD COLUMN "by_clock" boolean DEFAULT false NOT NULL;
