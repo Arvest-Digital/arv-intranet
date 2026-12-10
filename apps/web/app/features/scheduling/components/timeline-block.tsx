@@ -3,6 +3,7 @@ import {
   ChevronsLeftIcon,
   ChevronsRightIcon,
   ClockFadingIcon,
+  ClockIcon,
   Layers2Icon,
   PlaneIcon,
   TriangleAlertIcon,
@@ -21,7 +22,7 @@ import {
 import { firstName } from '../allocation';
 import { lastWorkDay, mondayOf, TYPE_LABEL } from '../board';
 import { dayName } from '../day-view';
-import type { TimeScale } from '../gesture';
+import { byClockOf, type TimeScale } from '../gesture';
 import { barAllocation, leaveAllocation } from '../person-rows';
 import {
   blockHours,
@@ -62,7 +63,7 @@ const workTarget = (block: DayBlock, row: BlockRow, date: string): GestureTarget
     allocationId: bar.id,
     version: bar.version,
     leave: false,
-    origin: { startsAt: bar.startsAt, endsAt: bar.endsAt },
+    origin: { startsAt: bar.startsAt, endsAt: bar.endsAt, ...byClockOf(bar) },
     estimateMinutes: bar.estimateMinutes,
     projectName: bar.project.name,
     personName: row.employee.fullName,
@@ -128,6 +129,8 @@ export function TimelineBlockView({
     ? []
     : overlaps.filter((o) => o.allocations.some((a) => a.allocationId === block.allocationId));
   const { source } = block;
+  // Booked by the clock (overtime D-01): the mark tells why it sits outside the window.
+  const byClock = source.kind === 'work' && source.bar.byClock === true;
   const firstDay = source.kind === 'work' ? source.bar.startsAt.date : source.leave.startsOn;
   const lastDay = source.kind === 'work' ? lastWorkDay(source.bar) : source.leave.endsOn;
   const label = [
@@ -137,6 +140,7 @@ export function TimelineBlockView({
     block.continuesBefore ? `continues from ${dayName(firstDay)}` : null,
     block.continuesAfter ? `continues to ${dayName(lastDay)}` : null,
     overbooked ? 'overtime' : null,
+    byClock ? 'booked by the clock' : null,
     outside.length > 0 ? 'outside working hours' : null,
     mine.length > 0 ? 'booked twice' : null,
   ]
@@ -186,6 +190,12 @@ export function TimelineBlockView({
       <span data-block-hours className="num relative shrink-0 @max-[5rem]:hidden">
         {hours}
       </span>
+      {byClock ? (
+        <span data-mark="by-clock" className="relative inline-flex shrink-0">
+          <ClockIcon aria-hidden="true" className="size-3.5" />
+          <span className="sr-only">By the clock</span>
+        </span>
+      ) : null}
       {outside.length > 0 ? (
         <span data-mark="outside-working-hours" className="relative inline-flex shrink-0">
           <ClockFadingIcon aria-hidden="true" className="size-3.5" />

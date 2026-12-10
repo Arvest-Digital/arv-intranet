@@ -237,16 +237,20 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
         readonly startsOn: string;
         readonly startsAtMinute: number;
         readonly estimateMinutes: number;
+        readonly byClock?: boolean;
       } & (
         | { readonly employeeId: string; readonly projectId: string }
         | { readonly allocationId: string }
       ),
     ): Promise<ApiResult<LayoutPreview>> {
+      const { byClock, ...terms } = query;
       const res = await scheduling.scheduling['layout-preview'].$get({
         query: {
-          ...query,
+          ...terms,
           startsAtMinute: String(query.startsAtMinute),
           estimateMinutes: String(query.estimateMinutes),
+          // The client writes it into the query as «true» / «false».
+          ...(byClock === undefined ? {} : { byClock }),
         },
       });
       if (!res.ok) return failure(res, 'Could not work out where the allocation would end');

@@ -28,8 +28,20 @@ import { dayColumnAt, dayName, dayRangeName } from './day-view';
 /** A point on the company calendar: a date and minutes from midnight (OpenAPI `AllocationInstant`). */
 export type Instant = { readonly date: string; readonly minute: number };
 
-/** Where an allocation lies, from its start to its (computed) end. */
-export type Span = { readonly startsAt: Instant; readonly endsAt: Instant };
+/**
+ * Where an allocation lies, from its start to its (computed) end. `byClock`: laid out by the clock
+ * (overtime D-01) — its start day open 00:00–24:00, later days the working window; a view draws
+ * its start day so. A gesture keeps the mode (overtime BRIEF «Gestures»).
+ */
+export type Span = {
+  readonly startsAt: Instant;
+  readonly endsAt: Instant;
+  readonly byClock?: boolean;
+};
+
+/** A bar's mode as a span carries it: `{ byClock: true }`, or nothing for ordinary work. */
+export const byClockOf = (bar: { readonly byClock?: boolean | undefined }): { byClock?: true } =>
+  bar.byClock === true ? { byClock: true } : {};
 
 /** `move` (start moves, estimate kept) or `end` (right edge, estimate changes); no left edge (D-14). */
 export type GestureKind = GestureStepKind;

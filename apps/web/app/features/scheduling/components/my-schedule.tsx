@@ -79,6 +79,7 @@ export const barDescription = (bar: AllocationBar) =>
     bar.project.name,
     barSpanText(bar),
     `${estimateText(bar)} estimate`,
+    bar.byClock === true ? 'booked by the clock' : null,
     bar.needsAttention === true ? 'needs attention' : null,
   ]
     .filter((part): part is string => part !== null)
@@ -281,6 +282,9 @@ function WorkBar({ bar }: { bar: AllocationBar }) {
       className="project-block flex h-6 w-full min-w-0 items-center gap-1.5 rounded-sm px-1.5 text-xs font-medium"
       style={projectColorStyle(bar.project.id)}
     >
+      {bar.byClock === true ? (
+        <ClockIcon aria-hidden="true" data-mark="by-clock" className="size-3 shrink-0" />
+      ) : null}
       <span className="truncate">{barName(bar)}</span>
       <span className="num ml-auto shrink-0">{estimateText(bar)}</span>
     </span>

@@ -107,7 +107,11 @@ export type LayoutPreviewResult =
       readonly shifted: ReadonlyArray<MoveValues>;
       readonly touchesPast: boolean;
     }
-  | { readonly ok: false };
+  /**
+   * Nothing to show; `endsAfterMidnight`: booked by the clock, it would run past 24:00 of its start
+   * day, which the save refuses (overtime D-03, AC-04), so the form says so before saving.
+   */
+  | { readonly ok: false; readonly endsAfterMidnight?: true };
 
 /** The form's preview read: the allocation route with `preview=layout` and the form's terms. */
 export const layoutPreviewHref = (
@@ -116,6 +120,8 @@ export const layoutPreviewHref = (
     readonly startsOn: string;
     readonly startsAtMinute: number;
     readonly estimateMinutes: number;
+    /** Overtime D-01: laid out by the clock; left out, a create previews ordinary work. */
+    readonly byClock?: boolean;
   } & (
     | { readonly employeeId: string; readonly projectId: string }
     | { readonly allocationId: string }
@@ -201,7 +207,13 @@ export type AllocationActionResult =
 /** The longest title (AC-16). */
 export const TITLE_MAX = 200;
 
+/** Overtime D-03, AC-04: work booked by the clock must end by 24:00 of its start day. */
+const ALLOCATION_BY_CLOCK_END =
+  'Booked at any time, the work must end by 24:00 of its start day — start earlier or shorten the estimate.';
+
 export const ALLOCATION_MESSAGE = {
+  /** Overtime AC-04, before saving and at save. */
+  byClockEnd: ALLOCATION_BY_CLOCK_END,
   employee: 'Choose a person',
   /** «All N parts»: the split changed since the dialog listed it (D-21, ruling 2026-12-09). */
   partsChanged:
@@ -225,6 +237,7 @@ export const ALLOCATION_MESSAGE = {
     title_too_long: `Keep the title to ${TITLE_MAX} characters`,
     work_on_leave_project: 'Leave is booked with «Book leave».',
     end_date_on_work: 'Work has no end date — its end follows from the estimate.',
+    ends_after_midnight: ALLOCATION_BY_CLOCK_END,
   } satisfies Partial<Record<AllocationTermsRule, string>>,
   /** The start of work outside the employment period, naming the last bookable date (AC-13). */
   startOutsideEmployment: (last: string | null) =>
@@ -310,6 +323,7 @@ const TERMS_RULE_FIELD: Record<AllocationTermsRule, AllocationField> = {
   title_too_long: 'title',
   work_on_leave_project: 'projectId',
   end_date_on_work: 'startsOn',
+  ends_after_midnight: 'estimate',
 };
 
 /** Every broken start + estimate rule under its field, naming the last bookable date (AC-13). */
@@ -342,6 +356,11 @@ export type WorkInput = {
   readonly estimate: string;
   /** Optional; blank = none. */
   readonly title: string;
+  /**
+   * «Any time (outside working hours)» (overtime D-01): laid out by the clock from the start.
+   * Left out (a drop, an older form): the allocation keeps its mode.
+   */
+  readonly byClock?: boolean;
 };
 
 /** The work form checked as the api will check it; the body values when it passes. */
@@ -351,6 +370,8 @@ export type WorkTerms = {
   readonly estimateMinutes: number;
   /** Null when the title was left blank. */
   readonly title: string | null;
+  /** As typed; absent when the form did not say (a change then keeps the mode). */
+  readonly byClock?: boolean;
 };
 
 /** «20» → 1200 minutes; null when it is not a number of hours. */
@@ -392,6 +413,7 @@ export function workTerms(
       startsAtMinute,
       estimateMinutes: estimate,
       title: title === '' ? null : title,
+      ...(input.byClock === undefined ? {} : { byClock: input.byClock }),
     },
   };
 }
@@ -538,6 +560,8 @@ export const prefilledDates = (
 export type WorkEffort = SpanValues & {
   readonly estimateMinutes: number;
   readonly title: string | null;
+  /** Laid out by the clock (overtime D-01); absent = ordinary work. */
+  readonly byClock?: boolean;
 };
 
 type WithEffort = BoardAllocation & { readonly effort: WorkEffort };

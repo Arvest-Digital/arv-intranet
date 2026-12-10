@@ -57,6 +57,7 @@ export const barAllocation = (bar: AllocationBar): BoardAllocation =>
       endsAtMinute: bar.endsAt.minute,
       estimateMinutes: bar.estimateMinutes,
       title: bar.title,
+      ...(bar.byClock === true ? { byClock: true } : {}),
     },
   );
 

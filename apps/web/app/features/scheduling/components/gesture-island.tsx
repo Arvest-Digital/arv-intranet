@@ -15,6 +15,7 @@ import { Dialog, DialogContent } from '~/shared/ui/dialog';
 import type { AllocationActionResult } from '../allocation';
 import {
   type Aim,
+  byClockOf,
   dropFields,
   failureText,
   GESTURE_KEYS,
@@ -635,12 +636,15 @@ function GestureBarIsland({
 
   // Where the bar shows: the aimed position while a gesture of it runs, the shifted span while a
   // neighbour's step moves it.
+  // The bar keeps its mode through the gesture; a neighbour's move says its own (overtime).
   const shown: Span | null =
     state && state.phase !== 'idle'
-      ? state.phase === 'loading'
+      ? state.phase === 'loading' || state.outcome === null
         ? target.origin
-        : (state.outcome ?? target.origin)
-      : (shift?.after ?? null);
+        : { ...state.outcome, ...byClockOf(target.origin) }
+      : shift?.after
+        ? { ...shift.after, ...byClockOf(shift) }
+        : null;
   const removed = shift !== null && shift.after === null;
   let style: React.CSSProperties | undefined;
   if (shown) {

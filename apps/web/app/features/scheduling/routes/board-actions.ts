@@ -45,6 +45,8 @@ const workInput = (form: FormData) => ({
   startsAt: field(form, 'startsAt'),
   estimate: field(form, 'estimate'),
   title: String(form.get('title') ?? ''),
+  // «Any time (outside working hours)» (overtime D-01); not sent, a change keeps the mode.
+  ...(form.has('byClock') ? { byClock: form.get('byClock') === 'true' } : {}),
 });
 
 /** What a work save answers the form: the computed end and every allocation it moved (D-02, D-04). */
@@ -156,6 +158,7 @@ async function layoutPreview(
   const allocationId = get('allocationId');
   const employeeId = get('employeeId');
   const projectId = get('projectId');
+  const byClock = get('byClock');
   const who = UUID.test(allocationId)
     ? { allocationId }
     : UUID.test(employeeId) && UUID.test(projectId)
@@ -175,6 +178,7 @@ async function layoutPreview(
     startsOn,
     startsAtMinute,
     estimateMinutes,
+    ...(byClock === 'true' || byClock === 'false' ? { byClock: byClock === 'true' } : {}),
     ...who,
   });
   if (answer.ok) {
@@ -187,7 +191,15 @@ async function layoutPreview(
     });
   }
   if (answer.status === 401) throw await refusalResponse(answer, request);
-  return previewAnswer({ ok: false });
+  // Past 24:00 by the clock (overtime AC-04): the form says so before saving.
+  const refused = allocationFailure(answer, { work: true });
+  return previewAnswer(
+    !refused.ok &&
+      refused.kind === 'invalid' &&
+      refused.fieldErrors.estimate?.includes(ALLOCATION_MESSAGE.byClockEnd)
+      ? { ok: false, endsAfterMidnight: true }
+      : { ok: false },
+  );
 }
 
 /**
@@ -224,11 +236,12 @@ export async function action({ request, context }: Route.ActionArgs) {
       ...(checked.ok ? {} : checked.errors),
     };
     if (Object.keys(fieldErrors).length > 0 || !checked.ok) return invalid(fieldErrors);
-    const { title, ...terms } = checked.terms;
+    const { title, byClock, ...terms } = checked.terms;
     const result = await gateway.createAllocation({
       employeeId,
       projectId,
       ...terms,
+      ...(byClock ? { byClock: true } : {}),
       ...(title === null ? {} : { title }),
       ...(confirm ? { confirmPast: true } : {}),
     });

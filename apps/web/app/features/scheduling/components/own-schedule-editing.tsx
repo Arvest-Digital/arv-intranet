@@ -127,6 +127,8 @@ export function OwnScheduleEditing({
         ? selection.projectId
         : null,
       fromSelection: true,
+      // Outside the working window: booked by the clock (overtime BRIEF «Form»).
+      byClock: selection.byClock === true,
     });
   };
 

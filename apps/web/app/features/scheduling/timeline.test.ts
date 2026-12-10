@@ -19,6 +19,7 @@ import {
   myTimelineHref,
   myTimelineItems,
   outsideParts,
+  outsideWindow,
   parseTimelineParams,
   selectionRange,
   TIMELINE_AXIS,
@@ -253,6 +254,39 @@ describe('a person’s bar scales on the timeline (open questions 4 and 5, 2026-
     expect(
       timelineLeaveScale({ date: TIMELINE_DAY, axis, track: () => null }).stepAt?.(0),
     ).toBeNull();
+  });
+});
+
+describe('by the clock on the timeline (overtime D-01, BRIEF «Form», AC-11)', () => {
+  const hours = { startMinute: 540, endMinute: 1080 };
+  it('ticks «Any time» for a selection reaching outside the working window or on a day without one', () => {
+    expect(outsideWindow({ startMinute: 600, endMinute: 900 }, hours, false)).toBe(false);
+    expect(outsideWindow({ startMinute: 540, endMinute: 1080 }, hours, false)).toBe(false);
+    expect(outsideWindow({ startMinute: 1080, endMinute: 1260 }, hours, false)).toBe(true);
+    expect(outsideWindow({ startMinute: 480, endMinute: 600 }, hours, false)).toBe(true);
+    // A weekend or a public holiday; an incomplete record has no working time to book by.
+    expect(outsideWindow({ startMinute: 600, endMinute: 840 }, null, false)).toBe(true);
+    expect(outsideWindow({ startMinute: 600, endMinute: 840 }, null, true)).toBe(false);
+  });
+
+  it('draws a by-clock span’s start day to 24:00, later days from the working window', () => {
+    const axis = { startMinute: 0, endMinute: 1440 };
+    const track = () => ({ left: 0, width: 1440 });
+    const on = (date: string, minute: number) => ({ date, minute });
+    const work = timelineScale({ date: TIMELINE_DAY, axis, track, hours });
+    // Pushed to 23:00 (AC-06): 23:00–24:00 today, on tomorrow from 09:00.
+    const pushed = { startsAt: on(TIMELINE_DAY, 1380), endsAt: on('2026-11-25', 660) };
+    expect(work.extent({ ...pushed, byClock: true })).toEqual({ left: 1380, right: 1440 });
+    // Ordinary work stops at the window's end.
+    expect(work.extent(pushed)).toEqual({ left: 1380, right: 1080 });
+    // From yesterday by the clock: today is the window.
+    expect(
+      work.extent({
+        startsAt: on('2026-11-23', 1380),
+        endsAt: on(TIMELINE_DAY, 660),
+        byClock: true,
+      }),
+    ).toEqual({ left: 540, right: 660 });
   });
 });
 

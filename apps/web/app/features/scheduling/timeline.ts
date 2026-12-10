@@ -281,7 +281,8 @@ export const blockHours = (minutes: number) => String(Number((minutes / 60).toFi
  * minutes (`quarter`) over the one day shown. `track` measures the axis column at call time (it
  * follows scroll); null before layout. A span reaching into another day is drawn to the edge of
  * the person's working hours (`hours`), where its piece on this day starts or ends: work is laid
- * out over working time only (ADR-0001). Without working hours, to the axis edge. The grid's scale
+ * out over working time only (ADR-0001), except a span by the clock on its start day, open to
+ * 24:00 (overtime D-01). Without working hours, to the axis edge. The grid's scale
  * passes no `hours`; each row's bars take the row's own (open question 4, 2026-12-03).
  */
 export function timelineScale({
@@ -319,9 +320,12 @@ export function timelineScale({
           : span.startsAt.date > date
             ? axis.endMinute
             : clamp(span.startsAt.minute);
+      // By the clock its start day is open to 24:00 (overtime D-01): it runs to the axis end.
       const end =
         span.endsAt.date > date
-          ? dayEnd
+          ? span.byClock === true && span.startsAt.date === date
+            ? axis.endMinute
+            : dayEnd
           : span.endsAt.date < date
             ? axis.startMinute
             : clamp(span.endsAt.minute);
@@ -378,7 +382,26 @@ export type TimeSelection = {
   readonly date: string;
   readonly startMinute: number;
   readonly endMinute: number;
+  /**
+   * The range reaches outside the person's working window (or the day has none): the form opens
+   * with «Any time (outside working hours)» ticked (overtime BRIEF «Form»).
+   */
+  readonly byClock?: boolean;
 };
+
+/**
+ * Whether a selected range needs booking by the clock (overtime D-01, BRIEF «Form»): it starts
+ * before or ends after the day's working window, or the day has none (a weekend, a public
+ * holiday). An incomplete record has no working time either way, so nothing is ticked for it.
+ */
+export function outsideWindow(
+  range: TimeSpan,
+  hours: TimeSpan | null,
+  incomplete: boolean,
+): boolean {
+  if (hours === null) return !incomplete;
+  return range.startMinute < hours.startMinute || range.endMinute > hours.endMinute;
+}
 
 const QUARTER = 15;
 

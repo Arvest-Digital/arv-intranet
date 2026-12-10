@@ -611,6 +611,91 @@ describe('the form’s end before saving (AC-01; open question 13)', () => {
   });
 });
 
+describe('booking by the clock (overtime D-01, AC-02, AC-04)', () => {
+  const preview = {
+    startsAt: { date: '2026-11-23', minute: 900 },
+    endsAt: { date: '2026-11-23', minute: 1200 },
+    estimateMinutes: 300,
+    shifted: [],
+    touchesPast: false,
+    overflow: { pastEmploymentEnd: false, pastProjectClose: false },
+  };
+
+  it('sends byClock on a create when ticked, and leaves it out when not', async () => {
+    const api = fakeApi(() => json(saved(), 201));
+    await submit(api, { ...create, byClock: 'true' });
+    expect(await api.requests[0]!.json()).toMatchObject({ byClock: true });
+    await submit(api, { ...create, byClock: 'false' });
+    expect(await api.requests[1]!.json()).not.toHaveProperty('byClock');
+  });
+
+  it('sends the mode on a change from the form, and none from a form that did not say', async () => {
+    const api = fakeApi(() => json(saved()));
+    const change = {
+      intent: 'change',
+      allocationId: ALLOCATION,
+      version: '2',
+      startsOn: '2026-11-23',
+      startsAt: '15:00',
+      estimate: '5',
+      title: '',
+    };
+    await submit(api, { ...change, byClock: 'false' });
+    expect(await api.requests[0]!.json()).toMatchObject({ byClock: false });
+    await submit(api, change);
+    expect(await api.requests[1]!.json()).not.toHaveProperty('byClock');
+  });
+
+  it('asks the preview by the clock, and says when it would run past 24:00', async () => {
+    const api = fakeApi(() => json(preview));
+    const terms = 'startsOn=2026-11-23&startsAtMinute=900&estimateMinutes=300';
+    await readTable(
+      api,
+      `preview=layout&employeeId=${EMPLOYEE}&projectId=${ATLAS.id}&${terms}&byClock=true`,
+    );
+    expect(new URL(api.requests[0]!.url).searchParams.get('byClock')).toBe('true');
+
+    const late = fakeApi(() =>
+      apiError(
+        'ValidationError',
+        'scheduling.invalid_allocation',
+        'An allocation booked by the clock must end by 24:00',
+        400,
+        { rules: ['ends_after_midnight'] },
+      ),
+    );
+    const refused = await readTable(
+      late,
+      `preview=layout&allocationId=${ALLOCATION}&startsOn=2026-11-23&startsAtMinute=1320&estimateMinutes=180&byClock=true`,
+    );
+    expect(await refused.json()).toEqual({ ok: false, endsAfterMidnight: true });
+  });
+
+  it('shows the refusal at save under the estimate (AC-04)', async () => {
+    const api = fakeApi(() =>
+      apiError(
+        'ValidationError',
+        'scheduling.invalid_allocation',
+        'An allocation booked by the clock must end by 24:00',
+        400,
+        { rules: ['ends_after_midnight'] },
+      ),
+    );
+    const result = await submit(api, {
+      ...create,
+      startsAt: '22:00',
+      estimate: '3',
+      byClock: 'true',
+    });
+    expect(status(result)).toBe(400);
+    expect(body(result)).toEqual({
+      ok: false,
+      kind: 'invalid',
+      fieldErrors: { estimate: [ALLOCATION_MESSAGE.byClockEnd] },
+    });
+  });
+});
+
 describe('split parts and removing them all (schedule-effort-allocations D-21, AC-24)', () => {
   const OTHER = '01933b8e-0000-7000-8000-000000000703';
 

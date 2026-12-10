@@ -1,6 +1,7 @@
 import {
   CalendarIcon,
   CircleAlertIcon,
+  ClockIcon,
   HistoryIcon,
   InfoIcon,
   LockIcon,
@@ -14,6 +15,7 @@ import { cn } from '~/shared/lib/utils';
 import { PATHS } from '~/shared/paths';
 import { Alert } from '~/shared/ui/alert';
 import { Button } from '~/shared/ui/button';
+import { Checkbox } from '~/shared/ui/checkbox';
 import {
   Dialog,
   DialogClose,
@@ -89,6 +91,11 @@ export type AllocationDialogState =
       readonly estimateMinutes?: number | null;
       /** A project to start with (a day-view selection in a project's row). */
       readonly projectId?: string | null;
+      /**
+       * Open with «Any time (outside working hours)» ticked: a timeline selection reaching outside
+       * the working window (overtime BRIEF «Form»).
+       */
+      readonly byClock?: boolean;
       /** Opened from days selected on the day view (schedule-daily-view AC-09). */
       readonly fromSelection?: boolean;
     }
@@ -197,6 +204,8 @@ type FormValues = {
   estimate: string;
   /** Optional, at most 200 characters (D-18, AC-16). */
   title: string;
+  /** «Any time (outside working hours)»: laid out by the clock from the start (overtime D-01). */
+  byClock: boolean;
 };
 
 function initialValues(
@@ -212,6 +221,7 @@ function initialValues(
       startsAt: state.startsAtMinute == null ? '' : clockText(state.startsAtMinute),
       estimate: state.estimateMinutes == null ? '' : estimateHours(state.estimateMinutes),
       title: '',
+      byClock: state.byClock === true,
     };
   }
   const effort = effortOf(state.target.allocation);
@@ -222,6 +232,7 @@ function initialValues(
     startsAt: clockText(effort.startsAtMinute),
     estimate: estimateHours(effort.estimateMinutes),
     title: effort.title ?? '',
+    byClock: effort.byClock === true,
   };
 }
 
@@ -282,6 +293,7 @@ function FormBody({
           startsOn: typed.terms.startsOn,
           startsAtMinute: typed.terms.startsAtMinute,
           estimateMinutes: typed.terms.estimateMinutes,
+          byClock: values.byClock,
         }
       : values.employeeId && offered
         ? {
@@ -290,6 +302,7 @@ function FormBody({
             startsOn: typed.terms.startsOn,
             startsAtMinute: typed.terms.startsAtMinute,
             estimateMinutes: typed.terms.estimateMinutes,
+            byClock: values.byClock,
           }
         : null;
   const preview = useLayoutPreview(
@@ -301,6 +314,9 @@ function FormBody({
   const result = fetcher.state === 'idle' ? fetcher.data : undefined;
   const failure = result && !result.ok ? result : null;
   const submitting = fetcher.state !== 'idle';
+  // By the clock past 24:00 of its start day: refused at save, so said and held back now (AC-04).
+  const pastMidnight =
+    values.byClock && preview?.ok === false && preview.endsAfterMidnight === true;
 
   const resource = editing
     ? { fullName: editing.employeeName }
@@ -334,6 +350,7 @@ function FormBody({
       startsAt: values.startsAt,
       estimate: values.estimate,
       title: values.title,
+      byClock: String(values.byClock),
       projectName,
       ...(confirm ? { confirm: 'true' } : {}),
     };
@@ -433,8 +450,15 @@ function FormBody({
     );
   }
 
-  const errors: FieldErrors =
+  const shownErrors: FieldErrors =
     checked ?? (failure?.kind === 'invalid' && view === 'form' ? failure.fieldErrors : {});
+  const errors: FieldErrors =
+    pastMidnight && !shownErrors.estimate?.includes(ALLOCATION_MESSAGE.byClockEnd)
+      ? {
+          ...shownErrors,
+          estimate: [...(shownErrors.estimate ?? []), ALLOCATION_MESSAGE.byClockEnd],
+        }
+      : shownErrors;
   const alertError =
     view === 'form' && failure
       ? failure.kind === 'error'
@@ -648,7 +672,11 @@ function FormBody({
         htmlFor={fid('estimate')}
         messageId={`${fid('estimate')}-message`}
         errors={errors.estimate}
-        hint="0.25h steps · laid out over the person’s working hours"
+        hint={
+          values.byClock
+            ? '0.25h steps · laid out by the clock from the start, to 24:00 at most'
+            : '0.25h steps · laid out over the person’s working hours'
+        }
       >
         <Input
           id={fid('estimate')}
@@ -661,6 +689,12 @@ function FormBody({
           {...describe('estimate')}
         />
       </FieldShell>
+
+      <ByClockField
+        id={`${id}-byClock`}
+        checked={values.byClock}
+        onChange={(byClock) => set({ byClock })}
+      />
 
       <FieldShell
         label="Title (optional)"
@@ -715,7 +749,7 @@ function FormBody({
           </div>
         ) : null}
         <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
-        <Button type="submit" disabled={submitting || closed !== null}>
+        <Button type="submit" disabled={submitting || closed !== null || pastMidnight}>
           {submitting ? 'Saving…' : editing ? 'Save changes' : 'Create allocation'}
         </Button>
       </DialogFooter>
@@ -975,6 +1009,44 @@ function EndPreview({
         </>
       ) : null}
     </p>
+  );
+}
+
+/**
+ * «Any time (outside working hours)» (overtime D-01, BRIEF «Form»): the estimate is laid out by the
+ * clock from the start on its start day, so work may sit in the evening or on a weekend; a day over
+ * its working window then reads Overtime (D-04).
+ */
+function ByClockField({
+  id,
+  checked,
+  onChange,
+}: {
+  id: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <div className="flex items-start gap-2">
+      <Checkbox
+        id={id}
+        checked={checked}
+        onCheckedChange={(value) => onChange(value === true)}
+        aria-describedby={`${id}-hint`}
+        className="mt-0.5"
+      />
+      <div className="grid gap-0.5">
+        <label htmlFor={id} className="flex items-center gap-1.5 text-sm leading-5 font-medium">
+          <ClockIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
+          Any time (outside working hours)
+        </label>
+        <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+          {checked
+            ? 'Booked by the clock on the start day, evenings and weekends too. A day over its working window reads Overtime.'
+            : 'For evenings, weekends or a shifted day: book the hours by the clock.'}
+        </p>
+      </div>
+    </div>
   );
 }
 

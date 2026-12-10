@@ -678,6 +678,27 @@ describe('timeline fixes before release (open questions 4–6, 2026-12-03)', () 
     expect(sent[0]).toMatchObject({ leave: 'true', startsOn: '2026-11-26', endsOn: '2026-11-26' });
   });
 
+  it('marks a bar booked by the clock, in its name and its details (overtime BRIEF «Bar marker»)', async () => {
+    const timeline = effortTimeline();
+    const byClock = {
+      ...timeline,
+      rows: timeline.rows.map((row) => ({
+        ...row,
+        projects: row.projects.map((p) => ({
+          ...p,
+          allocations: p.allocations.map((bar) => ({ ...bar, byClock: true })),
+        })),
+      })),
+    } as unknown as TimelineByPerson;
+    renderEditor({ timeline: byClock, canEdit: false });
+    const trigger = screen.getByRole('button', { name: /^CRM discovery.*booked by the clock/ });
+    expect(trigger.querySelector('[data-mark="by-clock"]')?.textContent).toBe('By the clock');
+    const user = userEvent.setup();
+    await user.click(trigger);
+    const details = await screen.findByRole('dialog', { name: 'Atlas CRM' });
+    expect(within(details).getByText(/^Booked by the clock/)).toBeTruthy();
+  });
+
   it('opens a bar’s History for a viewer, with no Edit and no drag (question 6)', async () => {
     renderEditor({ canEdit: false });
     const user = userEvent.setup();
@@ -701,6 +722,7 @@ describe('selecting a time range on empty space (AC-12)', () => {
     pointer('move', track, xAt(16, 28));
     pointer('up', track, xAt(16, 28));
     expect(onSelect).toHaveBeenCalledWith({
+      byClock: false,
       employeeId: '01933b8e-0000-7000-8000-000000000301',
       projectId: null,
       date: TIMELINE_DAY,
@@ -708,6 +730,18 @@ describe('selecting a time range on empty space (AC-12)', () => {
       endMinute: 990,
     });
     expect(track.querySelector('[data-selection]')).toBeNull();
+  });
+
+  it('ticks «Any time» for a range reaching into the evening (overtime BRIEF «Form»)', () => {
+    const onSelect = vi.fn();
+    renderEditor({ onSelect });
+    const track = rowOf('Olena Kovalenko').querySelector('[data-track]') as HTMLElement;
+    pointer('down', track, xAt(18));
+    pointer('move', track, xAt(21));
+    pointer('up', track, xAt(21));
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ startMinute: 1080, endMinute: 1260, byClock: true }),
+    );
   });
 
   it('keeps a project row’s project, and selects right to left too', () => {

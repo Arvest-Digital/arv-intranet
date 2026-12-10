@@ -117,6 +117,39 @@ describe('dayPosition', () => {
     expect(dayPosition(WEEK, row(null))(at('2026-11-16', 720))).toBe(0.5);
   });
 
+  it('widens a day cell to work booked by the clock there (overtime D-01)', () => {
+    // Mon: A 09:00–18:00 and O 18:00–21:00 by the clock; the cell spans 09:00–21:00.
+    const piece = (startMinute: number, endMinute: number) => ({
+      date: '2026-11-16',
+      startMinute,
+      endMinute,
+      needsAttention: null,
+    });
+    const bars = (byClock: boolean) => [
+      { allocations: [{ byClock, pieces: [piece(1080, 1260)] }] },
+    ];
+    const widened = { ...row(), projects: bars(true) } as unknown as Parameters<
+      typeof dayPosition
+    >[1];
+    const position = dayPosition(WEEK, widened);
+    expect(position(at('2026-11-16', 1080))).toBe(0.75);
+    expect(position(at('2026-11-16', 1260))).toBe(1);
+    // Tuesday keeps its window; ordinary bars never widen a cell.
+    expect(position(at('2026-11-17', 840))).toBe(1 + 5 / 9);
+    const plain = { ...row(), projects: bars(false) } as unknown as Parameters<
+      typeof dayPosition
+    >[1];
+    expect(dayPosition(WEEK, plain)(at('2026-11-16', 1080))).toBe(1);
+    // The pointer reads the same widened cell.
+    const scale = workingHoursScale({
+      days: WEEK,
+      weeks: 1,
+      row: widened,
+      columns: () => ({ left: 0, width: 100 }),
+    });
+    expect(scale.at(75)).toEqual({ date: '2026-11-16', minute: 1080 });
+  });
+
   it('clips to the window', () => {
     const position = dayPosition(WEEK, row());
     expect(position(at('2026-11-10', 540))).toBe(0);

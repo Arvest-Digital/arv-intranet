@@ -32,7 +32,7 @@ import {
   workPlace,
 } from '../board';
 import { dayName, dayRangeName } from '../day-view';
-import { dayColumnsScale } from '../gesture';
+import { byClockOf, dayColumnsScale } from '../gesture';
 import { barAllocation, leaveAllocation } from '../person-rows';
 import { clockOf } from '../timeline';
 import { AllocationPopover, NewAllocationCellButton } from './allocation-popover';
@@ -263,7 +263,7 @@ const barSpanText = (bar: Pick<AllocationBar, 'startsAt' | 'endsAt'>) =>
 /**
  * Everything a work bar says, for its tooltip and accessible name. It starts with the words the bar
  * shows, in their order — its name and estimate (WCAG 2.5.3) — then the project when the bar is
- * titled, the span and the needs-attention mark: «CRM discovery 40h estimate, Atlas CRM, Wed 18 Nov
+ * titled, the span, «booked by the clock» (overtime) and the needs-attention mark: «CRM discovery 40h estimate, Atlas CRM, Wed 18 Nov
  * 09:00 – Tue 24 Nov 17:00».
  */
 export const barDescription = (bar: AllocationBar) =>
@@ -271,6 +271,7 @@ export const barDescription = (bar: AllocationBar) =>
     `${barName(bar)} ${hours(bar.estimateMinutes)}h estimate`,
     bar.title === null ? null : bar.project.name,
     barSpanText(bar),
+    bar.byClock === true ? 'booked by the clock' : null,
     bar.needsAttention === true ? 'needs attention' : null,
   ]
     .filter((part): part is string => part !== null)
@@ -287,7 +288,7 @@ const workTarget = (bar: AllocationBar, row: BarsRow, to: string): GestureTarget
   allocationId: bar.id,
   version: bar.version,
   leave: false,
-  origin: { startsAt: bar.startsAt, endsAt: bar.endsAt },
+  origin: { startsAt: bar.startsAt, endsAt: bar.endsAt, ...byClockOf(bar) },
   estimateMinutes: bar.estimateMinutes,
   projectName: bar.project.name,
   personName: row.employee.fullName,
@@ -365,6 +366,13 @@ export function WorkBar({
             ) : null}
             {bar.needsAttention === true ? (
               <CalendarXIcon aria-hidden="true" className="relative size-3 shrink-0" />
+            ) : null}
+            {bar.byClock === true ? (
+              <ClockIcon
+                aria-hidden="true"
+                data-mark="by-clock"
+                className="relative size-3 shrink-0"
+              />
             ) : null}
             {/* Spaces keep the words apart in the text (WCAG 2.5.3); a flex row hides them. */}
             <span className="relative truncate">{barName(bar)}</span>{' '}

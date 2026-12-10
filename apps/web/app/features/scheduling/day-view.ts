@@ -152,8 +152,13 @@ export function dayCellView(cell: DayCell): DayCellView {
 
 // ---------- hours in day cells (schedule-effort-allocations T17; D-13, AC-09, AC-10, AC-13) ----------
 
-/** What placing time in a person's day cells reads of their row. */
-export type WorkingRow = Pick<DayViewPersonRow, 'workingDayStartMinute' | 'days'>;
+/**
+ * What placing time in a person's day cells reads of their row; its bars, when given, widen a
+ * cell to the work booked by the clock there (overtime D-01).
+ */
+export type WorkingRow = Pick<DayViewPersonRow, 'workingDayStartMinute' | 'days'> & {
+  readonly projects?: DayViewPersonRow['projects'];
+};
 
 /**
  * A day's working window as the api sends it (`DayCell.workingHours`, working-day-lunch ADR-0001
@@ -166,6 +171,35 @@ const workingHoursOf = (cell: DayCell | undefined) => {
     ? { start: hours.startMinute, length: hours.endMinute - hours.startMinute }
     : null;
 };
+
+/**
+ * Each day's cell span: its working window, widened to any piece booked by the clock that day
+ * (overtime D-01: an evening block 18:00–21:00 on a 09:00–18:00 day draws inside the cell instead
+ * of collapsing at its edge). A day without a window spreads the whole day already.
+ */
+function cellHours(row: WorkingRow): Map<string, { start: number; length: number } | null> {
+  const byClock = new Map<string, { start: number; end: number }>();
+  for (const bar of (row.projects ?? []).flatMap((p) => p.allocations)) {
+    if (bar.byClock !== true) continue;
+    for (const piece of bar.pieces) {
+      const seen = byClock.get(piece.date);
+      byClock.set(piece.date, {
+        start: Math.min(seen?.start ?? piece.startMinute, piece.startMinute),
+        end: Math.max(seen?.end ?? piece.endMinute, piece.endMinute),
+      });
+    }
+  }
+  return new Map(
+    row.days.map((cell) => {
+      const hours = workingHoursOf(cell);
+      const clock = byClock.get(cell.date);
+      if (hours === null || clock === undefined) return [cell.date, hours];
+      const start = Math.min(hours.start, clock.start);
+      const end = Math.max(hours.start + hours.length, clock.end);
+      return [cell.date, { start, length: end - start }];
+    }),
+  );
+}
 
 /**
  * The day column under `clientX` and how far into it, on a grid of equal day columns from
@@ -194,14 +228,14 @@ export function dayColumnAt(
  */
 export function dayPosition(days: ReadonlyArray<string>, row: WorkingRow): (at: Instant) => number {
   const index = new Map(days.map((date, i) => [date, i]));
-  const cells = new Map(row.days.map((cell) => [cell.date, cell]));
+  const cells = cellHours(row);
   const first = days[0] ?? '';
   const last = days[days.length - 1] ?? '';
   return (at) => {
     if (at.date < first) return 0;
     if (at.date > last) return days.length;
     const i = index.get(at.date) ?? 0;
-    const hours = workingHoursOf(cells.get(at.date));
+    const hours = cells.get(at.date) ?? null;
     const share = hours ? (at.minute - hours.start) / hours.length : at.minute / 1440;
     return i + Math.min(1, Math.max(0, share));
   };
@@ -224,9 +258,9 @@ export function workingHoursScale({
   readonly columns: () => { readonly left: number; readonly width: number } | null;
 }): TimeScale {
   const position = dayPosition(days, row);
-  const cells = new Map(row.days.map((cell) => [cell.date, cell]));
+  const cells = cellHours(row);
   const first = days[0] ?? '';
-  const usual = row.days.find((cell) => workingHoursOf(cell) !== null);
+  const usual = workingHoursOf(row.days.find((cell) => workingHoursOf(cell) !== null));
   return {
     scale: 'day',
     from: first,
@@ -237,7 +271,7 @@ export function workingHoursScale({
       // Left of the window it counts days before it (`dayColumnAt`); their cells are not read,
       // so they take the window's usual working hours.
       const { date, share } = dayColumnAt(days, c, clientX);
-      const hours = workingHoursOf(cells.get(date) ?? (date < first ? usual : undefined));
+      const hours = date < first ? usual : (cells.get(date) ?? null);
       const minute = hours ? hours.start + share * hours.length : share * 1440;
       return { date, minute: Math.min(1439, Math.round(minute)) };
     },

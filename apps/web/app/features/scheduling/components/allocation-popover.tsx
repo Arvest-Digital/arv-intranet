@@ -1,5 +1,6 @@
 import type { BoardAllocation, BoardCell } from '@arv/contracts/scheduling';
 import {
+  ClockIcon,
   HistoryIcon,
   PencilIcon,
   PlusIcon,
@@ -260,6 +261,17 @@ export function AllocationPopover({
             {allocation.lastChangedBy.name} · {changedAtText(allocation.lastChangedAt)}
           </dd>
         </dl>
+        {effort?.byClock === true ? (
+          <p data-by-clock="" className="mt-3 flex gap-2 text-[13px] leading-5">
+            <ClockIcon
+              aria-hidden="true"
+              className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+            />
+            <span>
+              Booked by the clock: its start day runs from its start, outside working hours too.
+            </span>
+          </p>
+        ) : null}
         {over ? (
           <div className="mt-3 flex gap-2 rounded-md border border-overload/35 bg-overload/5 p-2 text-[13px] leading-5">
             <TriangleAlertIcon

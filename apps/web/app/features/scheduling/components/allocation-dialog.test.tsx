@@ -181,6 +181,7 @@ describe('AllocationDialog: create (schedule-effort-allocations D-01)', () => {
       startsAt: '10:00',
       estimate: '20',
       title: 'Login page',
+      byClock: 'false',
     });
   });
 
@@ -324,6 +325,7 @@ describe('AllocationDialog: the end before saving (AC-01; open question 13)', ()
       startsOn: W48,
       startsAtMinute: '600',
       estimateMinutes: '1200',
+      byClock: 'false',
     });
     // Nothing was saved.
     expect(forms).toHaveLength(0);
@@ -371,6 +373,122 @@ describe('AllocationDialog: the end before saving (AC-01; open question 13)', ()
     await user.type(within(dialog).getByLabelText('Start time'), '10:00');
     await waitFor(() => expect(asked.length).toBeGreaterThan(0));
     expect(dialog.querySelector('[data-end-preview]')?.textContent).toBe('');
+  });
+});
+
+describe('AllocationDialog: any time, by the clock (overtime D-01, AC-02, AC-04)', () => {
+  const stubPreview = (answer: object) => {
+    const asked: URLSearchParams[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (href: string) => {
+        asked.push(new URL(href, 'http://web.test').searchParams);
+        return Response.json(answer);
+      }),
+    );
+    return asked;
+  };
+  const byClockBox = (dialog: HTMLElement) =>
+    within(dialog).getByRole('checkbox', { name: /Any time \(outside working hours\)/ });
+
+  it('opens unticked, and previews and saves the shifted day by the clock once ticked (AC-02)', async () => {
+    const asked = stubPreview({
+      ok: true,
+      endsOn: W48,
+      endsAtMinute: 1200,
+      shifted: [],
+      touchesPast: false,
+    });
+    const { forms } = renderDialog(
+      { mode: 'create', employeeId: OLENA.id, startsOn: W48, endsOn: null },
+      [{ ok: true, intent: 'create', allocationId: 'a-new' }],
+    );
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
+    const box = byClockBox(dialog);
+    expect(box.getAttribute('aria-checked')).toBe('false');
+    await user.click(within(dialog).getByLabelText('Project'));
+    await user.click(await screen.findByRole('option', { name: 'Atlas CRM' }));
+    await user.type(within(dialog).getByLabelText('Start time'), '15:00');
+    await user.type(within(dialog).getByLabelText('Estimate (hours)'), '5');
+    await user.click(box);
+    expect(box.getAttribute('aria-checked')).toBe('true');
+    expect(within(dialog).getByText(/laid out by the clock from the start/)).toBeTruthy();
+
+    await waitFor(() =>
+      expect(dialog.querySelector('[data-end-preview]')?.textContent).toContain('Mon 20:00'),
+    );
+    expect(Object.fromEntries(asked.at(-1) ?? [])).toMatchObject({
+      startsAtMinute: '900',
+      estimateMinutes: '300',
+      byClock: 'true',
+    });
+    await user.click(within(dialog).getByRole('button', { name: 'Create allocation' }));
+    await waitFor(() => expect(forms).toHaveLength(1));
+    expect(Object.fromEntries(forms[0]!)).toMatchObject({
+      intent: 'create',
+      startsAt: '15:00',
+      estimate: '5',
+      byClock: 'true',
+    });
+  });
+
+  it('says «must end by 24:00» before saving and holds the save back (AC-04)', async () => {
+    stubPreview({ ok: false, endsAfterMidnight: true });
+    const { forms } = renderDialog(
+      {
+        mode: 'create',
+        employeeId: OLENA.id,
+        startsOn: W48,
+        endsOn: null,
+        projectId: ATLAS.id,
+        startsAtMinute: 22 * 60,
+        estimateMinutes: 3 * 60,
+        byClock: true,
+      },
+      [],
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
+    expect(byClockBox(dialog).getAttribute('aria-checked')).toBe('true');
+    await waitFor(() =>
+      expect(within(dialog).getByText(ALLOCATION_MESSAGE.byClockEnd)).toBeTruthy(),
+    );
+    const save = within(dialog).getByRole('button', { name: 'Create allocation' });
+    expect(save.hasAttribute('disabled')).toBe(true);
+    expect(within(dialog).getByLabelText('Estimate (hours)').getAttribute('aria-invalid')).toBe(
+      'true',
+    );
+    // Unticked, the same terms are ordinary work again: nothing is held back.
+    const user = userEvent.setup();
+    await user.click(byClockBox(dialog));
+    expect(within(dialog).queryByText(ALLOCATION_MESSAGE.byClockEnd)).toBeNull();
+    expect(save.hasAttribute('disabled')).toBe(false);
+    expect(forms).toHaveLength(0);
+  });
+
+  it('opens an allocation booked by the clock ticked, and sends its mode on save', async () => {
+    const target = atlasForOlena();
+    const byClock = {
+      ...target,
+      allocation: withEffort(target.allocation, {
+        startsOn: W48,
+        startsAtMinute: 18 * 60,
+        endsOn: W48,
+        endsAtMinute: 21 * 60,
+        estimateMinutes: 180,
+        title: 'Release',
+        byClock: true,
+      }),
+    };
+    const { forms } = renderDialog({ mode: 'edit', target: byClock }, [
+      { ok: true, intent: 'change', allocationId: 'a-atlas' },
+    ]);
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'Edit allocation' });
+    expect(byClockBox(dialog).getAttribute('aria-checked')).toBe('true');
+    await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(forms).toHaveLength(1));
+    expect(Object.fromEntries(forms[0]!)).toMatchObject({ intent: 'change', byClock: 'true' });
   });
 });
 

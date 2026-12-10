@@ -26,6 +26,7 @@ import {
   blockLanes,
   clockOf,
   type DayBlock,
+  outsideWindow,
   placeIn,
   selectionRange,
   TIMELINE_AXIS,
@@ -459,7 +460,14 @@ function TimelinePerson({
   const name = row.employee.fullName;
   const selectIn = (projectId: string | null) =>
     onSelect
-      ? (range: TimeSpan) => onSelect({ employeeId: row.employee.id, projectId, date, ...range })
+      ? (range: TimeSpan) =>
+          onSelect({
+            employeeId: row.employee.id,
+            projectId,
+            date,
+            ...range,
+            byClock: outsideWindow(range, row.workingHours, row.incomplete),
+          })
       : null;
   return (
     <TableBody data-person={row.employee.id} className="[&_tr:last-child]:border-b-0">
