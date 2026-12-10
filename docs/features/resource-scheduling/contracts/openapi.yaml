@@ -37,6 +37,14 @@
 # question 8, ruled (a), T07). That delta is now history; this file is the contract.
 #
 # Changelog (`info.version`):
+#   0.8.0 (2026-12-10) — overtime (BRIEF D-01–D-06; delta in ../../overtime/contracts/openapi.yaml,
+#     additive): work can be laid out by the clock. `AllocationTerms` and `AllocationChange` take the
+#     optional `byClock` (left out: ordinary on create, kept on change; `true` on leave is 400
+#     `interval_on_leave`); `getLayoutPreview` the optional query `byClock` (`true` / `false`);
+#     `AllocationTermsRule` gains `ends_after_midnight` (400 `scheduling.invalid_allocation`, a
+#     by-clock allocation must end by 24:00 of its start day). `AllocationBar` and
+#     `WorkAllocationDetail` carry `byClock` (always sent); `AllocationMove` and `HistorySpan` carry
+#     it only when true. Names stay `overbooked` / `overbookedDays`; the web shows «Overtime».
 #   0.7.0 (2026-12-09) — schedule-effort-allocations T31 follow-up (D-21, owner ruling on the T31
 #     review; delta in its contracts/openapi.yaml): `removeAllocation` with `scope=split` requires
 #     the query `parts` (`ListedSplitParts`, the parts the dialog listed with their versions); when
@@ -78,7 +86,7 @@ openapi: 3.1.0
 
 info:
   title: Resource scheduling API
-  version: 0.7.0
+  version: 0.8.0
   description: |
     Planning who works on what lives in a spreadsheet and in tracker tickets, with no combined view
     per person, so the people who plan cannot answer «who is free in the next 2 weeks?» without a
@@ -1549,6 +1557,10 @@ paths:
           name: estimateMinutes
           required: true
           schema: { type: integer, minimum: 1 }
+        - in: query
+          name: byClock
+          description: "Lay it out by the clock (overtime D-01). Left out: a create previews ordinary work, a change keeps the allocation's mode. `true` past 24:00 answers 400 `ends_after_midnight`."
+          schema: { type: string, enum: ["true", "false"] }
       responses:
         "200":
           description: What the save would do
@@ -2078,9 +2090,11 @@ components:
         open at the start). There is no past rule: the past is confirmed, not refused (D-09).
         `estimate_not_positive`, `title_blank` and `title_too_long` are refused by the body schema
         first and reach a client only from the import; `work_on_leave_project`: work on a
-        leave-type project; `end_date_on_work`: an `endsOn` sent for work, whose end is computed.
+        leave-type project; `end_date_on_work`: an `endsOn` sent for work, whose end is computed;
+        `ends_after_midnight`: a by-clock allocation would run past 24:00 of its start day (overtime
+        D-03, AC-04).
       type: string
-      enum: [start_off_quarter_hour, estimate_off_quarter_hour, outside_employment_period, past_project_close_date, estimate_not_positive, title_blank, title_too_long, work_on_leave_project, end_date_on_work]
+      enum: [start_off_quarter_hour, estimate_off_quarter_hour, outside_employment_period, past_project_close_date, estimate_not_positive, title_blank, title_too_long, work_on_leave_project, end_date_on_work, ends_after_midnight]
     AllocationTermsRuleViolations:
       x-stage: effort-allocations
       description: "`scheduling.invalid_allocation`, `scheduling.outside_employment_period` and `scheduling.past_project_close_date` on a work save: every rule the input breaks, and the last date the allocation can start (AC-13)."
@@ -2703,6 +2717,7 @@ components:
         project: { $ref: "#/components/schemas/ProjectRef" }
         title:
           oneOf: [{ $ref: "#/components/schemas/AllocationTitle" }, { type: "null" }]
+        byClock: { type: boolean, description: "Laid out by the clock (overtime D-01); sent only when true" }
         before:
           oneOf: [{ $ref: "#/components/schemas/AllocationSpan" }, { type: "null" }]
         after:
@@ -2723,6 +2738,7 @@ components:
         startsAtMinute: { $ref: "#/components/schemas/MinuteOfDay" }
         estimateMinutes: { $ref: "#/components/schemas/EstimateMinutes" }
         title: { $ref: "#/components/schemas/AllocationTitle" }
+        byClock: { type: boolean, description: "Laid out by the clock (overtime D-01): the start day is open 00:00–24:00 unless on leave, and it must end by 24:00 (`ends_after_midnight`). Left out = ordinary work." }
         confirmPast: { type: boolean, description: Confirms what a save touching days before today moves (AC-06) }
     AllocationChange:
       x-stage: effort-allocations
@@ -2743,6 +2759,7 @@ components:
         estimateMinutes: { $ref: "#/components/schemas/EstimateMinutes" }
         title:
           oneOf: [{ $ref: "#/components/schemas/AllocationTitle" }, { type: "null" }]
+        byClock: { type: boolean, description: "Work only (overtime D-01): switches the layout mode, relaid out from its start; left out keeps it. `true` on leave is refused (`interval_on_leave`)." }
         confirmPast: { type: boolean, description: Confirms what a change touching days before today moves (AC-06) }
     AllocationSaveResult:
       x-stage: effort-allocations
@@ -2823,6 +2840,7 @@ components:
         startsAt: { $ref: "#/components/schemas/AllocationInstant" }
         endsAt: { $ref: "#/components/schemas/AllocationInstant" }
         estimateMinutes: { $ref: "#/components/schemas/Minutes" }
+        byClock: { type: boolean, description: "Laid out by the clock (overtime D-01); always sent by the api" }
         pieces:
           type: array
           description: Empty only for an incomplete record, whose working time cannot take the estimate
@@ -2937,6 +2955,7 @@ components:
           oneOf:
             - $ref: "#/components/schemas/AllocationTitle"
             - type: "null"
+        byClock: { type: boolean, description: "Laid out by the clock (overtime BRIEF «History»); sent only when true" }
     AllocationHistoryPage:
       type: object
       required: [items, hasNext, hasPrev, nextCursor]
@@ -3075,6 +3094,7 @@ components:
         startsAt: { $ref: "#/components/schemas/AllocationInstant" }
         endsAt: { $ref: "#/components/schemas/AllocationInstant" }
         estimateMinutes: { $ref: "#/components/schemas/Minutes" }
+        byClock: { type: boolean, description: "Laid out by the clock (overtime D-01): the bar carries the clock mark; always sent by the api" }
         pieces:
           type: array
           items: { $ref: "#/components/schemas/BarPiece" }

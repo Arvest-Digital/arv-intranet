@@ -423,6 +423,8 @@ export const HistorySpan = Schema.Struct({
   endsAt: AllocationInstant,
   estimateMinutes: Minutes,
   title: Schema.NullOr(AllocationTitle),
+  /** Laid out by the clock (overtime BRIEF «History»: the mode shows in before / after). */
+  byClock: Schema.optional(Schema.Boolean),
 });
 export type HistorySpan = typeof HistorySpan.Type;
 
@@ -515,6 +517,8 @@ export const AllocationMove = Schema.Struct({
   kind: AllocationMoveKind,
   project: ProjectRef,
   title: Schema.NullOr(AllocationTitle),
+  /** Laid out by the clock (overtime D-01), after the move (before it for a removal). Absent = ordinary. */
+  byClock: Schema.optional(Schema.Boolean),
   before: Schema.NullOr(AllocationSpan),
   after: Schema.NullOr(AllocationSpan),
   touchesPast: Schema.Boolean,
@@ -577,6 +581,8 @@ export const AllocationBar = Schema.Struct({
   startsAt: AllocationInstant,
   endsAt: AllocationInstant,
   estimateMinutes: Minutes,
+  /** Laid out by the clock (overtime D-01): the bar carries the clock mark. Absent = ordinary work. */
+  byClock: Schema.optional(Schema.Boolean),
   pieces: Schema.Array(BarPiece),
   minutesPerWeek: Schema.Array(WeekMinutes),
   needsAttention: Schema.NullOr(Schema.Boolean),
@@ -754,6 +760,8 @@ export const WorkAllocationDetail = Schema.Struct({
   startsAt: AllocationInstant,
   endsAt: AllocationInstant,
   estimateMinutes: Minutes,
+  /** Laid out by the clock (overtime D-01): the form opens with «Any time» ticked. Absent = ordinary. */
+  byClock: Schema.optional(Schema.Boolean),
   /** Empty only while the record is incomplete and no working time can take the estimate. */
   pieces: Schema.Array(LayoutPiece),
 });

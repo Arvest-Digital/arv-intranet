@@ -92,6 +92,11 @@ const LayoutPreviewTerms = {
   startsOn: IsoDate,
   startsAtMinute: Schema.NumberFromString.pipe(Schema.compose(MinuteOfDay)),
   estimateMinutes: Schema.NumberFromString.pipe(Schema.compose(EstimateMinutes)),
+  /**
+   * Overtime D-01: preview the layout by the clock (`true`) or over the working window (`false`).
+   * Left out: a create previews ordinary work, a change keeps the allocation's mode.
+   */
+  byClock: Schema.optional(Schema.transformLiterals(['true', true], ['false', false])),
 };
 
 /**
