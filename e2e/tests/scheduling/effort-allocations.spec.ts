@@ -93,8 +93,9 @@ function seedPlan(
 type Ids = { alpha: string; beta: string; gamma: string };
 
 /**
- * A's queue: on the day step and hour step Alpha 18 h from next Monday (Mon–Tue, 09:00–18:00), Beta
- * 9 h right behind it (Wed), and Gamma 9 h on Friday after a free Thursday; on the 15-minute step
+ * A's queue: on the day step and hour step Alpha 9 h next Monday (09:00–18:00), Beta 9 h right
+ * behind it (Tue), and Gamma 9 h on Friday after a free Wednesday and Thursday (one allocation per
+ * day, schedule-effort-allocations D-22); on the 15-minute step
  * (`timeline`) the same shape inside next Tuesday: Alpha 09:00–13:00, Beta 13:00–15:00, a free
  * hour, Gamma 16:00–17:00 (and the window free to 18:00).
  */
@@ -114,8 +115,8 @@ async function seedQueue({
             [p.gamma, effortSeed(nextTuesday, 1, 16 * H)],
           ]
         : [
-            [p.alpha, effortSeed(nextMonday, 18)],
-            [p.beta, effortSeed(nextWednesday, 9)],
+            [p.alpha, effortSeed(nextMonday, 9)],
+            [p.beta, effortSeed(nextTuesday, 9)],
             [p.gamma, effortSeed(nextFriday, 9)],
           ],
     extra,
@@ -163,11 +164,17 @@ type View = {
   readonly x: (page: Page, barId: string, at: Instant) => Promise<number>;
   /** Where to press on Alpha to move it, and where to aim it one move later. */
   readonly move: { grab: Instant; aim: Instant; to: [Instant, Instant]; beta: [Instant, Instant] };
-  /** Where Alpha's right edge goes, and what follows from it. */
+  /**
+   * Where Alpha's right edge goes, and what follows from it: the step's span (`to`), what the
+   * preview lists as moving (a day part Alpha's growth makes included, D-22), Alpha's saved bar
+   * (`saved`: its first day) and Beta's.
+   */
   readonly resize: {
     aim: Instant;
     to: [Instant, Instant];
     estimate: string;
+    moves: ReadonlyArray<[string, Instant, Instant]>;
+    saved: [Instant, Instant];
     beta: [Instant, Instant];
   };
   /** One arrow-key step of M from where Alpha was. */
@@ -199,42 +206,47 @@ const daySpan = (from: Instant, to: Instant) => daySpanName(from.date, to.date);
 const timeSpan = (from: Instant, to: Instant) =>
   spanName(from.date, from.minute, to.date, to.minute);
 
+const MOVE_A_DAY = {
+  grab: at(nextMonday, 12 * H),
+  aim: at(nextTuesday, 12 * H),
+  to: [at(nextTuesday, 9 * H), at(nextTuesday, 18 * H)],
+  beta: [at(nextWednesday, 9 * H), at(nextWednesday, 18 * H)],
+} satisfies View['move'];
+
 const DAY_STEP = {
   timeline: false,
   span: daySpan,
   x: weeksX,
-  move: {
-    grab: at(nextMonday, 12 * H),
-    aim: at(nextTuesday, 12 * H),
-    to: [at(nextTuesday, 9 * H), at(nextWednesday, 18 * H)],
-    beta: [at(nextThursday, 9 * H), at(nextThursday, 18 * H)],
-  },
+  move: MOVE_A_DAY,
+  // A day longer: Tuesday is a new day part of Alpha (D-22), counted as the booking, not as a
+  // move; Beta is pushed to Wednesday.
   resize: {
-    aim: at(nextMonday, 12 * H),
-    to: [at(nextMonday, 9 * H), at(nextMonday, 18 * H)],
-    estimate: 'Estimate 18h → 9h',
-    beta: [at(nextTuesday, 9 * H), at(nextTuesday, 18 * H)],
+    aim: at(nextTuesday, 12 * H),
+    to: [at(nextMonday, 9 * H), at(nextTuesday, 18 * H)],
+    estimate: 'Estimate 9h → 18h',
+    moves: [[BETA, at(nextWednesday, 9 * H), at(nextWednesday, 18 * H)]],
+    saved: [at(nextMonday, 9 * H), at(nextMonday, 18 * H)],
+    beta: [at(nextWednesday, 9 * H), at(nextWednesday, 18 * H)],
   },
-  keyStep: [at(nextTuesday, 9 * H), at(nextWednesday, 18 * H)],
+  keyStep: [at(nextTuesday, 9 * H), at(nextTuesday, 18 * H)],
 } satisfies Omit<View, 'name' | 'url'>;
 
 const HOUR_STEP = {
   timeline: false,
   span: timeSpan,
   x: weekX,
-  move: {
-    grab: at(nextMonday, 12 * H),
-    aim: at(nextTuesday, 12 * H),
-    to: [at(nextTuesday, 9 * H), at(nextWednesday, 18 * H)],
-    beta: [at(nextThursday, 9 * H), at(nextThursday, 18 * H)],
-  },
+  move: MOVE_A_DAY,
+  // Three hours shorter: Beta, on Tuesday, stays (a manual pull never crosses a day, D-22).
   resize: {
-    aim: at(nextTuesday, 13 * H),
-    to: [at(nextMonday, 9 * H), at(nextTuesday, 13 * H)],
-    estimate: 'Estimate 18h → 13h',
-    beta: [at(nextTuesday, 13 * H), at(nextWednesday, 13 * H)],
+    aim: at(nextMonday, 15 * H),
+    to: [at(nextMonday, 9 * H), at(nextMonday, 15 * H)],
+    estimate: 'Estimate 9h → 6h',
+    moves: [],
+    saved: [at(nextMonday, 9 * H), at(nextMonday, 15 * H)],
+    beta: [at(nextTuesday, 9 * H), at(nextTuesday, 18 * H)],
   },
-  keyStep: [at(nextMonday, 10 * H), at(nextWednesday, 10 * H)],
+  // An hour later: Monday 10:00 to Tuesday 10:00, Tuesday's hour a day part (D-22).
+  keyStep: [at(nextMonday, 10 * H), at(nextTuesday, 10 * H)],
 } satisfies Omit<View, 'name' | 'url'>;
 
 const VIEWS: ReadonlyArray<View> = [
@@ -256,6 +268,8 @@ const VIEWS: ReadonlyArray<View> = [
       aim: at(nextTuesday, 12 * H),
       to: [at(nextTuesday, 9 * H), at(nextTuesday, 12 * H)],
       estimate: 'Estimate 4h → 3h',
+      moves: [[BETA, at(nextTuesday, 12 * H), at(nextTuesday, 14 * H)]],
+      saved: [at(nextTuesday, 9 * H), at(nextTuesday, 12 * H)],
       beta: [at(nextTuesday, 12 * H), at(nextTuesday, 14 * H)],
     },
     keyStep: [at(nextTuesday, 9 * H + 15), at(nextTuesday, 13 * H + 15)],
@@ -316,7 +330,7 @@ for (const view of VIEWS) {
       await expect(preview).toContainText(view.span(...view.move.to));
       await expect(preview).toContainText(`Moving ${ALPHA} · ${A}`);
       // The estimate is kept; Beta right behind is pushed, Gamma after the gap is not (AC-04).
-      await expect(preview).toContainText(view.timeline ? 'Estimate 4h' : 'Estimate 18h');
+      await expect(preview).toContainText(view.timeline ? 'Estimate 4h' : 'Estimate 9h');
       await expect(
         preview.getByRole('list', { name: 'Allocations that move' }).getByRole('listitem'),
       ).toHaveText([`${BETA}${view.span(...view.move.beta)}`]);
@@ -335,7 +349,7 @@ for (const view of VIEWS) {
       );
     });
 
-    test(`the right edge changes the estimate, pulls the chain behind it, and ignores vertical travel (AC-05, AC-09, AC-10)`, async ({
+    test(`the right edge changes the estimate, moves the chain behind it on its day, and ignores vertical travel (AC-05, AC-09, AC-10)`, async ({
       page,
       baseURL,
     }) => {
@@ -357,16 +371,22 @@ for (const view of VIEWS) {
       await expect(preview).toContainText(view.span(...view.resize.to));
       await expect(preview).toContainText(view.resize.estimate);
       await expect(preview).toContainText(`Changing the end of ${ALPHA} · ${A}`);
-      await expect(
-        preview.getByRole('list', { name: 'Allocations that move' }).getByRole('listitem'),
-      ).toHaveText([`${BETA}${view.span(...view.resize.beta)}`]);
+      if (view.resize.moves.length === 0) {
+        await expect(preview).toContainText('Nothing else moves.');
+      } else {
+        await expect(
+          preview.getByRole('list', { name: 'Allocations that move' }).getByRole('listitem'),
+        ).toHaveText(
+          view.resize.moves.map(([project, from, to]) => `${project}${view.span(from, to)}`),
+        );
+      }
       await page.mouse.up();
 
       await expect(savedNotice(page)).toHaveText(
         `${ALPHA} for ${A} now runs ${view.span(...view.resize.to)}.`,
       );
       await open(page, view.url);
-      await expect(barNamed(page, view, ALPHA, view.resize.to)).toBeVisible();
+      await expect(barNamed(page, view, ALPHA, view.resize.saved)).toBeVisible();
       await expect(barNamed(page, view, BETA, view.resize.beta)).toBeVisible();
       await expect(gestureBar(page, ids.gamma).getByRole('button').first()).toHaveAccessibleName(
         new RegExp(escapeRe(view.timeline ? '16:00–17:00' : gammaSpan(view))),
@@ -391,9 +411,7 @@ for (const view of VIEWS) {
       await expect(preview).toContainText(`Changing the end of ${ALPHA} · ${A}`);
       await expect(preview).not.toContainText('Calculating');
       await page.keyboard.press('ArrowRight');
-      await expect(preview).toContainText(
-        view.timeline ? 'Estimate 4h → 4.25h' : 'Estimate 18h → ',
-      );
+      await expect(preview).toContainText(view.timeline ? 'Estimate 4h → 4.25h' : 'Estimate 9h → ');
       await page.keyboard.press('Escape');
       await expect(preview).toHaveCount(0);
       await expect(gestureAnnouncement(page)).toHaveText(/^Cancelled\. /);
@@ -507,22 +525,23 @@ test('a planner books Monday 10:00 + 20 h and sees it end Wednesday 12:00, with 
     `Allocated ${A} to ${BETA}.`,
   );
 
-  // The bar on A's Beta row carries the title (AC-16) and the span; its details say the same.
-  const span = spanName(nextMonday, 10 * H, nextWednesday, 12 * H);
+  // One allocation per day (D-22): three bars on A's Beta row, each with the title (AC-16); the
+  // first is Monday's, and its details say the same.
+  const span = spanName(nextMonday, 10 * H, nextMonday, 18 * H);
   const bar = page.getByRole('button', {
-    name: `Discovery workshop 20h estimate, ${BETA}, ${span}. Open details`,
+    name: `Discovery workshop 8h estimate, ${BETA}, ${span}. Open details`,
   });
   await expect(bar).toBeVisible();
-  await expect(
-    rowOf(page, BETA).getByRole('button', { name: /^Discovery workshop/ }),
-  ).toBeVisible();
+  await expect(rowOf(page, BETA).getByRole('button', { name: /^Discovery workshop/ })).toHaveCount(
+    3,
+  );
   // The details are headed by the project; the title is a field.
   const details = page.getByRole('dialog', { name: BETA });
   await clickToOpen(bar, details);
   await expect(details).toContainText('TitleDiscovery workshop');
   await expect(details).toContainText(`${dayName(nextMonday)}, 10:00`);
-  await expect(details).toContainText(`${dayName(nextWednesday)}, 12:00`);
-  await expect(details).toContainText('Estimate20h');
+  await expect(details).toContainText(`${dayName(nextMonday)}, 18:00`);
+  await expect(details).toContainText('Estimate8h');
 });
 
 test('booking inside an allocation splits it around the new one, with no overbooking prompt, and history says so (AC-03, AC-18)', async ({
@@ -549,15 +568,19 @@ test('booking inside an allocation splits it around the new one, with no overboo
   await expect(saved.getByRole('table', { name: 'Moved allocations' })).toContainText(ALPHA);
   await page.getByRole('button', { name: 'Done' }).click();
 
-  // A1 Monday, Beta Tuesday, A2 Wednesday–Thursday: A1 + A2 = 27 h, on Alpha's one row.
+  // A1 Monday, Beta Tuesday, the rest Wednesday and Thursday, one allocation per day (D-22): 27 h
+  // in all, on Alpha's one row.
   const first = weekBar(page, ALPHA, 9, spanName(nextMonday, 9 * H, nextMonday, 18 * H));
-  const rest = weekBar(page, ALPHA, 18, spanName(nextWednesday, 9 * H, nextThursday, 18 * H));
+  const rest = weekBar(page, ALPHA, 9, spanName(nextWednesday, 9 * H, nextWednesday, 18 * H));
   await expect(first).toBeVisible();
   await expect(rest).toBeVisible();
   await expect(
+    weekBar(page, ALPHA, 9, spanName(nextThursday, 9 * H, nextThursday, 18 * H)),
+  ).toBeVisible();
+  await expect(
     weekBar(page, BETA, 9, spanName(nextTuesday, 9 * H, nextTuesday, 18 * H)),
   ).toBeVisible();
-  await expect(rowOf(page, ALPHA).getByRole('button', { name: /estimate/ })).toHaveCount(2);
+  await expect(rowOf(page, ALPHA).getByRole('button', { name: /estimate/ })).toHaveCount(3);
 
   // History: the first part was split, the second split off from it.
   const firstHistory = await historyFrom(page, first);
@@ -573,10 +596,11 @@ test('a drag that splits an allocation and a drag back that joins its parts agai
   page,
   baseURL,
 }) => {
-  // Alpha's 27 h run Monday to Wednesday; Beta's 9 h sit on Friday after a free Thursday.
+  // Alpha's 5 h run Monday 09:00–14:00; Beta's 3 h sit on Friday 09:00–12:00. Parts join only
+  // within one day (D-20 as amended by D-22), so the split happens inside Monday.
   const { token, ids } = await seedPlan((p) => [
-    [p.alpha, effortSeed(nextMonday, 27)],
-    [p.beta, effortSeed(nextFriday, 9)],
+    [p.alpha, effortSeed(nextMonday, 5)],
+    [p.beta, effortSeed(nextFriday, 3)],
   ]);
   const [alpha, beta] = ids as [string, string];
   await signIn(page, baseURL, token);
@@ -599,39 +623,40 @@ test('a drag that splits an allocation and a drag back that joins its parts agai
   const moves = (preview: Locator) =>
     preview.getByRole('list', { name: 'Allocations that move' }).getByRole('listitem');
 
-  // Beta onto Tuesday: it lands inside Alpha and splits it (AC-03).
-  const split = await dragBeta(at(nextFriday, 12 * H), at(nextTuesday, 12 * H));
-  await expect(split).toContainText(timeSpan(at(nextTuesday, 9 * H), at(nextTuesday, 18 * H)));
+  // Beta onto Monday 12:00: it lands inside Alpha and splits it (AC-03).
+  const split = await dragBeta(at(nextFriday, 10 * H), at(nextMonday, 13 * H));
+  await expect(split).toContainText(timeSpan(at(nextMonday, 12 * H), at(nextMonday, 15 * H)));
   await expect(moves(split)).toHaveText([
-    `${ALPHA}${timeSpan(at(nextMonday, 9 * H), at(nextMonday, 18 * H))}`,
-    `${ALPHA}${timeSpan(at(nextWednesday, 9 * H), at(nextThursday, 18 * H))}`,
+    `${ALPHA}${timeSpan(at(nextMonday, 9 * H), at(nextMonday, 12 * H))}`,
+    `${ALPHA}${timeSpan(at(nextMonday, 15 * H), at(nextMonday, 17 * H))}`,
   ]);
   await page.mouse.up();
   await expect(savedNotice(page)).toHaveText(
-    `${BETA} for ${A} now runs ${timeSpan(at(nextTuesday, 9 * H), at(nextTuesday, 18 * H))}.`,
+    `${BETA} for ${A} now runs ${timeSpan(at(nextMonday, 12 * H), at(nextMonday, 15 * H))}.`,
   );
   await open(page, WEEK);
-  const rest = weekBar(page, ALPHA, 18, spanName(nextWednesday, 9 * H, nextThursday, 18 * H));
   await expect(
-    weekBar(page, ALPHA, 9, spanName(nextMonday, 9 * H, nextMonday, 18 * H)),
+    weekBar(page, ALPHA, 3, spanName(nextMonday, 9 * H, nextMonday, 12 * H)),
   ).toBeVisible();
-  await expect(rest).toBeVisible();
+  await expect(
+    weekBar(page, ALPHA, 2, spanName(nextMonday, 15 * H, nextMonday, 17 * H)),
+  ).toBeVisible();
 
   // Beta back to Friday: Alpha's parts are neighbours again and join (D-20, AC-23). The preview
-  // shows the first part growing over Beta's old day and the second one going.
-  const joined = await dragBeta(at(nextTuesday, 12 * H), at(nextFriday, 12 * H));
+  // shows the first part growing over Beta's old hours and the second one going.
+  const joined = await dragBeta(at(nextMonday, 13 * H), at(nextFriday, 10 * H));
   await expect(moves(joined)).toHaveText([
-    `${ALPHA}${timeSpan(at(nextMonday, 9 * H), at(nextWednesday, 18 * H))}`,
+    `${ALPHA}${timeSpan(at(nextMonday, 9 * H), at(nextMonday, 14 * H))}`,
     `${ALPHA}removed`,
   ]);
   await page.mouse.up();
   await expect(savedNotice(page)).toHaveText(
-    `${BETA} for ${A} now runs ${timeSpan(at(nextFriday, 9 * H), at(nextFriday, 18 * H))}.`,
+    `${BETA} for ${A} now runs ${timeSpan(at(nextFriday, 9 * H), at(nextFriday, 12 * H))}.`,
   );
 
-  // One Alpha again, Monday to Wednesday with all 27 h, under its first id.
+  // One Alpha again, Monday 09:00–14:00 with all 5 h, under its first id.
   await open(page, WEEK);
-  const whole = weekBar(page, ALPHA, 27, spanName(nextMonday, 9 * H, nextWednesday, 18 * H));
+  const whole = weekBar(page, ALPHA, 5, spanName(nextMonday, 9 * H, nextMonday, 14 * H));
   await expect(whole).toBeVisible();
   await expect(gestureBar(page, alpha)).toHaveCount(1);
   await expect(rowOf(page, ALPHA).getByRole('button', { name: /estimate/ })).toHaveCount(1);
@@ -644,22 +669,22 @@ test('a drag that splits an allocation, then Remove takes all its parts by defau
   page,
   baseURL,
 }) => {
-  // Alpha's 27 h run Monday to Wednesday; Beta's 9 h sit on Friday after a free Thursday.
+  // Alpha's 5 h run Monday 09:00–14:00; Beta's 3 h sit on Friday 09:00–12:00.
   const { token, ids } = await seedPlan((p) => [
-    [p.alpha, effortSeed(nextMonday, 27)],
-    [p.beta, effortSeed(nextFriday, 9)],
+    [p.alpha, effortSeed(nextMonday, 5)],
+    [p.beta, effortSeed(nextFriday, 3)],
   ]);
   const [alpha, beta] = ids as [string, string];
   await signIn(page, baseURL, token);
   await open(page, WEEK);
 
-  // Beta onto Tuesday splits Alpha into Monday and Wednesday–Thursday (AC-03).
+  // Beta onto Monday 12:00 splits Alpha into 09:00–12:00 and 15:00–17:00 (AC-03).
   const bar = gestureBar(page, beta);
   await expect(bar).toBeVisible();
   const { y, height } = await boxOf(bar);
   const row = y + height / 2;
-  const fromX = await weekX(page, beta, at(nextFriday, 12 * H));
-  const toX = await weekX(page, beta, at(nextTuesday, 12 * H));
+  const fromX = await weekX(page, beta, at(nextFriday, 10 * H));
+  const toX = await weekX(page, beta, at(nextMonday, 13 * H));
   await page.mouse.move(fromX, row);
   await page.mouse.down();
   await page.mouse.move(fromX + 8, row, { steps: 2 });
@@ -667,32 +692,32 @@ test('a drag that splits an allocation, then Remove takes all its parts by defau
   await expect(gesturePreview(page)).toBeVisible();
   await page.mouse.up();
   await expect(savedNotice(page)).toHaveText(
-    `${BETA} for ${A} now runs ${timeSpan(at(nextTuesday, 9 * H), at(nextTuesday, 18 * H))}.`,
+    `${BETA} for ${A} now runs ${timeSpan(at(nextMonday, 12 * H), at(nextMonday, 15 * H))}.`,
   );
   await open(page, WEEK);
-  const first = weekBar(page, ALPHA, 9, spanName(nextMonday, 9 * H, nextMonday, 18 * H));
+  const first = weekBar(page, ALPHA, 3, spanName(nextMonday, 9 * H, nextMonday, 12 * H));
   await expect(first).toBeVisible();
 
-  // Remove on the first part offers «All 2 parts (27h)», chosen, with each part's day and time.
+  // Remove on the first part offers «All 2 parts (5h)», chosen, with each part's day and time.
   const details = page
     .getByRole('dialog')
     .filter({ has: page.getByRole('button', { name: 'History' }) });
   await clickToOpen(first, details);
   await details.getByRole('button', { name: 'Remove' }).click();
   const remove = page.getByRole('alertdialog', { name: 'Remove allocation?' });
-  const all = remove.getByRole('radio', { name: /All 2 parts \(27h\)/ });
+  const all = remove.getByRole('radio', { name: /All 2 parts \(5h\)/ });
   await expect(all).toBeChecked();
   await expect(remove.getByRole('radio', { name: 'Only this part' })).not.toBeChecked();
   await expect(remove.getByRole('list', { name: 'Parts' }).getByRole('listitem')).toHaveCount(2);
   await remove.getByRole('button', { name: 'Remove' }).click();
   await expect(remove).toBeHidden();
 
-  // Both parts gone; Beta closes up to Monday (AC-05).
+  // Both parts gone; Beta closes up to Monday 09:00 (AC-05).
   await open(page, WEEK);
   await expect(gestureBar(page, alpha)).toHaveCount(0);
   await expect(rowOf(page, ALPHA).getByRole('button', { name: /estimate/ })).toHaveCount(0);
   await expect(
-    weekBar(page, BETA, 9, spanName(nextMonday, 9 * H, nextMonday, 18 * H)),
+    weekBar(page, BETA, 3, spanName(nextMonday, 9 * H, nextMonday, 12 * H)),
   ).toBeVisible();
 });
 
@@ -715,8 +740,9 @@ test('a change touching days before today lists every allocation that moves; can
   const alpha = page.getByRole('button', {
     name: `${ALPHA} 135h estimate, ${spanName(lastMonday, 9 * H, nextFriday, 18 * H)}. Open details`,
   });
+  // Saved, Alpha is one allocation per day (D-22): its own one starts last Tuesday.
   const alphaLater = page.getByRole('button', {
-    name: `${ALPHA} 135h estimate, ${spanName(addDays(lastMonday, 1), 9 * H, afterNext, 18 * H)}. Open details`,
+    name: `${ALPHA} 9h estimate, ${spanName(addDays(lastMonday, 1), 9 * H, addDays(lastMonday, 1), 18 * H)}. Open details`,
   });
 
   // An ended allocation offers History, Edit and Remove (owner rulings 2026-12-03, 2026-12-04, D-09).
@@ -797,10 +823,10 @@ test('adding a holiday says what will move, moves the work from that day on, and
   await dialog.getByLabel('Name').fill('Test Holiday');
   await dialog.getByRole('button', { name: 'Add holiday' }).click();
 
-  // Alpha (Mon–Tue) and Beta (Wed) move; Gamma, after the free Thursday, does not.
+  // Beta (Tue) moves; Alpha (Mon) and Gamma, after the free Wednesday and Thursday, do not.
   const confirm = page.getByRole('alertdialog', { name: 'Confirm the holiday' });
   await expect(confirm).toBeVisible();
-  await expect(confirm).toContainText('2 allocations of 1 person will move');
+  await expect(confirm).toContainText('1 allocation of 1 person will move');
   await expect(confirm).toContainText('Estimates stay the same');
   await confirm.getByRole('button', { name: 'Add and move' }).click();
   await expect(confirm).toBeHidden();
@@ -810,9 +836,9 @@ test('adding a holiday says what will move, moves the work from that day on, and
 
   await open(page, WEEK);
   await expect(
-    weekBar(page, ALPHA, 18, spanName(nextMonday, 9 * H, nextWednesday, 18 * H)),
+    weekBar(page, ALPHA, 9, spanName(nextMonday, 9 * H, nextMonday, 18 * H)),
   ).toBeVisible();
-  const beta = weekBar(page, BETA, 9, spanName(nextThursday, 9 * H, nextThursday, 18 * H));
+  const beta = weekBar(page, BETA, 9, spanName(nextWednesday, 9 * H, nextWednesday, 18 * H));
   await expect(beta).toBeVisible();
   await expect(
     weekBar(page, GAMMA, 9, spanName(nextFriday, 9 * H, nextFriday, 18 * H)),

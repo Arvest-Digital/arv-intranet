@@ -157,7 +157,7 @@ test('a shifted day by the clock, Monday 15:00 + 5h, runs to 20:00 and reads 5/8
   await expect(monday).not.toContainText('Overtime');
 });
 
-test('by the clock past 24:00, Monday 22:00 + 3h runs to 24:00 and continues Tuesday 09:00–10:00 (AC-04, D-07)', async ({
+test('by the clock past 24:00, Monday 22:00 + 3h runs to 24:00 and continues Tuesday 00:00–01:00 (AC-04, D-09)', async ({
   page,
   baseURL,
 }) => {
@@ -166,16 +166,21 @@ test('by the clock past 24:00, Monday 22:00 + 3h runs to 24:00 and continues Tue
 
   const tuesday = addDays(nextMonday, 1);
   const dialog = await fillByClock(page, '22:00', '3');
-  await expect(dialog.locator('[data-end-preview]')).toContainText('Ends Tue 10:00 (');
+  await expect(dialog.locator('[data-end-preview]')).toContainText('Ends Tue 01:00 (');
   await expect(dialog.getByRole('button', { name: 'Create allocation' })).toBeEnabled();
   await create(page, dialog);
 
+  // Monday 22:00–24:00 and Tuesday 00:00–01:00, one allocation per day
+  // (schedule-effort-allocations D-22).
   await expect(
-    page
-      .getByRole('button', {
-        name: `${BETA} 3h estimate, ${spanName(nextMonday, 22 * H, tuesday, 10 * H)}, booked by the clock. Open details`,
-      })
-      .first(),
+    page.getByRole('button', {
+      name: `${BETA} 2h estimate, ${spanName(nextMonday, 22 * H, nextMonday, 24 * H)}, booked by the clock. Open details`,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', {
+      name: `${BETA} 1h estimate, ${spanName(tuesday, 0, tuesday, 1 * H)}, booked by the clock. Open details`,
+    }),
   ).toBeVisible();
   await expect(dayState(page, A, tuesday)).toContainText('1/8');
 });

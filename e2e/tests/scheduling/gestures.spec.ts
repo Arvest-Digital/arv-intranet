@@ -39,7 +39,8 @@ import {
 // 300 ms preview budget (QG-3) is `gestures-perf.spec.ts`.
 // Dates follow today (UTC, as the web counts them); every allocation starts next week, so none has
 // started. Work is start + estimate laid out 09:00–18:00 (`effortSeed`; working-day-lunch: 8 h of
-// capacity plus the reserve hour): Alpha's 18 h from next Monday run Monday and Tuesday.
+// capacity plus the reserve hour): Alpha's 9 h fill next Monday. Every saved allocation lies on one
+// day (schedule-effort-allocations D-22), so a change that runs past a day saves day parts.
 
 const nextTuesday = addDays(nextMonday, 1);
 const nextWednesday = addDays(nextMonday, 2);
@@ -59,9 +60,9 @@ const range = (from: string, to: string, startsAt = '09:00', endsAt = '18:00') =
   `${dayName(from)} ${startsAt} – ${dayName(to)} ${endsAt}`;
 const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const MON_TUE = range(nextMonday, nextTuesday);
-const TUE_WED = range(nextTuesday, nextWednesday);
-const WED_THU = range(nextWednesday, nextThursday);
+const MON = range(nextMonday, nextMonday);
+const TUE = range(nextTuesday, nextTuesday);
+const WED = range(nextWednesday, nextWednesday);
 
 /** A planner's work bar on the day view, by its accessible name «Project 18h estimate, span. Open details». */
 const workBar = (page: Page, project: string, span?: string) =>
@@ -116,8 +117,8 @@ async function tabTo(page: Page, target: Locator) {
 }
 
 /**
- * A planner and «Test Resource A» (40h, Monday to Friday) with Alpha's 18 h from next Monday 09:00;
- * `beta` adds Beta's 9 h right behind it in the queue, next Wednesday.
+ * A planner and «Test Resource A» (40h, Monday to Friday) with Alpha's 9 h from next Monday 09:00;
+ * `beta` adds Beta's 9 h right behind it in the queue, next Tuesday.
  */
 function seedPlanner({ beta = false }: { beta?: boolean } = {}) {
   return withDb(async (db) => {
@@ -144,7 +145,7 @@ async function seedPlan(db: TestDb, by: string, beta = false) {
     makeAllocation({
       employeeId: a.id,
       projectId: alpha.id,
-      ...effortSeed(nextMonday, 18),
+      ...effortSeed(nextMonday, 9),
       lastChangedBy: by,
     }),
     ...(beta
@@ -152,7 +153,7 @@ async function seedPlan(db: TestDb, by: string, beta = false) {
           makeAllocation({
             employeeId: a.id,
             projectId: betaProject.id,
-            ...effortSeed(nextWednesday, 9),
+            ...effortSeed(nextTuesday, 9),
             lastChangedBy: by,
           }),
         ]
@@ -194,25 +195,25 @@ test('a planner drags an allocation two days later and it saves without a dialog
 }) => {
   await signIn(page, baseURL, await seedPlanner());
   await open(page, DAY_VIEW);
-  const bar = workBar(page, ALPHA, MON_TUE);
+  const bar = workBar(page, ALPHA, MON);
   await expect(bar).toBeVisible();
 
   // While dragging: the new days, the estimate kept, nothing else moves; the bar shows where it
   // would land.
-  await dragBar(page, bar, { grab: nextMonday, to: nextWednesday, expected: WED_THU });
+  await dragBar(page, bar, { grab: nextMonday, to: nextWednesday, expected: WED });
   await expect(preview(page)).toContainText(`Moving ${ALPHA} · ${A}`);
-  await expect(preview(page)).toContainText('Estimate 18h');
+  await expect(preview(page)).toContainText('Estimate 9h');
   await expect(preview(page)).toContainText('Nothing else moves.');
   const dragged = page.locator('[data-gesture-bar][data-shown-from]');
   await expect(dragged).toHaveAttribute('data-shown-from', nextWednesday);
-  await expect(dragged).toHaveAttribute('data-shown-to', nextThursday);
+  await expect(dragged).toHaveAttribute('data-shown-to', nextWednesday);
   await page.mouse.up();
 
   // Saved straight away: no dialog, the result says where it runs now.
-  await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${WED_THU}.`);
+  await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${WED}.`);
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
   await expect(preview(page)).toHaveCount(0);
-  const moved = workBar(page, ALPHA, WED_THU);
+  const moved = workBar(page, ALPHA, WED);
   await expect(moved).toBeVisible();
 
   // After a reload it is still there, and the history records the change and who made it.
@@ -235,7 +236,7 @@ test('a plain horizontal drag, let go without waiting for the preview, saves whe
   // must save at the column under the pointer, with no vertical movement and no edit form.
   await signIn(page, baseURL, await seedPlanner());
   await open(page, DAY_VIEW);
-  const bar = workBar(page, ALPHA, MON_TUE);
+  const bar = workBar(page, ALPHA, MON);
   await expect(bar).toBeVisible();
   const box = await bar.boundingBox();
   if (!box) throw new Error('the bar is not visible');
@@ -247,9 +248,9 @@ test('a plain horizontal drag, let go without waiting for the preview, saves whe
   for (let i = 1; i <= 10; i += 1) await page.mouse.move(fromX + ((toX - fromX) * i) / 10, y);
   await page.mouse.up();
 
-  await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${WED_THU}.`);
+  await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${WED}.`);
   await expect(page.getByRole('dialog', { name: 'Edit allocation' })).toHaveCount(0);
-  await expect(workBar(page, ALPHA, WED_THU)).toBeVisible();
+  await expect(workBar(page, ALPHA, WED)).toBeVisible();
 });
 
 test('a short press still opens the details, and Edit the form (T13; open question 12)', async ({
@@ -258,7 +259,7 @@ test('a short press still opens the details, and Edit the form (T13; open questi
 }) => {
   await signIn(page, baseURL, await seedPlanner());
   await open(page, DAY_VIEW);
-  await workBar(page, ALPHA, MON_TUE).click();
+  await workBar(page, ALPHA, MON).click();
   const details = page.getByRole('dialog', { name: ALPHA });
   await expect(details).toBeVisible();
   await expect(preview(page)).toHaveCount(0);
@@ -270,8 +271,10 @@ test('the pointer reaches starts before the window: dragged past its first day, 
   page,
   baseURL,
 }) => {
-  // Alpha's 27 h from next Friday run Friday, and Monday and Tuesday the week after. The view shows
-  // that later week, so the bar enters it from the left; the move's table lists starts before it.
+  // Alpha's 27 h from next Friday run Friday, and Monday and Tuesday the week after, stored as one
+  // allocation before the day cut (schedule-effort-allocations D-22: old data is cut on its next
+  // save). The view shows that later week, so the bar enters it from the left; the move's table
+  // lists starts before it.
   const nextFriday = addDays(nextMonday, 4);
   const laterMonday = addDays(nextMonday, 7);
   const laterTuesday = addDays(nextMonday, 8);
@@ -320,40 +323,39 @@ test('the pointer reaches starts before the window: dragged past its first day, 
 
   await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${earlier}.`);
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
-  await expect(workBar(page, ALPHA, earlier)).toBeVisible();
+  // Saved one allocation per day: the view's week now shows the Monday part.
+  await expect(workBar(page, ALPHA, range(laterMonday, laterMonday))).toBeVisible();
 });
 
 test('dragging shows the allocation the queue pushes, and the drop saves it there (D-04, D-16)', async ({
   page,
   baseURL,
 }) => {
-  // Alpha Monday–Tuesday, Beta right behind it on Wednesday. One day later, Alpha takes Wednesday
-  // and pushes Beta to Thursday.
+  // Alpha Monday, Beta right behind it on Tuesday. One day later, Alpha takes Tuesday and pushes
+  // Beta to Wednesday.
   await signIn(page, baseURL, await seedPlanner({ beta: true }));
   await open(page, DAY_VIEW);
-  await expect(workBar(page, BETA, range(nextWednesday, nextWednesday))).toBeVisible();
+  await expect(workBar(page, BETA, range(nextTuesday, nextTuesday))).toBeVisible();
 
-  await dragBar(page, workBar(page, ALPHA, MON_TUE), {
+  await dragBar(page, workBar(page, ALPHA, MON), {
     grab: nextMonday,
     to: nextTuesday,
-    expected: TUE_WED,
+    expected: TUE,
   });
   const moves = preview(page).getByRole('list', { name: 'Allocations that move' });
-  await expect(moves.getByRole('listitem')).toHaveText([
-    `${BETA}${range(nextThursday, nextThursday)}`,
-  ]);
+  await expect(moves.getByRole('listitem')).toHaveText([`${BETA}${WED}`]);
   // Beta's bar is drawn where it would go.
   await expect(page.locator('[data-gesture-bar][data-shifted]')).toHaveAttribute(
     'data-shown-from',
-    nextThursday,
+    nextWednesday,
   );
   await page.mouse.up();
 
-  await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${TUE_WED}.`);
-  await expect(workBar(page, BETA, range(nextThursday, nextThursday))).toBeVisible();
+  await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${TUE}.`);
+  await expect(workBar(page, BETA, WED)).toBeVisible();
   await open(page, DAY_VIEW);
-  await expect(workBar(page, ALPHA, TUE_WED)).toBeVisible();
-  await expect(workBar(page, BETA, range(nextThursday, nextThursday))).toBeVisible();
+  await expect(workBar(page, ALPHA, TUE)).toBeVisible();
+  await expect(workBar(page, BETA, WED)).toBeVisible();
 });
 
 test('two planners drop the same allocation: the first is kept, the second is refused and shown the first one’s change (AC-17)', async ({
@@ -370,25 +372,25 @@ test('two planners drop the same allocation: the first is kept, the second is re
     const other = await otherContext.newPage();
     await open(page, DAY_VIEW);
     await open(other, DAY_VIEW);
-    await expect(workBar(page, ALPHA, MON_TUE)).toBeVisible();
-    await expect(workBar(other, ALPHA, MON_TUE)).toBeVisible();
+    await expect(workBar(page, ALPHA, MON)).toBeVisible();
+    await expect(workBar(other, ALPHA, MON)).toBeVisible();
 
     // The second planner picks the bar up first (their outcome table is read now) and holds it
     // one day later…
-    await dragBar(other, workBar(other, ALPHA, MON_TUE), {
+    await dragBar(other, workBar(other, ALPHA, MON), {
       grab: nextMonday,
       to: nextTuesday,
-      expected: TUE_WED,
+      expected: TUE,
     });
 
     // …while the first moves it two days later and lets go: saved.
-    await dragBar(page, workBar(page, ALPHA, MON_TUE), {
+    await dragBar(page, workBar(page, ALPHA, MON), {
       grab: nextMonday,
       to: nextWednesday,
-      expected: WED_THU,
+      expected: WED,
     });
     await page.mouse.up();
-    await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${WED_THU}.`);
+    await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${WED}.`);
 
     // The second lets go: refused, told who changed it, and the board reloads to the first change.
     await other.mouse.up();
@@ -396,12 +398,12 @@ test('two planners drop the same allocation: the first is kept, the second is re
       'Test Planner changed this allocation meanwhile. It is shown where they left it.',
     );
     await expect(savedNotice(other)).toHaveCount(0);
-    await expect(workBar(other, ALPHA, WED_THU)).toBeVisible();
-    await expect(workBar(other, ALPHA, MON_TUE)).toHaveCount(0);
+    await expect(workBar(other, ALPHA, WED)).toBeVisible();
+    await expect(workBar(other, ALPHA, MON)).toHaveCount(0);
 
     // Only the first change is stored.
     await open(other, DAY_VIEW);
-    await expect(workBar(other, ALPHA, WED_THU)).toBeVisible();
+    await expect(workBar(other, ALPHA, WED)).toBeVisible();
   } finally {
     await otherContext.close();
   }
@@ -421,20 +423,20 @@ test('a planner starts a gesture on a board loaded before someone else saved: re
     const other = await otherContext.newPage();
     await open(page, DAY_VIEW);
     await open(other, DAY_VIEW);
-    await expect(workBar(other, ALPHA, MON_TUE)).toBeVisible();
+    await expect(workBar(other, ALPHA, MON)).toBeVisible();
 
     // The first planner moves it two days later and saves; the second's board still shows it as it was.
-    await dragBar(page, workBar(page, ALPHA, MON_TUE), {
+    await dragBar(page, workBar(page, ALPHA, MON), {
       grab: nextMonday,
       to: nextWednesday,
-      expected: WED_THU,
+      expected: WED,
     });
     await page.mouse.up();
-    await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${WED_THU}.`);
+    await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${WED}.`);
 
     // Only now does the second start a gesture on the bar as it was (its outcome table is read
     // fresh, after the save) and save it: refused, because the drop carries the version shown.
-    const stale = workBar(other, ALPHA, MON_TUE);
+    const stale = workBar(other, ALPHA, MON);
     await tabTo(other, stale);
     await other.keyboard.press('m');
     await expect(preview(other)).not.toContainText('Calculating');
@@ -444,12 +446,12 @@ test('a planner starts a gesture on a board loaded before someone else saved: re
       'Test Planner changed this allocation meanwhile. It is shown where they left it.',
     );
     await expect(savedNotice(other)).toHaveCount(0);
-    await expect(workBar(other, ALPHA, WED_THU)).toBeVisible();
+    await expect(workBar(other, ALPHA, WED)).toBeVisible();
 
     // Only the first change is stored.
     await open(other, DAY_VIEW);
-    await expect(workBar(other, ALPHA, WED_THU)).toBeVisible();
-    await expect(workBar(other, ALPHA, MON_TUE)).toHaveCount(0);
+    await expect(workBar(other, ALPHA, WED)).toBeVisible();
+    await expect(workBar(other, ALPHA, MON)).toHaveCount(0);
   } finally {
     await otherContext.close();
   }
@@ -461,7 +463,7 @@ test('a planner moves an allocation and changes its estimate with the keyboard o
 }) => {
   await signIn(page, baseURL, await seedPlanner());
   await open(page, DAY_VIEW);
-  const bar = workBar(page, ALPHA, MON_TUE);
+  const bar = workBar(page, ALPHA, MON);
   await expect(bar).toBeVisible();
 
   // Focus by Tab only; the bar says which keys it takes: no start edge any more (D-14).
@@ -469,18 +471,16 @@ test('a planner moves an allocation and changes its estimate with the keyboard o
   await expect(bar).toBeFocused();
   await expect(bar).toHaveAttribute('aria-keyshortcuts', 'M E');
 
-  // M: the mode is announced, the preview steps one working hour per arrow key (T17): 18 h from
-  // Monday 10:00 run to Wednesday 10:00.
+  // M: the mode is announced, the preview steps one working hour per arrow key (T17): 9 h from
+  // Monday 10:00 run to Tuesday 10:00.
   await page.keyboard.press('m');
-  await expect(announcement(page)).toHaveText(
-    new RegExp(`^Moving ${ALPHA}, ${escapeRe(MON_TUE)}\\.`),
-  );
+  await expect(announcement(page)).toHaveText(new RegExp(`^Moving ${ALPHA}, ${escapeRe(MON)}\\.`));
   await expect(preview(page)).toContainText(`Moving ${ALPHA} · ${A}`);
   await expect(preview(page)).not.toContainText('Calculating');
   await page.keyboard.press('ArrowRight');
-  await expect(preview(page)).toContainText(range(nextMonday, nextWednesday, '10:00', '10:00'));
+  await expect(preview(page)).toContainText(range(nextMonday, nextTuesday, '10:00', '10:00'));
   await page.keyboard.press('ArrowRight');
-  const twoHours = range(nextMonday, nextWednesday, '11:00', '11:00');
+  const twoHours = range(nextMonday, nextTuesday, '11:00', '11:00');
   await expect(preview(page)).toContainText(twoHours);
   await expect(announcement(page)).toContainText(twoHours);
   await expectNoAxeViolations(page);
@@ -488,29 +488,32 @@ test('a planner moves an allocation and changes its estimate with the keyboard o
   // Escape: nothing changes, the focus stays on the bar.
   await page.keyboard.press('Escape');
   await expect(preview(page)).toHaveCount(0);
-  await expect(announcement(page)).toHaveText(`Cancelled. ${ALPHA} stays ${MON_TUE}.`);
+  await expect(announcement(page)).toHaveText(`Cancelled. ${ALPHA} stays ${MON}.`);
   await expect(bar).toBeFocused();
   await expect(savedNotice(page)).toHaveCount(0);
 
   // E: the end one working hour later changes the estimate; back and forth, then Enter saves.
   await page.keyboard.press('e');
   await expect(announcement(page)).toHaveText(
-    new RegExp(`^Changing the end of ${ALPHA}, ${escapeRe(MON_TUE)}\\.`),
+    new RegExp(`^Changing the end of ${ALPHA}, ${escapeRe(MON)}\\.`),
   );
   await expect(preview(page)).not.toContainText('Calculating');
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowRight');
-  await expect(preview(page)).toContainText(range(nextMonday, nextWednesday, '09:00', '11:00'));
-  await expect(preview(page)).toContainText('Estimate 18h → 20h');
+  await expect(preview(page)).toContainText(range(nextMonday, nextTuesday, '09:00', '11:00'));
+  await expect(preview(page)).toContainText('Estimate 9h → 11h');
   await page.keyboard.press('ArrowLeft');
-  const stretched = range(nextMonday, nextWednesday, '09:00', '10:00');
+  const stretched = range(nextMonday, nextTuesday, '09:00', '10:00');
   await expect(preview(page)).toContainText(stretched);
-  await expect(preview(page)).toContainText('Estimate 18h → 19h');
+  await expect(preview(page)).toContainText('Estimate 9h → 10h');
   await expect(preview(page)).toContainText(`Changing the end of ${ALPHA} · ${A}`);
   await page.keyboard.press('Enter');
   await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${stretched}.`);
 
-  // The focus comes back to the saved bar.
-  await expect(workBar(page, ALPHA, stretched)).toBeFocused();
+  // The focus comes back to the saved bar, Monday; Tuesday's hour is its own day part (D-22).
+  await expect(workBar(page, ALPHA, MON)).toBeFocused();
+  await expect(
+    workBar(page, ALPHA, range(nextTuesday, nextTuesday, '09:00', '10:00')),
+  ).toBeVisible();
   await expectNoAxeViolations(page);
 });

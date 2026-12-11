@@ -104,12 +104,13 @@ test('a planner books 16 h for someone booked 30 h that week: no overbooking que
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
 
   // Saved straight away: Beta Monday 09:00–18:00 and Tuesday to 16:00 (the 09:00–18:00 window,
-  // working-day-lunch AC-02), and Alpha moved behind it to make room.
+  // working-day-lunch AC-02), and Alpha moved behind it to make room, cut into one allocation per
+  // day it now covers (D-22): Alpha itself and four new day parts.
   const saved = page.getByRole('dialog', { name: 'Allocation created' });
   await expect(saved).toBeVisible();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
   await expect(saved).toContainText('Tue 16:00');
-  await expect(saved).toContainText('1 other allocation moved to make room');
+  await expect(saved).toContainText('5 other allocations moved to make room');
   await expect(saved.getByRole('table', { name: 'Moved allocations' })).toContainText(
     'Test Project Alpha',
   );

@@ -143,10 +143,16 @@ test('Monday 09:00 + 10 h fills Monday to 18:00 and ends Tuesday 10:00; Monday r
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
   await page.getByRole('button', { name: 'Done' }).click();
 
-  // The bar runs Monday 09:00 to Tuesday 10:00.
+  // Monday 09:00–18:00 and Tuesday 09:00–10:00, one allocation per day
+  // (schedule-effort-allocations D-22).
   await expect(
     page.getByRole('button', {
-      name: `${BETA} 10h estimate, ${spanName(nextMonday, 9 * H, nextTuesday, 10 * H)}. Open details`,
+      name: `${BETA} 9h estimate, ${spanName(nextMonday, 9 * H, nextMonday, 18 * H)}. Open details`,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', {
+      name: `${BETA} 1h estimate, ${spanName(nextTuesday, 9 * H, nextTuesday, 10 * H)}. Open details`,
     }),
   ).toBeVisible();
   // Monday holds 9 h against 8 h of capacity: fully booked, within its window, no overbooked mark.
@@ -162,14 +168,12 @@ test('Monday 09:00 + 10 h fills Monday to 18:00 and ends Tuesday 10:00; Monday r
     page.getByRole('table', { name: DAY_TABLE }).locator('[data-state="overbooked"]'),
   ).toHaveCount(0);
 
-  // On the timeline Monday's block reads 9h, 09:00–18:00, and the figure 9/8.
+  // On the timeline Monday's block reads 9h, 09:00–18:00, and the figure 9/8; it ends that day.
   await open(page, `/schedule/timeline?date=${nextMonday}`);
   const timeline = timelineTable(page, nextMonday);
   await expect(
     timeline.getByRole('button', {
-      name: new RegExp(
-        `^${escapeRe(BETA)}, 9h, 09:00–18:00, continues to ${escapeRe(dayName(nextTuesday))}`,
-      ),
+      name: new RegExp(`^${escapeRe(BETA)}, 9h, 09:00–18:00\\.`),
     }),
   ).toBeVisible();
   await expect(figureCell(timeline, A, nextMonday)).toContainText('9/8');
