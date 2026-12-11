@@ -40,8 +40,7 @@ import {
  * - By the clock (overtime AC-11): a by-clock allocation keeps its mode, and its steps are of clock
  *   time on the days a by-clock start can take (any day but leave): a move steps through every hour
  *   or quarter of those days (`week`: one such day), previewing the clock layout; a resize steps its
- *   end through the start day by the clock, then the working time of later days. There is no
- *   midnight limit (D-07): what runs past 24:00 goes on over the next working days' window. An
+ *   end through the clock time of every open day (D-09: past 24:00 it goes on from 00:00). An
  *   ordinary allocation still steps by working time: moved into the evening it snaps to the next
  *   working time, as before.
  * - Leave (D-11, AC-20) steps by whole working days on every scale (the person's weekdays minus
@@ -251,13 +250,8 @@ const endEstimates = (input: WorkGestureInput, calendar: WorkCalendar): number[]
   const { allocation, scale, window } = input;
   const end = endOf(allocation);
   const from = window.from > allocation.startsOn ? window.from : allocation.startsOn;
-  // A by-clock allocation's start day is open by the clock; later days are the working window.
-  const slots = slotsOf(
-    calendar,
-    from,
-    window.to,
-    (date) => allocation.byClock && date === allocation.startsOn,
-  );
+  // A by-clock allocation runs by the clock on every open day (overtime D-09).
+  const slots = slotsOf(calendar, from, window.to, () => allocation.byClock);
   const ends =
     scale === 'week'
       ? byWorkingDays(slots, end.minute)
@@ -306,11 +300,33 @@ export const stepOf = (
   // the part it joins grows among the moves.
   const own = update.writes.find((w) => w.allocationId === id);
   const after = own?.after ?? null;
+  // One allocation per day (D-22): the parts this save cuts off its later days belong to the step,
+  // so its end and estimate are those of the whole booking; they are still listed as moves.
+  const dayParts = update.writes.flatMap((w) =>
+    w.dayPart === true && w.after?.kind === 'work' ? [w.after] : [],
+  );
+  const lastPart = dayParts[dayParts.length - 1];
+  // A sibling of its split this save joined into it before the cut (D-20, same day) is not part of
+  // what was asked: the save of this step's estimate would book it twice.
+  const ownIds = new Set([id, ...dayParts.map((p) => p.id as string)]);
+  const absorbed =
+    dayParts.length === 0
+      ? 0
+      : update.writes.reduce(
+          (sum, w) =>
+            w.after === null &&
+            w.history.joinedInto !== null &&
+            ownIds.has(w.history.joinedInto) &&
+            w.before?.kind === 'work'
+              ? sum + w.before.estimateMinutes
+              : sum,
+          0,
+        );
   const span =
     after === null
       ? fallback
       : after.kind === 'work'
-        ? { start: startOf(after), end: endOf(after) }
+        ? { start: startOf(after), end: endOf(lastPart ?? after) }
         : {
             start: { date: after.startsOn, minute: 0 },
             end: { date: after.endsOn, minute: MINUTES_PER_DAY },
@@ -318,7 +334,10 @@ export const stepOf = (
   return {
     steps,
     ...span,
-    estimateMinutes: after?.kind === 'work' ? after.estimateMinutes : null,
+    estimateMinutes:
+      after?.kind === 'work'
+        ? dayParts.reduce((sum, p) => sum + p.estimateMinutes, after.estimateMinutes) - absorbed
+        : null,
     shifted: update.writes.filter((w) => w.allocationId !== id),
     touchesPast: update.touchesPast,
     overflow: own?.overflow ?? NO_OVERFLOW,

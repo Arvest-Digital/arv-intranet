@@ -55,9 +55,12 @@ const book = (startsOn: string, endsOn: string, projectId = vacation, confirmPas
 
 const work = (id: AllocationId) => fakes.effortAllocation(id)?.allocation as WorkAllocation;
 
-/** 16 h of Atlas from Monday 09:00: Mon and Tue. */
-const seedWork = async () =>
-  right(
+/**
+ * 18 h of Atlas from Monday 09:00: `a` on Mon and its day part `a2` on Tue (D-22); `a2` is the
+ * one leave on Tuesday moves.
+ */
+const seedWork = async () => {
+  const saved = right(
     await run(
       createAllocation({
         employeeId: ann,
@@ -70,7 +73,11 @@ const seedWork = async () =>
         byClock: false,
       }),
     ),
-  ).stored.allocation;
+  );
+  const a2 = saved.shifted.find((w) => w.before === null);
+  if (a2 === undefined) throw new Error('no day part');
+  return { a: saved.stored.allocation, a2: a2.allocationId };
+};
 
 beforeEach(() => {
   fakes = makeSchedulingFakes();
@@ -82,7 +89,7 @@ beforeEach(() => {
 
 describe('bookLeave (D-07, D-11, AC-20)', () => {
   it('books whole days and reflows the work it lands on, each moved allocation reflowed', async () => {
-    const a = await seedWork();
+    const { a, a2 } = await seedWork();
     const saved = right(await run(book(TUE, TUE)));
 
     expect(saved.stored.allocation).toMatchObject({
@@ -94,9 +101,10 @@ describe('bookLeave (D-07, D-11, AC-20)', () => {
       version: 1,
     });
     expect(saved.shifted.map((w) => [w.allocationId, w.history.changeKind])).toEqual([
-      [a.id, 'reflowed'],
+      [a2, 'reflowed'],
     ]);
-    expect(work(a.id)).toMatchObject({ estimateMinutes: 18 * H, pieces: [day(MON), day(WED)] });
+    expect(work(a.id)).toMatchObject({ estimateMinutes: 9 * H, pieces: [day(MON)] });
+    expect(work(a2)).toMatchObject({ estimateMinutes: 9 * H, pieces: [day(WED)] });
     expect(
       fakes
         .termsHistory()
@@ -141,16 +149,16 @@ describe('bookLeave (D-07, D-11, AC-20)', () => {
 
 describe('changing and removing leave (D-11, AC-20)', () => {
   it('moves leave by whole days and reflows the work around its new days', async () => {
-    const a = await seedWork();
+    const { a, a2 } = await seedWork();
     const leave = right(await run(book(WED, WED))).stored.allocation;
-    expect(work(a.id).pieces).toEqual([day(MON), day(TUE)]);
+    expect([...work(a.id).pieces, ...work(a2).pieces]).toEqual([day(MON), day(TUE)]);
 
     const saved = right(
       await run(changeAllocation(leave.id, { version: 1, startsOn: TUE, endsOn: TUE })),
     );
     expect(saved.stored.allocation).toMatchObject({ startsOn: TUE, endsOn: TUE, version: 2 });
-    expect(saved.shifted.map((w) => w.allocationId)).toEqual([a.id]);
-    expect(work(a.id).pieces).toEqual([day(MON), day(WED)]);
+    expect(saved.shifted.map((w) => w.allocationId)).toEqual([a2]);
+    expect([...work(a.id).pieces, ...work(a2).pieces]).toEqual([day(MON), day(WED)]);
   });
 
   it('asks to confirm moving or removing leave that covered days before today', async () => {
@@ -188,15 +196,15 @@ describe('changing and removing leave (D-11, AC-20)', () => {
   });
 
   it('removes leave and lets the work flow back into the freed days', async () => {
-    const a = await seedWork();
+    const { a, a2 } = await seedWork();
     const leave = right(await run(book(TUE, TUE))).stored.allocation;
-    expect(work(a.id).pieces).toEqual([day(MON), day(WED)]);
+    expect([...work(a.id).pieces, ...work(a2).pieces]).toEqual([day(MON), day(WED)]);
 
     const removed = right(await run(removeAllocation(leave.id, 1)));
     expect(removed.shifted.map((w) => [w.allocationId, w.history.changeKind])).toEqual([
-      [a.id, 'reflowed'],
+      [a2, 'reflowed'],
     ]);
-    expect(work(a.id).pieces).toEqual([day(MON), day(TUE)]);
+    expect([...work(a.id).pieces, ...work(a2).pieces]).toEqual([day(MON), day(TUE)]);
     expect(fakes.effortAllocation(leave.id)).toBeUndefined();
   });
 });

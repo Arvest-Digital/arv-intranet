@@ -29,8 +29,8 @@ export interface AllocationCreateInput {
   readonly estimateMinutes: number;
   readonly title: string | null;
   /**
-   * Laid out by the clock (overtime D-01): its start day is open 00:00–24:00, the rest goes on over
-   * the working window of the next working days. Left out = by the clock (D-07); `false` = ordinary
+   * Laid out by the clock (overtime D-01, D-09): in clock time from its start, past 24:00 on from
+   * 00:00 of the next open day. Left out = by the clock (D-07); `false` = ordinary
    * work over the working window.
    */
   readonly byClock?: boolean;

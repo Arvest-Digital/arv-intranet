@@ -47,7 +47,6 @@ const mondayOf = (date: string) => {
 
 /** Monday two weeks ahead; Ann works 40 h Monday to Friday from 09:00 (09:00–18:00, 9 h a day). */
 const MON = addDays(mondayOf(day(0)), 14);
-const TUE = addDays(MON, 1);
 /** Monday two weeks back: wholly before today. */
 const PAST_MON = addDays(mondayOf(day(0)), -14);
 
@@ -130,20 +129,24 @@ const newPart = (result: Schema.Schema.Type<typeof AllocationSaveResult>) => {
 };
 
 /**
- * AC-24's chain: A (4 days) from `monday`, split by X on its Tuesday and by Y on its Thursday:
- * A1 Mon → X Tue → A2 Wed → Y Thu → A3 Fri + the next Monday.
+ * AC-24's chain on one day, so no day cut comes in (D-22): A (7 h from `monday` 09:00) split by X
+ * at 11:00 and by Y at 14:00, an hour each: A1 09–11 → X → A2 12–14 → Y → A3 15–18.
  */
 const splitTwice = async (s: Setup, monday = MON) => {
   const past = monday < day(0) ? { confirmPast: true } : {};
   const a = await saved(
-    await create(s, { startsOn: monday, estimateMinutes: 4 * DAY, title: 'Feature', ...past }),
+    await create(s, { startsOn: monday, estimateMinutes: 7 * H, title: 'Feature', ...past }),
   );
-  const x = await saved(
-    await create(s, { projectId: s.beacon.id, startsOn: addDays(monday, 1), ...past }),
-  );
-  const y = await saved(
-    await create(s, { projectId: s.beacon.id, startsOn: addDays(monday, 3), ...past }),
-  );
+  const hourAt = (hour: number) =>
+    create(s, {
+      projectId: s.beacon.id,
+      startsOn: monday,
+      startsAtMinute: hour * H,
+      estimateMinutes: H,
+      ...past,
+    });
+  const x = await saved(await hourAt(11));
+  const y = await saved(await hourAt(14));
   return {
     a1: a.allocation.id,
     x: x.allocation.id,
@@ -215,7 +218,7 @@ describe('remove a split allocation as a whole (D-21, AC-24)', () => {
     expect(listed.status, await listed.clone().text()).toBe(200);
     const { parts } = await body(AllocationSplitParts, listed);
     expect(parts.map((p) => p.allocationId)).toEqual([a1, a2, a3]);
-    expect(parts.reduce((sum, p) => sum + p.estimateMinutes, 0)).toBe(4 * DAY);
+    expect(parts.reduce((sum, p) => sum + p.estimateMinutes, 0)).toBe(7 * H);
 
     const res = await removeAll(s, a2, await versionOf(s, a2));
     expect(res.status, await res.clone().text()).toBe(200);
@@ -230,7 +233,7 @@ describe('remove a split allocation as a whole (D-21, AC-24)', () => {
 
     expect((await annWork(s)).map((r) => [r.id, r.starts_on])).toEqual([
       [x, MON],
-      [y, TUE],
+      [y, MON],
     ]);
     for (const part of [a1, a2, a3]) {
       expect(await lastHistory(part)).toEqual({ change_kind: 'removed', joined_into: null });
@@ -254,9 +257,9 @@ describe('remove a split allocation as a whole (D-21, AC-24)', () => {
     const s = await setup();
     const { a2, a3 } = await splitTwice(s);
     const parts = await listedParts(s, a2);
-    // A3 (Fri + next Monday) split again on its Monday: a new part joins the split.
+    // A3 (15–18) split again at 16:00: a new part joins the split.
     const again = await saved(
-      await create(s, { projectId: s.beacon.id, startsOn: addDays(MON, 7) }),
+      await create(s, { projectId: s.beacon.id, startsAtMinute: 16 * H, estimateMinutes: H }),
     );
     expect(again.shifted.map((m) => m.allocationId)).toContain(a3);
     const before = await annWork(s);
@@ -271,12 +274,13 @@ describe('remove a split allocation as a whole (D-21, AC-24)', () => {
     expect(await annWork(s)).toEqual(before);
     expect(await lastHistory(a2)).toEqual(historyBefore);
 
-    // Read again, confirmed again: all four parts go.
+    // Read again, confirmed again: all five parts go (A3's rest after Z runs on into Tuesday,
+    // a day part of its own, D-22).
     const current = await listedParts(s, a2);
-    expect(current.split(',')).toHaveLength(4);
+    expect(current.split(',')).toHaveLength(5);
     const done = await removeAll(s, a2, await versionOf(s, a2), '', current);
     expect(done.status, await done.clone().text()).toBe(200);
-    expect((await annWork(s)).map((r) => r.estimate_minutes)).toEqual([DAY, DAY, DAY]);
+    expect((await annWork(s)).map((r) => r.estimate_minutes)).toEqual([H, H, H]);
   });
 
   it('a part changed meanwhile (another version) is refused; nothing removed', async () => {
@@ -331,7 +335,7 @@ describe('remove a split allocation as a whole (D-21, AC-24)', () => {
     expect(confirmed.status, await confirmed.clone().text()).toBe(200);
     expect((await annWork(s)).map((r) => [r.id, r.starts_on])).toEqual([
       [x, PAST_MON],
-      [y, addDays(PAST_MON, 1)],
+      [y, PAST_MON],
     ]);
   });
 
@@ -344,8 +348,8 @@ describe('remove a split allocation as a whole (D-21, AC-24)', () => {
     ]);
     expect([removal.status, other.status]).toEqual([200, 201]);
     const work = await annWork(s);
-    // X, Y and the other save's allocation; none of A's 4 days left.
-    expect(work.map((r) => r.estimate_minutes)).toEqual([DAY, DAY, DAY]);
+    // X, Y and the other save's allocation; nothing of A left.
+    expect(work.map((r) => r.estimate_minutes)).toEqual([H, H, DAY]);
     expect(work[0]?.starts_on).toBe(MON);
   });
 
@@ -359,6 +363,6 @@ describe('remove a split allocation as a whole (D-21, AC-24)', () => {
     );
     expect(res.status).toBe(200);
     expect((await annWork(s)).map((r) => r.id)).toEqual([a1, x, y, a3]);
-    expect((await annWork(s)).find((r) => r.id === y)?.starts_on).toBe(addDays(MON, 2));
+    expect((await annWork(s)).map((r) => r.estimate_minutes)).toEqual([2 * H, H, H, 3 * H]);
   });
 });

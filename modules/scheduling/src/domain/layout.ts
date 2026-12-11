@@ -14,13 +14,12 @@ import {
  * The 15-minute grid of starts and estimates is the aggregate's rule, not checked here, because
  * a part-timer's day end may fall off it (schedule-daily-view AC-27b).
  *
- * By the clock (overtime BRIEF D-01–D-03, defaults): an allocation laid out by the clock
- * (`byClock`) takes its start day whole, 00:00–24:00, from its start, ignoring the working window,
- * on any day but leave (`isOpenByClock`). Every later day it reaches is the ordinary working window.
- * A start day that is not open (leave, outside the employment) lays it out like ordinary work from
- * the next working time. That one rule covers a booking and a ripple that pushes it into the
- * evening (D-02): whatever runs past 24:00 goes on over the window of the next working days (D-07,
- * no midnight limit).
+ * By the clock (overtime BRIEF D-01–D-03, D-07–D-09, defaults): an allocation laid out by the
+ * clock (`byClock`) runs in clock time from its start, ignoring the working window, on any day but
+ * leave (`isOpenByClock`): past 24:00 it goes on from 00:00 of the next open day (D-09). Each day
+ * is its own allocation (schedule-effort-allocations D-22, the reflow's cut). A start day that is
+ * not open (leave, outside the employment) lays it out like ordinary work from the next working
+ * time. One rule covers a booking and a ripple that pushes it into the evening (D-02).
  */
 
 /** A point in time: a business date and minutes from midnight, 0–1440 (1440 = 24:00). */
@@ -39,7 +38,7 @@ export interface DayPiece {
 export interface Layout {
   /**
    * In time order, at most one per day, never outside the calendar's working time (a by-clock
-   * layout's start day excepted: open 00:00–24:00).
+   * layout's start day excepted: open by the clock, overtime D-08).
    */
   readonly pieces: ReadonlyArray<DayPiece>;
   /** The end of the last piece; the start when nothing was laid out. */
@@ -78,17 +77,20 @@ const workingPartFrom = (
   );
 
 /**
- * The clock part of `start`'s day for a by-clock layout: from the start to 24:00, `None` when the
- * layout is not by the clock, the day is not open (leave, outside the employment) or nothing is left
- * of it.
+ * The clock part of `start`'s day for a by-clock layout (overtime D-07, D-09): from the start by
+ * the clock to 24:00, empty for a start at 24:00. `None` when the layout is not by the clock or the
+ * day is not open (leave, outside the employment).
  */
 const clockPartOf = (
   calendar: WorkCalendar,
   start: Instant,
   byClock: boolean,
 ): Option.Option<{ readonly startMinute: number; readonly endMinute: number }> =>
-  byClock && isOpenByClock(calendar, start.date) && start.minute < MINUTES_PER_DAY
-    ? Option.some({ startMinute: start.minute, endMinute: MINUTES_PER_DAY })
+  byClock && isOpenByClock(calendar, start.date)
+    ? Option.some({
+        startMinute: start.minute,
+        endMinute: MINUTES_PER_DAY,
+      })
     : Option.none();
 
 /**
@@ -97,8 +99,8 @@ const clockPartOf = (
  * non-working days, public holidays, leave days and days before the employment start. Stops at the
  * employment end and reports what is left as `overflowMinutes` instead of placing it.
  *
- * `byClock` (overtime D-01): the start day is open from the start to 24:00 unless it is leave or
- * outside the employment; what is left goes on over the working window from the next day.
+ * `byClock` (overtime D-01, D-09): from an open start day the layout runs by the clock, 00:00–24:00
+ * on every later day that is open (not leave, inside the employment), skipping the others.
  */
 export const layout = (
   start: Instant,
@@ -115,10 +117,13 @@ export const layout = (
   const clockPart = clockPartOf(calendar, start, byClock);
   if (remaining > 0 && Option.isSome(clockPart)) {
     const taken = Math.min(remaining, clockPart.value.endMinute - clockPart.value.startMinute);
-    const endsAtMinute = clockPart.value.startMinute + taken;
-    pieces.push({ date: start.date, startsAtMinute: clockPart.value.startMinute, endsAtMinute });
-    end = { date: start.date, minute: endsAtMinute };
-    remaining -= taken;
+    // A start at 24:00 takes nothing here and goes on from 00:00 of the next open day (D-09).
+    if (taken > 0) {
+      const endsAtMinute = clockPart.value.startMinute + taken;
+      pieces.push({ date: start.date, startsAtMinute: clockPart.value.startMinute, endsAtMinute });
+      end = { date: start.date, minute: endsAtMinute };
+      remaining -= taken;
+    }
   }
   if (remaining > 0 && canEverWork(calendar)) {
     const lastDate = calendar.terms.employmentEnd;
@@ -130,7 +135,10 @@ export const layout = (
       remaining > 0 && (lastDate === null || date <= lastDate);
       date = addDays(date, 1), fromMinute = 0
     ) {
-      const part = workingPartFrom(calendar, date, fromMinute);
+      // By the clock past midnight (overtime D-09): the next open day from 00:00, whole.
+      const part = Option.isSome(clockPart)
+        ? clockPartOf(calendar, { date, minute: fromMinute }, true)
+        : workingPartFrom(calendar, date, fromMinute);
       if (Option.isNone(part)) continue;
       const taken = Math.min(remaining, part.value.endMinute - part.value.startMinute);
       const endsAtMinute = part.value.startMinute + taken;
@@ -220,10 +228,11 @@ export const estimateUntil = (
     date = addDays(date, 1), fromMinute = 0
   ) {
     const untilMinute = date === end.date ? end.minute : MINUTES_PER_DAY;
-    const part =
-      date === start.date && Option.isSome(clockPart)
+    const part = Option.isSome(clockPart)
+      ? date === start.date
         ? clockPart
-        : workingPartFrom(calendar, date, fromMinute);
+        : clockPartOf(calendar, { date, minute: 0 }, true)
+      : workingPartFrom(calendar, date, fromMinute);
     if (Option.isSome(part)) {
       total += Math.max(0, Math.min(part.value.endMinute, untilMinute) - part.value.startMinute);
     }

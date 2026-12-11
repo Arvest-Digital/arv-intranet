@@ -209,38 +209,50 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
       from: MON,
       weeks: 1,
     });
-    // Tue 10:00 (10 hours on): B is split; its rest takes the gap.
+    // Tue 10:00 (10 hours on): B is split; A's Wednesday hour is its own day part (D-22), and
+    // B's rest takes the gap after it.
     const tue10 = table.positions.find(
       (p) => p.startsAt.date === TUE && p.startsAt.minute === 10 * H,
     );
-    expect(tue10?.shifted.map((m) => [m.allocationId, m.kind])).toEqual([
-      [s.b, 'split'],
-      [null, 'created'],
+    expect(tue10).toMatchObject({ endsAt: { date: WED, minute: 10 * H }, estimateMinutes: 9 * H });
+    expect(tue10?.shifted.map((m) => [m.allocationId, m.kind, m.after?.startsAt])).toEqual([
+      [s.b, 'split', { date: TUE, minute: 9 * H }],
+      [null, 'created', { date: WED, minute: 9 * H }],
+      [null, 'created', { date: WED, minute: 10 * H }],
     ]);
-    // Wed 10:00 runs into C: C is pushed an hour.
+    // Wed 10:00 runs into C with A's Thursday hour: C is pushed an hour and cut at its day's end
+    // (D-22), its last hour a new part on Friday.
     const wed10 = table.positions.find(
       (p) => p.startsAt.date === WED && p.startsAt.minute === 10 * H,
     );
-    expect(wed10?.shifted).toEqual([
-      expect.objectContaining({
-        allocationId: s.c,
-        kind: 'shifted',
-        after: {
-          startsAt: { date: THU, minute: 10 * H },
+    expect(wed10?.shifted.map((m) => [m.allocationId, m.kind, m.after])).toEqual([
+      [
+        null,
+        'created',
+        { startsAt: { date: THU, minute: 9 * H }, endsAt: { date: THU, minute: 10 * H } },
+      ],
+      [
+        s.c,
+        'split',
+        { startsAt: { date: THU, minute: 10 * H }, endsAt: { date: THU, minute: 18 * H } },
+      ],
+      [
+        null,
+        'created',
+        {
+          startsAt: { date: addDays(THU, 1), minute: 9 * H },
           endsAt: { date: addDays(THU, 1), minute: 10 * H },
         },
-      }),
+      ],
     ]);
-    // Resize by the hour: one hour shorter pulls B back to Mon 17:00.
+    // Resize by the hour: one hour shorter leaves B on Tuesday (a manual pull never crosses a day).
     const end = await tableOf(s.a, s.planner, { kind: 'end', scale: 'day', from: MON, weeks: 1 });
     const shorter = at(end, -1);
     expect(shorter).toMatchObject({
       estimateMinutes: 8 * H,
       endsAt: { date: MON, minute: 17 * H },
     });
-    expect(shorter.shifted.map((m) => [m.allocationId, m.after?.startsAt])).toEqual([
-      [s.b, { date: MON, minute: 17 * H }],
-    ]);
+    expect(shorter.shifted).toEqual([]);
   });
 
   it('quarter scale: 15-minute steps on the one day', async () => {

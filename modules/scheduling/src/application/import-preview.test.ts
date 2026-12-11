@@ -152,7 +152,8 @@ describe('previewImport — a clean file (AC-30, AC-22)', () => {
       employeeRecordsToCreate: 3,
       // Orion is open already and reused (AC-24).
       projectsToCreate: 2,
-      allocationsToCreate: 4,
+      // One allocation per day (D-22): Atlas 3, Orion 2, Grace 1, leave 1.
+      allocationsToCreate: 7,
       // Grace Hopper has no contract hours and no start (AC-06).
       incompleteRecords: 1,
       // The queue never overbooks (D-16).
@@ -170,7 +171,8 @@ describe('previewImport — a clean file (AC-30, AC-22)', () => {
           title: null,
           endsOn: '2026-11-04',
           endsAtMinute: 840,
-          parts: 1,
+          // Mon, Tue and Wed, one allocation each (D-22).
+          parts: 3,
           needsAttention: false,
         },
         // Starts where Atlas ends: Wed 14–17, Thu 09–10.
@@ -185,7 +187,7 @@ describe('previewImport — a clean file (AC-30, AC-22)', () => {
           title: 'Login page',
           endsOn: '2026-11-05',
           endsAtMinute: 600,
-          parts: 1,
+          parts: 2,
           needsAttention: false,
         },
         // An incomplete record has no working time to lay the estimate out over.
@@ -255,7 +257,8 @@ describe('previewImport — a clean file (AC-30, AC-22)', () => {
         ),
       ),
     );
-    // Row 4 cuts row 2 at Mon 13:00: row 2 becomes two parts, row 3 is pushed 2 h.
+    // Row 4 cuts row 2 at Mon 13:00: row 2 becomes parts on Mon (two) and Tue, row 3 is pushed
+    // 2 h, over Tue and Wed (one allocation per day, D-22).
     expect(
       preview.rows.map((r) => [
         r.row,
@@ -266,11 +269,11 @@ describe('previewImport — a clean file (AC-30, AC-22)', () => {
         r.parts,
       ]),
     ).toEqual([
-      [2, '2026-11-02', 540, '2026-11-03', 660, 2],
-      [3, '2026-11-03', 660, '2026-11-04', 660, 1],
+      [2, '2026-11-02', 540, '2026-11-03', 660, 3],
+      [3, '2026-11-03', 660, '2026-11-04', 660, 2],
       [4, '2026-11-02', 780, '2026-11-02', 900, 1],
     ]);
-    expect(preview.allocationsToCreate).toBe(4);
+    expect(preview.allocationsToCreate).toBe(6);
   });
 
   it('skips public holidays and leave days of the file when laying work out (AC-02)', async () => {

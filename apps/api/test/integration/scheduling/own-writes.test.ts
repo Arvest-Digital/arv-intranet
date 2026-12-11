@@ -242,7 +242,9 @@ describe('an employee writes their own work (AC-01, AC-02, AC-05, AC-09)', () =>
       version: 2,
       lastChangedBy: { id: s.owner.id },
     });
-    expect(saved.shifted.map((m) => [m.allocationId, m.kind])).toEqual([[b.id, 'shifted']]);
+    // B, pushed to Tue 13:00, is cut at its day's end (D-22): its last 4 h a new part Wednesday.
+    expect(saved.shifted.map((m) => m.kind)).toEqual(['split', 'created']);
+    expect(saved.shifted[0]!.allocationId).toBe(b.id);
     expect(await read(s, annsWork.id)).toMatchObject({ version: 1 });
 
     // Their own allocation's history, read as them, names them as the changer (AC-09).
@@ -256,8 +258,9 @@ describe('an employee writes their own work (AC-01, AC-02, AC-05, AC-09)', () =>
 
   it('removes it and pulls the chain back', async () => {
     const s = await setup();
-    const a = await created(s);
-    const b = await created(s, { startsOn: TUE });
+    // On one day: a manual pull never crosses a day (D-22).
+    const a = await created(s, { estimateMinutes: 4 * H });
+    const b = await created(s, { startsAtMinute: 13 * H, estimateMinutes: 4 * H });
     const removed = await send('DELETE', `/scheduling/allocations/${a.id}?version=1`, s.ownerToken);
     expect(removed.status, await removed.clone().text()).toBe(200);
     const result = await body(AllocationRemovalResult, removed);

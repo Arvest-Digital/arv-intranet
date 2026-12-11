@@ -179,6 +179,47 @@ const spans = async (s: Setup, id: string) => {
 };
 
 /**
+ * One allocation per day (schedule-effort-allocations D-22): a booking over several days is stored
+ * as parts of one split. The parts of `root` (itself and every part whose `split_root` is it), each
+ * day's piece in time order, with the part's id and estimate.
+ */
+const partsOf = (root: string) =>
+  withDb(async (db) => {
+    const { rows } = await db.execute<{
+      id: string;
+      date: string;
+      startMinute: number;
+      endMinute: number;
+      estimate: number;
+    }>(
+      `SELECT a.id, s.starts_on::text AS date, s.starts_at_minute AS "startMinute",
+              s.ends_at_minute AS "endMinute", a.estimate_minutes AS estimate
+       FROM scheduling.allocations a
+       JOIN scheduling.allocation_segments s ON s.allocation_id = a.id
+       WHERE a.id = '${root}' OR a.split_root = '${root}'
+       ORDER BY s.starts_on, s.starts_at_minute`,
+    );
+    return rows;
+  });
+
+const piecesOf = async (root: string) =>
+  (await partsOf(root)).map(({ date, startMinute, endMinute }) => ({
+    date,
+    startMinute,
+    endMinute,
+  }));
+
+const totalOf = async (root: string) =>
+  (await partsOf(root)).reduce((sum, part) => sum + part.estimate, 0);
+
+/** The id of the part of `root` that lies on `date`. */
+const partOn = async (root: string, date: string) => {
+  const found = (await partsOf(root)).find((part) => part.date === date);
+  if (found === undefined) throw new Error(`no part of ${root} on ${date}`);
+  return found.id;
+};
+
+/**
  * Ann: A from last Monday 09:00 for 13 full days of 9 h (to next Wednesday), B right behind it next
  * Thursday. Pat: P next Wednesday (a Tuesday holiday takes nothing from her).
  */
@@ -214,43 +255,47 @@ describe('public holiday (AC-07)', () => {
   it('a holiday next Tuesday reflows every affected person from that day; past parts stay', async () => {
     const s = await setup();
     const { a, b, p } = await queue(s);
-    const before = await read(s, a);
-    expect(before.pieces).toEqual(weekdays(PAST_MON, NEXT_WED));
+    // One allocation per day (D-22): A is 13 parts, one per weekday.
+    const before = await piecesOf(a);
+    expect(before).toEqual(weekdays(PAST_MON, NEXT_WED));
+    expect(await partsOf(a)).toHaveLength(13);
+    const tue = await partOn(a, NEXT_TUE);
+    const wed = await partOn(a, NEXT_WED);
 
     const warned = await addHoliday(s);
     expect(warned.status).toBe(409);
+    // A's Tuesday and Wednesday parts and B move.
     expect(await errorOf(warned)).toMatchObject({
       code: 'org.capacity_confirmation_required',
-      message: '2 allocations of 1 person will move',
-      details: { reflow: { allocations: 2, people: 1 } },
+      message: '3 allocations of 1 person will move',
+      details: { reflow: { allocations: 3, people: 1 } },
     });
-    expect((await read(s, a)).version).toBe(before.version);
+    expect((await read(s, tue)).version).toBe(1);
 
     const saved = await addHoliday(s, true);
     expect(saved.status, await saved.clone().text()).toBe(201);
 
-    const after = await read(s, a);
-    expect(after.estimateMinutes).toBe(13 * DAY);
-    expect(after.pieces).toEqual(weekdays(PAST_MON, NEXT_THU, 540, [NEXT_TUE]));
-    expect(after.pieces.filter((x) => x.date < TODAY)).toEqual(
-      before.pieces.filter((x) => x.date < TODAY),
-    );
+    expect(await totalOf(a)).toBe(13 * DAY);
+    const after = await piecesOf(a);
+    expect(after).toEqual(weekdays(PAST_MON, NEXT_THU, 540, [NEXT_TUE]));
+    expect(after.filter((x) => x.date < TODAY)).toEqual(before.filter((x) => x.date < TODAY));
+    expect((await read(s, wed)).pieces).toEqual(weekdays(NEXT_THU, NEXT_THU));
     expect((await read(s, b)).pieces).toEqual(weekdays(NEXT_FRI, NEXT_FRI));
     expect((await read(s, p)).version).toBe(1);
-    expect((await history(s, a)).at(-1)).toEqual({ kind: 'reflowed', by: s.ids.keeper });
+    expect((await history(s, tue)).at(-1)).toEqual({ kind: 'reflowed', by: s.ids.keeper });
     expect((await history(s, b)).at(-1)).toEqual({ kind: 'reflowed', by: s.ids.keeper });
-    // The entry shows the span before and after (T21): same start and estimate, a day later end.
-    expect((await spans(s, a)).at(-1)).toEqual({
+    // The entry shows the span before and after (T21): same estimate, a day later.
+    expect((await spans(s, tue)).at(-1)).toEqual({
       before: {
-        startsAt: { date: PAST_MON, minute: 540 },
-        endsAt: { date: NEXT_WED, minute: 1080 },
-        estimateMinutes: 13 * DAY,
+        startsAt: { date: NEXT_TUE, minute: 540 },
+        endsAt: { date: NEXT_TUE, minute: 1080 },
+        estimateMinutes: DAY,
         title: null,
       },
       after: {
-        startsAt: { date: PAST_MON, minute: 540 },
-        endsAt: { date: NEXT_THU, minute: 1080 },
-        estimateMinutes: 13 * DAY,
+        startsAt: { date: NEXT_WED, minute: 540 },
+        endsAt: { date: NEXT_WED, minute: 1080 },
+        estimateMinutes: DAY,
         title: null,
       },
     });
@@ -264,7 +309,7 @@ describe('public holiday (AC-07)', () => {
     const [holiday] = ((await listed.json()) as { items: { id: string }[] }).items;
     const removed = await send('DELETE', `/org/public-holidays/${holiday!.id}`, s.tokens.keeper);
     expect(removed.status).toBe(204);
-    expect((await read(s, a)).pieces).toEqual(weekdays(PAST_MON, NEXT_WED));
+    expect(await piecesOf(a)).toEqual(weekdays(PAST_MON, NEXT_WED));
     expect((await read(s, b)).pieces).toEqual(weekdays(NEXT_THU, NEXT_THU));
   });
 
@@ -280,9 +325,10 @@ describe('public holiday (AC-07)', () => {
 
     expect((await addHoliday(s, true)).status).toBe(201);
 
-    const after = await read(s, c);
-    expect(after.pieces).toEqual(weekdays(NEXT_MON, NEXT_THU, 540, [NEXT_TUE]));
-    expect(after.needsAttention).toBe(true);
+    // Parts on Mon, Wed and Thu now (D-22); the Thursday part lies past the close (Wednesday).
+    expect(await piecesOf(c)).toEqual(weekdays(NEXT_MON, NEXT_THU, 540, [NEXT_TUE]));
+    expect((await read(s, await partOn(c, NEXT_THU))).needsAttention).toBe(true);
+    expect((await read(s, c)).needsAttention).toBe(false);
   });
 
   it('reflows about 100 people in one request within the 500 ms save budget (NFR)', async () => {
@@ -299,7 +345,7 @@ describe('public holiday (AC-07)', () => {
         ),
       ),
     );
-    // Each person: a 3-day allocation through the holiday and two behind it.
+    // Each person: a 3-day booking through the holiday (three day parts, D-22) and two behind it.
     for (const person of people) {
       for (const [startsOn, days] of [
         [NEXT_MON, 3],
@@ -325,8 +371,9 @@ describe('public holiday (AC-07)', () => {
       );
       return rows[0]!.n;
     });
-    expect(moved).toBe(300);
-    // The whole request (auth, holiday, lock, read and write of 100 queues, 300 history rows):
+    // The Tuesday and Wednesday parts and the two behind them move for each person.
+    expect(moved).toBe(400);
+    // The whole request (auth, holiday, lock, read and write of 100 queues, 400 history rows):
     // 150–180 ms locally against docker Postgres (T09 notes), under the 500 ms save NFR. The
     // guard leaves headroom for a loaded machine and still catches a per-person round trip
     // creeping back in (that was ~450 ms before the batched guarded writes).
@@ -345,8 +392,10 @@ describe('employee terms (AC-07, D-17)', () => {
       workingDayStartMinute: 8 * H,
     });
     expect(warned.status).toBe(409);
+    // Every part of A from today on, and B (D-22).
+    const fromToday = (await partsOf(a)).filter((part) => part.date >= TODAY).length;
     expect((await errorOf(warned)).details).toEqual({
-      reflow: { allocations: 2, people: 1 },
+      reflow: { allocations: fromToday + 1, people: 1 },
     });
 
     const saved = await send('PATCH', path, s.tokens.manager, {
@@ -356,21 +405,21 @@ describe('employee terms (AC-07, D-17)', () => {
     });
     expect(saved.status, await saved.clone().text()).toBe(200);
 
-    const after = await read(s, a);
-    expect(after.pieces.filter((x) => x.date < TODAY).every((x) => x.startMinute === 540)).toBe(
-      true,
-    );
-    expect(after.pieces.filter((x) => x.date >= TODAY).every((x) => x.startMinute === 480)).toBe(
-      true,
-    );
-    expect(after.pieces.at(-1)).toEqual({ date: NEXT_WED, startMinute: 480, endMinute: 1020 });
+    const after = await piecesOf(a);
+    expect(after.filter((x) => x.date < TODAY).every((x) => x.startMinute === 540)).toBe(true);
+    expect(after.filter((x) => x.date >= TODAY).every((x) => x.startMinute === 480)).toBe(true);
+    expect(after.at(-1)).toEqual({ date: NEXT_WED, startMinute: 480, endMinute: 1020 });
     expect((await read(s, b)).pieces).toEqual(weekdays(NEXT_THU, NEXT_THU, 480));
-    expect((await history(s, a)).at(-1)).toEqual({ kind: 'reflowed', by: s.ids.manager });
+    expect((await history(s, await partOn(a, NEXT_WED))).at(-1)).toEqual({
+      kind: 'reflowed',
+      by: s.ids.manager,
+    });
   });
 
   it('an employment end trims the estimate at it and removes the work after it', async () => {
     const s = await setup();
     const { a, b } = await queue(s);
+    const wed = await partOn(a, NEXT_WED);
 
     const saved = await send('PATCH', `/org/employee-records/${s.ann.id}`, s.tokens.manager, {
       version: 1,
@@ -379,11 +428,13 @@ describe('employee terms (AC-07, D-17)', () => {
     });
     expect(saved.status, await saved.clone().text()).toBe(200);
 
-    const after = await read(s, a);
-    expect(after.pieces).toEqual(weekdays(PAST_MON, NEXT_TUE));
-    expect(after.estimateMinutes).toBe(12 * DAY);
-    expect((await send('GET', `/scheduling/allocations/${b}`, s.tokens.planner)).status).toBe(404);
-    expect((await history(s, a)).at(-1)).toEqual({ kind: 'trimmed', by: s.ids.manager });
+    // A's parts end with Tuesday; its Wednesday part and B are gone (D-22: whole day parts).
+    expect(await piecesOf(a)).toEqual(weekdays(PAST_MON, NEXT_TUE));
+    expect(await totalOf(a)).toBe(12 * DAY);
+    for (const gone of [wed, b])
+      expect((await send('GET', `/scheduling/allocations/${gone}`, s.tokens.planner)).status).toBe(
+        404,
+      );
   });
 });
 
@@ -392,6 +443,8 @@ describe('project close (AC-08, D-17)', () => {
     const s = await setup();
     const { a, b, p } = await queue(s);
     const path = `/projects/${s.atlas.id}/close`;
+    // A's parts after the close date go whole (D-22): none of A's parts runs past Monday.
+    const later = [await partOn(a, NEXT_TUE), await partOn(a, NEXT_WED)];
 
     const warned = await send('POST', path, s.tokens.closer, { closeDate: NEXT_MON });
     expect(warned.status).toBe(409);
@@ -399,8 +452,8 @@ describe('project close (AC-08, D-17)', () => {
       endingAtCloseDate: { allocationId: string }[];
       removed: { allocationId: string }[];
     };
-    expect(details.endingAtCloseDate.map((x) => x.allocationId)).toEqual([a]);
-    expect(details.removed.map((x) => x.allocationId).sort()).toEqual([b, p].sort());
+    expect(details.endingAtCloseDate).toEqual([]);
+    expect(details.removed.map((x) => x.allocationId).sort()).toEqual([...later, b, p].sort());
 
     const closed = await send('POST', path, s.tokens.closer, {
       closeDate: NEXT_MON,
@@ -408,13 +461,11 @@ describe('project close (AC-08, D-17)', () => {
     });
     expect(closed.status, await closed.clone().text()).toBe(200);
 
-    const after = await read(s, a);
-    expect(after.pieces).toEqual(weekdays(PAST_MON, NEXT_MON));
-    expect(after.estimateMinutes).toBe(11 * DAY);
-    for (const gone of [b, p])
+    expect(await piecesOf(a)).toEqual(weekdays(PAST_MON, NEXT_MON));
+    expect(await totalOf(a)).toBe(11 * DAY);
+    for (const gone of [...later, b, p])
       expect((await send('GET', `/scheduling/allocations/${gone}`, s.tokens.planner)).status).toBe(
         404,
       );
-    expect((await history(s, a)).at(-1)).toEqual({ kind: 'trimmed', by: s.ids.closer });
   });
 });

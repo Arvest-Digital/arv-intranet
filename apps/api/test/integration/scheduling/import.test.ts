@@ -205,8 +205,8 @@ describe('POST /scheduling/import', () => {
     expect(preview).toMatchObject({
       employeeRecordsToCreate: 3,
       projectsToCreate: 2,
-      // Test Atlas is split in two by Test Orion.
-      allocationsToCreate: 5,
+      // Test Atlas is split by Test Orion and cut into one allocation per day (D-22): four parts.
+      allocationsToCreate: 7,
       incompleteRecords: 1,
       overbookedWeeks: [],
     });
@@ -241,7 +241,9 @@ describe('POST /scheduling/import', () => {
         null,
         '2026-01-08',
         600,
-        2,
+
+        // Mon, Tue before Orion, Wed and Thu (one allocation per day, D-22).
+        4,
         false,
       ],
       [
@@ -287,17 +289,17 @@ describe('POST /scheduling/import', () => {
       importedBy: { id: s.importer.id, name: 'Test Importer' },
       employeeRecordsCreated: 3,
       projectsCreated: 2,
-      allocationsCreated: 5,
+      allocationsCreated: 7,
     });
 
     expect(await everything()).toEqual({
       records: 3,
       teams: 1,
       projects: 3,
-      allocations: 5,
-      // Atlas 2 + 2 days, Orion 1, leave 1; none for Test Grace (incomplete record).
+      allocations: 7,
+      // Atlas 4 one-day parts, Orion 1, leave 1; none for Test Grace (incomplete record).
       segments: 6,
-      history: 5,
+      history: 7,
       runs: 1,
     });
     expect(
@@ -309,7 +311,8 @@ describe('POST /scheduling/import', () => {
       { change_kind: 'imported', split_of: null, before_values: null, changed_by: s.importer.id },
     ]);
     // The stored terms and layout (D-03), as the queue laid them out over the 09:00–18:00 window
-    // (working-day-lunch ADR-0001): Atlas Mon 10–18, Tue 09–13, [Orion 13–17], Tue 17–18, Wed 09–16.
+    // (working-day-lunch ADR-0001): Atlas Mon 10–18, Tue 09–13, [Orion 13–17], Tue 17–18, Wed 09–16,
+    // one allocation per day (D-22).
     expect(
       await select(
         `SELECT r.full_name, p.name AS project, a.starts_on::text AS start, a.starts_at_minute AS at,
@@ -332,12 +335,18 @@ describe('POST /scheduling/import', () => {
             'Test Atlas',
             '2026-01-05',
             600,
-            720,
+            480,
             null,
-            [
-              ['2026-01-05', '2026-01-05', 600, 1080],
-              ['2026-01-06', '2026-01-06', 540, 780],
-            ],
+            [['2026-01-05', '2026-01-05', 600, 1080]],
+          ],
+          [
+            'Test Ada',
+            'Test Atlas',
+            '2026-01-06',
+            540,
+            240,
+            null,
+            [['2026-01-06', '2026-01-06', 540, 780]],
           ],
           [
             'Test Ada',
@@ -353,12 +362,18 @@ describe('POST /scheduling/import', () => {
             'Test Atlas',
             '2026-01-06',
             1020,
-            480,
+            60,
             null,
-            [
-              ['2026-01-06', '2026-01-06', 1020, 1080],
-              ['2026-01-07', '2026-01-07', 540, 960],
-            ],
+            [['2026-01-06', '2026-01-06', 1020, 1080]],
+          ],
+          [
+            'Test Ada',
+            'Test Atlas',
+            '2026-01-07',
+            540,
+            420,
+            null,
+            [['2026-01-07', '2026-01-07', 540, 960]],
           ],
           [
             'Test Alan',

@@ -97,7 +97,11 @@ describe('getGestureOutcomes', () => {
     expect(result).toMatchObject({ allocationId: a.id, version: 1, kind: 'move', scale: 'week' });
     const step = result.positions.find((p) => p.steps === 1);
     expect(step?.start).toEqual({ date: TUE, minute: 9 * H });
-    expect(step?.shifted.map((w) => w.allocationId)).toEqual([b.id]);
+    // B is pushed past its day and cut (D-22): its Wednesday part is new.
+    expect(step?.shifted.map((w) => (w.before === null ? 'new part' : w.allocationId))).toEqual([
+      b.id,
+      'new part',
+    ]);
 
     const saved = right(
       await run(
@@ -108,9 +112,14 @@ describe('getGestureOutcomes', () => {
         }),
       ),
     );
-    expect(saved.shifted.map((w) => [w.allocationId, w.after])).toEqual(
-      step?.shifted.map((w) => [w.allocationId, w.after]),
-    );
+    // The same writes; a new part's id is drawn afresh by each run.
+    const comparable = (ws: ReadonlyArray<(typeof saved.shifted)[number]> | undefined) =>
+      (ws ?? []).map((w) =>
+        w.before === null
+          ? ['new part', w.after?.kind === 'work' ? w.after.pieces : null]
+          : [w.allocationId, w.after],
+      );
+    expect(comparable(saved.shifted)).toEqual(comparable(step?.shifted));
     // Nothing else moved: C is after the gap.
     expect(fakes.effortAllocation(c.id)?.allocation.version).toBe(1);
   });

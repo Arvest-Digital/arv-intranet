@@ -28,6 +28,8 @@ const MON = '2026-11-02';
 const TUE = '2026-11-03';
 const WED = '2026-11-04';
 const THU = '2026-11-05';
+const FRI = '2026-11-06';
+const NEXT_MON = '2026-11-09';
 
 const day = (date: string): LayoutPiece => ({ date, startsAtMinute: 540, endsAtMinute: 1080 });
 
@@ -94,24 +96,39 @@ const newPart = (saved: {
   return part.allocationId;
 };
 
+/** The work of `employeeId` titled `title` that starts on `date`. */
+const partOn = (employeeId: EmployeeId, date: string, title: string | null = 'Feature') => {
+  const found = fakes
+    .effortAllocations()
+    .map((s) => s.allocation)
+    .find(
+      (a) =>
+        a.kind === 'work' &&
+        a.employeeId === employeeId &&
+        a.title === title &&
+        a.startsOn === date,
+    );
+  if (found === undefined) throw new Error(`no ${title} on ${date}`);
+  return found.id;
+};
+
 /**
- * AC-24's chain: A (4 days, «Feature») split by X on Tue and by Y on Thu:
- * A1 Mon → X Tue → A2 Wed → Y Thu → A3 Fri + next Mon.
+ * AC-24's chain: A (4 days, «Feature») is cut into one part per day (D-22); X on Tue and Y on Thu
+ * push the later parts on: A1 Mon → X Tue → A2 Wed → Y Thu → A3 Fri → A4 next Mon.
  */
 const splitTwice = async (employeeId: EmployeeId = ann) => {
   const a = right(
     await run(create({ employeeId, estimateMinutes: 4 * FULL_DAY, title: 'Feature' })),
   );
   const x = right(await run(create({ employeeId, projectId: beacon, startsOn: TUE })));
-  const a2 = newPart(x);
   const y = right(await run(create({ employeeId, projectId: beacon, startsOn: THU })));
-  const a3 = newPart(y);
   return {
     a1: a.stored.allocation.id,
     x: x.stored.allocation.id,
-    a2,
+    a2: partOn(employeeId, WED),
     y: y.stored.allocation.id,
-    a3,
+    a3: partOn(employeeId, FRI),
+    a4: partOn(employeeId, NEXT_MON),
   };
 };
 
@@ -125,19 +142,20 @@ beforeEach(() => {
 
 describe('remove all parts of a split (D-21, AC-24)', () => {
   it('lists every part, the asked one included, in time order with its version', async () => {
-    const { a1, a2, a3 } = await splitTwice();
+    const { a1, a2, a3, a4 } = await splitTwice();
     const listed = right(await run(listSplitParts(a2)));
     expect(listed.allocationId).toBe(a2);
     expect(listed.parts.map((p) => [p.id, p.version, p.startsOn])).toEqual([
       [a1, stored(a1).version, MON],
       [a2, stored(a2).version, WED],
-      [a3, stored(a3).version, stored(a3).startsOn],
+      [a3, stored(a3).version, FRI],
+      [a4, stored(a4).version, NEXT_MON],
     ]);
     expect(listed.parts.reduce((sum, p) => sum + p.estimateMinutes, 0)).toBe(4 * FULL_DAY);
   });
 
-  it('removes A1, A2 and A3 in one save; X and Y close up; history `removed` per part', async () => {
-    const { a1, x, a2, y, a3 } = await splitTwice();
+  it('removes A1–A4 in one save; X and Y stay on their days; history `removed` per part', async () => {
+    const { a1, x, a2, y, a3, a4 } = await splitTwice();
     const historyBefore = fakes.termsHistory().length;
     const locksBefore = fakes.locks().length;
 
@@ -146,16 +164,15 @@ describe('remove all parts of a split (D-21, AC-24)', () => {
     );
 
     expect(removed.allocationId).toBe(a2);
-    // The other parts first, then what closed up.
+    // The other parts; a manual pull never crosses a day (D-22), so X and Y stay put.
     expect(removed.shifted.map((w) => [w.allocationId, w.history.changeKind])).toEqual([
       [a1, 'removed'],
       [a3, 'removed'],
-      [x, 'shifted'],
-      [y, 'shifted'],
+      [a4, 'removed'],
     ]);
-    for (const id of [a1, a2, a3]) expect(fakes.effortAllocation(id)).toBeUndefined();
-    expect(stored(x)).toMatchObject({ startsOn: MON, pieces: [day(MON)] });
-    expect(stored(y)).toMatchObject({ startsOn: TUE, pieces: [day(TUE)] });
+    for (const id of [a1, a2, a3, a4]) expect(fakes.effortAllocation(id)).toBeUndefined();
+    expect(stored(x)).toMatchObject({ startsOn: TUE, pieces: [day(TUE)] });
+    expect(stored(y)).toMatchObject({ startsOn: THU, pieces: [day(THU)] });
 
     // One save: one lock, one entry per write.
     expect(fakes.locks().slice(locksBefore)).toEqual([ann]);
@@ -164,8 +181,7 @@ describe('remove all parts of a split (D-21, AC-24)', () => {
       [a2, 'removed'],
       [a1, 'removed'],
       [a3, 'removed'],
-      [x, 'shifted'],
-      [y, 'shifted'],
+      [a4, 'removed'],
     ]);
     for (const h of entries.filter((h) => h.entry.changeKind === 'removed')) {
       expect(h.entry).toMatchObject({ after: null, joinedInto: null });
@@ -173,17 +189,15 @@ describe('remove all parts of a split (D-21, AC-24)', () => {
   });
 
   it('«Only this part» (the default scope) removes A2 alone, as before', async () => {
-    const { a1, x, a2, y, a3 } = await splitTwice();
+    const { a1, x, a2, y, a3, a4 } = await splitTwice();
     const removed = right(await run(removeAllocation(a2, stored(a2).version)));
-    expect(removed.shifted.map((w) => [w.allocationId, w.history.changeKind])).toEqual([
-      [y, 'shifted'],
-      [a3, 'shifted'],
-    ]);
+    // Nothing follows across a day (D-22): Wednesday is left free.
+    expect(removed.shifted).toEqual([]);
     expect(fakes.effortAllocation(a2)).toBeUndefined();
-    for (const id of [a1, x, y, a3]) expect(fakes.effortAllocation(id)).toBeDefined();
+    for (const id of [a1, x, y, a3, a4]) expect(fakes.effortAllocation(id)).toBeDefined();
     expect(stored(a1)).toMatchObject({ startsOn: MON, pieces: [day(MON)] });
     expect(stored(x)).toMatchObject({ startsOn: TUE });
-    expect(stored(y)).toMatchObject({ startsOn: WED });
+    expect(stored(y)).toMatchObject({ startsOn: THU });
   });
 
   it('a never-split allocation lists only itself; scope `split` removes it alone', async () => {
@@ -194,17 +208,18 @@ describe('remove all parts of a split (D-21, AC-24)', () => {
     expect(right(await run(listSplitParts(a.id))).parts.map((p) => p.id)).toEqual([a.id]);
 
     const removed = right(await run(removeAllocation(a.id, 1, undefined, await listedScope(a.id))));
-    expect(removed.shifted.map((w) => [w.allocationId, w.history.changeKind])).toEqual([
-      [b.id, 'shifted'],
-      [twin.id, 'shifted'],
-    ]);
-    expect(stored(twin.id)).toMatchObject({ startsOn: TUE });
+    // Removed alone; the work on later days stays put (D-22: a manual pull never crosses a day).
+    expect(removed.shifted).toEqual([]);
+    expect(fakes.effortAllocation(a.id)).toBeUndefined();
+    expect(stored(b.id)).toMatchObject({ startsOn: TUE });
+    expect(stored(twin.id)).toMatchObject({ startsOn: WED });
   });
 
   it('a part whose other parts are gone lists only itself', async () => {
-    const { a1, a2, a3 } = await splitTwice();
+    const { a1, a2, a3, a4 } = await splitTwice();
     right(await run(removeAllocation(a1, stored(a1).version)));
     right(await run(removeAllocation(a3, stored(a3).version)));
+    right(await run(removeAllocation(a4, stored(a4).version)));
     expect(right(await run(listSplitParts(a2))).parts.map((p) => p.id)).toEqual([a2]);
   });
 
@@ -246,9 +261,15 @@ describe('the parts the dialog listed, with their versions (D-21, ruling 2026-12
   it('a part split again since the list (one part more) is refused; nothing removed', async () => {
     const { a2, a3 } = await splitTwice();
     const scope = await listedScope(a2);
-    // A3 (Fri + next Mon) is split again on its second day: a new part joins the split.
-    expect(stored(a3).pieces.map((p) => p.date)).toEqual(['2026-11-06', '2026-11-09']);
-    newPart(right(await run(create({ projectId: beacon, startsOn: '2026-11-09' }))));
+    // A3 (Fri) is split again at noon: a new part joins the split.
+    expect(stored(a3).pieces.map((p) => p.date)).toEqual([FRI]);
+    newPart(
+      right(
+        await run(
+          create({ projectId: beacon, startsOn: FRI, startsAtMinute: 12 * H, estimateMinutes: H }),
+        ),
+      ),
+    );
     await refused(a2, scope);
   });
 
@@ -263,10 +284,10 @@ describe('the parts the dialog listed, with their versions (D-21, ruling 2026-12
   });
 
   it('a part listed that is no longer in the split is refused', async () => {
-    const { a1, a2, a3 } = await splitTwice();
+    const { a1, a2, a3, a4 } = await splitTwice();
     const scope = await listedScope(a2);
     right(await run(removeAllocation(a3, stored(a3).version)));
-    expect(scope.kind === 'split' && scope.parts.map((p) => p.id)).toEqual([a1, a2, a3]);
+    expect(scope.kind === 'split' && scope.parts.map((p) => p.id)).toEqual([a1, a2, a3, a4]);
     await refused(a2, scope);
   });
 
@@ -287,26 +308,29 @@ describe('the parts the dialog listed, with their versions (D-21, ruling 2026-12
   });
 
   it('exactly the listed parts at their versions, in any order, are removed', async () => {
-    const { a1, a2, a3 } = await splitTwice();
+    const { a1, a2, a3, a4 } = await splitTwice();
     const scope = await listedScope(a2);
     const reversed: RemovalScope =
       scope.kind === 'split' ? { kind: 'split', parts: [...scope.parts].reverse() } : scope;
     right(await run(removeAllocation(a2, stored(a2).version, undefined, reversed)));
-    for (const id of [a1, a2, a3]) expect(fakes.effortAllocation(id)).toBeUndefined();
+    for (const id of [a1, a2, a3, a4]) expect(fakes.effortAllocation(id)).toBeUndefined();
   });
 
   it('after a refusal, the re-read list removes every current part', async () => {
-    const { a1, a2, a3 } = await splitTwice();
+    const { a1, a2, a3, a4 } = await splitTwice();
     const stale = await listedScope(a2);
     right(await run(changeAllocation(a1, { version: stored(a1).version, title: 'Renamed' })));
     await refused(a2, stale);
     right(await run(removeAllocation(a2, stored(a2).version, undefined, await listedScope(a2))));
-    for (const id of [a1, a2, a3]) expect(fakes.effortAllocation(id)).toBeUndefined();
+    for (const id of [a1, a2, a3, a4]) expect(fakes.effortAllocation(id)).toBeUndefined();
   });
 });
 
 describe('remove all parts with a part before today (D-09, AC-06)', () => {
-  /** A from last Monday for 3 days, split by X last Tuesday: A1 Mon (past) → X Tue → A2 Wed–Thu. */
+  /**
+   * A from last Monday for 3 days, one part per day (D-22), pushed on by X last Tuesday:
+   * A1 Mon (past) → X Tue (past) → A2 Wed (today) → A3 Thu.
+   */
   const pastSplit = async () => {
     const a = right(
       await run(create({ startsOn: PAST_MON, estimateMinutes: 3 * FULL_DAY, confirmPast: true })),
@@ -314,11 +338,16 @@ describe('remove all parts with a part before today (D-09, AC-06)', () => {
     const x = right(
       await run(create({ projectId: beacon, startsOn: PAST_TUE, confirmPast: true })),
     );
-    return { a1: a.stored.allocation.id, x: x.stored.allocation.id, a2: newPart(x) };
+    return {
+      a1: a.stored.allocation.id,
+      x: x.stored.allocation.id,
+      a2: partOn(ann, TODAY, null),
+      a3: partOn(ann, '2026-10-29', null),
+    };
   };
 
   it('asks to confirm, listing every part and everything that moves; cancel changes nothing', async () => {
-    const { a1, x, a2 } = await pastSplit();
+    const { a1, x, a2, a3 } = await pastSplit();
     expect(stored(a2).startsOn).toBe(TODAY);
     const before = snapshot();
 
@@ -330,15 +359,15 @@ describe('remove all parts with a part before today (D-09, AC-06)', () => {
     expect(affected.map((w) => [w.allocationId, w.history.changeKind, w.touchesPast])).toEqual([
       [a2, 'removed', false],
       [a1, 'removed', true],
-      [x, 'shifted', true],
+      [a3, 'removed', false],
     ]);
     // Not re-sent with the confirmation: nothing changed.
     expect(snapshot()).toEqual(before);
 
     right(await run(removeAllocation(a2, stored(a2).version, true, await listedScope(a2))));
-    expect(fakes.effortAllocation(a1)).toBeUndefined();
-    expect(fakes.effortAllocation(a2)).toBeUndefined();
-    expect(stored(x)).toMatchObject({ startsOn: PAST_MON, pieces: [day(PAST_MON)] });
+    for (const id of [a1, a2, a3]) expect(fakes.effortAllocation(id)).toBeUndefined();
+    // X stays on its day (D-22: a manual pull never crosses a day).
+    expect(stored(x)).toMatchObject({ startsOn: PAST_TUE, pieces: [day(PAST_TUE)] });
   });
 });
 
@@ -353,11 +382,12 @@ describe('an owner removing their own split work (own-schedule-editing T05; AC-2
   });
 
   it('lists and removes every part of their own split', async () => {
-    const { a1, x, a2, y, a3 } = await splitTwice(bob);
+    const { a1, a2, a3, a4 } = await splitTwice(bob);
     expect(right(await run(listSplitParts(a1), owner)).parts.map((p) => p.id)).toEqual([
       a1,
       a2,
       a3,
+      a4,
     ]);
     const removed = right(
       await run(
@@ -365,9 +395,9 @@ describe('an owner removing their own split work (own-schedule-editing T05; AC-2
         owner,
       ),
     );
-    expect(removed.shifted.map((w) => w.allocationId)).toEqual([a2, a3, x, y]);
-    for (const id of [a1, a2, a3]) expect(fakes.effortAllocation(id)).toBeUndefined();
-    expect(fakes.termsHistory().at(-5)?.changedBy).toBe(
+    expect(removed.shifted.map((w) => w.allocationId)).toEqual([a2, a3, a4]);
+    for (const id of [a1, a2, a3, a4]) expect(fakes.effortAllocation(id)).toBeUndefined();
+    expect(fakes.termsHistory().at(-4)?.changedBy).toBe(
       (owner as Extract<Actor, { _tag: 'User' }>).id,
     );
   });
@@ -393,18 +423,26 @@ describe('a part after an employment end the owner may not see (resource-schedul
     bob = fakes.seedResource({ fullName: 'Bob', userId, employmentEnd: TUE }).employeeId;
   });
 
-  /** A (Mon–Wed) split by X on Tue: A1 Mon → X Tue → A2 Wed–Thu, wholly after the end. */
+  /**
+   * A (Mon–Wed) one part per day (D-22), pushed on by X on Tue: A1 Mon → X Tue → A2 Wed → A3 Thu,
+   * A2 and A3 wholly after the end.
+   */
   const seed = async () => {
     const a = right(await run(create({ employeeId: bob, estimateMinutes: 3 * FULL_DAY })));
     const x = right(await run(create({ employeeId: bob, projectId: beacon, startsOn: TUE })));
-    return { a1: a.stored.allocation.id, x: x.stored.allocation.id, a2: newPart(x) };
+    return {
+      a1: a.stored.allocation.id,
+      x: x.stored.allocation.id,
+      a2: partOn(bob, WED, null),
+      a3: partOn(bob, THU, null),
+    };
   };
 
   it('is never listed to the owner, and stays when they remove «all parts»; a planner sees it', async () => {
-    const { a1, x, a2 } = await seed();
+    const { a1, x, a2, a3 } = await seed();
     expect(stored(a2).startsOn).toBe(WED);
     expect(right(await run(listSplitParts(a1), owner)).parts.map((p) => p.id)).toEqual([a1]);
-    expect(right(await run(listSplitParts(a1))).parts.map((p) => p.id)).toEqual([a1, a2]);
+    expect(right(await run(listSplitParts(a1))).parts.map((p) => p.id)).toEqual([a1, a2, a3]);
 
     const removed = right(
       await run(
@@ -412,14 +450,12 @@ describe('a part after an employment end the owner may not see (resource-schedul
         owner,
       ),
     );
-    // A2 is not removed: the chain closes up behind A1, as for a single removal, which pulls
-    // A2 back to Tuesday, into the owner's sight.
-    expect(removed.shifted.map((w) => [w.allocationId, w.history.changeKind])).toEqual([
-      [x, 'shifted'],
-      [a2, 'shifted'],
-    ]);
+    // A2 and A3 are not removed, and nothing is pulled across a day (D-22): X, A2 and A3 stay.
+    expect(removed.shifted).toEqual([]);
+    expect(stored(x)).toMatchObject({ startsOn: TUE });
+    expect(stored(a3)).toMatchObject({ startsOn: THU });
     expect(fakes.effortAllocation(a1)).toBeUndefined();
-    expect(stored(a2)).toMatchObject({ startsOn: TUE });
+    expect(stored(a2)).toMatchObject({ startsOn: WED });
   });
 
   it('asking for the hidden part itself answers as a missing one', async () => {

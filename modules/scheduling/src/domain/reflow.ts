@@ -16,7 +16,9 @@ import { freeSpans } from './working-hours';
  *   overlaps is laid out again from the previous one's new end; the first one it does not overlap
  *   stops the ripple, so a gap absorbs growth first.
  * - **Pull** (shrink, remove, a freed working day): each allocation contiguous with the previous
- *   one's old end follows its new end; the first one after a gap stops the ripple.
+ *   one's old end follows its new end; the first one after a gap stops the ripple. A manual pull
+ *   (shrink, remove, a move away) never crosses a day (D-22): an allocation that starts on a later
+ *   day than the previous one's old end stays put. An event (`recalculate`) pulls as before.
  * - **Move** changes only the start (AC-09): the allocation leaves its old place without a pull (its
  *   old slot stays free) and is inserted at the new start, splitting what it lands inside (D-06)
  *   and pushing the chain behind it.
@@ -35,11 +37,19 @@ import { freeSpans } from './working-hours';
  *   one's estimate laid out from its own end (filling any gap between them), keeps its start,
  *   project and title; the later one goes (`joined`). Repeated along the queue, so a double split
  *   joins transitively. Fixed blocks never join. Under a floor (`recalculate`), a part with a
- *   piece before the floor is never joined away: events never rewrite the past.
+ *   piece before the floor is never joined away: events never rewrite the past. Only parts that
+ *   touch join (D-22, owner 2026-12-11): the earlier one ends exactly where the later one starts,
+ *   so a part later on the same day stays where it is until the earlier one grows into it.
+ * - **One day each** (D-22, AC-25): last of all, every allocation that is not a fixed block and has
+ *   pieces on more than one day is cut into one allocation per day: the first keeps its id and
+ *   start, every later day becomes a `createdBySplit` part (same project, title and mode) starting
+ *   at its piece. A cut moves no time, so the parts touch the past only as far as the allocation
+ *   they come from did. Under a floor (`recalculate`) an allocation with a piece before it is not
+ *   cut: events never rewrite the past.
  * - **By the clock** (overtime BRIEF D-01–D-03, defaults; AC-05–AC-09): an allocation carries its
  *   layout mode (`byClock`), and every layout of it uses its own mode: laid out afresh from a start
- *   (insert, move, push, pull, a split's later part, an event), its start day is open by the clock
- *   (`layout`); grown or joined from its own end, the start day it already has stays open. The gap
+ *   (insert, move, push, pull, a split's later part, an event) or grown or joined from its own end,
+ *   it runs in clock time, past 24:00 on from 00:00 of the next open day (D-09). The gap
  *   before a by-clock allocation is measured in clock time: any free clock time (not a fixed block)
  *   between the previous one's old end and its start is a gap, so an evening or Saturday block that
  *   does not touch the allocation before it stays put on a pull; one starting exactly at that end is
@@ -68,8 +78,8 @@ export interface QueuedAllocation {
    */
   readonly splitRoot?: string | null;
   /**
-   * Laid out by the clock (overtime D-01): its start day is open 00:00–24:00. False or left out
-   * for an ordinary allocation, laid out over the working window only.
+   * Laid out by the clock (overtime D-01, D-09): in clock time, past 24:00 on from 00:00. False or
+   * left out for an ordinary allocation, laid out over the working window only.
    */
   readonly byClock?: boolean;
 }
@@ -242,6 +252,11 @@ interface Entry {
    * check compares the time they covered rather than one part's pieces.
    */
   readonly joinedFrom?: ReadonlyArray<DayPiece> | undefined;
+  /**
+   * A day part of a cut (D-22): whether the allocation it was cut from touches the past. A cut
+   * moves no time, so every part answers that, not its own pieces.
+   */
+  readonly cutTouchesPast?: boolean | undefined;
 }
 
 const firstStart = (e: Pick<Entry, 'start' | 'pieces'>): Instant => {
@@ -277,9 +292,13 @@ interface Timeline {
   readonly obstacles: ReadonlyMap<IsoDate, ReadonlyArray<DayPiece>>;
 }
 
-const indexObstacles = (fixed: ReadonlyArray<Entry>): Map<IsoDate, DayPiece[]> => {
+const indexObstacles = (fixed: ReadonlyArray<Entry>): Map<IsoDate, DayPiece[]> =>
+  indexPieces(fixed.flatMap((e) => e.pieces));
+
+/** `pieces` per date, by start. */
+const indexPieces = (pieces: ReadonlyArray<DayPiece>): Map<IsoDate, DayPiece[]> => {
   const byDate = new Map<IsoDate, DayPiece[]>();
-  for (const p of fixed.flatMap((e) => e.pieces)) {
+  for (const p of pieces) {
     byDate.set(p.date, [...(byDate.get(p.date) ?? []), p]);
   }
   for (const list of byDate.values()) list.sort((a, b) => a.startsAtMinute - b.startsAtMinute);
@@ -338,7 +357,8 @@ const layAround = (
     const escaped = escapeObstacles(tl, cursor);
     if (cmp(escaped, cursor) !== 0) skipped = true;
     cursor = escaped;
-    const laid = layout(cursor, remaining, tl.calendar, cursor.date === clockDay);
+    // By the clock wherever it (re)starts (overtime D-09: clock time runs on past midnight).
+    const laid = layout(cursor, remaining, tl.calendar, clockDay !== null);
     const hit = firstHit(tl, laid.pieces);
     if (hit === undefined) {
       parts.push({
@@ -505,9 +525,11 @@ const ripple = (
     const bStart = firstStart(b);
     const overlapped = cmp(cursor, bStart) > 0;
     // The gap before a by-clock allocation is clock time (overtime), before any other working time.
+    // A manual pull stays on its day (D-22): work on a later day keeps its place.
     const contiguous =
       mode.pull &&
       oldEnd !== null &&
+      (mode.relayoutAll || bStart.date === oldEnd.date) &&
       !(b.byClock
         ? hasFreeClockTimeBetween(tl, oldEnd, bStart)
         : hasFreeTimeBetween(mode.contiguity, tl, oldEnd, bStart));
@@ -753,6 +775,9 @@ const covered = (pieces: ReadonlyArray<DayPiece>): DayPiece[] => {
  * `prev` taking `next` (D-20): `next`'s estimate laid out from `prev`'s end (from the floor when
  * that end lies before it), so the joined allocation runs from `prev`'s start through any gap
  * between them. Only fixed blocks could cut it; none lie between neighbours, so normally one entry.
+ * One day each (D-22): `prev` keeps only what lands on its own last day; what runs past it stays
+ * with `next` (same id, from the next day it has time on), and `whole` is false: `next` is not
+ * joined away.
  */
 const joinPair = (
   tl: Timeline,
@@ -760,7 +785,7 @@ const joinPair = (
   next: Entry,
   floor: Instant | null,
   ctx: ReflowContext,
-): Entry[] => {
+): { readonly entries: Entry[]; readonly whole: boolean } => {
   const end = lastEnd(prev);
   const from = floor !== null ? later(end, floor) : end;
   const prevUnplaced = Math.max(0, prev.estimateMinutes - minutesOf(prev.pieces));
@@ -772,12 +797,39 @@ const joinPair = (
     ctx,
     { pieces: prev.pieces, start: prev.start },
   );
-  if (kept === undefined) return [];
-  const joinedFrom = [
-    ...(prev.joinedFrom ?? prev.stored?.pieces ?? []),
-    ...(next.stored?.pieces ?? []),
-  ];
-  return [{ ...kept, estimateMinutes: kept.estimateMinutes + prevUnplaced, joinedFrom }, ...rest];
+  if (kept === undefined) return { entries: [], whole: true };
+  // One day each (D-22): `prev` takes only what lands on its own last day; the rest stays with
+  // `next`, which keeps its id and starts on the next day it has time on.
+  const day = end.date;
+  const onDay = kept.pieces.filter((p) => p.date <= day);
+  const after = kept.pieces.filter((p) => p.date > day);
+  const prevStored = prev.joinedFrom ?? prev.stored?.pieces ?? [];
+  if (after.length === 0) {
+    const joinedFrom = [...prevStored, ...(next.stored?.pieces ?? [])];
+    return {
+      entries: [
+        { ...kept, estimateMinutes: kept.estimateMinutes + prevUnplaced, joinedFrom },
+        ...rest,
+      ],
+      whole: true,
+    };
+  }
+  const onDayMinutes = minutesOf(onDay);
+  const joinedFrom = [...prevStored, ...(next.stored?.pieces ?? []).filter((p) => p.date <= day)];
+  const keptDay: Entry = {
+    ...kept,
+    pieces: onDay,
+    estimateMinutes: onDayMinutes + prevUnplaced,
+    joinedFrom,
+  };
+  const left: Entry = {
+    ...next,
+    start: firstStart({ start: next.start, pieces: after }),
+    pieces: after,
+    estimateMinutes: kept.estimateMinutes - onDayMinutes,
+    change: next.stored !== null && next.change === 'unchanged' ? 'shifted' : next.change,
+  };
+  return { entries: [keptDay, left, ...rest], whole: false };
 };
 
 /**
@@ -789,7 +841,30 @@ const joinNeighbours = (
   entries: ReadonlyArray<Entry>,
   floor: Instant | null,
   ctx: ReflowContext,
+  before: ReadonlyArray<QueuedAllocation>,
 ): { readonly entries: Entry[]; readonly joined: Array<{ id: string; into: string }> } => {
+  /**
+   * Whether `prev` and `next` meet (D-20 as amended 2026-12-11): on one day, and either touching
+   * or with only time between them that another allocation held before this save and left (a
+   * removed or moved one, S-6). Time free before the save keeps them apart, and so does a part's
+   * own old place (a part dragged away from its sibling stays where it was dropped).
+   */
+  const meet = (prev: Entry, next: Entry): boolean => {
+    const end = lastEnd(prev);
+    const start = firstStart(next);
+    if (end.date !== start.date) return false;
+    if (cmp(end, start) === 0) return true;
+    const vacated = before
+      .filter((q) => q.id !== prev.id && q.id !== next.id)
+      .flatMap((q) => q.pieces);
+    const withVacated: Timeline = {
+      calendar: tl.calendar,
+      obstacles: indexPieces([...[...tl.obstacles.values()].flat(), ...vacated]),
+    };
+    return next.byClock
+      ? !hasFreeClockTimeBetween(withVacated, end, start)
+      : !hasFreeTimeBetween(tl.calendar, withVacated, end, start);
+  };
   const out: Entry[] = [];
   const joined: Array<{ id: string; into: string }> = [];
   for (const e of entries) {
@@ -803,22 +878,77 @@ const joinNeighbours = (
       e.fixed ||
       beforeFloor ||
       prev.id === e.id ||
-      rootOf(prev) !== rootOf(e)
+      rootOf(prev) !== rootOf(e) ||
+      !meet(prev, e)
     ) {
       out.push(e);
       continue;
     }
     out.pop();
-    out.push(...joinPair(tl, prev, e, floor, ctx));
-    if (e.stored !== null) joined.push({ id: e.id, into: prev.id });
+    const pair = joinPair(tl, prev, e, floor, ctx);
+    out.push(...pair.entries);
+    if (pair.whole && e.stored !== null) joined.push({ id: e.id, into: prev.id });
   }
   return { entries: out, joined };
 };
 
 // ---------------------------------------------------------------------------------------------
+// One day each (D-22, AC-25)
+
+/**
+ * Cuts every allocation with pieces on more than one day into one allocation per day (D-22). The
+ * first keeps its id and start; any estimate no working time took stays with the last part. Fixed
+ * blocks are never cut, nor, under a floor, an allocation with a piece before it.
+ */
+const cutIntoDays = (
+  entries: ReadonlyArray<Entry>,
+  floor: Instant | null,
+  ctx: ReflowContext,
+): Entry[] =>
+  entries.flatMap((e): Entry[] => {
+    if (e.fixed || e.pieces.length < 2) return [e];
+    if (floor !== null && e.pieces.some((p) => p.date < floor.date)) return [e];
+    const unplaced = Math.max(0, e.estimateMinutes - minutesOf(e.pieces));
+    const past = touchesPast(e, ctx.today);
+    const last = e.pieces.length - 1;
+    const minutesOfPiece = (p: DayPiece, i: number) =>
+      p.endsAtMinute - p.startsAtMinute + (i === last ? unplaced : 0);
+    const [head, ...rest] = e.pieces as [DayPiece, ...DayPiece[]];
+    const own: Entry = {
+      ...e,
+      pieces: [head],
+      estimateMinutes: minutesOfPiece(head, 0),
+      change:
+        e.change === 'inserted' ||
+        e.change === 'edited' ||
+        e.change === 'createdBySplit' ||
+        e.change === 'joined'
+          ? e.change
+          : 'split',
+      cutTouchesPast: past,
+    };
+    const splitOf = e.splitOf ?? e.id;
+    const parts: Entry[] = rest.map((p, i) => ({
+      ...e,
+      id: ctx.newId(),
+      start: { date: p.date, minute: p.startsAtMinute },
+      pieces: [p],
+      estimateMinutes: minutesOfPiece(p, i + 1),
+      change: 'createdBySplit',
+      splitOf,
+      splitRoot: rootOf(e),
+      stored: null,
+      joinedFrom: undefined,
+      cutTouchesPast: past,
+    }));
+    return [own, ...parts];
+  });
+
+// ---------------------------------------------------------------------------------------------
 // Report
 
 const touchesPast = (e: Entry, today: IsoDate): boolean => {
+  if (e.cutTouchesPast !== undefined) return e.cutTouchesPast;
   if (e.change === 'unchanged') return false;
   const pastOf = (pieces: ReadonlyArray<DayPiece>) => pieces.filter((p) => p.date < today);
   const s = e.stored;
@@ -960,8 +1090,9 @@ export const reflow = (
     next.sort((a, b) => cmp(firstStart(a), firstStart(b))),
     floor,
     ctx,
+    queue,
   );
-  const result = after.entries.map((e) => report(e, ctx));
+  const result = cutIntoDays(after.entries, floor, ctx).map((e) => report(e, ctx));
   // A part that went in a join touches the past as far as the join does.
   const joined = after.joined.map((j) => ({
     ...j,

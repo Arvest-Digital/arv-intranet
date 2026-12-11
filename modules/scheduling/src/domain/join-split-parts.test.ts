@@ -166,7 +166,8 @@ const expectJoined = (update: QueueUpdate, keptId: string, goneId: string) => {
 
 describe('split lineage (D-06, D-20)', () => {
   it('a part a split makes is rooted at the allocation split; a part of a part keeps that root', () => {
-    const a = work(1, projectA, MON, '09:00', 16 * H);
+    // Mon 09–15: the part X splits off still fits on Monday (one allocation per day, D-22).
+    const a = work(1, projectA, MON, '09:00', 6 * H);
     const first = right(
       createWorkAllocation(
         [a],
@@ -197,8 +198,8 @@ describe('split lineage (D-06, D-20)', () => {
         {
           projectId: projectX,
           isLeaveProject: false,
-          startsOn: TUE,
-          startsAtMinute: 13 * H,
+          startsOn: MON,
+          startsAtMinute: 16 * H,
           estimateMinutes: 1 * H,
           title: null,
         },
@@ -213,11 +214,11 @@ describe('split lineage (D-06, D-20)', () => {
 
 describe('join split parts (D-20, AC-23)', () => {
   it('AC-23: A1 → X → A2 with X moved out of the chain joins A1 and A2 (estimate summed, laid out from A1’s start)', () => {
-    // A (Mon 09–17 + Tue 09–13, 12 h) was split by X on Mon 13:00: A1 Mon 09–13, X Mon 13–17,
-    // A2 Tue 09–17.
-    const a1 = work(1, projectA, MON, '09:00', 4 * H);
-    const x = work(2, projectX, MON, '13:00', 4 * H, { title: 'X' });
-    const a2 = work(3, projectA, TUE, '09:00', 8 * H, { splitRoot: 1 });
+    // A (Mon 09–17, 6 h of work) was split by X on Mon 11:00: A1 Mon 09–11, X Mon 11–13,
+    // A2 Mon 13–17. Parts join only on one day (D-22).
+    const a1 = work(1, projectA, MON, '09:00', 2 * H);
+    const x = work(2, projectX, MON, '11:00', 2 * H, { title: 'X' });
+    const a2 = work(3, projectA, MON, '13:00', 4 * H, { splitRoot: 1 });
     const update = right(
       changeWorkAllocation(
         [a1, x, a2],
@@ -232,26 +233,23 @@ describe('join split parts (D-20, AC-23)', () => {
     expect(kept).toMatchObject({
       startsOn: MON,
       startsAtMinute: 9 * H,
-      estimateMinutes: 12 * H,
+      estimateMinutes: 6 * H,
       projectId: projectA,
       title: 'Discovery',
       version: 2,
     });
     // Laid out from A1's start: it fills X's old slot.
-    expect(plain(kept.pieces)).toEqual([
-      piece(MON, '09:00', '17:00'),
-      piece(TUE, '09:00', '13:00'),
-    ]);
-    expect(writeOf(update, aid(1)).history.before).toMatchObject({ estimateMinutes: 4 * H });
-    expect(writeOf(update, aid(1)).history.after).toMatchObject({ estimateMinutes: 12 * H });
+    expect(plain(kept.pieces)).toEqual([piece(MON, '09:00', '15:00')]);
+    expect(writeOf(update, aid(1)).history.before).toMatchObject({ estimateMinutes: 2 * H });
+    expect(writeOf(update, aid(1)).history.after).toMatchObject({ estimateMinutes: 6 * H });
     expect(update.touchesPast).toBe(false);
     expect(queueAfter([a1, x, a2], update).map((a) => a.id)).toEqual([aid(1), aid(2)]);
   });
 
   it('AC-23: X moved after A2 makes A1 and A2 neighbours: they join', () => {
-    const a1 = work(1, projectA, MON, '09:00', 4 * H);
-    const x = work(2, projectX, MON, '13:00', 4 * H, { title: 'X' });
-    const a2 = work(3, projectA, TUE, '09:00', 8 * H, { splitRoot: 1 });
+    const a1 = work(1, projectA, MON, '09:00', 2 * H);
+    const x = work(2, projectX, MON, '11:00', 2 * H, { title: 'X' });
+    const a2 = work(3, projectA, MON, '13:00', 4 * H, { splitRoot: 1 });
     const update = right(
       changeWorkAllocation(
         [a1, x, a2],
@@ -262,29 +260,27 @@ describe('join split parts (D-20, AC-23)', () => {
       ),
     );
     expectJoined(update, aid(1), aid(3));
-    expect(afterOf(update, aid(1)).estimateMinutes).toBe(12 * H);
+    expect(afterOf(update, aid(1)).estimateMinutes).toBe(6 * H);
   });
 
   it('AC-23: removing X between A1 and A2 joins them on the same save', () => {
-    const a1 = work(1, projectA, MON, '09:00', 4 * H);
-    const x = work(2, projectX, MON, '13:00', 4 * H, { title: 'X' });
-    const a2 = work(3, projectA, TUE, '09:00', 8 * H, { splitRoot: 1 });
+    const a1 = work(1, projectA, MON, '09:00', 2 * H);
+    const x = work(2, projectX, MON, '11:00', 2 * H, { title: 'X' });
+    const a2 = work(3, projectA, MON, '13:00', 4 * H, { splitRoot: 1 });
     const update = right(removeWorkAllocation([a1, x, a2], aid(2), 1, context()));
     expectJoined(update, aid(1), aid(3));
-    expect(plain(afterOf(update, aid(1)).pieces)).toEqual([
-      piece(MON, '09:00', '17:00'),
-      piece(TUE, '09:00', '13:00'),
-    ]);
+    expect(plain(afterOf(update, aid(1)).pieces)).toEqual([piece(MON, '09:00', '15:00')]);
     expect(queueAfter([a1, x, a2], update).map((a) => a.id)).toEqual([aid(1)]);
   });
 
   it('AC-23: the parts of a double split join transitively', () => {
     // A split twice: A1 → X → A2 → Y → A3, A2 and A3 both rooted at A (= A1).
-    const a1 = work(1, projectA, MON, '09:00', 4 * H);
-    const x = work(2, projectX, MON, '13:00', 4 * H, { title: 'X' });
-    const a2 = work(3, projectA, TUE, '09:00', 4 * H, { splitRoot: 1 });
-    const y = work(4, projectX, TUE, '13:00', 4 * H, { title: 'Y' });
-    const a3 = work(5, projectA, WED, '09:00', 4 * H, { splitRoot: 1 });
+    // All on Monday, an hour each: parts join only on one day (D-22).
+    const a1 = work(1, projectA, MON, '09:00', 1 * H);
+    const x = work(2, projectX, MON, '10:00', 1 * H, { title: 'X' });
+    const a2 = work(3, projectA, MON, '11:00', 1 * H, { splitRoot: 1 });
+    const y = work(4, projectX, MON, '12:00', 1 * H, { title: 'Y' });
+    const a3 = work(5, projectA, MON, '13:00', 1 * H, { splitRoot: 1 });
     // Y goes first: A2 and A3 become neighbours and join into A2.
     const first = right(removeWorkAllocation([a1, x, a2, y, a3], aid(4), 1, context()));
     expectJoined(first, aid(3), aid(5));
@@ -295,14 +291,14 @@ describe('join split parts (D-20, AC-23)', () => {
     expectJoined(second, aid(1), aid(3));
     const [only, ...rest] = queueAfter(afterFirst, second);
     expect(rest).toEqual([]);
-    expect(only).toMatchObject({ id: aid(1), estimateMinutes: 12 * H });
+    expect(only).toMatchObject({ id: aid(1), estimateMinutes: 3 * H });
   });
 
   it('AC-23: three neighbouring parts of one split join into the first on one save', () => {
     // Old data: three parts already side by side; any save in the chain joins them all.
-    const a1 = work(1, projectA, MON, '09:00', 4 * H);
-    const a2 = work(2, projectA, MON, '13:00', 4 * H, { splitRoot: 1 });
-    const a3 = work(3, projectA, TUE, '09:00', 4 * H, { splitRoot: 1 });
+    const a1 = work(1, projectA, MON, '09:00', 2 * H);
+    const a2 = work(2, projectA, MON, '11:00', 2 * H, { splitRoot: 1 });
+    const a3 = work(3, projectA, MON, '13:00', 2 * H, { splitRoot: 1 });
     const update = right(
       createWorkAllocation(
         [a1, a2, a3],
@@ -319,23 +315,15 @@ describe('join split parts (D-20, AC-23)', () => {
     );
     expectJoined(update, aid(1), aid(2));
     expect(writeOf(update, aid(3)).history.joinedInto).toBe(aid(1));
-    expect(afterOf(update, aid(1))).toMatchObject({ estimateMinutes: 12 * H });
-    expect(plain(afterOf(update, aid(1)).pieces)).toEqual([
-      piece(MON, '09:00', '17:00'),
-      piece(TUE, '09:00', '13:00'),
-    ]);
+    expect(afterOf(update, aid(1))).toMatchObject({ estimateMinutes: 6 * H });
+    expect(plain(afterOf(update, aid(1)).pieces)).toEqual([piece(MON, '09:00', '15:00')]);
     // The pieces did not move: joining them changes nothing before today.
     expect(update.touchesPast).toBe(false);
   });
 
-  describe('neighbours join whatever non-working time lies between them', () => {
-    const joinAcross = (
-      a1: WorkAllocation,
-      a2: WorkAllocation,
-      ctx: QueueContext,
-      expected: ReadonlyArray<DayPiece>,
-    ) => {
-      const update = right(
+  describe('neighbours on one day join; across a day end they stay apart (D-22)', () => {
+    const saveAfar = (a1: WorkAllocation, a2: WorkAllocation, ctx: QueueContext) =>
+      right(
         createWorkAllocation(
           [a1, a2],
           {
@@ -349,47 +337,51 @@ describe('join split parts (D-20, AC-23)', () => {
           ctx,
         ),
       );
-      expectJoined(update, a1.id, a2.id);
-      expect(plain(afterOf(update, a1.id).pieces)).toEqual(expected);
-      expect(afterOf(update, a1.id).estimateMinutes).toBe(a1.estimateMinutes + a2.estimateMinutes);
+
+    const staysApart = (a1: WorkAllocation, a2: WorkAllocation, ctx: QueueContext) => {
+      const update = saveAfar(a1, a2, ctx);
+      // Only the new allocation is written: the day parts are left as they are.
+      expect(update.writes.map((w) => w.allocationId)).toEqual([aid(901)]);
     };
 
-    it('lunch: the free hour between them is filled from A1’s end', () => {
-      const a1 = work(1, projectA, MON, '09:00', 3 * H);
-      const a2 = work(2, projectA, MON, '13:00', 4 * H, { splitRoot: 1 });
-      joinAcross(a1, a2, context(), [piece(MON, '09:00', '16:00')]);
+    it('a free hour on one day that nothing left (amended D-20: only touching or vacated time)', () => {
+      staysApart(
+        work(1, projectA, MON, '09:00', 3 * H),
+        work(2, projectA, MON, '13:00', 4 * H, { splitRoot: 1 }),
+        context(),
+      );
     });
 
     it('a day end', () => {
-      const a1 = work(1, projectA, MON, '13:00', 4 * H);
-      const a2 = work(2, projectA, TUE, '09:00', 2 * H, { splitRoot: 1 });
-      joinAcross(a1, a2, context(), [piece(MON, '13:00', '17:00'), piece(TUE, '09:00', '11:00')]);
+      staysApart(
+        work(1, projectA, MON, '13:00', 4 * H),
+        work(2, projectA, TUE, '09:00', 2 * H, { splitRoot: 1 }),
+        context(),
+      );
     });
 
     it('a weekend', () => {
-      const a1 = work(1, projectA, FRI, '13:00', 4 * H);
-      const a2 = work(2, projectA, NEXT_MON, '09:00', 2 * H, { splitRoot: 1 });
-      joinAcross(a1, a2, context(), [
-        piece(FRI, '13:00', '17:00'),
-        piece(NEXT_MON, '09:00', '11:00'),
-      ]);
+      staysApart(
+        work(1, projectA, FRI, '13:00', 4 * H),
+        work(2, projectA, NEXT_MON, '09:00', 2 * H, { splitRoot: 1 }),
+        context(),
+      );
     });
 
     it('leave', () => {
       const cal = calendar({ leaveDays: new Set([WED]) });
-      const a1 = work(1, projectA, TUE, '13:00', 4 * H, { cal });
-      const a2 = work(2, projectA, THU, '09:00', 2 * H, { splitRoot: 1, cal });
-      joinAcross(a1, a2, context({ calendar: cal }), [
-        piece(TUE, '13:00', '17:00'),
-        piece(THU, '09:00', '11:00'),
-      ]);
+      staysApart(
+        work(1, projectA, TUE, '13:00', 4 * H, { cal }),
+        work(2, projectA, THU, '09:00', 2 * H, { splitRoot: 1, cal }),
+        context({ calendar: cal }),
+      );
     });
   });
 
   it('two never-split allocations with the same project and title stay apart', () => {
-    const b1 = work(1, projectA, MON, '09:00', 4 * H);
-    const x = work(2, projectX, MON, '13:00', 4 * H, { title: 'X' });
-    const b2 = work(3, projectA, TUE, '09:00', 4 * H);
+    const b1 = work(1, projectA, MON, '09:00', 2 * H);
+    const x = work(2, projectX, MON, '11:00', 2 * H, { title: 'X' });
+    const b2 = work(3, projectA, MON, '13:00', 2 * H);
     const update = right(removeWorkAllocation([b1, x, b2], aid(2), 1, context()));
     expect(update.writes.map((w) => [w.allocationId, w.history.changeKind])).toEqual([
       [aid(2), 'removed'],
@@ -419,16 +411,16 @@ describe('join split parts (D-20, AC-23)', () => {
   });
 
   it('a split part moved by hand next to its sibling joins it: the earlier stays', () => {
-    const a1 = work(1, projectA, MON, '09:00', 4 * H);
-    const x = work(2, projectX, MON, '13:00', 4 * H, { title: 'X' });
-    const a2 = work(3, projectA, TUE, '09:00', 8 * H, { splitRoot: 1 });
+    const a1 = work(1, projectA, MON, '09:00', 2 * H);
+    const x = work(2, projectX, MON, '11:00', 2 * H, { title: 'X' });
+    const a2 = work(3, projectA, MON, '13:00', 4 * H, { splitRoot: 1 });
     // A2 dropped at A1's end: it goes in before X, and joins A1.
     const update = right(
       changeWorkAllocation(
         [a1, x, a2],
         aid(3),
         1,
-        { startsOn: MON, startsAtMinute: 13 * H },
+        { startsOn: MON, startsAtMinute: 11 * H },
         context(),
       ),
     );
@@ -436,47 +428,52 @@ describe('join split parts (D-20, AC-23)', () => {
     // The operation's own write comes first: A2's removal via join.
     expect(update.writes[0]?.allocationId).toBe(aid(3));
     expect(update.allocation).toBeNull();
-    expect(afterOf(update, aid(1))).toMatchObject({ startsOn: MON, estimateMinutes: 12 * H });
+    expect(afterOf(update, aid(1))).toMatchObject({ startsOn: MON, estimateMinutes: 6 * H });
     // X is pushed behind the joined allocation.
-    expect(afterOf(update, aid(2))).toMatchObject({ startsOn: TUE, startsAtMinute: 13 * H });
+    expect(afterOf(update, aid(2))).toMatchObject({ startsOn: MON, startsAtMinute: 15 * H });
   });
 
   it('the original moved by hand next to its later part takes it', () => {
-    const a1 = work(1, projectA, MON, '09:00', 4 * H);
-    const x = work(2, projectX, MON, '13:00', 4 * H, { title: 'X' });
-    const a2 = work(3, projectA, TUE, '13:00', 4 * H, { splitRoot: 1 });
-    // A1 moves to Tue 09:00, right before A2 (a free morning between X and A2).
+    const a1 = work(1, projectA, MON, '09:00', 2 * H);
+    const x = work(2, projectX, MON, '11:00', 2 * H, { title: 'X' });
+    const a2 = work(3, projectA, MON, '15:00', 2 * H, { splitRoot: 1 });
+    // A1 moves to Mon 13:00, right before A2 (a free slot between X and A2).
     const update = right(
       changeWorkAllocation(
         [a1, x, a2],
         aid(1),
         1,
-        { startsOn: TUE, startsAtMinute: 9 * H },
+        { startsOn: MON, startsAtMinute: 13 * H },
         context(),
       ),
     );
     expectJoined(update, aid(1), aid(3));
-    expect(update.allocation).toMatchObject({ id: aid(1), startsOn: TUE, estimateMinutes: 8 * H });
+    expect(update.allocation).toMatchObject({
+      id: aid(1),
+      startsOn: MON,
+      startsAtMinute: 13 * H,
+      estimateMinutes: 4 * H,
+    });
   });
 
   it('a part created by the same save and its stored sibling join: the stored one is removed via join', () => {
     // X lands inside A1 and is moved out of A1/A2's way in one drag: A1 → X → A1b, then A1b and A2
     // are neighbours (A1b new, A2 stored).
-    const a1 = work(1, projectA, MON, '09:00', 4 * H);
-    const x = work(2, projectX, MON, '13:00', 4 * H, { title: 'X' });
-    const a2 = work(3, projectA, TUE, '09:00', 4 * H, { splitRoot: 1 });
+    const a1 = work(1, projectA, MON, '09:00', 2 * H);
+    const x = work(2, projectX, MON, '11:00', 2 * H, { title: 'X' });
+    const a2 = work(3, projectA, MON, '13:00', 2 * H, { splitRoot: 1 });
     const update = right(
       changeWorkAllocation(
         [a1, x, a2],
         aid(2),
         1,
-        { startsOn: MON, startsAtMinute: 11 * H },
+        { startsOn: MON, startsAtMinute: 10 * H },
         context(),
       ),
     );
     const created = update.writes.find((w) => w.before === null);
     expect(created?.history).toMatchObject({ changeKind: 'created', splitOf: aid(1) });
-    expect(created?.after).toMatchObject({ splitRoot: aid(1), estimateMinutes: 6 * H });
+    expect(created?.after).toMatchObject({ splitRoot: aid(1), estimateMinutes: 3 * H });
     expect(writeOf(update, aid(3)).history.joinedInto).toBe(created?.allocationId);
   });
 
@@ -501,21 +498,18 @@ describe('join split parts (D-20, AC-23)', () => {
     expect(update.writes.map((w) => w.allocationId)).toEqual([aid(901)]);
   });
 
-  it('a join that fills a gap before today touches the past and asks to confirm', () => {
+  it('a join that closes a gap before today touches the past and asks to confirm', () => {
+    // X between A1 and A2 last Monday is moved away: the hole it leaves is closed by the join.
     const lastMon = '2026-11-09';
     const a1 = work(1, projectA, lastMon, '09:00', 4 * H);
+    const x = work(3, projectX, lastMon, '13:00', 2 * H);
     const a2 = work(2, projectA, lastMon, '15:00', 2 * H, { splitRoot: 1 });
     const update = right(
-      createWorkAllocation(
-        [a1, a2],
-        {
-          projectId: projectX,
-          isLeaveProject: false,
-          startsOn: FRI,
-          startsAtMinute: 9 * H,
-          estimateMinutes: 1 * H,
-          title: null,
-        },
+      changeWorkAllocation(
+        [a1, x, a2],
+        aid(3),
+        1,
+        { startsOn: FRI, startsAtMinute: 9 * H },
         context(),
       ),
     );
@@ -534,19 +528,15 @@ describe('join split parts (D-20, AC-23)', () => {
     const update = right(
       recalculateQueue([a1, a2, a3], calendar(), MON, context({ calendar: after })),
     );
-    // A2 (today on) joins A1 (before today): A1's past pieces stay, A2's minutes follow from today.
-    // A3 joins too, transitively.
-    expectJoined(update, aid(1), aid(2));
-    expect(writeOf(update, aid(3)).history.joinedInto).toBe(aid(1));
-    expect(plain(afterOf(update, aid(1)).pieces)).toEqual([
-      piece(LAST_FRI, '13:00', '17:00'),
-      piece(MON, '09:00', '17:00'),
-    ]);
+    // A1 (before today) and A2 lie on different days and stay apart (D-22); A3 joins A2 (today).
+    expectJoined(update, aid(2), aid(3));
+    expect(update.writes.some((w) => w.allocationId === aid(1))).toBe(false);
+    expect(plain(afterOf(update, aid(2)).pieces)).toEqual([piece(MON, '09:00', '17:00')]);
     expect(update.touchesPast).toBe(false);
 
-    // A part that itself lies before today is never removed by an event.
-    const b1 = work(1, projectA, '2026-11-12', '09:00', 8 * H);
-    const b2 = work(2, projectA, LAST_FRI, '09:00', 4 * H, { splitRoot: 1 });
+    // Parts that lie before today, on one day, are never joined by an event.
+    const b1 = work(1, projectA, '2026-11-12', '09:00', 4 * H);
+    const b2 = work(2, projectA, '2026-11-12', '13:00', 4 * H, { splitRoot: 1 });
     const event = right(recalculateQueue([b1, b2], calendar(), MON, context({ calendar: after })));
     expect(event.writes).toEqual([]);
   });

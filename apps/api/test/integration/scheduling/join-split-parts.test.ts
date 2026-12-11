@@ -45,8 +45,6 @@ const mondayOf = (date: string) => {
 
 /** Monday two weeks ahead; Ann works 40 h Monday to Friday from 09:00 (09:00–18:00, 9 h a day). */
 const MON = addDays(mondayOf(day(0)), 14);
-const TUE = addDays(MON, 1);
-const WED = addDays(MON, 2);
 const FRI = addDays(MON, 4);
 
 const send = (method: string, path: string, token: string, json?: unknown) =>
@@ -121,11 +119,15 @@ const saved = async (res: Response) => {
   return body(AllocationSaveResult, res);
 };
 
-/** A (Mon–Wed, «Feature») split by X on Tuesday: A1 Mon → X Tue → A2 Wed–Thu. */
+/**
+ * A (Mon 09:00–15:00, «Feature») split by X at 12:00 for 2 h: A1 09–12 → X 12–14 → A2 14–17. All on
+ * Monday: parts join only within one day (schedule-effort-allocations D-22).
+ */
 const split = async (s: Setup) => {
-  const a = (await saved(await create(s, { estimateMinutes: 3 * DAY, title: 'Feature' })))
-    .allocation;
-  const x = await saved(await create(s, { projectId: s.beacon.id, startsOn: TUE }));
+  const a = (await saved(await create(s, { estimateMinutes: 6 * H, title: 'Feature' }))).allocation;
+  const x = await saved(
+    await create(s, { projectId: s.beacon.id, startsAtMinute: 12 * H, estimateMinutes: 2 * H }),
+  );
   const a2 = x.shifted.find((m) => m.before === null)?.allocationId;
   if (a2 == null) throw new Error('the create did not split A');
   return { a1: a.id, x: x.allocation, a2 };
@@ -178,11 +180,11 @@ describe('split parts join back (D-20, AC-23)', () => {
       [a1, 'joined'],
       [a2, 'removed'],
     ]);
-    expect(moved.shifted[0]?.after).toMatchObject({ endsAt: { date: WED, minute: 1080 } });
+    expect(moved.shifted[0]?.after).toMatchObject({ endsAt: { date: MON, minute: 15 * H } });
 
     expect((await annWork(s)).map((r) => [r.id, r.estimate_minutes])).toEqual([
-      [a1, 3 * DAY],
-      [x.id, DAY],
+      [a1, 6 * H],
+      [x.id, 2 * H],
     ]);
     expect(await historyRows(a1)).toEqual([
       { change_kind: 'created', joined_into: null },
@@ -214,7 +216,7 @@ describe('split parts join back (D-20, AC-23)', () => {
       [a1, 'joined'],
       [a2, 'removed'],
     ]);
-    expect((await annWork(s)).map((r) => [r.id, r.estimate_minutes])).toEqual([[a1, 3 * DAY]]);
+    expect((await annWork(s)).map((r) => [r.id, r.estimate_minutes])).toEqual([[a1, 6 * H]]);
   });
 
   it('a save that joins and a save on the same person at once never interleave: no estimate is lost', async () => {
@@ -231,8 +233,8 @@ describe('split parts join back (D-20, AC-23)', () => {
     expect([move.status, other.status]).toEqual([200, 201]);
     const work = await annWork(s);
     // A whole again, X on Friday, the other save's allocation the week after.
-    expect(work.map((r) => r.estimate_minutes)).toEqual([3 * DAY, DAY, DAY]);
-    expect(work.reduce((sum, r) => sum + r.estimate_minutes, 0)).toBe(5 * DAY);
+    expect(work.map((r) => r.estimate_minutes)).toEqual([6 * H, 2 * H, DAY]);
+    expect(work.reduce((sum, r) => sum + r.estimate_minutes, 0)).toBe(8 * H + DAY);
   });
 
   it('parts split before the rule get their lineage from the backfill and join on the next save', async () => {
@@ -240,11 +242,7 @@ describe('split parts join back (D-20, AC-23)', () => {
     const { a1, x, a2 } = await split(s);
     // Split again inside A2 so lineage runs through a part of a part: A2 → Y → A3.
     const y = await saved(
-      await create(s, {
-        projectId: s.beacon.id,
-        startsOn: addDays(MON, 3),
-        estimateMinutes: 2 * H,
-      }),
+      await create(s, { projectId: s.beacon.id, startsAtMinute: 15 * H, estimateMinutes: H }),
     );
     const a3 = y.shifted.find((m) => m.before === null)?.allocationId as string;
     // The data as the code before the rule left it: no lineage on the allocations.
@@ -286,7 +284,7 @@ describe('split parts join back (D-20, AC-23)', () => {
     ]);
     const work = await annWork(s);
     expect(work.map((r) => [r.id, r.estimate_minutes])).toEqual([
-      [a1, 3 * DAY],
+      [a1, 6 * H],
       [next.allocation.id, DAY],
     ]);
     expect((await historyRows(a3)).at(-1)).toEqual({ change_kind: 'removed', joined_into: a1 });

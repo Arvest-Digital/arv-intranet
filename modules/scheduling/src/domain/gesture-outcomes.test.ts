@@ -128,15 +128,22 @@ describe('workGestureOutcomes — move', () => {
     expect(tue10.start).toEqual({ date: TUE, minute: 10 * H });
     expect(tue10.end).toEqual({ date: WED, minute: 10 * H });
     // A starts inside B: B is split (D-06), its 7 h rest runs Wed 10:00–17:00 in the gap; C stays.
+    // A's own Wed 09–10 hour is its own allocation (D-22), listed first.
     expect(moved(tue10)).toEqual([
       { id: B.id, kind: 'split', startsOn: TUE },
+      { id: null, kind: 'created', startsOn: WED },
       { id: null, kind: 'created', startsOn: WED },
     ]);
     // Wed 10:00 runs into C, which is pushed an hour.
     const wed10 = at(steps, 17);
     expect(wed10.start).toEqual({ date: WED, minute: 10 * H });
-    expect(moved(wed10)).toEqual([{ id: C.id, kind: 'shifted', startsOn: THU }]);
-    const c = wed10.shifted[0]?.after;
+    // A's Thu 09–10 hour is its own allocation (D-22); C, pushed over Thursday's end, is cut too.
+    expect(moved(wed10)).toEqual([
+      { id: null, kind: 'created', startsOn: THU },
+      { id: C.id, kind: 'split', startsOn: THU },
+      { id: null, kind: 'created', startsOn: FRI },
+    ]);
+    const c = wed10.shifted[1]?.after;
     expect(c?.kind === 'work' && c.startsAtMinute).toBe(10 * H);
   });
 
@@ -230,16 +237,20 @@ describe('workGestureOutcomes — end (right-edge resize)', () => {
     expect(tue.start).toEqual({ date: MON, minute: 9 * H });
     expect(tue.estimateMinutes).toBe(16 * H);
     expect(tue.end).toEqual({ date: TUE, minute: 17 * H });
-    // Growth pushes B into the gap; C stays.
-    expect(moved(tue)).toEqual([{ id: B.id, kind: 'shifted', startsOn: WED }]);
+    // The growth on Tuesday is its own allocation (D-22); it pushes B into the gap; C stays.
+    expect(moved(tue)).toEqual([
+      { id: null, kind: 'created', startsOn: TUE },
+      { id: B.id, kind: 'shifted', startsOn: WED },
+    ]);
   });
 
-  it('day scale: an hour per step both ways; shrinking pulls B back', () => {
+  it('day scale: an hour per step both ways; shrinking leaves B on its own day', () => {
     const steps = outcomes({ scale: 'day', kind: 'end' });
     const shorter = at(steps, -1);
     expect(shorter.estimateMinutes).toBe(7 * H);
     expect(shorter.end).toEqual({ date: MON, minute: 16 * H });
-    expect(moved(shorter)).toEqual([{ id: B.id, kind: 'shifted', startsOn: MON }]);
+    // B starts on Tuesday: a manual pull never crosses a day.
+    expect(moved(shorter)).toEqual([]);
     expect(at(steps, 1).estimateMinutes).toBe(9 * H);
     // The smallest is one hour; the largest ends Sunday's last working minute: Fri 17:00.
     expect(steps[0]?.estimateMinutes).toBe(H);

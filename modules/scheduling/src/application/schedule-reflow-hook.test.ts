@@ -111,7 +111,8 @@ describe('ScheduleReflowHook: public holidays (AC-07)', () => {
       hook.preview({ kind: 'holiday_added', holidayDate: HOLIDAY }),
     );
 
-    expect(preview).toEqual(Exit.succeed({ allocations: 2, people: 1 }));
+    // A, B and B's day part (B, stored over two days, is cut into one per day, D-22).
+    expect(preview).toEqual(Exit.succeed({ allocations: 3, people: 1 }));
     expect(fakes.effortAllocations()).toEqual(before);
     expect(fakes.locks()).toEqual([]);
     expect(stored(a)?.version).toBe(1);
@@ -125,7 +126,7 @@ describe('ScheduleReflowHook: public holidays (AC-07)', () => {
       hook.apply({ kind: 'holiday_added', holidayDate: HOLIDAY }, changer),
     );
 
-    expect(exit).toEqual(Exit.succeed({ allocations: 2, people: 1 }));
+    expect(exit).toEqual(Exit.succeed({ allocations: 3, people: 1 }));
     // Only people with work on or after the holiday are locked, in id order.
     expect(fakes.locks()).toEqual([ada.employeeId, alan.employeeId].sort());
     skip.date = HOLIDAY;
@@ -135,14 +136,21 @@ describe('ScheduleReflowHook: public holidays (AC-07)', () => {
       estimateMinutes: 10 * DAY,
       pieces: days('2026-10-26', '2026-11-09'),
     });
-    expect(stored(b)).toMatchObject({ version: 2, pieces: days('2026-11-10', '2026-11-11') });
+    // B is cut into one allocation per day (D-22): it keeps the 10th, a new part takes the 11th.
+    expect(stored(b)).toMatchObject({ version: 2, pieces: days('2026-11-10', '2026-11-10') });
+    const part = fakes
+      .effortAllocations()
+      .map((s) => s.allocation)
+      .find((x) => x.kind === 'work' && x.splitRoot === b.allocation.id);
+    expect(part).toMatchObject({ pieces: days('2026-11-11', '2026-11-11') });
     expect(stored(alanWork)?.version).toBe(1);
     expect(stored(graceWork)?.version).toBe(1);
     expect(
       fakes.termsHistory().map((h) => [h.allocationId, h.entry.changeKind, h.changedBy]),
     ).toEqual([
       [a.allocation.id, 'reflowed', changer],
-      [b.allocation.id, 'reflowed', changer],
+      [b.allocation.id, 'split', changer],
+      [part?.id, 'created', changer],
     ]);
   });
 
@@ -227,7 +235,8 @@ describe('ScheduleReflowHook: employee terms (AC-07, AC-08, D-17)', () => {
       ),
     );
 
-    expect(exit).toEqual(Exit.succeed({ allocations: 2, people: 1 }));
+    // A, B and B's new day part (D-22).
+    expect(exit).toEqual(Exit.succeed({ allocations: 3, people: 1 }));
     expect(fakes.locks()).toEqual([ada.employeeId]);
     expect(stored(a)).toMatchObject({
       startsOn: '2026-10-26',
@@ -235,8 +244,18 @@ describe('ScheduleReflowHook: employee terms (AC-07, AC-08, D-17)', () => {
       estimateMinutes: 10 * DAY,
       pieces: [...days('2026-10-26', '2026-10-27'), ...days('2026-10-28', '2026-11-06', 480)],
     });
-    expect(stored(b)?.pieces).toEqual(days('2026-11-09', '2026-11-10', 480));
-    expect(fakes.termsHistory().map((h) => h.entry.changeKind)).toEqual(['reflowed', 'reflowed']);
+    // B, stored over two days, is cut into one allocation per day (D-22).
+    expect(stored(b)?.pieces).toEqual(days('2026-11-09', '2026-11-09', 480));
+    const part = fakes
+      .effortAllocations()
+      .map((s) => s.allocation)
+      .find((x) => x.kind === 'work' && x.splitRoot === b.allocation.id);
+    expect(part).toMatchObject({ pieces: days('2026-11-10', '2026-11-10', 480) });
+    expect(fakes.termsHistory().map((h) => h.entry.changeKind)).toEqual([
+      'reflowed',
+      'split',
+      'created',
+    ]);
   });
 
   it('a new employment end trims the estimate at it and removes the work after it (`trimmed`, `removed`)', async () => {
@@ -271,13 +290,16 @@ describe('ScheduleReflowHook: employee terms (AC-07, AC-08, D-17)', () => {
       pieces: days('2026-10-26', '2026-11-04'),
     });
     expect(stored(b)).toBeUndefined();
-    expect(
-      fakes.termsHistory().map((h) => [h.allocationId, h.entry.changeKind, h.changedBy]),
-    ).toEqual([
-      [a.allocation.id, 'trimmed', changer],
-      [b.allocation.id, 'removed', changer],
-    ]);
-    expect(fakes.termsHistory()[0]?.entry.before).toMatchObject({ estimateMinutes: 10 * DAY });
+    const history = fakes.termsHistory();
+    expect(history.map((h) => [h.allocationId, h.entry.changeKind, h.changedBy]).sort()).toEqual(
+      [
+        [a.allocation.id, 'trimmed', changer],
+        [b.allocation.id, 'removed', changer],
+      ].sort(),
+    );
+    expect(history.find((h) => h.entry.changeKind === 'trimmed')?.entry.before).toMatchObject({
+      estimateMinutes: 10 * DAY,
+    });
   });
 
   it('an employment end before today trims from today only (D-08)', async () => {
@@ -316,6 +338,9 @@ describe('ScheduleReflowHook: employee terms (AC-07, AC-08, D-17)', () => {
       ),
     );
 
-    expect(exit).toEqual(Exit.succeed({ allocations: 0, people: 0 }));
+    // Nothing is trimmed; B, stored over two days, is cut into one allocation per day on this
+    // save in Ada's chain (D-22): B and its new part.
+    expect(exit).toEqual(Exit.succeed({ allocations: 2, people: 1 }));
+    expect(fakes.termsHistory().map((h) => h.entry.changeKind)).toEqual(['split', 'created']);
   });
 });

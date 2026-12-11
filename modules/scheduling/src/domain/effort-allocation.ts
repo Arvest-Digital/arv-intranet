@@ -85,8 +85,8 @@ export class WorkAllocation extends Schema.Class<WorkAllocation>('WorkAllocation
    */
   splitRoot: Schema.optionalWith(Schema.NullOr(AllocationId), { default: () => null }),
   /**
-   * Laid out by the clock (overtime D-01): its start day is open 00:00–24:00 (not on leave), every
-   * later day is the working window. False for ordinary work. Reflow keeps it on every relayout.
+   * Laid out by the clock (overtime D-01, D-09): in clock time on any day but leave, past 24:00 on
+   * from 00:00 of the next open day. False for ordinary work. Reflow keeps it on every relayout.
    */
   byClock: Schema.optionalWith(Schema.Boolean, { default: () => false }),
 }) {}
@@ -193,6 +193,11 @@ export interface AllocationWrite {
   /** This write changes days before today (D-09). */
   readonly touchesPast: boolean;
   readonly overflow: Overflow;
+  /**
+   * A later day of the operation's own allocation, cut off it by this save (D-22): part of the
+   * booking itself, not another allocation moved to make room. Left out otherwise.
+   */
+  readonly dayPart?: true;
 }
 
 /**
@@ -390,6 +395,9 @@ const writesOf = (
       ),
       touchesPast: r.touchesPast,
       overflow: r.overflow,
+      ...(ownId !== null && r.change === 'createdBySplit' && r.splitOf === ownId
+        ? { dayPart: true as const }
+        : {}),
     });
   }
   // Removed first, in time order: the operation's own is moved to the front below.

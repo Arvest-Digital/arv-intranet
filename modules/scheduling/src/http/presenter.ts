@@ -362,6 +362,7 @@ const moveDto =
       after: w.after === null ? null : spanOf(w.after),
       touchesPast: w.touchesPast,
       overflow: w.overflow,
+      ...(w.dayPart === true ? { dayPart: true } : {}),
     };
   };
 
