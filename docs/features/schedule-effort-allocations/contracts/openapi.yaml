@@ -696,6 +696,13 @@ components:
           oneOf: [{ $ref: "#/components/schemas/AllocationSpan" }, { type: "null" }]
         touchesPast: { type: boolean }
         overflow: { $ref: "#/components/schemas/AllocationOverflow" }
+        dayPart:
+          type: boolean
+          enum: [true]
+          description: >-
+            A later day of the allocation this save books or changes, cut off it into its own
+            allocation (schedule-effort-allocations D-22): part of the booking, not another
+            allocation moved to make room. Absent otherwise.
 
     # ── Writes ──
     AllocationTerms:

@@ -281,3 +281,7 @@ Two migrations, both additive, applied by `pnpm db:migrate` with the release tha
 | `0011_scheduling_split_root_backfill` (custom) | Sets `split_root` on every work allocation that history names as a split part (`allocation_history.split_of`), following `split_of` to the first allocation that was not split off. Touches nothing else; re-runnable (only rows with a null `split_root`). |
 
 No allocation is changed by the release: the next save in a person's chain joins their neighbouring parts (owner ruling 2026-12-09). Lineage the 12-month history purge already removed cannot be recovered: such parts never join. A Worker rollback to a version before T30 keeps working (it ignores both columns), but parts it splits get no `split_root` until the backfill is run again.
+
+## T32 — one allocation per day (D-22, AC-25; overtime D-08)
+
+No migration; the contract change is additive (`AllocationMove.dayPart`, base 0.10.0). Stored allocations that span several days stay as they are until the next save in that person's chain, which cuts them into one allocation per day (parts of one split, history `split` and `created` via split) — the same «on the next save» path T30 used for joins (owner ruling 2026-12-11). A cut moves no time, so it never asks for the past-change confirmation by itself. A Worker rollback to a version before T32 keeps working: it reads per-day parts as ordinary split parts, and its next save in a chain may join same-split neighbours across days again (D-20 as it was).

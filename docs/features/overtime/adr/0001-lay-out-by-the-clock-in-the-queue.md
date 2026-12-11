@@ -59,6 +59,14 @@ The owner ruled «Давай сделаем все задачи по умолч�
 
 Consequence: the «Negative» bullet on the midnight rule below no longer holds — nothing is refused at 24:00; a long by-clock booking reads Overtime on its start day and fills the following windows.
 
+### Amendment — D-08 (owner, 2026-12-11)
+
+The owner ruled «резать аллокации, если они вылазят за пределы дня» (BRIEF D-08; schedule-effort-allocations D-22). Option 2 and the D-07 layout stand: the start day runs by the clock to 24:00, later days are the working window. **Every later day is its own allocation**: the reflow cuts the layout into one split part per day, each keeping the mode. Two caps on the start day were tried the same day and dropped by the owner: the window's end (it broke the shifted day, AC-02) and a window's length, 9 h («лимит на 9 часов в день нам не подходит»).
+
+### Amendment — D-09 (owner, 2026-12-11)
+
+«Пусть новая часть создается с 00:00 следующего дня» (BRIEF D-09). A by-clock layout now runs in clock time throughout: past 24:00 it goes on from 00:00 of the next open day (leave and days outside the employment skipped), not over the next working window. In code: `layout` and `estimateUntil` take every later open day whole when the start day was open by the clock; `layAround` lays a by-clock entry out by the clock wherever it (re)starts; the gesture resize steps count every open day by the clock. Work already at 00:00 is pushed by the queue; a part of the same split there joins (D-20, same day); each day stays its own allocation (D-22).
+
 ## Consequences
 
 **Positive**

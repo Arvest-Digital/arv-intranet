@@ -597,6 +597,24 @@
       "estimate": "M",
       "stage": "S4",
       "status": "review"
+    },
+    {
+      "id": "T32",
+      "title": "One allocation per day: cut what runs past a day into split parts (D-22, AC-25; overtime D-08)",
+      "layer": "domain",
+      "deps": ["T31"],
+      "acs": ["AC-03", "AC-05", "AC-23", "AC-24", "AC-25"],
+      "dod": "Domain tests for the cut, same-day join and day-bound pull; property: one day per allocation. Existing domain, application, integration and e2e tests updated. `pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration && pnpm test:e2e` clean.",
+      "files_hint": [
+        "modules/scheduling/src/domain/layout.ts",
+        "modules/scheduling/src/domain/reflow.ts",
+        "modules/scheduling/src/domain/gesture-outcomes.ts",
+        "apps/api/test/integration/scheduling/",
+        "e2e/tests/scheduling/"
+      ],
+      "estimate": "L",
+      "stage": "S4",
+      "status": "in-progress"
     }
   ]
 }

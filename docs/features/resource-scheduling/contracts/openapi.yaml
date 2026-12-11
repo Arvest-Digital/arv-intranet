@@ -37,6 +37,11 @@
 # question 8, ruled (a), T07). That delta is now history; this file is the contract.
 #
 # Changelog (`info.version`):
+#   0.10.0 (2026-12-11) — schedule-effort-allocations D-22 (one allocation per day) and overtime
+#     D-08: `AllocationMove.dayPart` (optional, `true`) marks a later day a save cut off its own
+#     allocation into its own allocation, so clients count it as the booking, not as a move. The
+#     layout preview and gesture steps' `endsAt` / `estimateMinutes` cover those day parts.
+#     Additive.
 #   0.9.0 (2026-12-10) — overtime D-07 (owner ruling «Давай сделаем все задачи по умолчанию Any
 #     time»): `AllocationTerms.byClock` defaults to `true` on create (left out = by the clock;
 #     `false` books ordinary work), and `getLayoutPreview` for a create without `byClock` previews
@@ -92,7 +97,7 @@ openapi: 3.1.0
 
 info:
   title: Resource scheduling API
-  version: 0.9.0
+  version: 0.10.0
   description: |
     Planning who works on what lives in a spreadsheet and in tracker tickets, with no combined view
     per person, so the people who plan cannot answer «who is free in the next 2 weeks?» without a
@@ -2729,6 +2734,13 @@ components:
           oneOf: [{ $ref: "#/components/schemas/AllocationSpan" }, { type: "null" }]
         touchesPast: { type: boolean }
         overflow: { $ref: "#/components/schemas/AllocationOverflow" }
+        dayPart:
+          type: boolean
+          enum: [true]
+          description: >-
+            A later day of the allocation this save books or changes, cut off it into its own
+            allocation (schedule-effort-allocations D-22): part of the booking, not another
+            allocation moved to make room. Absent otherwise.
 
     AllocationTerms:
       x-stage: effort-allocations (replaces `AllocationCreate`)

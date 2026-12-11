@@ -36,6 +36,7 @@
 | [T29](./t29-remove-ended-past-start-legend.md) | After the rulings of 2026-12-04: Remove on ended allocations, a past start from a selection, no stale day-view legend items | S4 | ui | TBD lead | S | T28 | done |
 | [T30](./t30-join-split-parts.md) | Join split parts back when they become neighbours in the chain again (D-20, AC-23; finding S-6) | S4 | domain | TBD lead | L | T29 | review |
 | [T31](./t31-remove-split-as-whole.md) | Remove a split allocation as a whole: «All N parts» in the Remove dialog, with the past-change confirmation (D-21, AC-24; finding S-8) | S4 | app | TBD lead | M | T30 | review |
+| [T32](./t32-one-allocation-per-day.md) | One allocation per day: cut what runs past a day into split parts (D-22, AC-25; overtime D-08) | S4 | domain | TBD lead | L | T31 | in-progress |
 
 **Total:** 29 tasks, ~17 person-days (S1 backend core: ~7.25 · S2 UI: ~5 · S3 verify and release: ~1.25 · S4 release fixes from the owner rulings: ~3.5).
 
