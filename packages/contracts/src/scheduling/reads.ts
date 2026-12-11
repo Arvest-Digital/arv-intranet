@@ -523,6 +523,12 @@ export const AllocationMove = Schema.Struct({
   after: Schema.NullOr(AllocationSpan),
   touchesPast: Schema.Boolean,
   overflow: AllocationOverflow,
+  /**
+   * A later day of the allocation this save books or changes, cut off it into its own allocation
+   * (schedule-effort-allocations D-22): part of the booking, not another allocation moved. Absent
+   * otherwise.
+   */
+  dayPart: Schema.optional(Schema.Literal(true)),
 });
 export type AllocationMove = typeof AllocationMove.Type;
 export type AllocationMoveEncoded = typeof AllocationMove.Encoded;
