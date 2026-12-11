@@ -661,7 +661,7 @@ function FormBody({
         errors={errors.estimate}
         hint={
           values.byClock
-            ? '0.25h steps · laid out by the clock from the start; past 24:00 it goes on over the next working days'
+            ? '0.25h steps · laid out by the clock from the start; past 24:00 it goes on from 00:00 of the next day'
             : '0.25h steps · laid out over the person’s working hours'
         }
       >
@@ -1000,8 +1000,9 @@ function EndPreview({
 }
 
 /**
- * «Any time (outside working hours)» (overtime D-01, BRIEF «Form»): the estimate is laid out by the
- * clock from the start on its start day, so work may sit in the evening or on a weekend; a day over
+ * «Any time (outside working hours)» (overtime D-01, D-09, BRIEF «Form»): the estimate is laid out
+ * by the clock from the start, past 24:00 on from 00:00, so work may sit in the evening, the night
+ * or on a weekend; a day over
  * its working window then reads Overtime (D-04).
  */
 function ByClockField({

@@ -30,8 +30,10 @@ export type Instant = { readonly date: string; readonly minute: number };
 
 /**
  * Where an allocation lies, from its start to its (computed) end. `byClock`: laid out by the clock
- * (overtime D-01) — its start day open 00:00–24:00, later days the working window; a view draws
- * its start day so. A gesture keeps the mode (overtime BRIEF «Gestures»).
+ * (overtime D-01, D-09) — in clock time, past 24:00 on from 00:00 of the next day; a view draws
+ * it so. A saved
+ * allocation lies on one day (schedule-effort-allocations D-22); a gesture step may span several,
+ * its later days being the parts the save cuts off. A gesture keeps the mode (overtime BRIEF «Gestures»).
  */
 export type Span = {
   readonly startsAt: Instant;
@@ -484,8 +486,9 @@ export function previewOf(gesture: Gesture, outcome: GestureStepOutcome | null):
   }
   const refusal =
     outcome.refusal === null ? null : refusalText(outcome.refusal, gesture.projectName);
+  // The allocation's own later days (D-22) are in its end and estimate, not other allocations.
   const shifted = outcome.shifted
-    .filter((m) => m.allocationId !== gesture.allocationId)
+    .filter((m) => m.allocationId !== gesture.allocationId && m.dayPart !== true)
     .map(
       (m, i): PreviewShift => ({
         key: m.allocationId ?? `new-${i}`,

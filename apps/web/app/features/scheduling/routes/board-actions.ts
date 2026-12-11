@@ -1,4 +1,5 @@
 import {
+  type AllocationMove,
   type AllocationSaveResult,
   type AllocationTermsChange,
   ListedSplitParts,
@@ -49,21 +50,31 @@ const workInput = (form: FormData) => ({
   ...(form.has('byClock') ? { byClock: form.get('byClock') === 'true' } : {}),
 });
 
-/** What a work save answers the form: the computed end and every allocation it moved (D-02, D-04). */
-const savedWork = ({ allocation, shifted }: AllocationSaveResult): SavedWork | undefined =>
-  allocation.away
-    ? undefined
-    : {
-        span: {
-          startsOn: allocation.startsAt.date,
-          startsAtMinute: allocation.startsAt.minute,
-          endsOn: allocation.endsAt.date,
-          endsAtMinute: allocation.endsAt.minute,
-        },
-        estimateMinutes: allocation.estimateMinutes,
-        title: allocation.title,
-        shifted: shifted.map(moveValues),
-      };
+/** The minutes of a day part (D-22): one piece on one day, from its start to its end. */
+const dayPartMinutes = (move: AllocationMove): number =>
+  move.after === null ? 0 : move.after.endsAt.minute - move.after.startsAt.minute;
+
+/**
+ * What a work save answers the form: the computed end and every allocation it moved (D-02, D-04).
+ * The later days the save cut off the allocation (`dayPart`, D-22) are the booking itself: its end
+ * and estimate count them, and they are not listed as moved.
+ */
+const savedWork = ({ allocation, shifted }: AllocationSaveResult): SavedWork | undefined => {
+  if (allocation.away) return undefined;
+  const parts = shifted.filter((m) => m.dayPart === true);
+  const end = parts.at(-1)?.after?.endsAt ?? allocation.endsAt;
+  return {
+    span: {
+      startsOn: allocation.startsAt.date,
+      startsAtMinute: allocation.startsAt.minute,
+      endsOn: end.date,
+      endsAtMinute: end.minute,
+    },
+    estimateMinutes: parts.reduce((sum, m) => sum + dayPartMinutes(m), allocation.estimateMinutes),
+    title: allocation.title,
+    shifted: shifted.filter((m) => m.dayPart !== true).map(moveValues),
+  };
+};
 
 /**
  * Not a page. With `gesture` set it answers the gesture layer's one read at gesture start
@@ -186,7 +197,8 @@ async function layoutPreview(
       ok: true,
       endsOn: answer.value.endsAt.date,
       endsAtMinute: answer.value.endsAt.minute,
-      shifted: answer.value.shifted.map(moveValues),
+      // The booking's own later days (D-22) are in its end already, not other allocations.
+      shifted: answer.value.shifted.filter((m) => m.dayPart !== true).map(moveValues),
       touchesPast: answer.value.touchesPast,
     });
   }

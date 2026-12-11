@@ -132,6 +132,35 @@ describe('allocation action: create', () => {
     });
   });
 
+  it('counts the later days the save cut off it as the booking, not as moves (D-22)', async () => {
+    const tuesday = {
+      allocationId: '01933b8e-0000-7000-8000-000000000703',
+      kind: 'created',
+      project: ATLAS,
+      title: null,
+      before: null,
+      after: {
+        startsAt: { date: '2026-11-24', minute: 540 },
+        endsAt: { date: '2026-11-24', minute: 660 },
+      },
+      touchesPast: false,
+      overflow: { pastEmploymentEnd: false, pastProjectClose: false },
+      dayPart: true,
+    };
+    const api = fakeApi(() =>
+      json({ allocation: allocationBody(), shifted: [tuesday, cobaltShifted] }, 201),
+    );
+    const result = await submit(api, create);
+    expect(result).toMatchObject({
+      ok: true,
+      saved: {
+        span: { ...SAVED_SPAN, endsOn: '2026-11-24', endsAtMinute: 660 },
+        estimateMinutes: 360,
+        shifted: [cobaltShiftedValues],
+      },
+    });
+  });
+
   it('sends no title when it is left blank', async () => {
     const api = fakeApi(() => json(saved(), 201));
     await submit(api, create);

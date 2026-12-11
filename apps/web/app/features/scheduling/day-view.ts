@@ -176,20 +176,22 @@ const workingHoursOf = (cell: DayCell | undefined) => {
 type ClockTime = { readonly date: string; readonly start: number; readonly end: number };
 
 /**
- * The clock time a by-clock span takes on its start day (overtime D-01: the start day is open
- * 00:00–24:00, later days are the working window); none for ordinary work. A gesture widens the
- * cells with it, so an aimed evening on a day without by-clock work draws inside the cell.
+ * The clock time a by-clock span takes on each day it covers (overtime D-01, D-09: clock time,
+ * past 24:00 on from 00:00 of the next day); none for ordinary work. A gesture widens the cells
+ * with it, so an aimed evening or a night after it draws inside the cell.
  */
-const clockTimeOf = (span: Span): ClockTime[] =>
-  span.byClock === true
-    ? [
-        {
-          date: span.startsAt.date,
-          start: span.startsAt.minute,
-          end: span.endsAt.date === span.startsAt.date ? span.endsAt.minute : 1440,
-        },
-      ]
-    : [];
+const clockTimeOf = (span: Span): ClockTime[] => {
+  if (span.byClock !== true) return [];
+  const days: ClockTime[] = [];
+  for (let date = span.startsAt.date; date <= span.endsAt.date; date = addDays(date, 1)) {
+    days.push({
+      date,
+      start: date === span.startsAt.date ? span.startsAt.minute : 0,
+      end: date === span.endsAt.date ? span.endsAt.minute : 1440,
+    });
+  }
+  return days;
+};
 
 /**
  * Each day's cell span: its working window, widened to any piece booked by the clock that day

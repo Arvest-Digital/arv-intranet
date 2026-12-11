@@ -229,7 +229,9 @@ function DayBarRows<T>({
       <div
         key={itemKey(item)}
         data-place={`${place.start.toFixed(3)}+${place.span.toFixed(3)}`}
-        className="pointer-events-auto absolute top-1 h-6 px-0.5"
+        // At least 8px: a short bar (an hour in a widened cell) stays a visible stripe, not
+        // swallowed by its padding.
+        className="pointer-events-auto absolute top-1 h-6 min-w-2 px-0.5"
         style={{
           left: `${(place.start / days.length) * 100}%`,
           width: `${(place.span / days.length) * 100}%`,

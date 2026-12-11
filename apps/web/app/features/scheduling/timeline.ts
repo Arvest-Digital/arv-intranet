@@ -281,8 +281,8 @@ export const blockHours = (minutes: number) => String(Number((minutes / 60).toFi
  * minutes (`quarter`) over the one day shown. `track` measures the axis column at call time (it
  * follows scroll); null before layout. A span reaching into another day is drawn to the edge of
  * the person's working hours (`hours`), where its piece on this day starts or ends: work is laid
- * out over working time only (ADR-0001), except a span by the clock on its start day, open to
- * 24:00 (overtime D-01). Without working hours, to the axis edge. The grid's scale
+ * out over working time only (ADR-0001), except a span by the clock, which runs in clock time and
+ * past 24:00 goes on from 00:00 (overtime D-01, D-09). Without working hours, to the axis edge. The grid's scale
  * passes no `hours`; each row's bars take the row's own (open question 4, 2026-12-03).
  */
 export function timelineScale({
@@ -314,16 +314,19 @@ export function timelineScale({
       const t = track();
       if (!t || t.width <= 0) return null;
       const x = (minute: number) => t.left + ((minute - axis.startMinute) / length) * t.width;
+      const clock = span.byClock === true;
       const start =
         span.startsAt.date < date
-          ? dayStart
+          ? clock
+            ? axis.startMinute
+            : dayStart
           : span.startsAt.date > date
             ? axis.endMinute
             : clamp(span.startsAt.minute);
-      // By the clock its start day is open to 24:00 (overtime D-01): it runs to the axis end.
+      // By the clock it runs to 24:00 and on from 00:00 (overtime D-01, D-09): to the axis edges.
       const end =
         span.endsAt.date > date
-          ? span.byClock === true && span.startsAt.date === date
+          ? clock
             ? axis.endMinute
             : dayEnd
           : span.endsAt.date < date

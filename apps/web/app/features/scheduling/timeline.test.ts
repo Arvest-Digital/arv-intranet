@@ -258,24 +258,24 @@ describe('a person’s bar scales on the timeline (open questions 4 and 5, 2026-
 
 describe('by the clock on the timeline (overtime D-01, BRIEF «Form», AC-11)', () => {
   const hours = { startMinute: 540, endMinute: 1080 };
-  it('draws a by-clock span’s start day to 24:00, later days from the working window', () => {
+  it('draws a by-clock span to 24:00 and on from 00:00 the next day (overtime D-09)', () => {
     const axis = { startMinute: 0, endMinute: 1440 };
     const track = () => ({ left: 0, width: 1440 });
     const on = (date: string, minute: number) => ({ date, minute });
     const work = timelineScale({ date: TIMELINE_DAY, axis, track, hours });
-    // Pushed to 23:00 (AC-06): 23:00–24:00 today, on tomorrow from 09:00.
+    // Pushed to 23:00 (AC-06): 23:00–24:00 today, on tomorrow from 00:00.
     const pushed = { startsAt: on(TIMELINE_DAY, 1380), endsAt: on('2026-11-25', 660) };
     expect(work.extent({ ...pushed, byClock: true })).toEqual({ left: 1380, right: 1440 });
     // Ordinary work stops at the window's end.
     expect(work.extent(pushed)).toEqual({ left: 1380, right: 1080 });
-    // From yesterday by the clock: today is the window.
+    // From yesterday by the clock: today from 00:00.
     expect(
       work.extent({
         startsAt: on('2026-11-23', 1380),
-        endsAt: on(TIMELINE_DAY, 660),
+        endsAt: on(TIMELINE_DAY, 120),
         byClock: true,
       }),
-    ).toEqual({ left: 540, right: 660 });
+    ).toEqual({ left: 0, right: 120 });
   });
 });
 
