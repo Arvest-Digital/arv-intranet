@@ -166,22 +166,20 @@ const terms = (overrides: Partial<Parameters<typeof createWorkAllocation>[1]> = 
 // ─── create ──────────────────────────────────────────────────────────────────────────────────
 
 describe('createWorkAllocation (AC-01, AC-03, AC-04)', () => {
-  it('AC-01: Mon 10:00 + 20 h over 09:00–17:00 is laid out Mon 10–17, Tue 09–17, Wed 09–14, one allocation per day (D-22)', () => {
+  it('AC-01: Mon 10:00 + 20 h over 09:00–17:00 is laid out Mon 10–17, Tue 09–17, Wed 09–14', () => {
     const update = right(createWorkAllocation([], terms(), context()));
     expect(summary(update)).toEqual([
-      { id: aid(901), kind: 'created', estimate: 7, pieces: [piece(MON, '10:00', '17:00')] },
-      { id: aid(902), kind: 'created', estimate: 8, pieces: [piece(TUE, '09:00', '17:00')] },
-      { id: aid(903), kind: 'created', estimate: 5, pieces: [piece(WED, '09:00', '14:00')] },
+      {
+        id: aid(901),
+        kind: 'created',
+        estimate: 20,
+        pieces: [
+          piece(MON, '10:00', '17:00'),
+          piece(TUE, '09:00', '17:00'),
+          piece(WED, '09:00', '14:00'),
+        ],
+      },
     ]);
-    // The later days are parts of a split of the new allocation, with its project and title.
-    for (const id of [aid(902), aid(903)]) {
-      expect(writeOf(update, id).history.splitOf).toBe(aid(901));
-      expect(writeOf(update, id).after).toMatchObject({
-        splitRoot: aid(901),
-        projectId: projectX,
-        title: 'Checkout redesign',
-      });
-    }
     const created = update.allocation as WorkAllocation;
     expect(created).toMatchObject({
       id: aid(901),
@@ -190,13 +188,13 @@ describe('createWorkAllocation (AC-01, AC-03, AC-04)', () => {
       version: 1,
       startsOn: MON,
       startsAtMinute: 10 * H,
-      estimateMinutes: 7 * H,
+      estimateMinutes: 20 * H,
       title: 'Checkout redesign',
     });
     const write = writeOf(update, aid(901));
     expect(write.before).toBeNull();
     expect(write.history.before).toBeNull();
-    expect(write.history.after).toMatchObject({ kind: 'work', estimateMinutes: 7 * H });
+    expect(write.history.after).toMatchObject({ kind: 'work', estimateMinutes: 20 * H });
     expect(write.touchesPast).toBe(false);
     expect(update.touchesPast).toBe(false);
   });
@@ -214,11 +212,13 @@ describe('createWorkAllocation (AC-01, AC-03, AC-04)', () => {
     expect(summary(update)).toEqual([
       { id: aid(901), kind: 'created', estimate: 8, pieces: [piece(TUE, '09:00', '17:00')] },
       { id: aid(1), kind: 'split', estimate: 8, pieces: [piece(MON, '09:00', '17:00')] },
-      // A2 is cut into one allocation per day (D-22), both split off A.
-      { id: aid(902), kind: 'created', estimate: 8, pieces: [piece(WED, '09:00', '17:00')] },
-      { id: aid(903), kind: 'created', estimate: 4, pieces: [piece(THU, '09:00', '13:00')] },
+      {
+        id: aid(902),
+        kind: 'created',
+        estimate: 12,
+        pieces: [piece(WED, '09:00', '17:00'), piece(THU, '09:00', '13:00')],
+      },
     ]);
-    expect(writeOf(update, aid(903)).history.splitOf).toBe(aid(1));
     const a1 = writeOf(update, aid(1));
     expect(a1.after).toMatchObject({ version: 4, title: 'title 1' });
     expect(a1.before).toBe(a);
@@ -335,18 +335,11 @@ describe('createWorkAllocation (AC-01, AC-03, AC-04)', () => {
         context({ calendar: ending, projectCloseDates: new Map([[projectX, MON]]) }),
       ),
     );
-    // One allocation per day (D-22): each day's part carries its own flags.
-    expect(writeOf(update, aid(901)).overflow).toEqual({
-      pastEmploymentEnd: false,
-      pastProjectClose: false,
-    });
-    expect(writeOf(update, aid(902)).overflow).toEqual({
-      pastEmploymentEnd: false,
-      pastProjectClose: true,
-    });
-    const write = writeOf(update, aid(903));
+    const write = writeOf(update, aid(901));
     expect(write.overflow).toEqual({ pastEmploymentEnd: true, pastProjectClose: true });
-    expect(plain((write.after as WorkAllocation).pieces)).toEqual([piece(WED, '09:00', '14:00')]);
+    expect(plain((write.after as WorkAllocation).pieces)).toContainEqual(
+      piece(WED, '09:00', '14:00'),
+    );
   });
 
   it('refuses a project closed before today (AC-11) and a leave-type project', () => {
@@ -403,12 +396,19 @@ describe('changeWorkAllocation (AC-04, AC-05, AC-06, AC-10, AC-16)', () => {
     const update = right(
       changeWorkAllocation([a, b], a.id, 1, { estimateMinutes: 12 * H }, context()),
     );
-    // What runs past Monday is its own part (D-22); B pushed over Tuesday's end is cut too.
     expect(summary(update)).toEqual([
-      { id: aid(1), kind: 'changed', estimate: 8, pieces: [piece(MON, '09:00', '17:00')] },
-      { id: aid(901), kind: 'created', estimate: 4, pieces: [piece(TUE, '09:00', '13:00')] },
-      { id: aid(2), kind: 'split', estimate: 4, pieces: [piece(TUE, '13:00', '17:00')] },
-      { id: aid(902), kind: 'created', estimate: 4, pieces: [piece(WED, '09:00', '13:00')] },
+      {
+        id: aid(1),
+        kind: 'changed',
+        estimate: 12,
+        pieces: [piece(MON, '09:00', '17:00'), piece(TUE, '09:00', '13:00')],
+      },
+      {
+        id: aid(2),
+        kind: 'shifted',
+        estimate: 8,
+        pieces: [piece(TUE, '13:00', '17:00'), piece(WED, '09:00', '13:00')],
+      },
     ]);
   });
 
@@ -475,9 +475,7 @@ describe('changeWorkAllocation (AC-04, AC-05, AC-06, AC-10, AC-16)', () => {
     expect(update.writes.map((w) => [w.allocationId, w.history.changeKind, w.touchesPast])).toEqual(
       [
         [aid(1), 'changed', true],
-        [aid(901), 'created', true],
-        [aid(2), 'split', true],
-        [aid(902), 'created', true],
+        [aid(2), 'shifted', true],
       ],
     );
   });
@@ -609,10 +607,13 @@ describe('recalculateQueue (AC-07) and trimAt (AC-08)', () => {
     const after = calendar({ holidays: new Set([TUE]) });
     const update = right(recalculateQueue([a, b], before, MON, context({ calendar: after })));
     expect(update.allocation).toBeNull();
-    // A, moved over the holiday, is cut into one allocation per day (D-22).
     expect(summary(update)).toEqual([
-      { id: aid(1), kind: 'split', estimate: 8, pieces: [piece(MON, '09:00', '17:00')] },
-      { id: aid(901), kind: 'created', estimate: 8, pieces: [piece(WED, '09:00', '17:00')] },
+      {
+        id: aid(1),
+        kind: 'reflowed',
+        estimate: 16,
+        pieces: [piece(MON, '09:00', '17:00'), piece(WED, '09:00', '17:00')],
+      },
       { id: aid(2), kind: 'reflowed', estimate: 8, pieces: [piece(THU, '09:00', '17:00')] },
     ]);
     expect(update.touchesPast).toBe(false);

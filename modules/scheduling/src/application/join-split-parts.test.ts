@@ -16,6 +16,9 @@ import { makeSchedulingFakes, type SchedulingFakes } from './testing';
 
 const FULL_DAY = 9 * 60;
 const MON = '2026-11-02';
+const TUE = '2026-11-03';
+const WED = '2026-11-04';
+const THU = '2026-11-05';
 const FRI = '2026-11-06';
 const H = 60;
 
@@ -61,17 +64,10 @@ const create = (input: Partial<AllocationCreateInput> = {}) =>
 
 const stored = (id: AllocationId) => fakes.effortAllocation(id)?.allocation as WorkAllocation;
 
-/**
- * A (Mon 09:00 + 6 h, «Feature») split by X (1 h) at 11:00, all on Monday since parts join only
- * within a day (D-22): A1 09–11 → X 11–12 → A2 12–16.
- */
+/** A (Mon–Wed, «Feature») split by X on Tue: A1 Mon → X Tue → A2 Wed–Thu. */
 const split = async () => {
-  const a = right(await run(create({ estimateMinutes: 6 * H, title: 'Feature' })));
-  const x = right(
-    await run(
-      create({ projectId: beacon, startsOn: MON, startsAtMinute: 11 * H, estimateMinutes: H }),
-    ),
-  );
+  const a = right(await run(create({ estimateMinutes: 3 * FULL_DAY, title: 'Feature' })));
+  const x = right(await run(create({ projectId: beacon, startsOn: TUE })));
   const a2 = x.shifted.find((w) => w.before === null);
   if (a2 === undefined) throw new Error('the create did not split A');
   expect(a2.after).toMatchObject({ splitRoot: a.stored.allocation.id });
@@ -108,8 +104,8 @@ describe('join split parts in the saves (D-20, AC-23)', () => {
       title: 'Feature',
       startsOn: MON,
       startsAtMinute: 9 * H,
-      estimateMinutes: 6 * H,
-      pieces: [day(MON, 9 * H, 15 * H)],
+      estimateMinutes: 3 * FULL_DAY,
+      pieces: [day(MON), day(TUE), day(WED)],
     });
     expect(fakes.effortAllocation(a2 as AllocationId)).toBeUndefined();
     // Every save of the person ran under their lock.
@@ -118,8 +114,8 @@ describe('join split parts in the saves (D-20, AC-23)', () => {
     const history = fakes.termsHistory();
     expect(history.filter((h) => h.allocationId === a1).at(-1)?.entry).toMatchObject({
       changeKind: 'joined',
-      before: { estimateMinutes: 2 * H },
-      after: { estimateMinutes: 6 * H },
+      before: { estimateMinutes: FULL_DAY },
+      after: { estimateMinutes: 3 * FULL_DAY },
       joinedInto: null,
     });
     expect(history.filter((h) => h.allocationId === a2).at(-1)?.entry).toMatchObject({
@@ -140,8 +136,8 @@ describe('join split parts in the saves (D-20, AC-23)', () => {
     expect(kept.at(-1)).toMatchObject({
       changeKind: 'joined',
       joinedInto: null,
-      beforeSpan: { estimateMinutes: 2 * H },
-      afterSpan: { estimateMinutes: 6 * H, title: 'Feature' },
+      beforeSpan: { estimateMinutes: FULL_DAY },
+      afterSpan: { estimateMinutes: 3 * FULL_DAY, title: 'Feature' },
     });
     const gone = right(await run(getAllocationHistory(a2 as AllocationId)));
     expect(gone.map((e) => e.changeKind)).toEqual(['created', 'removed']);
@@ -152,26 +148,26 @@ describe('join split parts in the saves (D-20, AC-23)', () => {
   it('a later part moved by hand next to its sibling joins it: the save answers the kept part', async () => {
     const { a1, x, a2 } = await split();
     const later = stored(a2 as AllocationId);
-    // A2 dropped at X's start, Mon 11:00: it goes in before X, right behind A1.
+    // A2 dropped at X's start, Tue 09:00: it goes in before X, right behind A1.
     const saved = right(
       await run(
         changeAllocation(later.id, {
           version: later.version,
-          startsOn: MON,
-          startsAtMinute: 11 * H,
+          startsOn: TUE,
+          startsAtMinute: 9 * H,
         }),
       ),
     );
     expect(saved.stored.allocation).toMatchObject({
       id: a1,
-      estimateMinutes: 6 * H,
-      pieces: [day(MON, 9 * H, 15 * H)],
+      estimateMinutes: 3 * FULL_DAY,
+      pieces: [day(MON), day(TUE), day(WED)],
     });
     expect(saved.shifted.map((w) => [w.allocationId, w.history.changeKind])).toEqual([
       [a2, 'removed'],
       [x.id, 'shifted'],
     ]);
-    expect(stored(x.id)).toMatchObject({ startsOn: MON, pieces: [day(MON, 15 * H, 16 * H)] });
+    expect(stored(x.id)).toMatchObject({ startsOn: THU });
   });
 });
 
@@ -188,8 +184,8 @@ describe('previews show the join (D-20, AC-23)', () => {
     ]);
     const grown = friday?.shifted[0]?.after as WorkAllocation;
     expect(grown).toMatchObject({
-      estimateMinutes: 6 * H,
-      pieces: [day(MON, 9 * H, 15 * H)],
+      estimateMinutes: 3 * FULL_DAY,
+      pieces: [day(MON), day(TUE), day(WED)],
     });
     expect(friday?.shifted[1]?.history.joinedInto).toBe(a1);
     // Nothing was saved.
@@ -200,18 +196,18 @@ describe('previews show the join (D-20, AC-23)', () => {
     const { a1, x, a2 } = await split();
     const later = stored(a2 as AllocationId);
     const table = right(
-      await run(getGestureOutcomes(later.id, { kind: 'move', scale: 'day', from: MON, weeks: 1 })),
+      await run(getGestureOutcomes(later.id, { kind: 'move', scale: 'week', from: MON, weeks: 1 })),
     );
-    const atX = table.positions.find((p) => p.start.date === MON && p.start.minute === 11 * H);
+    const tuesday = table.positions.find((p) => p.start.date === TUE);
     // The step keeps the aimed start (the drop sends it); the part goes, so it has no estimate.
-    expect(atX).toMatchObject({ start: { date: MON, minute: 11 * H }, estimateMinutes: null });
-    expect(atX?.shifted.map((w) => [w.allocationId, w.history.changeKind])).toEqual([
+    expect(tuesday).toMatchObject({ start: { date: TUE, minute: 9 * H }, estimateMinutes: null });
+    expect(tuesday?.shifted.map((w) => [w.allocationId, w.history.changeKind])).toEqual([
       [a1, 'joined'],
       [x.id, 'shifted'],
     ]);
-    expect(atX?.shifted[0]?.after).toMatchObject({
-      estimateMinutes: 6 * H,
-      pieces: [day(MON, 9 * H, 15 * H)],
+    expect(tuesday?.shifted[0]?.after).toMatchObject({
+      estimateMinutes: 3 * FULL_DAY,
+      pieces: [day(MON), day(TUE), day(WED)],
     });
   });
 
@@ -223,7 +219,7 @@ describe('previews show the join (D-20, AC-23)', () => {
           allocationId: x.id,
           startsOn: FRI,
           startsAtMinute: 9 * H,
-          estimateMinutes: H,
+          estimateMinutes: FULL_DAY,
         }),
       ),
     );
@@ -239,16 +235,16 @@ describe('previews show the join (D-20, AC-23)', () => {
       await run(
         previewLayout({
           allocationId: a2 as AllocationId,
-          startsOn: MON,
-          startsAtMinute: 11 * H,
-          estimateMinutes: 4 * H,
+          startsOn: TUE,
+          startsAtMinute: 9 * H,
+          estimateMinutes: 2 * FULL_DAY,
         }),
       ),
     );
     expect(preview).toMatchObject({
       start: { date: MON, minute: 9 * H },
-      end: { date: MON, minute: 15 * H },
-      estimateMinutes: 6 * H,
+      end: { date: WED, minute: 18 * H },
+      estimateMinutes: 3 * FULL_DAY,
     });
     expect(preview.shifted.map((w) => [w.allocationId, w.history.changeKind])).toEqual([
       [a2, 'removed'],

@@ -362,7 +362,6 @@ const moveDto =
       after: w.after === null ? null : spanOf(w.after),
       touchesPast: w.touchesPast,
       overflow: w.overflow,
-      ...(w.dayPart === true ? { dayPart: true } : {}),
     };
   };
 
@@ -605,6 +604,11 @@ const termsRuleAnswer = (
     return {
       code: SchedulingErrorCodes.invalidAllocation,
       message: 'Work cannot be booked on a leave-type project; book it as leave',
+    };
+  if (has('detach_day_not_in_booking'))
+    return {
+      code: SchedulingErrorCodes.invalidAllocation,
+      message: 'Only a day of a booking that runs over several days can be detached',
     };
   if (has('end_date_on_work'))
     return {

@@ -31,6 +31,8 @@ export interface GestureOutcomesQuery {
   readonly scale: Scale;
   readonly from?: IsoDate;
   readonly weeks?: number;
+  /** `detach` only: the day to detach (planner-tracker D-03). */
+  readonly date?: IsoDate;
 }
 
 /** The outcome table of one gesture (contract `GestureStepTable`). */
@@ -131,6 +133,7 @@ export const getGestureOutcomes = (id: AllocationId, query: GestureOutcomesQuery
         scale: query.scale,
         window,
         ctx: queue.context(),
+        ...(query.date === undefined ? {} : { detachDay: query.date }),
       });
     } else {
       const project = queue.projects.get(current.projectId);

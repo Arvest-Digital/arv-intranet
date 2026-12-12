@@ -58,6 +58,8 @@ export const AllocationTermsRule = Schema.Literal(
   'work_on_leave_project',
   // T08: an end date sent for work, whose end is computed (the change body takes it for leave)
   'end_date_on_work',
+  // planner-tracker D-03: the day to detach is not one of the allocation's days, or its only one
+  'detach_day_not_in_booking',
 );
 export type AllocationTermsRule = typeof AllocationTermsRule.Type;
 

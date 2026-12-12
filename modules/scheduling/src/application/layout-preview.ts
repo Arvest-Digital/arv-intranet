@@ -139,10 +139,14 @@ const previewOf = (
       start: { date: '' as IsoDate, minute: 0 },
       end: { date: '' as IsoDate, minute: 0 },
     });
+    // The kept part's whole estimate, as the save answers it: `stepOf` leaves out siblings joined
+    // into the step's own allocation, and here the joined sibling is the previewed one.
+    const keptAfter = update.writes.find((w) => w.allocationId === joinedInto)?.after;
     return {
       start: kept.start,
       end: kept.end,
-      estimateMinutes: kept.estimateMinutes,
+      estimateMinutes:
+        keptAfter?.kind === 'work' ? keptAfter.estimateMinutes : kept.estimateMinutes,
       shifted: kept.shifted,
       touchesPast: kept.touchesPast,
       overflow: kept.overflow,

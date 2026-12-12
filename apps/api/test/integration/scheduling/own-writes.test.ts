@@ -242,9 +242,8 @@ describe('an employee writes their own work (AC-01, AC-02, AC-05, AC-09)', () =>
       version: 2,
       lastChangedBy: { id: s.owner.id },
     });
-    // B, pushed to Tue 13:00, is cut at its day's end (D-22): its last 4 h a new part Wednesday.
-    expect(saved.shifted.map((m) => m.kind)).toEqual(['split', 'created']);
-    expect(saved.shifted[0]!.allocationId).toBe(b.id);
+    // B, pushed to Tue 13:00, runs on into Wednesday as one allocation (planner-tracker D-01).
+    expect(saved.shifted.map((m) => [m.allocationId, m.kind])).toEqual([[b.id, 'shifted']]);
     expect(await read(s, annsWork.id)).toMatchObject({ version: 1 });
 
     // Their own allocation's history, read as them, names them as the changer (AC-09).

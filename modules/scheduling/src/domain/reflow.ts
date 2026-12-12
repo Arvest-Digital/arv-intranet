@@ -17,8 +17,9 @@ import { freeSpans } from './working-hours';
  *   stops the ripple, so a gap absorbs growth first.
  * - **Pull** (shrink, remove, a freed working day): each allocation contiguous with the previous
  *   one's old end follows its new end; the first one after a gap stops the ripple. A manual pull
- *   (shrink, remove, a move away) never crosses a day (D-22): an allocation that starts on a later
- *   day than the previous one's old end stays put. An event (`recalculate`) pulls as before.
+ *   (shrink, remove, a move away) never crosses a day (schedule-effort-allocations D-22, kept until
+ *   planner-tracker stage 2): an allocation that starts on a later day than the previous one's old
+ *   end stays put. An event (`recalculate`) pulls as before.
  * - **Move** changes only the start (AC-09): the allocation leaves its old place without a pull (its
  *   old slot stays free) and is inserted at the new start, splitting what it lands inside (D-06)
  *   and pushing the chain behind it.
@@ -38,14 +39,12 @@ import { freeSpans } from './working-hours';
  *   project and title; the later one goes (`joined`). Repeated along the queue, so a double split
  *   joins transitively. Fixed blocks never join. Under a floor (`recalculate`), a part with a
  *   piece before the floor is never joined away: events never rewrite the past. Only parts that
- *   touch join (D-22, owner 2026-12-11): the earlier one ends exactly where the later one starts,
- *   so a part later on the same day stays where it is until the earlier one grows into it.
- * - **One day each** (D-22, AC-25): last of all, every allocation that is not a fixed block and has
- *   pieces on more than one day is cut into one allocation per day: the first keeps its id and
- *   start, every later day becomes a `createdBySplit` part (same project, title and mode) starting
- *   at its piece. A cut moves no time, so the parts touch the past only as far as the allocation
- *   they come from did. Under a floor (`recalculate`) an allocation with a piece before it is not
- *   cut: events never rewrite the past.
+ *   touch join (planner-tracker D-02): no free time lies between them in the later part's own
+ *   time (clock or working), so 24:00 touches 00:00 of the next day and a night or weekend lies
+ *   between ordinary parts; time another allocation held before the save and left counts as not
+ *   free (S-6). A part with free time before it stays until the earlier one grows into it.
+ * - **One booking** (planner-tracker D-01): an allocation keeps every day piece its layout gives
+ *   it, past midnight and onto later days; only a fixed block or a split cuts it.
  * - **By the clock** (overtime BRIEF D-01–D-03, defaults; AC-05–AC-09): an allocation carries its
  *   layout mode (`byClock`), and every layout of it uses its own mode: laid out afresh from a start
  *   (insert, move, push, pull, a split's later part, an event) or grown or joined from its own end,
@@ -90,6 +89,19 @@ export type NewAllocation = Omit<QueuedAllocation, 'pieces' | 'splitRoot'>;
 export type ReflowOperation =
   | { readonly kind: 'insert'; readonly allocation: NewAllocation }
   | { readonly kind: 'move'; readonly id: string; readonly start: Instant }
+  /**
+   * Detaches the piece of `id` on `date` (planner-tracker D-03, AC-08) and inserts it at `start`
+   * like a move: it splits what it lands inside and pushes what follows. The pieces before `date`
+   * stay with `id`; those after it become a new part of the split where they are. When `date` is
+   * the first day, the detached piece keeps the id instead. `id` must have a piece on `date` and
+   * pieces on more than one day (the aggregate checks it).
+   */
+  | {
+      readonly kind: 'detach';
+      readonly id: string;
+      readonly date: IsoDate;
+      readonly start: Instant;
+    }
   | { readonly kind: 'resizeEnd'; readonly id: string; readonly estimateMinutes: number }
   /**
    * Lays `id` out again from its start with its own mode and estimate, as the queue holds them
@@ -252,11 +264,6 @@ interface Entry {
    * check compares the time they covered rather than one part's pieces.
    */
   readonly joinedFrom?: ReadonlyArray<DayPiece> | undefined;
-  /**
-   * A day part of a cut (D-22): whether the allocation it was cut from touches the past. A cut
-   * moves no time, so every part answers that, not its own pieces.
-   */
-  readonly cutTouchesPast?: boolean | undefined;
 }
 
 const firstStart = (e: Pick<Entry, 'start' | 'pieces'>): Instant => {
@@ -624,6 +631,54 @@ const insertAt = (
   return out;
 };
 
+const detach = (
+  tl: Timeline,
+  entries: ReadonlyArray<Entry>,
+  index: number,
+  date: IsoDate,
+  start: Instant,
+  ctx: ReflowContext,
+): Entry[] => {
+  const x = entries[index] as Entry;
+  const day = x.pieces.filter((p) => p.date === date);
+  if (day.length === 0 || x.pieces.length < 2) {
+    throw new RangeError(`allocation ${x.id} has no other day to keep besides ${date}`);
+  }
+  const head = x.pieces.filter((p) => p.date < date);
+  const tail = x.pieces.filter((p) => p.date > date);
+  const splitOf = x.splitOf ?? x.id;
+  const part = (pieces: ReadonlyArray<DayPiece>): Entry => ({
+    ...x,
+    id: ctx.newId(),
+    start: firstStart({ start: x.start, pieces }),
+    pieces,
+    estimateMinutes: minutesOf(pieces),
+    change: 'createdBySplit',
+    splitOf,
+    splitRoot: rootOf(x),
+    stored: null,
+    joinedFrom: undefined,
+  });
+  const unplaced = Math.max(0, x.estimateMinutes - minutesOf(x.pieces));
+  const kept: Entry[] = [];
+  let detached: Entry;
+  if (head.length > 0) {
+    kept.push({ ...x, pieces: head, estimateMinutes: minutesOf(head), change: 'split' });
+    detached = { ...part([]), start, estimateMinutes: minutesOf(day) };
+  } else {
+    // The first day: the detached piece keeps the id, like a move of that day alone.
+    detached = { ...x, start, pieces: [], estimateMinutes: minutesOf(day), change: 'edited' };
+  }
+  if (tail.length > 0) {
+    const t = part(tail);
+    kept.push({ ...t, estimateMinutes: t.estimateMinutes + unplaced });
+  } else detached = { ...detached, estimateMinutes: detached.estimateMinutes + unplaced };
+  const rest = [...entries.slice(0, index), ...kept, ...entries.slice(index + 1)].sort((a, b) =>
+    cmp(firstStart(a), firstStart(b)),
+  );
+  return insertAt(tl, rest, detached, ctx);
+};
+
 const resizeEnd = (
   tl: Timeline,
   entries: ReadonlyArray<Entry>,
@@ -772,12 +827,10 @@ const covered = (pieces: ReadonlyArray<DayPiece>): DayPiece[] => {
 };
 
 /**
- * `prev` taking `next` (D-20): `next`'s estimate laid out from `prev`'s end (from the floor when
- * that end lies before it), so the joined allocation runs from `prev`'s start through any gap
- * between them. Only fixed blocks could cut it; none lie between neighbours, so normally one entry.
- * One day each (D-22): `prev` keeps only what lands on its own last day; what runs past it stays
- * with `next` (same id, from the next day it has time on), and `whole` is false: `next` is not
- * joined away.
+ * `prev` taking `next` (D-20, planner-tracker D-02): `next`'s estimate laid out from `prev`'s end
+ * (from the floor when that end lies before it), so the joined allocation runs from `prev`'s start
+ * over every day it reaches. Only fixed blocks could cut it; none lie between neighbours, so
+ * normally one entry.
  */
 const joinPair = (
   tl: Timeline,
@@ -785,7 +838,7 @@ const joinPair = (
   next: Entry,
   floor: Instant | null,
   ctx: ReflowContext,
-): { readonly entries: Entry[]; readonly whole: boolean } => {
+): Entry[] => {
   const end = lastEnd(prev);
   const from = floor !== null ? later(end, floor) : end;
   const prevUnplaced = Math.max(0, prev.estimateMinutes - minutesOf(prev.pieces));
@@ -797,39 +850,12 @@ const joinPair = (
     ctx,
     { pieces: prev.pieces, start: prev.start },
   );
-  if (kept === undefined) return { entries: [], whole: true };
-  // One day each (D-22): `prev` takes only what lands on its own last day; the rest stays with
-  // `next`, which keeps its id and starts on the next day it has time on.
-  const day = end.date;
-  const onDay = kept.pieces.filter((p) => p.date <= day);
-  const after = kept.pieces.filter((p) => p.date > day);
-  const prevStored = prev.joinedFrom ?? prev.stored?.pieces ?? [];
-  if (after.length === 0) {
-    const joinedFrom = [...prevStored, ...(next.stored?.pieces ?? [])];
-    return {
-      entries: [
-        { ...kept, estimateMinutes: kept.estimateMinutes + prevUnplaced, joinedFrom },
-        ...rest,
-      ],
-      whole: true,
-    };
-  }
-  const onDayMinutes = minutesOf(onDay);
-  const joinedFrom = [...prevStored, ...(next.stored?.pieces ?? []).filter((p) => p.date <= day)];
-  const keptDay: Entry = {
-    ...kept,
-    pieces: onDay,
-    estimateMinutes: onDayMinutes + prevUnplaced,
-    joinedFrom,
-  };
-  const left: Entry = {
-    ...next,
-    start: firstStart({ start: next.start, pieces: after }),
-    pieces: after,
-    estimateMinutes: kept.estimateMinutes - onDayMinutes,
-    change: next.stored !== null && next.change === 'unchanged' ? 'shifted' : next.change,
-  };
-  return { entries: [keptDay, left, ...rest], whole: false };
+  if (kept === undefined) return [];
+  const joinedFrom = [
+    ...(prev.joinedFrom ?? prev.stored?.pieces ?? []),
+    ...(next.stored?.pieces ?? []),
+  ];
+  return [{ ...kept, estimateMinutes: kept.estimateMinutes + prevUnplaced, joinedFrom }, ...rest];
 };
 
 /**
@@ -844,16 +870,16 @@ const joinNeighbours = (
   before: ReadonlyArray<QueuedAllocation>,
 ): { readonly entries: Entry[]; readonly joined: Array<{ id: string; into: string }> } => {
   /**
-   * Whether `prev` and `next` meet (D-20 as amended 2026-12-11): on one day, and either touching
-   * or with only time between them that another allocation held before this save and left (a
-   * removed or moved one, S-6). Time free before the save keeps them apart, and so does a part's
-   * own old place (a part dragged away from its sibling stays where it was dropped).
+   * Whether `prev` and `next` meet (planner-tracker D-02): no free time between them in `next`'s
+   * own time (clock or working), across midnight and days, with time another allocation held
+   * before this save and left (a removed or moved one, S-6) counted as not free. Time free before
+   * the save keeps them apart, and so does a part's own old place (a part dragged away from its
+   * sibling stays where it was dropped).
    */
   const meet = (prev: Entry, next: Entry): boolean => {
     const end = lastEnd(prev);
     const start = firstStart(next);
-    if (end.date !== start.date) return false;
-    if (cmp(end, start) === 0) return true;
+    if (cmp(end, start) >= 0) return true;
     const vacated = before
       .filter((q) => q.id !== prev.id && q.id !== next.id)
       .flatMap((q) => q.pieces);
@@ -885,70 +911,16 @@ const joinNeighbours = (
       continue;
     }
     out.pop();
-    const pair = joinPair(tl, prev, e, floor, ctx);
-    out.push(...pair.entries);
-    if (pair.whole && e.stored !== null) joined.push({ id: e.id, into: prev.id });
+    out.push(...joinPair(tl, prev, e, floor, ctx));
+    if (e.stored !== null) joined.push({ id: e.id, into: prev.id });
   }
   return { entries: out, joined };
 };
 
 // ---------------------------------------------------------------------------------------------
-// One day each (D-22, AC-25)
-
-/**
- * Cuts every allocation with pieces on more than one day into one allocation per day (D-22). The
- * first keeps its id and start; any estimate no working time took stays with the last part. Fixed
- * blocks are never cut, nor, under a floor, an allocation with a piece before it.
- */
-const cutIntoDays = (
-  entries: ReadonlyArray<Entry>,
-  floor: Instant | null,
-  ctx: ReflowContext,
-): Entry[] =>
-  entries.flatMap((e): Entry[] => {
-    if (e.fixed || e.pieces.length < 2) return [e];
-    if (floor !== null && e.pieces.some((p) => p.date < floor.date)) return [e];
-    const unplaced = Math.max(0, e.estimateMinutes - minutesOf(e.pieces));
-    const past = touchesPast(e, ctx.today);
-    const last = e.pieces.length - 1;
-    const minutesOfPiece = (p: DayPiece, i: number) =>
-      p.endsAtMinute - p.startsAtMinute + (i === last ? unplaced : 0);
-    const [head, ...rest] = e.pieces as [DayPiece, ...DayPiece[]];
-    const own: Entry = {
-      ...e,
-      pieces: [head],
-      estimateMinutes: minutesOfPiece(head, 0),
-      change:
-        e.change === 'inserted' ||
-        e.change === 'edited' ||
-        e.change === 'createdBySplit' ||
-        e.change === 'joined'
-          ? e.change
-          : 'split',
-      cutTouchesPast: past,
-    };
-    const splitOf = e.splitOf ?? e.id;
-    const parts: Entry[] = rest.map((p, i) => ({
-      ...e,
-      id: ctx.newId(),
-      start: { date: p.date, minute: p.startsAtMinute },
-      pieces: [p],
-      estimateMinutes: minutesOfPiece(p, i + 1),
-      change: 'createdBySplit',
-      splitOf,
-      splitRoot: rootOf(e),
-      stored: null,
-      joinedFrom: undefined,
-      cutTouchesPast: past,
-    }));
-    return [own, ...parts];
-  });
-
-// ---------------------------------------------------------------------------------------------
 // Report
 
 const touchesPast = (e: Entry, today: IsoDate): boolean => {
-  if (e.cutTouchesPast !== undefined) return e.cutTouchesPast;
   if (e.change === 'unchanged') return false;
   const pastOf = (pieces: ReadonlyArray<DayPiece>) => pieces.filter((p) => p.date < today);
   const s = e.stored;
@@ -992,7 +964,11 @@ const report = (e: Entry, ctx: ReflowContext): ReflowedAllocation => {
 };
 
 const targetOf = (op: ReflowOperation): string | null =>
-  op.kind === 'move' || op.kind === 'resizeEnd' || op.kind === 'relayout' || op.kind === 'remove'
+  op.kind === 'move' ||
+  op.kind === 'detach' ||
+  op.kind === 'resizeEnd' ||
+  op.kind === 'relayout' ||
+  op.kind === 'remove'
     ? op.id
     : null;
 
@@ -1048,6 +1024,9 @@ export const reflow = (
       next = insertAt(tl, [...entries.slice(0, index), ...entries.slice(index + 1)], moved, ctx);
       break;
     }
+    case 'detach':
+      next = detach(tl, entries, index, operation.date, operation.start, ctx);
+      break;
     case 'resizeEnd':
       next = resizeEnd(tl, entries, index, operation.estimateMinutes, ctx);
       break;
@@ -1092,7 +1071,7 @@ export const reflow = (
     ctx,
     queue,
   );
-  const result = cutIntoDays(after.entries, floor, ctx).map((e) => report(e, ctx));
+  const result = after.entries.map((e) => report(e, ctx));
   // A part that went in a join touches the past as far as the join does.
   const joined = after.joined.map((j) => ({
     ...j,

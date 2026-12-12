@@ -256,38 +256,27 @@ describe('POST /scheduling/allocations by the clock (overtime AC-01–AC-04)', (
     const late = await create(s, { startsAtMinute: 22 * H, estimateMinutes: 3 * H, byClock: true });
     expect(late.status, await late.clone().text()).toBe(201);
     const saved = await body(AllocationSaveResult, late);
-    // Tuesday's hour is its own allocation (schedule-effort-allocations D-22).
+    // One allocation with Tuesday's hour as its second piece (planner-tracker D-01, AC-01).
     expect(saved.allocation).toMatchObject({
       byClock: true,
-      pieces: [piece(MON, 22 * H, 24 * H)],
+      estimateMinutes: 3 * H,
+      endsAt: { date: TUE, minute: 1 * H },
+      pieces: [piece(MON, 22 * H, 24 * H), piece(TUE, 0, 1 * H)],
     });
-    expect(saved.shifted).toMatchObject([
-      {
-        kind: 'created',
-        byClock: true,
-        after: { startsAt: { date: TUE, minute: 0 }, endsAt: { date: TUE, minute: 1 * H } },
-      },
-    ]);
+    expect(saved.shifted).toEqual([]);
   });
 
-  it('books Mon 09:00 + 20 h by the clock to 24:00, and Tuesday from 00:00 as its own allocation (D-09, D-22)', async () => {
+  it('books Mon 09:00 + 20 h by the clock to 24:00 and on from Tuesday 00:00, one allocation (D-09, planner-tracker D-01)', async () => {
     const s = await setup();
     const res = await create(s, { estimateMinutes: 20 * H, byClock: true });
     expect(res.status, await res.clone().text()).toBe(201);
     const saved = await body(AllocationSaveResult, res);
     expect(saved.allocation).toMatchObject({
-      endsAt: { date: MON, minute: 24 * H },
-      estimateMinutes: 15 * H,
-      pieces: [piece(MON, 9 * H, 24 * H)],
+      endsAt: { date: TUE, minute: 5 * H },
+      estimateMinutes: 20 * H,
+      pieces: [piece(MON, 9 * H, 24 * H), piece(TUE, 0, 5 * H)],
     });
-    expect(saved.shifted.map((m) => [m.kind, m.byClock, m.dayPart, m.after])).toEqual([
-      [
-        'created',
-        true,
-        true,
-        { startsAt: { date: TUE, minute: 0 }, endsAt: { date: TUE, minute: 5 * H } },
-      ],
-    ]);
+    expect(saved.shifted).toEqual([]);
   });
 
   it('books and previews a create without byClock by the clock (D-07)', async () => {
@@ -327,14 +316,13 @@ describe('PATCH /scheduling/allocations/:id by the clock (overtime AC-05, D-01)'
     });
     expect(res.status, await res.clone().text()).toBe(200);
     const { allocation, shifted } = await body(AllocationSaveResult, res);
-    // A's tenth hour is its own allocation on Tuesday (D-22).
-    expect(allocation).toMatchObject({ endsAt: { date: MON, minute: 18 * H } });
-    expect(shifted.map((m) => [m.kind, m.byClock, m.after?.startsAt])).toEqual([
-      ['created', undefined, { date: TUE, minute: 9 * H }],
-      ['shifted', true, { date: TUE, minute: 10 * H }],
-      ['shifted', undefined, { date: TUE, minute: 13 * H }],
+    // A's tenth hour is its Tuesday piece (planner-tracker D-01).
+    expect(allocation).toMatchObject({ endsAt: { date: TUE, minute: 10 * H } });
+    expect(shifted.map((m) => [m.allocationId, m.kind, m.byClock, m.after?.startsAt])).toEqual([
+      [o.id, 'shifted', true, { date: TUE, minute: 10 * H }],
+      [b.id, 'shifted', undefined, { date: TUE, minute: 13 * H }],
     ]);
-    expect(shifted.slice(1).map((m) => m.allocationId)).toEqual([o.id, b.id]);
+    expect(shifted.some((m) => m.dayPart !== undefined)).toBe(false);
     expect(await read(s, o.id)).toMatchObject({
       byClock: true,
       pieces: [piece(TUE, 10 * H, 13 * H)],
@@ -395,18 +383,13 @@ describe('own schedule by the clock (overtime AC-12)', () => {
       startsAtMinute: 23 * H,
     });
     expect(late.status, await late.clone().text()).toBe(200);
-    // Wednesday's hours are their own allocation (schedule-effort-allocations D-22).
+    // Wednesday's hours are a piece of the same allocation (planner-tracker D-01).
     const lateSaved = await body(AllocationSaveResult, late);
     expect(lateSaved.allocation).toMatchObject({
       byClock: true,
-      pieces: [piece(TUE, 23 * H, 24 * H)],
+      pieces: [piece(TUE, 23 * H, 24 * H), piece(WED, 0, 2 * H)],
     });
-    expect(lateSaved.shifted).toMatchObject([
-      {
-        kind: 'created',
-        after: { startsAt: { date: WED, minute: 0 }, endsAt: { date: WED, minute: 2 * H } },
-      },
-    ]);
+    expect(lateSaved.shifted).toEqual([]);
 
     const removed = await send('DELETE', `/scheduling/allocations/${o.id}?version=3`, s.ownerToken);
     expect(removed.status, await removed.clone().text()).toBe(200);

@@ -196,17 +196,6 @@ const history = async (s: Setup, id: string) =>
 
 const kinds = async (s: Setup, id: string) => (await history(s, id)).map((item) => item.changeKind);
 
-/** Creates and answers the save result: the allocation and the day parts it was cut into (D-22). */
-const createdWithParts = async (s: Setup, overrides: Record<string, unknown> = {}) => {
-  const res = await create(s, overrides);
-  expect(res.status, await res.clone().text()).toBe(201);
-  const saved = await body(AllocationSaveResult, res);
-  return {
-    allocation: saved.allocation,
-    parts: saved.shifted.filter((m) => m.kind === 'created').map((m) => m.allocationId!),
-  };
-};
-
 const countWork = () =>
   withDb(async (db) => {
     const { rows } = await db.execute<{ n: number }>(
@@ -216,49 +205,30 @@ const countWork = () =>
   });
 
 describe('POST /scheduling/allocations (AC-01, AC-03, AC-04, AC-18)', () => {
-  it('answers 201 with Mon 10:00 + 20 h laid out to Wed 12:00 as one allocation per day, stamped by the planner (AC-01, D-22)', async () => {
+  it('answers 201 with Mon 10:00 + 20 h laid out to Wed 12:00 as one allocation, stamped by the planner (AC-01, planner-tracker D-01)', async () => {
     const s = await setup();
     const res = await create(s, { startsAtMinute: 10 * H, estimateMinutes: 20 * H, title: 'Spec' });
     expect(res.status).toBe(201);
     const saved = await body(AllocationSaveResult, res);
+    expect(saved.shifted).toEqual([]);
     expect(saved.allocation).toMatchObject({
       away: false,
       employee: { id: s.ann.id, fullName: 'Ann Resource' },
       project: { id: s.atlas.id, name: 'Atlas' },
       title: 'Spec',
       startsAt: { date: MON, minute: 600 },
-      endsAt: { date: MON, minute: 1080 },
-      estimateMinutes: 8 * H,
-      pieces: [piece(MON, 600)],
+      endsAt: { date: WED, minute: 720 },
+      estimateMinutes: 1200,
+      pieces: [piece(MON, 600), piece(TUE), piece(WED, 540, 720)],
       version: 1,
       lastChangedBy: { id: s.planner.id, name: 'Test Planner' },
     });
-    // Tuesday and Wednesday are parts of the same split (D-22).
-    expect(saved.shifted).toMatchObject([
-      {
-        kind: 'created',
-        title: 'Spec',
-        before: null,
-        after: { startsAt: { date: TUE, minute: 540 }, endsAt: { date: TUE, minute: 1080 } },
-      },
-      {
-        kind: 'created',
-        title: 'Spec',
-        before: null,
-        after: { startsAt: { date: WED, minute: 540 }, endsAt: { date: WED, minute: 720 } },
-      },
-    ]);
     expect(await kinds(s, saved.allocation.id)).toEqual(['created']);
-    const wed = await read(s, saved.shifted[1]!.allocationId!);
-    expect(wed).toMatchObject({ estimateMinutes: 3 * H, pieces: [piece(WED, 540, 720)] });
-    expect(await history(s, wed.id)).toMatchObject([
-      { changeKind: 'created', splitOf: saved.allocation.id },
-    ]);
   });
 
   it('splits the allocation its start falls inside and stores both parts with history (AC-03)', async () => {
     const s = await setup();
-    // All on Monday, so no day cut comes in (D-22): A 09:00–15:00, X inserted at 12:00 for 2 h.
+    // All on Monday, so the insert splits A within one day: A 09:00–15:00, X inserted at 12:00 for 2 h.
     const a = await created(s, { estimateMinutes: 6 * H, title: 'Feature' });
     const res = await create(s, {
       projectId: s.beacon.id,
@@ -405,11 +375,9 @@ describe('PATCH /scheduling/allocations/:id (AC-04, AC-06, AC-16, AC-17)', () =>
     });
     expect(res.status, await res.clone().text()).toBe(200);
     const { allocation, shifted } = await body(AllocationSaveResult, res);
-    // The growth lands on Tuesday as a new day part (D-22); B is pushed to Wednesday.
-    expect(allocation).toMatchObject({ version: 2, pieces: [piece(MON)] });
-    expect(shifted.map((m) => m.kind)).toEqual(['created', 'shifted']);
-    expect(shifted[0]).toMatchObject({ after: { startsAt: { date: TUE, minute: 540 } } });
-    expect(shifted[1]!.allocationId).toBe(b.id);
+    // The growth stays on A as its Tuesday piece (planner-tracker D-01); B is pushed to Wednesday.
+    expect(allocation).toMatchObject({ version: 2, pieces: [piece(MON), piece(TUE)] });
+    expect(shifted.map((m) => [m.allocationId, m.kind])).toEqual([[b.id, 'shifted']]);
     expect(await read(s, b.id)).toMatchObject({ startsAt: { date: WED }, version: 2 });
     expect(await read(s, c.id)).toMatchObject({ startsAt: { date: FRI }, version: 1 });
     expect(await kinds(s, b.id)).toEqual(['created', 'shifted']);
@@ -441,10 +409,10 @@ describe('PATCH /scheduling/allocations/:id (AC-04, AC-06, AC-16, AC-17)', () =>
     const refused = await send('PATCH', `/scheduling/allocations/${a.id}`, s.plannerToken, change);
     expect(refused.status).toBe(409);
     const { affected } = detailsOf(PastChangeNeedsConfirmation, await errorOf(refused));
-    // A's growth is a new day part on Tuesday (D-22).
-    expect(affected.map((m) => m.kind)).toEqual(['changed', 'created', 'shifted']);
-    expect(affected[0]!.allocationId).toBe(a.id);
-    expect(affected[2]!.allocationId).toBe(b.id);
+    expect(affected.map((m) => [m.allocationId, m.kind])).toEqual([
+      [a.id, 'changed'],
+      [b.id, 'shifted'],
+    ]);
     expect(await read(s, b.id)).toMatchObject({ version: 1 });
 
     const saved = await send('PATCH', `/scheduling/allocations/${a.id}`, s.plannerToken, {
@@ -579,8 +547,7 @@ describe('leave (D-11, AC-20)', () => {
 
   it('books leave over work and reflows the work around it, redacted for the booker (AC-20)', async () => {
     const s = await setup();
-    const { parts } = await createdWithParts(s, { estimateMinutes: 2 * DAY });
-    const tue = parts[0]!;
+    const a = await created(s, { estimateMinutes: 2 * DAY });
     const res = await book(s, TUE, TUE);
     expect(res.status, await res.clone().text()).toBe(201);
     const saved = await body(AllocationSaveResult, res);
@@ -591,10 +558,13 @@ describe('leave (D-11, AC-20)', () => {
       endsOn: TUE,
       version: 1,
     });
-    // The Tuesday part (D-22) moves to Wednesday.
-    expect(saved.shifted).toMatchObject([{ allocationId: tue, kind: 'shifted' }]);
-    expect(await read(s, tue)).toMatchObject({ estimateMinutes: DAY, pieces: [piece(WED)] });
-    expect(await kinds(s, tue)).toEqual(['created', 'reflowed']);
+    // A's Tuesday piece moves to Wednesday; A stays one allocation (planner-tracker D-01).
+    expect(saved.shifted).toMatchObject([{ allocationId: a.id, kind: 'shifted' }]);
+    expect(await read(s, a.id)).toMatchObject({
+      estimateMinutes: 2 * DAY,
+      pieces: [piece(MON), piece(WED)],
+    });
+    expect(await kinds(s, a.id)).toEqual(['created', 'reflowed']);
 
     const shown = await body(AllocationSaveResult, await book(s, FRI, FRI, s.reasonsToken));
     expect(shown.allocation).toMatchObject({ project: { id: s.sick.id, name: 'Sick leave' } });
@@ -602,8 +572,7 @@ describe('leave (D-11, AC-20)', () => {
 
   it('moves leave by whole days and removes it, the work flowing back each time', async () => {
     const s = await setup();
-    const { parts } = await createdWithParts(s, { estimateMinutes: 2 * DAY });
-    const tue = parts[0]!;
+    const a = await created(s, { estimateMinutes: 2 * DAY });
     const leave = (await body(AllocationSaveResult, await book(s, WED, WED))).allocation;
 
     const moved = await send('PATCH', `/scheduling/allocations/${leave.id}`, s.plannerToken, {
@@ -612,7 +581,7 @@ describe('leave (D-11, AC-20)', () => {
       endsOn: TUE,
     });
     expect(moved.status, await moved.clone().text()).toBe(200);
-    expect(await read(s, tue)).toMatchObject({ pieces: [piece(WED)] });
+    expect(await read(s, a.id)).toMatchObject({ pieces: [piece(MON), piece(WED)] });
 
     const timed = await send('PATCH', `/scheduling/allocations/${leave.id}`, s.plannerToken, {
       version: 2,
@@ -629,7 +598,7 @@ describe('leave (D-11, AC-20)', () => {
       s.plannerToken,
     );
     expect(removed.status).toBe(200);
-    expect(await read(s, tue)).toMatchObject({ pieces: [piece(TUE)] });
+    expect(await read(s, a.id)).toMatchObject({ pieces: [piece(MON), piece(TUE)] });
   });
 
   it('asks to confirm leave before today, booking, moving and removing it (ADR-0003 «Drop»)', async () => {

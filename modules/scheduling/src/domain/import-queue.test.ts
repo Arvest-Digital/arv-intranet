@@ -151,13 +151,12 @@ describe('queueImport — laying rows out (AC-22, ADR-0001)', () => {
         title: 'API',
         endsOn: '2026-11-04',
         endsAtMinute: 720,
-        // One allocation per day (D-22): the row is laid out as three parts.
-        parts: 3,
+        parts: 1,
         needsAttention: false,
       },
     ]);
     const [write] = result.writes;
-    expect(result.writes).toHaveLength(3);
+    expect(result.writes).toHaveLength(1);
     expect(write?.before).toBeNull();
     expect(write?.after).toMatchObject({
       kind: 'work',
@@ -165,22 +164,15 @@ describe('queueImport — laying rows out (AC-22, ADR-0001)', () => {
       projectId: ATLAS.id,
       startsOn: '2026-11-02',
       startsAtMinute: 600,
-      estimateMinutes: 480,
+      estimateMinutes: 1200,
       title: 'API',
-      pieces: [{ date: '2026-11-02', startsAtMinute: 600, endsAtMinute: 1080 }],
+      pieces: [
+        { date: '2026-11-02', startsAtMinute: 600, endsAtMinute: 1080 },
+        { date: '2026-11-03', startsAtMinute: 540, endsAtMinute: 1080 },
+        { date: '2026-11-04', startsAtMinute: 540, endsAtMinute: 720 },
+      ],
     });
-    expect(
-      result.writes.map((w) =>
-        w.after?.kind === 'work' ? [w.after.startsOn, w.after.pieces] : null,
-      ),
-    ).toEqual([
-      ['2026-11-02', [{ date: '2026-11-02', startsAtMinute: 600, endsAtMinute: 1080 }]],
-      ['2026-11-03', [{ date: '2026-11-03', startsAtMinute: 540, endsAtMinute: 1080 }]],
-      ['2026-11-04', [{ date: '2026-11-04', startsAtMinute: 540, endsAtMinute: 720 }]],
-    ]);
-    for (const w of result.writes) {
-      expect(w.history).toMatchObject({ changeKind: 'imported', before: null, splitOf: null });
-    }
+    expect(write?.history).toMatchObject({ changeKind: 'imported', before: null, splitOf: null });
   });
 
   it('goes through the queue in file order: a later row splits an earlier one (D-06)', () => {
@@ -189,13 +181,12 @@ describe('queueImport — laying rows out (AC-22, ADR-0001)', () => {
       work(3, { projectKey: 'orion', startsAtMinute: 13 * 60, estimateMinutes: 4 * 60 }),
     ]);
     expect(result.problems).toEqual([]);
-    // Row 2 → Mon 09–13, then row 3 at Mon 13–17, then row 2's other 12 h Mon 17 – Wed 11 (AC-03),
-    // one allocation per day (D-22): Mon 09–13, Mon 17–18, Tue, Wed.
+    // Row 2 → Mon 09–13, then row 3 at Mon 13–17, then row 2's other 12 h Mon 17 – Wed 11 (AC-03).
     expect(spans(result)).toEqual([
-      [2, '2026-11-02', 540, '2026-11-04', 660, 4],
+      [2, '2026-11-02', 540, '2026-11-04', 660, 2],
       [3, '2026-11-02', 780, '2026-11-02', 1020, 1],
     ]);
-    expect(result.writes).toHaveLength(5);
+    expect(result.writes).toHaveLength(3);
     expect(
       result.writes.map((w) => [
         w.before,
@@ -203,7 +194,11 @@ describe('queueImport — laying rows out (AC-22, ADR-0001)', () => {
         w.history.changeKind,
         w.history.splitOf,
       ]),
-    ).toEqual(Array.from({ length: 5 }, () => [null, 1, 'imported', null]));
+    ).toEqual([
+      [null, 1, 'imported', null],
+      [null, 1, 'imported', null],
+      [null, 1, 'imported', null],
+    ]);
   });
 
   it('ripple applies: a later row inside a chain pushes what follows (D-04, D-05)', () => {
@@ -216,9 +211,8 @@ describe('queueImport — laying rows out (AC-22, ADR-0001)', () => {
     expect(result.problems).toEqual([]);
     // Row 4 cuts row 2 at Mon 13:00; row 2's rest and row 3 move back 2 h.
     expect(spans(result)).toEqual([
-      // One allocation per day (D-22): row 2 Mon 09–13, Mon 15–18, Tue 09–11; row 3 Tue, Wed.
-      [2, '2026-11-02', 540, '2026-11-03', 660, 3],
-      [3, '2026-11-03', 660, '2026-11-04', 600, 2],
+      [2, '2026-11-02', 540, '2026-11-03', 660, 2],
+      [3, '2026-11-03', 660, '2026-11-04', 600, 1],
       [4, '2026-11-02', 780, '2026-11-02', 900, 1],
     ]);
   });
@@ -230,8 +224,7 @@ describe('queueImport — laying rows out (AC-22, ADR-0001)', () => {
       [2, 'work', '2026-11-02', '2026-11-05', 720],
       [3, 'leave', '2026-11-03', '2026-11-03', null],
     ]);
-    // Work on Mon, Wed and Thu: one allocation per day (D-22).
-    expect(result.writes.map((w) => w.after?.kind)).toEqual(['leave', 'work', 'work', 'work']);
+    expect(result.writes.map((w) => w.after?.kind)).toEqual(['leave', 'work']);
   });
 
   it('allows rows in the past: the import brings in the current plan', () => {

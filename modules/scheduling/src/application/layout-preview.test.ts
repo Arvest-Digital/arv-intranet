@@ -88,29 +88,17 @@ describe('previewLayout (AC-01, open question 13)', () => {
       start: { date: MON, minute: 10 * H },
       end: { date: WED, minute: 12 * H },
       estimateMinutes: 20 * H,
+      shifted: [],
       touchesPast: false,
     });
-    // Tuesday and Wednesday would be its own day parts (D-22); nothing else moves.
-    expect(answer.shifted.map((w) => [w.before, w.history.changeKind])).toEqual([
-      [null, 'created'],
-      [null, 'created'],
-    ]);
-    await work(MON, 20 * H, 10 * H);
-    // The save's last day part ends there.
-    const ends = fakes
-      .effortAllocations()
-      .flatMap((s) => (s.allocation.kind === 'work' ? s.allocation.pieces : []))
-      .map((p) => [p.date, p.endsAtMinute]);
-    expect(ends.sort().at(-1)).toEqual([WED, 12 * H]);
+    const saved = await work(MON, 20 * H, 10 * H);
+    expect(saved.pieces.at(-1)).toMatchObject({ date: WED, endsAtMinute: 12 * H });
   });
 
   it('names what a new allocation would move, and moves nothing yet', async () => {
     const after = await work(TUE, 8 * H);
     const answer = right(await run(preview({ startsOn: MON, startsAtMinute: 9 * H })));
-    // `after` is pushed; the rest are day parts the save would create (D-22).
-    expect(answer.shifted.filter((w) => w.before !== null).map((w) => w.allocationId)).toEqual([
-      after.id,
-    ]);
+    expect(answer.shifted.map((w) => w.allocationId)).toEqual([after.id]);
     expect(fakes.effortAllocation(after.id)?.allocation.version).toBe(1);
   });
 
@@ -130,24 +118,18 @@ describe('previewLayout (AC-01, open question 13)', () => {
     expect(answer.end).toEqual({ date: TUE, minute: 12 * H });
     const saved = right(await run(changeAllocation(a.id, { version: 1, estimateMinutes: 12 * H })));
     expect(saved.stored.allocation.version).toBe(2);
-    // Saved, Monday's 9 h stay with `a` and Tuesday's 3 h are a day part (D-22). Unchanged
-    // values: it stays where it is.
-    expect(saved.stored.allocation).toMatchObject({ estimateMinutes: 9 * H });
+    // Unchanged values: it stays where it is.
     const same = right(
       await run(
         preview({
           allocationId: a.id,
           startsOn: MON,
           startsAtMinute: 9 * H,
-          estimateMinutes: 9 * H,
+          estimateMinutes: 12 * H,
         }),
       ),
     );
-    expect(same).toMatchObject({
-      end: { date: MON, minute: 18 * H },
-      estimateMinutes: 9 * H,
-      shifted: [],
-    });
+    expect(same).toMatchObject({ end: { date: TUE, minute: 12 * H }, estimateMinutes: 12 * H });
   });
 
   it('answers a broken rule as the save does, and an unknown allocation as not found', async () => {

@@ -168,9 +168,8 @@ describe('importSpreadsheet — preview, then confirm (AC-30, ADR-0010)', () => 
     expect(error).toMatchObject({
       employeeRecordsToCreate: 3,
       projectsToCreate: 3,
-      // Orion (row 3) splits Atlas (row 2) in two, and Atlas's rest is one allocation per day
-      // (D-22): seven allocations from four rows.
-      allocationsToCreate: 7,
+      // Orion (row 3) splits Atlas (row 2) in two: five allocations from four rows.
+      allocationsToCreate: 5,
       incompleteRecords: 1,
       overbookedWeeks: [],
     });
@@ -183,7 +182,7 @@ describe('importSpreadsheet — preview, then confirm (AC-30, ADR-0010)', () => 
         r.parts,
       ]),
     ).toEqual([
-      [2, '2026-11-05', 600, 4],
+      [2, '2026-11-05', 600, 2],
       [3, '2026-11-02', 1020, 1],
       [4, null, null, 1],
       [5, '2026-12-24', null, 1],
@@ -205,7 +204,7 @@ describe('importSpreadsheet — preview, then confirm (AC-30, ADR-0010)', () => 
       importedBy: actorId,
       employeeRecordsCreated: 3,
       projectsCreated: 2,
-      allocationsCreated: 7,
+      allocationsCreated: 5,
     });
     expect(fakes.importRun()).toEqual(completed);
 
@@ -240,46 +239,54 @@ describe('importSpreadsheet — preview, then confirm (AC-30, ADR-0010)', () => 
           : [a.startsOn, a.endsOn],
       ]);
     const ada = people.get('Ada Lovelace')?.employeeId;
-    // In any order: the day parts are stored as the saves made them.
-    const sorted = (rows: ReadonlyArray<unknown>) =>
-      [...rows].sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
-    expect(sorted(stored)).toEqual(
-      sorted([
-        // Atlas Mon 10–13, Orion Mon 13–17 (split, D-06), then Atlas's other 17 h Mon 17 – Wed 16 over
-        // the 09:00–18:00 window (working-day-lunch ADR-0001). The preview above still lays out
-        // without the reserve hour (open in working-day-lunch T03, see `import-preview.ts`).
-        // Grace's record is incomplete: nothing laid out (AC-06).
-        [ada, atlas, 1, actorId, ['2026-11-02', 600, 180, null, [['2026-11-02', 600, 780]]]],
+    expect(stored).toEqual([
+      // Atlas Mon 10–13, Orion Mon 13–17 (split, D-06), then Atlas's other 17 h Mon 17 – Wed 16 over
+      // the 09:00–18:00 window (working-day-lunch ADR-0001). The preview above still lays out
+      // without the reserve hour (open in working-day-lunch T03, see `import-preview.ts`).
+      // Grace's record is incomplete: nothing laid out (AC-06).
+      [ada, atlas, 1, actorId, ['2026-11-02', 600, 180, null, [['2026-11-02', 600, 780]]]],
+      [
+        ada,
+        orion.id,
+        1,
+        actorId,
+        ['2026-11-02', 780, 240, 'Login page', [['2026-11-02', 780, 1020]]],
+      ],
+      [
+        ada,
+        atlas,
+        1,
+        actorId,
         [
-          ada,
-          orion.id,
-          1,
-          actorId,
-          ['2026-11-02', 780, 240, 'Login page', [['2026-11-02', 780, 1020]]],
+          '2026-11-02',
+          1020,
+          1020,
+          null,
+          [
+            ['2026-11-02', 1020, 1080],
+            ['2026-11-03', 540, 1080],
+            ['2026-11-04', 540, 960],
+          ],
         ],
-        // One allocation per day (D-22).
-        [ada, atlas, 1, actorId, ['2026-11-02', 1020, 60, null, [['2026-11-02', 1020, 1080]]]],
-        [ada, atlas, 1, actorId, ['2026-11-03', 540, 540, null, [['2026-11-03', 540, 1080]]]],
-        [ada, atlas, 1, actorId, ['2026-11-04', 540, 420, null, [['2026-11-04', 540, 960]]]],
-        [
-          people.get('Grace Hopper')?.employeeId,
-          atlas,
-          1,
-          actorId,
-          ['2026-11-02', 540, 450, null, []],
-        ],
-        [
-          people.get('Alan Turing')?.employeeId,
-          projects.get('Annual leave')?.id,
-          1,
-          actorId,
-          ['2026-12-21', '2026-12-24'],
-        ],
-      ]),
-    );
+      ],
+      [
+        people.get('Grace Hopper')?.employeeId,
+        atlas,
+        1,
+        actorId,
+        ['2026-11-02', 540, 450, null, []],
+      ],
+      [
+        people.get('Alan Turing')?.employeeId,
+        projects.get('Annual leave')?.id,
+        1,
+        actorId,
+        ['2026-12-21', '2026-12-24'],
+      ],
+    ]);
 
     const history = fakes.termsHistory();
-    expect(history).toHaveLength(7);
+    expect(history).toHaveLength(5);
     expect(
       history.every(
         (h) =>

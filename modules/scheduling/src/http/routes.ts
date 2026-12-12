@@ -246,7 +246,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
     validate('param', AllocationIdPath),
     validate('query', GestureStepsQuery),
     (c) => {
-      const { kind, scale, from, weeks } = c.req.valid('query');
+      const { kind, scale, from, weeks, date } = c.req.valid('query');
       return runEffect(
         c,
         getGestureOutcomes(AllocationId.make(c.req.valid('param').allocationId), {
@@ -254,6 +254,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
           scale,
           ...(from === undefined ? {} : { from: from as IsoDate }),
           ...(weeks === undefined ? {} : { weeks }),
+          ...(date === undefined ? {} : { date: date as IsoDate }),
         }).pipe(
           Effect.flatMap(
             withRefs((table) => ({
@@ -341,13 +342,14 @@ export const schedulingRoutes = new Hono<HttpEnv>()
     validate('param', AllocationIdPath),
     validate('json', AllocationTermsChange),
     (c) => {
-      const { startsOn, endsOn, ...rest } = c.req.valid('json');
+      const { startsOn, endsOn, detachDay, ...rest } = c.req.valid('json');
       return runEffect(
         c,
         changeAllocation(AllocationId.make(c.req.valid('param').allocationId), {
           ...rest,
           ...(startsOn === undefined ? {} : { startsOn: startsOn as IsoDate }),
           ...(endsOn === undefined ? {} : { endsOn: endsOn as IsoDate }),
+          ...(detachDay === undefined ? {} : { detachDay: detachDay as IsoDate }),
         }).pipe(
           Effect.flatMap(presentSaved),
           Effect.catchTags(describeSaveFailures),

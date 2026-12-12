@@ -315,20 +315,13 @@ describe('overtime — reflow keeps each allocation’s mode (D-02, AC-05–AC-0
       reflowCtx(),
     );
     expect(rows(result.queue)).toEqual([
-      // A's hour on Tuesday is its own allocation (schedule-effort-allocations D-22).
+      // A's hour on Tuesday stays on A: one booking keeps every day piece (planner-tracker D-01).
       {
         id: 'A',
         change: 'edited',
         byClock: false,
-        hours: 9,
-        pieces: [piece(MON, '09:00', '18:00')],
-      },
-      {
-        id: 'new-1',
-        change: 'createdBySplit',
-        byClock: false,
-        hours: 1,
-        pieces: [piece(TUE, '09:00', '10:00')],
+        hours: 10,
+        pieces: [piece(MON, '09:00', '18:00'), piece(TUE, '09:00', '10:00')],
       },
       {
         id: 'O',
@@ -382,14 +375,13 @@ describe('overtime — reflow keeps each allocation’s mode (D-02, AC-05–AC-0
         hours: 4,
         pieces: [piece(TUE, '19:00', '23:00')],
       },
-      // Wednesday is its own allocation (D-22).
-      { id: 'O', change: 'split', byClock: true, hours: 1, pieces: [piece(TUE, '23:00', '24:00')] },
+      // Past 24:00 it stays one allocation (planner-tracker D-01).
       {
-        id: 'new-1',
-        change: 'createdBySplit',
+        id: 'O',
+        change: 'shifted',
         byClock: true,
-        hours: 2,
-        pieces: [piece(WED, '00:00', '02:00')],
+        hours: 3,
+        pieces: [piece(TUE, '23:00', '24:00'), piece(WED, '00:00', '02:00')],
       },
     ]);
   });
@@ -470,21 +462,14 @@ describe('overtime — reflow keeps each allocation’s mode (D-02, AC-05–AC-0
       pieces: [],
     };
     const result = reflow([a], { kind: 'insert', allocation: o }, reflowCtx());
-    // Every part lies on one day (D-22): A1 Mon + Tue 09–12, A2 Tue 15–18 + Wed 09–14.
+    // Only O cuts A (planner-tracker D-01): A1 Mon + Tue 09–12, A2 Tue 15–18 + Wed 09–14.
     expect(rows(result.queue)).toEqual([
       {
         id: 'A',
         change: 'split',
         byClock: false,
-        hours: 9,
-        pieces: [piece(MON, '09:00', '18:00')],
-      },
-      {
-        id: 'new-2',
-        change: 'createdBySplit',
-        byClock: false,
-        hours: 3,
-        pieces: [piece(TUE, '09:00', '12:00')],
+        hours: 12,
+        pieces: [piece(MON, '09:00', '18:00'), piece(TUE, '09:00', '12:00')],
       },
       {
         id: 'O',
@@ -497,15 +482,8 @@ describe('overtime — reflow keeps each allocation’s mode (D-02, AC-05–AC-0
         id: 'new-1',
         change: 'createdBySplit',
         byClock: false,
-        hours: 3,
-        pieces: [piece(TUE, '15:00', '18:00')],
-      },
-      {
-        id: 'new-3',
-        change: 'createdBySplit',
-        byClock: false,
-        hours: 5,
-        pieces: [piece(WED, '09:00', '14:00')],
+        hours: 8,
+        pieces: [piece(TUE, '15:00', '18:00'), piece(WED, '09:00', '14:00')],
       },
     ]);
   });
@@ -846,17 +824,15 @@ describe('overtime — the aggregate (D-01, D-07, AC-04, history)', () => {
   const piecesOf = (update: QueueUpdate) =>
     update.writes.map((w) => (w.after?.kind === 'work' ? plain(w.after.pieces) : []));
 
-  it('AC-04 (D-07, D-09): Mon 22:00 + 3 h by the clock runs to 24:00 and on from Tue 00:00, its own allocation', () => {
+  it('AC-04 (D-07, D-09): Mon 22:00 + 3 h by the clock runs to 24:00 and on from Tue 00:00, one allocation', () => {
     const update = ok(create(at(MON, '22:00'), 3, true));
     expect(piecesOf(update)).toEqual([
-      [piece(MON, '22:00', '24:00')],
-      [piece(TUE, '00:00', '01:00')],
+      [piece(MON, '22:00', '24:00'), piece(TUE, '00:00', '01:00')],
     ]);
-    expect(changes(update).map(([, kind]) => kind)).toEqual(['created', 'created']);
-    // D-09 example: Mon 09:00 + 20 h → Mon 09–24 + Tue 00–05, one allocation a day (D-22).
+    expect(changes(update).map(([, kind]) => kind)).toEqual(['created']);
+    // D-09 example: Mon 09:00 + 20 h → Mon 09–24 + Tue 00–05, one booking (planner-tracker D-01).
     expect(piecesOf(ok(create(at(MON, '09:00'), 20, true)))).toEqual([
-      [piece(MON, '09:00', '24:00')],
-      [piece(TUE, '00:00', '05:00')],
+      [piece(MON, '09:00', '24:00'), piece(TUE, '00:00', '05:00')],
     ]);
     // The same as ordinary work is laid out over the windows.
     expect(ok(create(at(MON, '22:00'), 3, false)).allocation?.pieces).toEqual([
@@ -877,10 +853,9 @@ describe('overtime — the aggregate (D-01, D-07, AC-04, history)', () => {
     const update = ok(
       changeWorkAllocation([a, o, b], a.id, 1, { estimateMinutes: 10 * H }, queueCtx()),
     );
-    // A's hour on Tuesday is its own allocation (D-22).
+    // A's hour on Tuesday stays on A (planner-tracker D-01).
     expect(changes(update)).toEqual([
       [a.id, 'changed'],
-      [AllocationId.make(uuid(901)), 'created'],
       [o.id, 'shifted'],
       [b.id, 'shifted'],
     ]);
@@ -897,13 +872,12 @@ describe('overtime — the aggregate (D-01, D-07, AC-04, history)', () => {
     expect(changes(update)).toEqual([[o.id, 'changed']]);
   });
 
-  it('AC-11 (D-07, D-09): a resize past 24:00 goes on from Tue 00:00, its own allocation', () => {
+  it('AC-11 (D-07, D-09): a resize past 24:00 goes on from Tue 00:00, one allocation', () => {
     const o = workAllocation(2, at(MON, '18:00'), 3, true);
     const update = ok(changeWorkAllocation([o], o.id, 1, { estimateMinutes: 7 * H }, queueCtx()));
-    expect(update.allocation).toMatchObject({ estimateMinutes: 6 * H });
+    expect(update.allocation).toMatchObject({ estimateMinutes: 7 * H });
     expect(piecesOf(update)).toEqual([
-      [piece(MON, '18:00', '24:00')],
-      [piece(TUE, '00:00', '01:00')],
+      [piece(MON, '18:00', '24:00'), piece(TUE, '00:00', '01:00')],
     ]);
   });
 
@@ -926,10 +900,9 @@ describe('overtime — the aggregate (D-01, D-07, AC-04, history)', () => {
   it('switching to the clock where it runs past 24:00 goes on from Tue 00:00 (D-09)', () => {
     const x = workAllocation(1, at(MON, '22:00'), 3);
     const update = ok(changeWorkAllocation([x], x.id, 1, { byClock: true }, queueCtx()));
-    // Tuesday's hour is its own allocation (D-22).
+    // Tuesday's hour stays on X (planner-tracker D-01).
     expect(piecesOf(update)).toEqual([
-      [piece(MON, '22:00', '24:00')],
-      [piece(TUE, '00:00', '01:00')],
+      [piece(MON, '22:00', '24:00'), piece(TUE, '00:00', '01:00')],
     ]);
   });
 
@@ -942,9 +915,12 @@ describe('overtime — the aggregate (D-01, D-07, AC-04, history)', () => {
     expect(x.pieces).toEqual([piece(TUE, '09:00', '13:00')]);
     const update = ok(changeWorkAllocation([o, x], x.id, 1, { byClock: true }, queueCtx()));
     expect(update.allocation).toMatchObject({ startsOn: MON, startsAtMinute: minute('21:00') });
-    expect(update.allocation?.pieces).toEqual([piece(MON, '21:00', '24:00')]);
-    const rest = update.writes.find((w) => w.before === null)?.after;
-    expect(rest?.kind === 'work' ? plain(rest.pieces) : []).toEqual([piece(TUE, '00:00', '01:00')]);
+    expect(update.allocation?.pieces).toEqual([
+      piece(MON, '21:00', '24:00'),
+      piece(TUE, '00:00', '01:00'),
+    ]);
+    // One booking (planner-tracker D-01): nothing is created for the hour past midnight.
+    expect(update.writes.some((w) => w.before === null)).toBe(false);
   });
 
   it('a by-clock booking that skips a fixed block goes on past 24:00 from Tue 00:00', () => {

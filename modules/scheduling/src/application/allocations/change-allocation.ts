@@ -38,6 +38,8 @@ export interface AllocationChangeInput {
   readonly title?: string | null;
   /** Work only: switches the layout mode (overtime D-01); left out keeps it. */
   readonly byClock?: boolean;
+  /** Work only: detach the piece on this day to the new start (planner-tracker D-03). */
+  readonly detachDay?: IsoDate;
   /** The user saw what a change touching days before today moves, and confirms it (AC-06). */
   readonly confirmPast?: boolean;
 }
@@ -103,6 +105,7 @@ export const changeAllocation = (id: AllocationId, input: AllocationChangeInput)
                 : { estimateMinutes: input.estimateMinutes }),
               ...(input.title === undefined ? {} : { title: input.title }),
               ...(input.byClock === undefined ? {} : { byClock: input.byClock }),
+              ...(input.detachDay === undefined ? {} : { detachDay: input.detachDay }),
             },
             queue.context(),
           );

@@ -95,11 +95,11 @@ beforeEach(() => {
 });
 
 describe('createAllocation (schedule-effort-allocations AC-01, AC-03, AC-04, AC-18)', () => {
-  it('lays start + estimate out over working hours, one allocation per day: Mon 10:00 + 20 h ends Wed 12:00 (AC-01, D-22)', async () => {
+  it('lays start + estimate out over working hours: Mon 10:00 + 20 h ends Wed 12:00 (AC-01)', async () => {
     const saved = right(
       await run(create({ startsAtMinute: 10 * H, estimateMinutes: 20 * H, title: 'Spec' })),
     );
-    const id = saved.stored.allocation.id;
+    expect(saved.shifted).toEqual([]);
     expect(saved.stored.allocation).toMatchObject({
       kind: 'work',
       employeeId: ann,
@@ -107,73 +107,35 @@ describe('createAllocation (schedule-effort-allocations AC-01, AC-03, AC-04, AC-
       version: 1,
       startsOn: MON,
       startsAtMinute: 600,
-      estimateMinutes: 480,
+      estimateMinutes: 1200,
       title: 'Spec',
-      pieces: [day(MON, 600)],
+      pieces: [day(MON, 600), day(TUE), day(WED, 540, 720)],
     });
-    // The later days are parts of the same split (D-22), with the project and title.
-    expect(saved.shifted.map((w) => [w.before, w.history.changeKind, w.history.splitOf])).toEqual([
-      [null, 'created', id],
-      [null, 'created', id],
-    ]);
-    expect(saved.shifted.map((w) => w.after)).toMatchObject([
-      { projectId: atlas, title: 'Spec', estimateMinutes: 540, pieces: [day(TUE)], splitRoot: id },
-      {
-        projectId: atlas,
-        title: 'Spec',
-        estimateMinutes: 180,
-        pieces: [day(WED, 540, 720)],
-        splitRoot: id,
-      },
-    ]);
-    expect(fakes.termsHistory().map((h) => h.entry.changeKind)).toEqual([
-      'created',
-      'created',
-      'created',
+    expect(fakes.termsHistory()).toMatchObject([
+      { allocationId: saved.stored.allocation.id, entry: { changeKind: 'created', before: null } },
     ]);
     // Saves for one person run under their lock (BRIEF §3 «Concurrency»).
     expect(fakes.locks()).toEqual([ann]);
   });
 
   it('splits the allocation its start falls inside and moves the rest behind it (AC-03)', async () => {
-    // A fills Monday; X (2 h) at 12:00 splits it, and what runs past Monday is its own part (D-22).
-    const a = await created({ title: 'Feature' });
-    const x = right(
-      await run(
-        create({
-          projectId: beacon,
-          startsOn: MON,
-          startsAtMinute: 12 * H,
-          estimateMinutes: 2 * H,
-        }),
-      ),
-    );
+    const a = await created({ estimateMinutes: 3 * FULL_DAY, title: 'Feature' });
+    const x = right(await run(create({ projectId: beacon, startsOn: TUE })));
 
-    expect(x.stored.allocation).toMatchObject({ startsOn: MON, pieces: [day(MON, 720, 840)] });
+    expect(x.stored.allocation).toMatchObject({ startsOn: TUE, pieces: [day(TUE)] });
     const a1 = stored(a.id);
-    expect(a1).toMatchObject({ estimateMinutes: 3 * H, pieces: [day(MON, 540, 720)], version: 2 });
-    const [split, rest, nextDay] = x.shifted;
+    expect(a1).toMatchObject({ estimateMinutes: FULL_DAY, pieces: [day(MON)], version: 2 });
+    const [split, rest] = x.shifted;
     expect(split).toMatchObject({ allocationId: a.id, history: { changeKind: 'split' } });
     expect(rest?.after).toMatchObject({
       projectId: atlas,
       title: 'Feature',
-      estimateMinutes: 4 * H,
-      pieces: [day(MON, 840, 1080)],
+      estimateMinutes: 2 * FULL_DAY,
+      pieces: [day(WED), day(THU)],
     });
     expect(rest?.history).toMatchObject({ changeKind: 'created', splitOf: a.id });
-    expect(nextDay?.after).toMatchObject({
-      title: 'Feature',
-      estimateMinutes: 2 * H,
-      pieces: [day(TUE, 540, 660)],
-    });
-    expect(nextDay?.history).toMatchObject({ changeKind: 'created', splitOf: a.id });
-    // The parts keep A's estimate.
-    expect(
-      x.shifted.reduce(
-        (sum, w) => sum + (w.after?.kind === 'work' ? w.after.estimateMinutes : 0),
-        0,
-      ),
-    ).toBe(FULL_DAY);
+    // A1 + A2 keep A's estimate.
+    expect(a1.estimateMinutes + (rest!.after as WorkAllocation).estimateMinutes).toBe(3 * FULL_DAY);
   });
 
   it('pushes the contiguous chain later and leaves allocations after a big enough gap (AC-04)', async () => {
@@ -230,22 +192,13 @@ describe('changeAllocation (AC-04–AC-06, AC-16, AC-17)', () => {
       await run(changeAllocation(a.id, { version: 1, estimateMinutes: 2 * FULL_DAY })),
     );
 
-    // Monday stays with `a`; the grown day is a new part of it (D-22), and `b` is pushed on.
-    expect(saved.stored.allocation).toMatchObject({ version: 2, pieces: [day(MON)] });
-    const [part, pushed] = saved.shifted;
-    expect(part).toMatchObject({
-      before: null,
-      after: { estimateMinutes: FULL_DAY, pieces: [day(TUE)] },
-      history: { changeKind: 'created', splitOf: a.id },
-    });
-    expect(pushed?.allocationId).toBe(b.id);
-    expect(saved.shifted).toHaveLength(2);
+    expect(saved.stored.allocation).toMatchObject({ version: 2, pieces: [day(MON), day(TUE)] });
+    expect(saved.shifted.map((w) => w.allocationId)).toEqual([b.id]);
     expect(stored(b.id)).toMatchObject({ startsOn: WED, version: 2 });
     expect(fakes.termsHistory().map((h) => h.entry.changeKind)).toEqual([
       'created',
       'created',
       'changed',
-      'created',
       'shifted',
     ]);
   });
@@ -272,11 +225,7 @@ describe('changeAllocation (AC-04–AC-06, AC-16, AC-17)', () => {
     const refused = left(
       await run(changeAllocation(a.id, { version: 1, estimateMinutes: 16 * H })),
     ) as PastChangeNeedsConfirmation;
-    // `a` first; its new day part and `b`, pushed past its day and cut too (D-22), follow.
-    const ids = refused.affected.map((w) => w.allocationId);
-    expect(ids[0]).toBe(a.id);
-    expect(ids).toContain(b.id);
-    expect(ids).toHaveLength(4);
+    expect(refused.affected.map((w) => w.allocationId)).toEqual([a.id, b.id]);
     expect(stored(b.id)).toMatchObject({ version: 1, startsOn: '2026-10-27' });
   });
 
@@ -493,10 +442,7 @@ describe('what an owner sees of their own writes past a hidden employment end (o
   let owner: Actor;
   let ownerWithRecords: Actor;
 
-  /**
-   * Bob's employment ends on Tuesday; `a` fills Monday, `b` fills Tuesday and its day part
-   * Wednesday (D-22).
-   */
+  /** Bob's employment ends on Tuesday; `a` fills Monday, `b` runs Tuesday into Wednesday. */
   const seed = async () => {
     const a = await created({ employeeId: bob });
     const b = await created({ employeeId: bob, startsOn: TUE, estimateMinutes: 2 * FULL_DAY });
@@ -514,10 +460,9 @@ describe('what an owner sees of their own writes past a hidden employment end (o
     const { a, b } = await seed();
     const grow = changeAllocation(a.id, { version: 1, estimateMinutes: 2 * FULL_DAY });
     const seen = right(await run(grow, owner));
-    // Only `a`'s new Tuesday part is named (D-22); `b`, pushed wholly past the end, is not.
-    expect(
-      seen.shifted.map((w) => [w.before, w.after?.kind === 'work' ? w.after.pieces : null]),
-    ).toEqual([[null, [day(TUE)]]]);
+    // `b`, pushed wholly past the end, is not named; `a` grows into Tuesday as one allocation.
+    expect(seen.shifted).toEqual([]);
+    expect(seen.stored.allocation).toMatchObject({ pieces: [day(MON), day(TUE)] });
     expect(stored(b.id)).toMatchObject({ startsOn: WED, version: 2 });
 
     // The planner's save of the same change on another person, set up the same way.
@@ -527,9 +472,9 @@ describe('what an owner sees of their own writes past a hidden employment end (o
     const planned = right(
       await run(changeAllocation(c.id, { version: 1, estimateMinutes: 2 * FULL_DAY })),
     );
-    expect(planned.shifted.find((w) => w.allocationId === d.id)).toMatchObject({
-      overflow: { pastEmploymentEnd: true },
-    });
+    expect(planned.shifted).toMatchObject([
+      { allocationId: d.id, overflow: { pastEmploymentEnd: true } },
+    ]);
   });
 
   it('cuts what moves at the end and marks nothing past it', async () => {
@@ -583,10 +528,8 @@ describe('what an owner sees of their own writes past a hidden employment end (o
     );
     expect(preview.end).toEqual({ date: TUE, minute: 1440 });
     expect(preview.overflow.pastEmploymentEnd).toBe(false);
-    // Only `a`'s own Tuesday part is named (D-22); `b` and the parts past the end are not.
-    expect(
-      preview.shifted.map((w) => [w.before, w.after?.kind === 'work' ? w.after.pieces : null]),
-    ).toEqual([[null, [day(TUE)]]]);
+    // `b`, pushed past the end, is not named.
+    expect(preview.shifted).toEqual([]);
 
     const outcomes = right(
       await run(
@@ -639,7 +582,7 @@ describe('by the clock (overtime D-01–D-03, D-06)', () => {
       estimateMinutes: 5 * H,
     });
     expect(ordinary.byClock).toBe(false);
-    expect(ordinary.pieces).toEqual([day(WED, 15 * H)]);
+    expect(ordinary.pieces).toEqual([day(WED, 15 * H), day(THU, 9 * H, 11 * H)]);
   });
 
   it('books a Saturday and a public holiday by the clock (AC-03)', async () => {
@@ -667,9 +610,12 @@ describe('by the clock (overtime D-01–D-03, D-06)', () => {
     );
     expect(preview.end).toEqual({ date: TUE, minute: 1 * H });
     const saved = right(await run(create(late)));
-    // Tuesday's hour is its own part (D-22).
-    expect(saved.stored.allocation).toMatchObject({ pieces: [day(MON, 22 * H, 24 * H)] });
-    expect(saved.shifted.map((w) => w.after)).toMatchObject([{ pieces: [day(TUE, 0, 1 * H)] }]);
+    // One allocation over midnight (planner-tracker D-01).
+    expect(saved.stored.allocation).toMatchObject({
+      estimateMinutes: 3 * H,
+      pieces: [day(MON, 22 * H, 24 * H), day(TUE, 0, 1 * H)],
+    });
+    expect(saved.shifted).toEqual([]);
   });
 
   it('books and previews a create without a mode by the clock (D-07)', async () => {
@@ -692,12 +638,12 @@ describe('by the clock (overtime D-01–D-03, D-06)', () => {
     const saved = right(
       await run(changeAllocation(a.id, { version: 1, estimateMinutes: FULL_DAY + H })),
     );
-    // `a`'s extra hour is its own Tuesday part (D-22); O follows it by the clock.
-    expect(saved.shifted.map((w) => [w.before === null, w.history.changeKind])).toEqual([
-      [true, 'created'],
-      [false, 'shifted'],
+    // `a`'s extra hour stays on `a`, Tuesday 09–10 (planner-tracker D-01); O follows it by the clock.
+    expect(saved.stored.allocation).toMatchObject({ pieces: [day(MON), day(TUE, 9 * H, 10 * H)] });
+    expect(saved.shifted).toMatchObject([
+      { allocationId: o.id, history: { changeKind: 'shifted' } },
     ]);
-    expect(saved.shifted[1]?.allocationId).toBe(o.id);
+    expect(saved.shifted).toHaveLength(1);
     expect(stored(o.id)).toMatchObject({ byClock: true, pieces: [day(TUE, 10 * H, 13 * H)] });
   });
 

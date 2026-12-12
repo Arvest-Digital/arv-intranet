@@ -9,7 +9,7 @@ import {
   type QueueContext,
   type QueueUpdate,
   STEP_MINUTES,
-  type WorkAllocation,
+  WorkAllocation,
 } from './effort-allocation';
 import type { AllocationRulesBroken, AllocationTermsRulesBroken, ProjectClosed } from './errors';
 import { estimateUntil, type Instant, layoutPastLimits, type Scale } from './layout';
@@ -48,8 +48,11 @@ import {
  *   to compute (`leavePositions` lists them), since the leave save reflows the queue there.
  */
 
-/** What the gesture drags (D-14): the whole bar, or its right edge. */
-export type GestureKind = 'move' | 'end';
+/**
+ * What the gesture drags (D-14): the whole bar, its right edge, or one day of it detached from
+ * the rest (planner-tracker D-03).
+ */
+export type GestureKind = 'move' | 'end' | 'detach';
 
 /** The visible window, both dates inclusive. */
 export interface GestureWindow {
@@ -206,6 +209,8 @@ export interface WorkGestureInput {
   readonly window: GestureWindow;
   /** The save's context; `newId` only names split parts the table never stores. */
   readonly ctx: QueueContext;
+  /** `detach` only: the day whose piece is detached (planner-tracker D-03). */
+  readonly detachDay?: IsoDate;
 }
 
 /** A work allocation's start and (laid-out) end. */
@@ -300,33 +305,20 @@ export const stepOf = (
   // the part it joins grows among the moves.
   const own = update.writes.find((w) => w.allocationId === id);
   const after = own?.after ?? null;
-  // One allocation per day (D-22): the parts this save cuts off its later days belong to the step,
-  // so its end and estimate are those of the whole booking; they are still listed as moves.
-  const dayParts = update.writes.flatMap((w) =>
-    w.dayPart === true && w.after?.kind === 'work' ? [w.after] : [],
-  );
-  const lastPart = dayParts[dayParts.length - 1];
-  // A sibling of its split this save joined into it before the cut (D-20, same day) is not part of
+  // A sibling of its split this save joined into it (D-20, planner-tracker D-02) is not part of
   // what was asked: the save of this step's estimate would book it twice.
-  const ownIds = new Set([id, ...dayParts.map((p) => p.id as string)]);
-  const absorbed =
-    dayParts.length === 0
-      ? 0
-      : update.writes.reduce(
-          (sum, w) =>
-            w.after === null &&
-            w.history.joinedInto !== null &&
-            ownIds.has(w.history.joinedInto) &&
-            w.before?.kind === 'work'
-              ? sum + w.before.estimateMinutes
-              : sum,
-          0,
-        );
+  const absorbed = update.writes.reduce(
+    (sum, w) =>
+      w.after === null && w.history.joinedInto === id && w.before?.kind === 'work'
+        ? sum + w.before.estimateMinutes
+        : sum,
+    0,
+  );
   const span =
     after === null
       ? fallback
       : after.kind === 'work'
-        ? { start: startOf(after), end: endOf(lastPart ?? after) }
+        ? { start: startOf(after), end: endOf(after) }
         : {
             start: { date: after.startsOn, minute: 0 },
             end: { date: after.endsOn, minute: MINUTES_PER_DAY },
@@ -334,10 +326,7 @@ export const stepOf = (
   return {
     steps,
     ...span,
-    estimateMinutes:
-      after?.kind === 'work'
-        ? dayParts.reduce((sum, p) => sum + p.estimateMinutes, after.estimateMinutes) - absorbed
-        : null,
+    estimateMinutes: after?.kind === 'work' ? after.estimateMinutes - absorbed : null,
     shifted: update.writes.filter((w) => w.allocationId !== id),
     touchesPast: update.touchesPast,
     overflow: own?.overflow ?? NO_OVERFLOW,
@@ -368,6 +357,7 @@ export const workGestureOutcomes = (input: WorkGestureInput): ReadonlyArray<Gest
     startsOn?: IsoDate;
     startsAtMinute?: number;
     estimateMinutes?: number;
+    detachDay?: IsoDate;
   }) => changeWorkAllocation(input.queue, allocation.id, allocation.version, change, ctx);
 
   const steps: GestureStep[] = [];
@@ -387,7 +377,62 @@ export const workGestureOutcomes = (input: WorkGestureInput): ReadonlyArray<Gest
       : null;
   };
 
-  if (kind === 'move') {
+  if (kind === 'detach') {
+    const day = input.detachDay;
+    const piece = allocation.pieces.find((p) => p.date === day);
+    if (day === undefined || piece === undefined || allocation.pieces.length < 2) return [];
+    const minutes = piece.endsAtMinute - piece.startsAtMinute;
+    // The detached day moves like a one-day allocation of its own (D-03).
+    const alone = new WorkAllocation({
+      ...allocation,
+      startsOn: piece.date,
+      startsAtMinute: piece.startsAtMinute,
+      estimateMinutes: minutes,
+      pieces: [piece],
+    });
+    const tail = allocation.pieces.filter((p) => p.date > day);
+    const isFirst = allocation.pieces[0]?.date === day;
+    for (const { steps: n, position: start } of numbered(
+      moveStarts({ ...input, allocation: alone }, calendar),
+      (p) => p,
+      startOf(alone),
+    )) {
+      if (start.date > window.to) continue;
+      const aimedEnd = layoutPastLimits(
+        start,
+        minutes,
+        calendar,
+        closeDate,
+        allocation.byClock,
+      ).end;
+      if (aimedEnd.date < window.from) continue;
+      const result = save({ detachDay: day, startsOn: start.date, startsAtMinute: start.minute });
+      const aimed = { start, end: aimedEnd, estimateMinutes: minutes };
+      if (Either.isLeft(result)) {
+        const step = outcome(n, aimed, result);
+        if (step !== null) steps.push(step);
+        continue;
+      }
+      // The detached part: the allocation itself for its first day, else the new part that is
+      // not the rest of its days left where they were.
+      const detachedId = isFirst
+        ? allocation.id
+        : (result.right.writes.find(
+            (w) =>
+              w.before === null &&
+              w.after?.kind === 'work' &&
+              !(
+                tail.length > 0 &&
+                w.after.startsOn === tail[0]?.date &&
+                w.after.startsAtMinute === tail[0]?.startsAtMinute
+              ),
+          )?.allocationId ?? allocation.id);
+      const step = stepOf(n, detachedId, result.right, aimed);
+      if (step.end.date >= window.from && !same(step.end, { date: window.from, minute: 0 })) {
+        steps.push(step);
+      }
+    }
+  } else if (kind === 'move') {
     for (const { steps: n, position: start } of numbered(
       moveStarts(input, calendar),
       (p) => p,
@@ -467,6 +512,8 @@ export const leavePositions = (
   window: GestureWindow,
   calendar: Pick<WorkCalendar, 'terms' | 'holidays'>,
 ): ReadonlyArray<LeavePosition> => {
+  // Leave is whole days with no pieces to detach (D-11, planner-tracker D-03).
+  if (kind === 'detach') return [];
   if (window.to < window.from || calendar.terms.workingDays.length === 0) return [];
   const isWorking = (date: IsoDate) => isWorkingDay(calendar.terms, calendar.holidays, date);
   // Any 7 days hold a working weekday; the window bounds how far the steps go.

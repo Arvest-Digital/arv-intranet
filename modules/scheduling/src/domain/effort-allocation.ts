@@ -193,11 +193,6 @@ export interface AllocationWrite {
   /** This write changes days before today (D-09). */
   readonly touchesPast: boolean;
   readonly overflow: Overflow;
-  /**
-   * A later day of the operation's own allocation, cut off it by this save (D-22): part of the
-   * booking itself, not another allocation moved to make room. Left out otherwise.
-   */
-  readonly dayPart?: true;
 }
 
 /**
@@ -395,9 +390,6 @@ const writesOf = (
       ),
       touchesPast: r.touchesPast,
       overflow: r.overflow,
-      ...(ownId !== null && r.change === 'createdBySplit' && r.splitOf === ownId
-        ? { dayPart: true as const }
-        : {}),
     });
   }
   // Removed first, in time order: the operation's own is moved to the front below.
@@ -539,6 +531,11 @@ export interface WorkChange {
   readonly title?: string | null;
   /** Switches the layout mode (overtime D-01): relaid out from its start with the new mode. */
   readonly byClock?: boolean;
+  /**
+   * Detaches the piece on this day and moves it to the new start (planner-tracker D-03): the
+   * other days stay. Only with a new start; estimate, title and mode are then left as they are.
+   */
+  readonly detachDay?: IsoDate;
 }
 
 const touchesDaysBefore = (a: WorkAllocation, today: IsoDate): boolean =>
@@ -567,6 +564,22 @@ export const changeWorkAllocation = (
     yield* checkVersion(current, expectedVersion);
     const closeDate = closeDateOf(ctx, current.projectId);
     yield* checkProjectOpen(current.projectId, closeDate, ctx.today);
+
+    if (change.detachDay !== undefined) {
+      const day = change.detachDay;
+      const days = new Set(current.pieces.map((p) => p.date));
+      if (!days.has(day) || days.size < 2) {
+        return yield* termsBroken(['detach_day_not_in_booking'], null);
+      }
+      const to = {
+        date: change.startsOn ?? day,
+        minute: change.startsAtMinute ?? current.startsAtMinute,
+      };
+      const period = startPeriodRules(to.date, closeDate, ctx.calendar);
+      const rules = [...startRules(to.minute), ...period.rules];
+      if (rules.length > 0) return yield* termsBroken(rules, period.lastBookableDate);
+      return runReflow(queue, queue, { kind: 'detach', id, date: day, start: to }, id, ctx);
+    }
 
     const startsOn = change.startsOn ?? current.startsOn;
     const startsAtMinute = change.startsAtMinute ?? current.startsAtMinute;

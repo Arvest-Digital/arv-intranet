@@ -120,8 +120,8 @@ const saved = async (res: Response) => {
 };
 
 /**
- * A (Mon 09:00–15:00, «Feature») split by X at 12:00 for 2 h: A1 09–12 → X 12–14 → A2 14–17. All on
- * Monday: parts join only within one day (schedule-effort-allocations D-22).
+ * A (Mon 09:00–15:00, «Feature») split by X at 12:00 for 2 h: A1 09–12 → X 12–14 → A2 14–17, all on
+ * Monday.
  */
 const split = async (s: Setup) => {
   const a = (await saved(await create(s, { estimateMinutes: 6 * H, title: 'Feature' }))).allocation;

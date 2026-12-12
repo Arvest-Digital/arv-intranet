@@ -148,20 +148,14 @@ describe('GET /scheduling/layout-preview', () => {
     });
     expect(res.status, await res.clone().text()).toBe(200);
     const preview = await body(LayoutPreview, res);
-    // Wed 10–18 fills the gap, Thu 9–18 lands on C (it moves behind), Fri 9–12; Thu and Fri are
-    // new day parts (D-22), and C, pushed to Fri 12:00, is cut at its day's end.
+    // Wed 10–18 fills the gap, Thu 9–18 lands on C (it moves behind), Fri 9–12.
     expect(preview).toMatchObject({
       startsAt: { date: WED, minute: 10 * H },
       endsAt: { date: addDays(MON, 4), minute: 12 * H },
       estimateMinutes: 20 * H,
       touchesPast: false,
     });
-    expect(preview.shifted.map((m) => [m.allocationId, m.kind, m.after?.startsAt.date])).toEqual([
-      [null, 'created', THU],
-      [null, 'created', addDays(MON, 4)],
-      [s.c, 'split', addDays(MON, 4)],
-      [null, 'created', addDays(MON, 7)],
-    ]);
+    expect(preview.shifted.map((m) => m.allocationId)).toEqual([s.c]);
     // Nothing was saved: C is where it was.
     const c = await read(`/scheduling/allocations/${s.c}`, s.planner);
     expect(c.status).toBe(200);
@@ -179,13 +173,7 @@ describe('GET /scheduling/layout-preview', () => {
     });
     expect(res.status, await res.clone().text()).toBe(200);
     const preview = await body(LayoutPreview, res);
-    // Its Tuesday hours are a new day part (D-22); B, pushed to 12:00, is cut at its day's end.
     expect(preview.endsAt).toEqual({ date: TUE, minute: 12 * H });
-    expect(preview.estimateMinutes).toBe(12 * H);
-    expect(preview.shifted.map((m) => [m.allocationId, m.kind, m.after?.startsAt])).toEqual([
-      [null, 'created', { date: TUE, minute: 9 * H }],
-      [s.b, 'split', { date: TUE, minute: 12 * H }],
-      [null, 'created', { date: WED, minute: 9 * H }],
-    ]);
+    expect(preview.shifted.map((m) => m.allocationId)).toEqual([s.b]);
   });
 });

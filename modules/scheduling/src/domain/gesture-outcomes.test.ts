@@ -128,22 +128,15 @@ describe('workGestureOutcomes — move', () => {
     expect(tue10.start).toEqual({ date: TUE, minute: 10 * H });
     expect(tue10.end).toEqual({ date: WED, minute: 10 * H });
     // A starts inside B: B is split (D-06), its 7 h rest runs Wed 10:00–17:00 in the gap; C stays.
-    // A's own Wed 09–10 hour is its own allocation (D-22), listed first.
     expect(moved(tue10)).toEqual([
       { id: B.id, kind: 'split', startsOn: TUE },
-      { id: null, kind: 'created', startsOn: WED },
       { id: null, kind: 'created', startsOn: WED },
     ]);
     // Wed 10:00 runs into C, which is pushed an hour.
     const wed10 = at(steps, 17);
     expect(wed10.start).toEqual({ date: WED, minute: 10 * H });
-    // A's Thu 09–10 hour is its own allocation (D-22); C, pushed over Thursday's end, is cut too.
-    expect(moved(wed10)).toEqual([
-      { id: null, kind: 'created', startsOn: THU },
-      { id: C.id, kind: 'split', startsOn: THU },
-      { id: null, kind: 'created', startsOn: FRI },
-    ]);
-    const c = wed10.shifted[1]?.after;
+    expect(moved(wed10)).toEqual([{ id: C.id, kind: 'shifted', startsOn: THU }]);
+    const c = wed10.shifted[0]?.after;
     expect(c?.kind === 'work' && c.startsAtMinute).toBe(10 * H);
   });
 
@@ -237,11 +230,8 @@ describe('workGestureOutcomes — end (right-edge resize)', () => {
     expect(tue.start).toEqual({ date: MON, minute: 9 * H });
     expect(tue.estimateMinutes).toBe(16 * H);
     expect(tue.end).toEqual({ date: TUE, minute: 17 * H });
-    // The growth on Tuesday is its own allocation (D-22); it pushes B into the gap; C stays.
-    expect(moved(tue)).toEqual([
-      { id: null, kind: 'created', startsOn: TUE },
-      { id: B.id, kind: 'shifted', startsOn: WED },
-    ]);
+    // Growth pushes B into the gap; C stays.
+    expect(moved(tue)).toEqual([{ id: B.id, kind: 'shifted', startsOn: WED }]);
   });
 
   it('day scale: an hour per step both ways; shrinking leaves B on its own day', () => {
@@ -334,5 +324,68 @@ describe('leavePositions', () => {
     const ends = leavePositions(leave, 'end', WEEK, cal);
     expect(ends.map((p) => p.endsOn)).toEqual([MON, THU, FRI]);
     expect(ends.map((p) => p.steps)).toEqual([-1, 1, 2]);
+  });
+});
+
+describe('detach a day (planner-tracker D-03, AC-08)', () => {
+  // M: Mon 09–17, Tue 09–17, Wed 09–13 (20 h over 09:00–17:00), nothing else.
+  const M = work(10, MON, 20 * H);
+  const detach = (overrides: Partial<WorkGestureInput> = {}) =>
+    workGestureOutcomes({
+      queue: [M],
+      allocation: M,
+      kind: 'detach',
+      scale: 'day',
+      window: WEEK,
+      ctx: ctx(),
+      detachDay: TUE,
+      ...overrides,
+    });
+
+  it('steps the Tuesday piece alone: an hour later it pushes Wednesday and joins it on contact (D-02)', () => {
+    const step = at(detach(), 1);
+    expect(step.start).toEqual({ date: TUE, minute: 10 * H });
+    // Tue 10–17 + Wed 09–10, then Wednesday's 4 h pushed behind it and joined: Tue 10 – Wed 14.
+    expect(step.estimateMinutes).toBe(12 * H);
+    expect(step.end).toEqual({ date: WED, minute: 14 * H });
+    const ofM = step.shifted.map((w) =>
+      w.after?.kind === 'work' ? [w.history.changeKind, w.after.pieces] : [w.history.changeKind],
+    );
+    expect(ofM).toContainEqual(['split', [{ date: MON, startsAtMinute: 540, endsAtMinute: 1020 }]]);
+  });
+
+  it('change command: the detached day lands at its new start, Monday keeps its id', () => {
+    const update = Either.getOrThrow(
+      changeWorkAllocation(
+        [M],
+        M.id,
+        1,
+        { detachDay: TUE, startsOn: THU, startsAtMinute: 9 * H },
+        ctx(),
+      ),
+    );
+    const rows = update.writes.map((w) => [
+      w.allocationId === M.id ? 'M' : 'new',
+      w.history.changeKind,
+      w.after?.kind === 'work' ? w.after.pieces.map((p) => p.date) : null,
+    ]);
+    expect(rows).toEqual([
+      ['M', 'split', [MON]],
+      ['new', 'created', [WED]],
+      ['new', 'created', [THU]],
+    ]);
+  });
+
+  it('refuses a day the allocation does not hold, and a one-day allocation', () => {
+    const notHeld = changeWorkAllocation(
+      [M],
+      M.id,
+      1,
+      { detachDay: FRI, startsOn: FRI, startsAtMinute: 9 * H },
+      ctx(),
+    );
+    expect(Either.isLeft(notHeld) && notHeld.left._tag).toBe('AllocationTermsRulesBroken');
+    expect(detach({ queue: [A], allocation: A, detachDay: MON })).toEqual([]);
+    expect(detach({ detachDay: undefined })).toEqual([]);
   });
 });

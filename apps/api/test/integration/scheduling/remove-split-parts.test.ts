@@ -129,7 +129,7 @@ const newPart = (result: Schema.Schema.Type<typeof AllocationSaveResult>) => {
 };
 
 /**
- * AC-24's chain on one day, so no day cut comes in (D-22): A (7 h from `monday` 09:00) split by X
+ * AC-24's chain on one day: A (7 h from `monday` 09:00) split by X
  * at 11:00 and by Y at 14:00, an hour each: A1 09–11 → X → A2 12–14 → Y → A3 15–18.
  */
 const splitTwice = async (s: Setup, monday = MON) => {
@@ -274,10 +274,10 @@ describe('remove a split allocation as a whole (D-21, AC-24)', () => {
     expect(await annWork(s)).toEqual(before);
     expect(await lastHistory(a2)).toEqual(historyBefore);
 
-    // Read again, confirmed again: all five parts go (A3's rest after Z runs on into Tuesday,
-    // a day part of its own, D-22).
+    // Read again, confirmed again: all four parts go (A3's rest after Z runs on into Tuesday as
+    // a piece of the same part, planner-tracker D-01).
     const current = await listedParts(s, a2);
-    expect(current.split(',')).toHaveLength(5);
+    expect(current.split(',')).toHaveLength(4);
     const done = await removeAll(s, a2, await versionOf(s, a2), '', current);
     expect(done.status, await done.clone().text()).toBe(200);
     expect((await annWork(s)).map((r) => r.estimate_minutes)).toEqual([H, H, H]);

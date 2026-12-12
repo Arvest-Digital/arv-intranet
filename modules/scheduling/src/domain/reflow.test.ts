@@ -115,21 +115,13 @@ describe('reflow — insert (AC-03 split, AC-04 push)', () => {
     expect(summary(result.queue)).toEqual([
       { id: 'A', change: 'split', estimate: 8, pieces: [piece(MON, '09:00', '17:00')] },
       { id: 'X', change: 'inserted', estimate: 8, pieces: [piece(TUE, '09:00', '17:00')] },
-      // One day each (D-22): A2 is cut again, Wed and Thu, both split off A.
       {
         id: 'new-1',
         change: 'createdBySplit',
-        estimate: 8,
-        pieces: [piece(WED, '09:00', '17:00')],
-      },
-      {
-        id: 'new-2',
-        change: 'createdBySplit',
-        estimate: 4,
-        pieces: [piece(THU, '09:00', '13:00')],
+        estimate: 12,
+        pieces: [piece(WED, '09:00', '17:00'), piece(THU, '09:00', '13:00')],
       },
     ]);
-    expect(byId(result.queue, 'new-2').splitOf).toBe('A');
     const a2 = byId(result.queue, 'new-1');
     expect(a2.splitOf).toBe('A');
     expect(a2.projectId).toBe(a.projectId);
@@ -147,14 +139,8 @@ describe('reflow — insert (AC-03 split, AC-04 push)', () => {
       {
         id: 'new-1',
         change: 'createdBySplit',
-        estimate: 4,
-        pieces: [piece(TUE, '13:00', '17:00')],
-      },
-      {
-        id: 'new-2',
-        change: 'createdBySplit',
-        estimate: 8,
-        pieces: [piece(WED, '09:00', '17:00')],
+        estimate: 12,
+        pieces: [piece(TUE, '13:00', '17:00'), piece(WED, '09:00', '17:00')],
       },
     ]);
     expect(byId(result.queue, 'X').start).toEqual(at(MON, '20:00'));
@@ -173,14 +159,8 @@ describe('reflow — insert (AC-03 split, AC-04 push)', () => {
       {
         id: 'new-1',
         change: 'createdBySplit',
-        estimate: 2,
-        pieces: [piece(MON, '15:00', '17:00')],
-      },
-      {
-        id: 'new-2',
-        change: 'createdBySplit',
-        estimate: 2,
-        pieces: [piece(TUE, '09:00', '11:00')],
+        estimate: 4,
+        pieces: [piece(MON, '15:00', '17:00'), piece(TUE, '09:00', '11:00')],
       },
       { id: 'B', change: 'shifted', estimate: 4, pieces: [piece(TUE, '11:00', '15:00')] },
       { id: 'C', change: 'unchanged', estimate: 8, pieces: [piece(WED, '09:00', '17:00')] },
@@ -193,13 +173,11 @@ describe('reflow — insert (AC-03 split, AC-04 push)', () => {
     const result = reflow([a], { kind: 'insert', allocation: x }, context());
     expect(summary(result.queue)).toEqual([
       { id: 'X', change: 'inserted', estimate: 4, pieces: [piece(MON, '09:00', '13:00')] },
-      // Pushed over the day end, A is cut (D-22): its Tue part is split off it.
-      { id: 'A', change: 'split', estimate: 4, pieces: [piece(MON, '13:00', '17:00')] },
       {
-        id: 'new-1',
-        change: 'createdBySplit',
-        estimate: 4,
-        pieces: [piece(TUE, '09:00', '13:00')],
+        id: 'A',
+        change: 'shifted',
+        estimate: 8,
+        pieces: [piece(MON, '13:00', '17:00'), piece(TUE, '09:00', '13:00')],
       },
     ]);
   });
@@ -228,13 +206,11 @@ describe('reflow — resizeEnd (AC-10, AC-04, AC-05)', () => {
       context(),
     );
     expect(summary(result.queue)).toEqual([
-      // The 2 h past Monday are their own part on Tuesday (D-22).
-      { id: 'A', change: 'edited', estimate: 8, pieces: [piece(MON, '09:00', '17:00')] },
       {
-        id: 'new-1',
-        change: 'createdBySplit',
-        estimate: 2,
-        pieces: [piece(TUE, '09:00', '11:00')],
+        id: 'A',
+        change: 'edited',
+        estimate: 10,
+        pieces: [piece(MON, '09:00', '17:00'), piece(TUE, '09:00', '11:00')],
       },
       { id: 'B', change: 'shifted', estimate: 4, pieces: [piece(TUE, '11:00', '15:00')] },
       { id: 'C', change: 'unchanged', estimate: 8, pieces: [piece(WED, '09:00', '17:00')] },
@@ -249,24 +225,16 @@ describe('reflow — resizeEnd (AC-10, AC-04, AC-05)', () => {
     );
     expect(summary(result.queue).slice(1)).toEqual([
       {
-        id: 'new-1',
-        change: 'createdBySplit',
-        estimate: 6,
-        pieces: [piece(TUE, '09:00', '15:00')],
+        id: 'B',
+        change: 'shifted',
+        estimate: 4,
+        pieces: [piece(TUE, '15:00', '17:00'), piece(WED, '09:00', '11:00')],
       },
-      { id: 'B', change: 'split', estimate: 2, pieces: [piece(TUE, '15:00', '17:00')] },
       {
-        id: 'new-2',
-        change: 'createdBySplit',
-        estimate: 2,
-        pieces: [piece(WED, '09:00', '11:00')],
-      },
-      { id: 'C', change: 'split', estimate: 6, pieces: [piece(WED, '11:00', '17:00')] },
-      {
-        id: 'new-3',
-        change: 'createdBySplit',
-        estimate: 2,
-        pieces: [piece(THU, '09:00', '11:00')],
+        id: 'C',
+        change: 'shifted',
+        estimate: 8,
+        pieces: [piece(WED, '11:00', '17:00'), piece(THU, '09:00', '11:00')],
       },
     ]);
   });
@@ -311,9 +279,10 @@ describe('reflow — resizeEnd (AC-10, AC-04, AC-05)', () => {
       { kind: 'resizeEnd', id: 'A', estimateMinutes: hours(10) },
       context(),
     );
-    // The Tuesday part is cut off into its own allocation (D-22).
-    expect(plain(byId(result.queue, 'A').pieces)).toEqual([piece(MON, '09:00', '16:00')]);
-    expect(plain(byId(result.queue, 'new-1').pieces)).toEqual([piece(TUE, '09:00', '12:00')]);
+    expect(plain(byId(result.queue, 'A').pieces)).toEqual([
+      piece(MON, '09:00', '16:00'),
+      piece(TUE, '09:00', '12:00'),
+    ]);
   });
 });
 
@@ -393,19 +362,17 @@ describe('reflow — move (start only, push, never pull)', () => {
     const result = reflow([a, x, b], { kind: 'move', id: 'X', start: at(TUE, '13:00') }, context());
     expect(summary(result.queue)).toEqual([
       { id: 'A', change: 'unchanged', estimate: 8, pieces: [piece(MON, '09:00', '17:00')] },
-      { id: 'X', change: 'edited', estimate: 4, pieces: [piece(TUE, '13:00', '17:00')] },
       {
-        id: 'new-1',
-        change: 'createdBySplit',
-        estimate: 4,
-        pieces: [piece(WED, '09:00', '13:00')],
+        id: 'X',
+        change: 'edited',
+        estimate: 8,
+        pieces: [piece(TUE, '13:00', '17:00'), piece(WED, '09:00', '13:00')],
       },
-      { id: 'B', change: 'split', estimate: 4, pieces: [piece(WED, '13:00', '17:00')] },
       {
-        id: 'new-2',
-        change: 'createdBySplit',
-        estimate: 4,
-        pieces: [piece(THU, '09:00', '13:00')],
+        id: 'B',
+        change: 'shifted',
+        estimate: 8,
+        pieces: [piece(WED, '13:00', '17:00'), piece(THU, '09:00', '13:00')],
       },
     ]);
   });
@@ -414,13 +381,11 @@ describe('reflow — move (start only, push, never pull)', () => {
     const result = reflow([a, x, b], { kind: 'move', id: 'X', start: at(MON, '13:00') }, context());
     expect(summary(result.queue)).toEqual([
       { id: 'A', change: 'split', estimate: 4, pieces: [piece(MON, '09:00', '13:00')] },
-      { id: 'X', change: 'edited', estimate: 4, pieces: [piece(MON, '13:00', '17:00')] },
-      // X's Tuesday part (D-22), then A2.
       {
-        id: 'new-2',
-        change: 'createdBySplit',
-        estimate: 4,
-        pieces: [piece(TUE, '09:00', '13:00')],
+        id: 'X',
+        change: 'edited',
+        estimate: 8,
+        pieces: [piece(MON, '13:00', '17:00'), piece(TUE, '09:00', '13:00')],
       },
       {
         id: 'new-1',
@@ -546,14 +511,11 @@ describe('reflow — limits (AC-08, ruling 2026-11-28 option B)', () => {
     const a = stored('A', at(THU, '09:00'), 16, { projectCloseDate: FRI });
     const x = stored('X', at(THU, '09:00'), 4);
     const result = reflow([a], { kind: 'insert', allocation: x }, context());
-    // One allocation per day (D-22); only the part past the close date is flagged.
-    expect(['A', 'new-1', 'new-2'].map((id) => byId(result.queue, id).pieces)).toEqual([
-      [{ ...piece(THU, '13:00', '17:00'), pastEmploymentEnd: false, pastProjectClose: false }],
-      [{ ...piece(FRI, '09:00', '17:00'), pastEmploymentEnd: false, pastProjectClose: false }],
-      [{ ...piece(NEXT_MON, '09:00', '13:00'), pastEmploymentEnd: false, pastProjectClose: true }],
+    expect(byId(result.queue, 'A').pieces).toEqual([
+      { ...piece(THU, '13:00', '17:00'), pastEmploymentEnd: false, pastProjectClose: false },
+      { ...piece(FRI, '09:00', '17:00'), pastEmploymentEnd: false, pastProjectClose: false },
+      { ...piece(NEXT_MON, '09:00', '13:00'), pastEmploymentEnd: false, pastProjectClose: true },
     ]);
-    expect(byId(result.queue, 'new-2').overflow.pastProjectClose).toBe(true);
-    expect(byId(result.queue, 'A').overflow.pastProjectClose).toBe(false);
   });
 });
 
@@ -579,16 +541,14 @@ describe('reflow — closed projects are fixed blocks (ruling 2026-11-28)', () =
         estimate: 2,
         pieces: [piece(TUE, '13:00', '15:00')],
       },
-      { id: 'B', change: 'split', estimate: 2, pieces: [piece(TUE, '15:00', '17:00')] },
       {
-        id: 'new-2',
-        change: 'createdBySplit',
-        estimate: 2,
-        pieces: [piece(WED, '09:00', '11:00')],
+        id: 'B',
+        change: 'shifted',
+        estimate: 4,
+        pieces: [piece(TUE, '15:00', '17:00'), piece(WED, '09:00', '11:00')],
       },
     ]);
     expect(byId(result.queue, 'new-1').splitOf).toBe('A');
-    expect(byId(result.queue, 'new-2').splitOf).toBe('B');
     expect(byId(result.queue, 'F').fixed).toBe(true);
   });
 
@@ -659,17 +619,17 @@ describe('reflow — past changes (D-09, D-10)', () => {
   });
 });
 
-it('D-22: a split part cut around a fixed block and then into days stays split off the original', () => {
+it('a split part cut around a fixed block stays one booking over the night and split off the original', () => {
   // A Mon 09–16; F, a closed project's block, Tue 10–11. X at Mon 12:00 splits A; A's 4 h tail runs
-  // Mon 15–17 + Tue 09–10, stops at F and goes on Tue 11–12. Every part comes from A.
+  // Mon 15–17 + Tue 09–10 as one part (planner-tracker D-01), stops at F and goes on Tue 11–12.
+  // Every part comes from A.
   const a = stored('A', at(MON, '09:00'), 7);
   const f = stored('F', at(TUE, '10:00'), 1, { projectCloseDate: '2026-11-01' });
   const x = stored('X', at(MON, '12:00'), 3);
   const result = reflow([a, f], { kind: 'insert', allocation: x }, context());
   const parts = result.queue.filter((q) => q.id !== 'A' && q.id !== 'F' && q.id !== 'X');
   expect(parts.map((q) => plain(q.pieces))).toEqual([
-    [piece(MON, '15:00', '17:00')],
-    [piece(TUE, '09:00', '10:00')],
+    [piece(MON, '15:00', '17:00'), piece(TUE, '09:00', '10:00')],
     [piece(TUE, '11:00', '12:00')],
   ]);
   for (const q of parts) expect(q.splitOf, q.id).toBe('A');
@@ -829,12 +789,23 @@ describe('reflow — property: work never overlaps and estimates are kept', () =
           expect(laid).toBe(a.estimateMinutes);
         }
 
-        // 2b. one day each (D-22): every allocation lies on one day, bar fixed blocks and, under a
-        //     recalculate, one with a piece before the floor
-        for (const a of result.queue) {
-          if (a.fixed) continue;
-          if (op.kind === 'recalculate' && a.pieces.some((p) => p.date < op.floor)) continue;
-          expect(a.pieces.length, `${a.id} on one day`).toBeLessThanOrEqual(1);
+        // 2b. one booking (planner-tracker D-01, D-02): no two neighbouring parts of one split are
+        //     left touching in clock time (end of one = start of the next, 24:00 = 00:00), bar
+        //     fixed blocks and, under a recalculate, a part with a piece before the floor
+        const instantOf = (date: string, minute: number) =>
+          minute === 1440 ? `${addDays(date, 1)}@0` : `${date}@${minute}`;
+        const work = result.queue.filter((a) => !a.fixed && a.pieces.length > 0);
+        for (let i = 1; i < work.length; i++) {
+          const prev = work[i - 1] as (typeof work)[number];
+          const next = work[i] as (typeof work)[number];
+          if ((prev.splitRoot ?? prev.id) !== (next.splitRoot ?? next.id)) continue;
+          if (op.kind === 'recalculate' && next.pieces.some((p) => p.date < op.floor)) continue;
+          const end = prev.pieces[prev.pieces.length - 1] as (typeof prev.pieces)[number];
+          const start = next.pieces[0] as (typeof next.pieces)[number];
+          expect(
+            instantOf(end.date, end.endsAtMinute) === instantOf(start.date, start.startsAtMinute),
+            `${prev.id} and ${next.id} touch but were not joined`,
+          ).toBe(false);
         }
 
         // 3. closed projects' allocations never move
