@@ -3,7 +3,7 @@ import { CalendarXIcon, ClockIcon, PlaneIcon } from 'lucide-react';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { hours, lastWorkDay, mondayOf } from '../board';
 import { dayRangeName } from '../day-view';
-import { byClockOf, type TimeScale } from '../gesture';
+import { byClockOf, type DetachOffer, detachDaysOf, type TimeScale } from '../gesture';
 import { barAllocation, leaveAllocation } from '../person-rows';
 import { AllocationPopover } from './allocation-popover';
 import { barDescription, barName, leaveName } from './board-grid';
@@ -18,15 +18,18 @@ import { GestureBar, type GestureKeyProps, type GestureTarget } from './gesture-
 type BarsRow = Pick<DayViewPersonRow, 'employee' | 'employmentEnd' | 'weeks'>;
 
 /** A work bar as the gesture layer sees it: start + estimate (D-01), its end the layout's. */
-const workTarget = (bar: AllocationBar, personName: string, to: string): GestureTarget => ({
+const workTarget = (bar: AllocationBar, row: BarsRow, to: string): GestureTarget => ({
   allocationId: bar.id,
   version: bar.version,
   leave: false,
   origin: { startsAt: bar.startsAt, endsAt: bar.endsAt, ...byClockOf(bar) },
   estimateMinutes: bar.estimateMinutes,
   projectName: bar.project.name,
-  personName,
+  personName: row.employee.fullName,
   endInWindow: lastWorkDay(bar) <= to,
+  employeeId: row.employee.id,
+  projectId: bar.project.id,
+  detachDays: detachDaysOf(bar),
 });
 
 /** A leave bar as the gesture layer sees it: whole days (D-11). */
@@ -100,7 +103,7 @@ export function DayWorkBar({
   );
   // A click opens the details as on the weeks board (owner ruling 2026-12-03 on open question
   // 12): Edit, Remove and History for editors, History for viewers.
-  const control = (keys: GestureKeyProps) => (
+  const control = (keys: GestureKeyProps, detach?: DetachOffer) => (
     <AllocationPopover
       allocation={allocation}
       employeeName={personName}
@@ -110,12 +113,13 @@ export function DayWorkBar({
       label={`${description}. Open details`}
       triggerClassName="block w-full"
       triggerProps={keys}
+      detach={detach}
     >
       {block}
     </AllocationPopover>
   );
   return (
-    <GestureBar target={workTarget(bar, personName, to)} scale={scale}>
+    <GestureBar target={workTarget(bar, row, to)} scale={scale}>
       {control}
     </GestureBar>
   );

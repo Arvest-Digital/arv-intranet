@@ -22,7 +22,7 @@ import {
 import { firstName } from '../allocation';
 import { lastWorkDay, mondayOf, TYPE_LABEL } from '../board';
 import { dayName } from '../day-view';
-import { byClockOf, type TimeScale } from '../gesture';
+import { byClockOf, type DetachOffer, detachDaysOf, type TimeScale } from '../gesture';
 import { barAllocation, leaveAllocation } from '../person-rows';
 import {
   blockHours,
@@ -68,6 +68,10 @@ const workTarget = (block: DayBlock, row: BlockRow, date: string): GestureTarget
     projectName: bar.project.name,
     personName: row.employee.fullName,
     endInWindow: lastWorkDay(bar) <= date,
+    employeeId: row.employee.id,
+    projectId: bar.project.id,
+    // Only this day's piece: the timeline shows one day (planner-tracker D-03).
+    detachDays: detachDaysOf(bar).filter((d) => d.date === date),
   };
 };
 
@@ -291,7 +295,7 @@ function EditableBlock({
     block.source.kind === 'work'
       ? barAllocation(block.source.bar)
       : leaveAllocation(block.source.leave);
-  const popover = (keys: GestureKeyProps) => (
+  const popover = (keys: GestureKeyProps, detach?: DetachOffer) => (
     <AllocationPopover
       allocation={allocation}
       employeeName={row.employee.fullName}
@@ -301,6 +305,7 @@ function EditableBlock({
       label={`${label}. Open details`}
       triggerClassName="@container block w-full"
       triggerProps={keys}
+      detach={detach}
     >
       <span title={label} className="block w-full">
         {face}

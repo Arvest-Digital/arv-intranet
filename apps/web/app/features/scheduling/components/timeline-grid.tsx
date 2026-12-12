@@ -28,6 +28,7 @@ import {
   type DayBlock,
   placeIn,
   selectionRange,
+  spanOnDay,
   TIMELINE_AXIS,
   type TimelineAxis,
   type TimelineDay,
@@ -43,6 +44,7 @@ import { nameCellClass, PersonName, rowClass, weekCellClass } from './board-grid
 import { DayCellContent } from './day-cell';
 import { useIsPhone } from './day-selection';
 import { GestureScope } from './gesture-island';
+import { StepOutlines } from './step-outlines';
 import { type BarScales, LANE, LANE_GAP, TimelineBlockView } from './timeline-block';
 
 /** What the timeline marks, each with a text label and an icon, never colour alone (sad §8). */
@@ -398,6 +400,7 @@ function BlockRow({
   axis,
   scales,
   select,
+  projectId,
 }: {
   label: string;
   header: React.ReactNode;
@@ -408,6 +411,8 @@ function BlockRow({
   axis: TimelineAxis;
   scales: BarScales | undefined;
   select: ((range: TimeSpan) => void) | null;
+  /** A project row: the gesture step's outlines (AC-09) go over its first lane. */
+  projectId?: string;
 }) {
   const lanes = blockLanes(blocks);
   const laneCount = Math.max(1, ...lanes.map((l) => l + 1));
@@ -434,6 +439,17 @@ function BlockRow({
               scales={scales}
             />
           ))}
+          {projectId ? (
+            <StepOutlines
+              employeeId={row.employee.id}
+              projectId={projectId}
+              className="top-1 z-[6] h-7"
+              place={(span) => {
+                const part = spanOnDay(span, date, row.workingHours);
+                return part ? placeOf(part, axis) : null;
+              }}
+            />
+          ) : null}
         </Track>
       </TableCell>
       <TableCell aria-hidden="true" className={figureClass} />
@@ -487,6 +503,7 @@ function TimelinePerson({
           axis={axis}
           scales={scales}
           select={selectIn(project.id)}
+          projectId={project.id}
         />
       ))}
       {day.leave.length === 0 ? null : (

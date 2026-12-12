@@ -21,6 +21,7 @@ import {
   outsideParts,
   parseTimelineParams,
   selectionRange,
+  spanOnDay,
   TIMELINE_AXIS,
   timelineDay,
   timelineDayName,
@@ -189,6 +190,69 @@ describe('timelineDay (schedule-effort-allocations D-15, AC-14)', () => {
   });
 });
 
+describe('one booking over midnight on the timeline (planner-tracker D-01, AC-01)', () => {
+  it('draws a by-clock booking Mon 22:00 + 3h as a block on each day it has a piece', () => {
+    const { rows } = effortTimeline();
+    const [row] = rows;
+    const atlas = row?.projects[0];
+    const base = atlas?.allocations[0];
+    if (!row || !atlas || !base) throw new Error('fixture');
+    const piece = (date: string, startMinute: number, endMinute: number) => ({
+      date,
+      startMinute,
+      endMinute,
+      needsAttention: false,
+    });
+    const night = {
+      ...base,
+      byClock: true,
+      startsAt: { date: '2026-11-23', minute: 1320 },
+      endsAt: { date: TIMELINE_DAY, minute: 60 },
+      estimateMinutes: 180,
+      pieces: [piece('2026-11-23', 1320, 1440), piece(TIMELINE_DAY, 0, 60)],
+    };
+    const booked = { ...row, projects: [{ ...atlas, allocations: [night] as const }] };
+    const blockOn = (date: string) =>
+      timelineDay(booked, date).projects[0]?.blocks.map((b) => ({
+        id: b.allocationId,
+        span: b.span,
+        minutes: b.minutes,
+        before: b.continuesBefore,
+        after: b.continuesAfter,
+      }));
+    expect(blockOn('2026-11-23')).toEqual([
+      {
+        id: base.id,
+        span: { startMinute: 1320, endMinute: 1440 },
+        minutes: 120,
+        before: false,
+        after: true,
+      },
+    ]);
+    expect(blockOn(TIMELINE_DAY)).toEqual([
+      {
+        id: base.id,
+        span: { startMinute: 0, endMinute: 60 },
+        minutes: 60,
+        before: true,
+        after: false,
+      },
+    ]);
+    // The axis draws each day's piece by the clock: to 24:00 on Monday, from 00:00 on Tuesday.
+    const axis = { startMinute: 0, endMinute: 1440 };
+    const track = () => ({ left: 0, width: 1440 });
+    const hours = { startMinute: 540, endMinute: 1080 };
+    expect(timelineScale({ date: '2026-11-23', axis, track, hours }).extent(night)).toEqual({
+      left: 1320,
+      right: 1440,
+    });
+    expect(timelineScale({ date: TIMELINE_DAY, axis, track, hours }).extent(night)).toEqual({
+      left: 0,
+      right: 60,
+    });
+  });
+});
+
 describe('timelineScale (ADR-0003: 15 minutes over the one day)', () => {
   const axis = { startMinute: 480, endMinute: 1080 };
   const scale = timelineScale({
@@ -330,5 +394,29 @@ describe('text', () => {
     expect(timeSpanText({ startMinute: 540, endMinute: 780 })).toBe('09:00–13:00');
     // A part-timer's working day may end off the minute (AC-27b): shown exactly.
     expect(timeSpanText({ startMinute: 540, endMinute: 924.5 })).toBe('09:00–15:24:30');
+  });
+});
+
+describe('spanOnDay (planner-tracker AC-09)', () => {
+  const hours = { startMinute: 540, endMinute: 1020 };
+  const span = (from: [string, number], to: [string, number], byClock?: boolean) => ({
+    startsAt: { date: from[0], minute: from[1] },
+    endsAt: { date: to[0], minute: to[1] },
+    ...(byClock ? { byClock } : {}),
+  });
+
+  it('draws a day’s part from its start or the working day’s, to its end or the working day’s', () => {
+    const over = span(['2026-11-23', 600], ['2026-11-25', 720]);
+    expect(spanOnDay(over, '2026-11-23', hours)).toEqual({ startMinute: 600, endMinute: 1020 });
+    expect(spanOnDay(over, '2026-11-24', hours)).toEqual(hours);
+    expect(spanOnDay(over, '2026-11-25', hours)).toEqual({ startMinute: 540, endMinute: 720 });
+    expect(spanOnDay(over, '2026-11-26', hours)).toBeNull();
+  });
+
+  it('runs work by the clock, or a day without working hours, to midnight', () => {
+    const night = span(['2026-11-23', 1320], ['2026-11-24', 60], true);
+    expect(spanOnDay(night, '2026-11-23', hours)).toEqual({ startMinute: 1320, endMinute: 1440 });
+    expect(spanOnDay(night, '2026-11-24', hours)).toEqual({ startMinute: 0, endMinute: 60 });
+    expect(spanOnDay(span(['2026-11-23', 600], ['2026-11-24', 0]), '2026-11-24', null)).toBeNull();
   });
 });

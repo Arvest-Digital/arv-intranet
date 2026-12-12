@@ -150,6 +150,44 @@ describe('dayPosition', () => {
     expect(scale.at(75)).toEqual({ date: '2026-11-16', minute: 1080 });
   });
 
+  it('draws one by-clock booking over midnight across both day cells (planner-tracker D-01, AC-01)', () => {
+    // Mon 22:00 + 3h by the clock: pieces Mon 22:00–24:00 and Tue 00:00–01:00, one allocation.
+    const piece = (date: string, startMinute: number, endMinute: number) => ({
+      date,
+      startMinute,
+      endMinute,
+      needsAttention: null,
+    });
+    const bar = {
+      byClock: true,
+      startsAt: at('2026-11-16', 1320),
+      endsAt: at('2026-11-17', 60),
+      pieces: [piece('2026-11-16', 1320, 1440), piece('2026-11-17', 0, 60)],
+    };
+    const booked = { ...row(), projects: [{ allocations: [bar] }] } as unknown as Parameters<
+      typeof dayPosition
+    >[1];
+    const position = dayPosition(WEEK, booked);
+    // Monday widens to 09:00–24:00, Tuesday to 00:00–18:00: each piece fills its part of its cell.
+    expect(position(at('2026-11-16', 1320))).toBeCloseTo(13 / 15);
+    expect(position(at('2026-11-16', 1440))).toBe(1);
+    expect(position(at('2026-11-17', 0))).toBe(1);
+    expect(position(at('2026-11-17', 60))).toBeCloseTo(1 + 1 / 18);
+    const place = hourPlace(position, bar);
+    expect(place?.start).toBeCloseTo(13 / 15);
+    expect((place?.start ?? 0) + (place?.span ?? 0)).toBeCloseTo(1 + 1 / 18);
+    // A gesture draws the same span the same way on a row without it (cells widened to its clock time).
+    const scale = workingHoursScale({
+      days: WEEK,
+      weeks: 1,
+      row: row(),
+      columns: () => ({ left: 0, width: 100 }),
+    });
+    const extent = scale.extent(bar);
+    expect(extent?.left).toBeCloseTo((13 / 15) * 100);
+    expect(extent?.right).toBeCloseTo(100 + 100 / 18);
+  });
+
   it('clips to the window', () => {
     const position = dayPosition(WEEK, row());
     expect(position(at('2026-11-10', 540))).toBe(0);

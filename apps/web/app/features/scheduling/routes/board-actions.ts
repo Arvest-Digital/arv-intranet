@@ -1,5 +1,4 @@
 import {
-  type AllocationMove,
   type AllocationSaveResult,
   type AllocationTermsChange,
   ListedSplitParts,
@@ -50,37 +49,32 @@ const workInput = (form: FormData) => ({
   ...(form.has('byClock') ? { byClock: form.get('byClock') === 'true' } : {}),
 });
 
-/** The minutes of a day part (D-22): one piece on one day, from its start to its end. */
-const dayPartMinutes = (move: AllocationMove): number =>
-  move.after === null ? 0 : move.after.endsAt.minute - move.after.startsAt.minute;
-
 /**
  * What a work save answers the form: the computed end and every allocation it moved (D-02, D-04).
- * The later days the save cut off the allocation (`dayPart`, D-22) are the booking itself: its end
- * and estimate count them, and they are not listed as moved.
+ * A booking over midnight or several days is one allocation (planner-tracker D-01): its end and
+ * estimate are the booking's own.
  */
-const savedWork = ({ allocation, shifted }: AllocationSaveResult): SavedWork | undefined => {
-  if (allocation.away) return undefined;
-  const parts = shifted.filter((m) => m.dayPart === true);
-  const end = parts.at(-1)?.after?.endsAt ?? allocation.endsAt;
-  return {
-    span: {
-      startsOn: allocation.startsAt.date,
-      startsAtMinute: allocation.startsAt.minute,
-      endsOn: end.date,
-      endsAtMinute: end.minute,
-    },
-    estimateMinutes: parts.reduce((sum, m) => sum + dayPartMinutes(m), allocation.estimateMinutes),
-    title: allocation.title,
-    shifted: shifted.filter((m) => m.dayPart !== true).map(moveValues),
-  };
-};
+const savedWork = ({ allocation, shifted }: AllocationSaveResult): SavedWork | undefined =>
+  allocation.away
+    ? undefined
+    : {
+        span: {
+          startsOn: allocation.startsAt.date,
+          startsAtMinute: allocation.startsAt.minute,
+          endsOn: allocation.endsAt.date,
+          endsAtMinute: allocation.endsAt.minute,
+        },
+        estimateMinutes: allocation.estimateMinutes,
+        title: allocation.title,
+        shifted: shifted.map(moveValues),
+      };
 
 /**
  * Not a page. With `gesture` set it answers the gesture layer's one read at gesture start
  * (schedule-effort-allocations ADR-0003): the outcome table of `allocationId` for that kind
- * (`move` or `end`) at the view's `scale` over its window (`from`, `weeks`), as JSON, or why there
- * is none — the missing permission, the allocation gone, or the api's message.
+ * (`move`, `end`, or `detach` of the day `date`) at the view's `scale` over its window (`from`,
+ * `weeks`), as JSON, or why there is none — the missing permission, the allocation gone, or the
+ * api's message.
  */
 export async function loader({ request, context }: Route.LoaderArgs) {
   const query = new URL(request.url).searchParams;
@@ -92,8 +86,11 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const allocationId = query.get('allocationId') ?? '';
   const from = query.get('from') ?? '';
   const weeks = Number(query.get('weeks'));
+  // A detach names its day (planner-tracker D-03).
+  const date = query.get('date');
   if (
     !isGestureKind(kind) ||
+    (kind === 'detach' && (date === null || !isIsoDate(date))) ||
     !isGestureScale(scale) ||
     !UUID.test(allocationId) ||
     !isIsoDate(from) ||
@@ -103,7 +100,13 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     return tableAnswer({ ok: false, text: 'Could not work out where the allocation can go.' }, 400);
   }
   const gateway = schedulingGateway(context.cloudflare.env.API, await getSessionToken(request));
-  const table = await gateway.getGestureOutcomes(allocationId, { kind, scale, from, weeks });
+  const table = await gateway.getGestureOutcomes(allocationId, {
+    kind,
+    scale,
+    from,
+    weeks,
+    ...(kind === 'detach' && date !== null ? { date } : {}),
+  });
   if (table.ok) return tableAnswer({ ok: true, table: table.value });
   if (table.status === 401) throw await refusalResponse(table, request);
   const refused = allocationFailure(table, {});
@@ -197,8 +200,7 @@ async function layoutPreview(
       ok: true,
       endsOn: answer.value.endsAt.date,
       endsAtMinute: answer.value.endsAt.minute,
-      // The booking's own later days (D-22) are in its end already, not other allocations.
-      shifted: answer.value.shifted.filter((m) => m.dayPart !== true).map(moveValues),
+      shifted: answer.value.shifted.map(moveValues),
       touchesPast: answer.value.touchesPast,
     });
   }
@@ -334,6 +336,7 @@ export async function action({ request, context }: Route.ActionArgs) {
     const endsOn = field(form, 'endsOn');
     let change: Omit<AllocationTermsChange, 'version' | 'confirmPast'>;
     if (form.get('leave') === 'true') {
+      if (kind === 'detach') return invalid({}, 'Leave has no day to detach');
       const fieldErrors: FieldErrors =
         kind === 'move'
           ? dateErrors(startsOn, endsOn)
@@ -342,7 +345,10 @@ export async function action({ request, context }: Route.ActionArgs) {
             : { endsOn: [ALLOCATION_MESSAGE.date] };
       if (Object.keys(fieldErrors).length > 0) return invalid(fieldErrors);
       change = kind === 'move' ? { startsOn, endsOn } : { endsOn };
-    } else if (kind === 'move') {
+    } else if (kind === 'move' || kind === 'detach') {
+      // A detach sends its day and the new start of that day's part (planner-tracker D-03).
+      const detachDay = field(form, 'detachDay');
+      if (kind === 'detach' && !isIsoDate(detachDay)) return invalid({}, 'Unknown day to detach');
       const minute = Number(field(form, 'startsAtMinute'));
       const fieldErrors: FieldErrors = {
         ...(isIsoDate(startsOn) ? {} : { startsOn: [ALLOCATION_MESSAGE.date] }),
@@ -351,7 +357,10 @@ export async function action({ request, context }: Route.ActionArgs) {
           : { time: [ALLOCATION_MESSAGE.startTime] }),
       };
       if (Object.keys(fieldErrors).length > 0) return invalid(fieldErrors);
-      change = { startsOn, startsAtMinute: minute };
+      change =
+        kind === 'detach'
+          ? { detachDay, startsOn, startsAtMinute: minute }
+          : { startsOn, startsAtMinute: minute };
     } else {
       const estimate = Number(field(form, 'estimateMinutes'));
       if (!Number.isInteger(estimate) || estimate <= 0) {

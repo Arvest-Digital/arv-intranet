@@ -43,6 +43,7 @@ import { DayLeaveBar, DayWorkBar } from './day-bar';
 import { DayCellContent } from './day-cell';
 import { DaySelectCell, DaySelectionScope } from './day-selection';
 import { GestureScope } from './gesture-island';
+import { type OutlinePlace, StepOutlines } from './step-outlines';
 
 /** A day column's frame: the board's week cell, today tinted. */
 const dayClass = (date: string, today: string) => cn(weekCellClass, date === today && currentTint);
@@ -191,6 +192,26 @@ const isPlaced = <T,>(p: { readonly item: T; readonly place: HourPlace | null })
 const dayAt = (days: ReadonlyArray<string>, position: number) =>
   days[Math.min(days.length - 1, Math.max(0, Math.floor(position)))] ?? '';
 
+/** Where a gesture step's outline goes on a row (AC-09): its span at hour precision, as bars are. */
+const outlinePlace =
+  (days: ReadonlyArray<string>, position: (at: Instant) => number): OutlinePlace =>
+  (span) => {
+    const place = hourPlace(position, span);
+    return place
+      ? {
+          left: `${(place.start / days.length) * 100}%`,
+          width: `${(place.span / days.length) * 100}%`,
+        }
+      : null;
+  };
+
+/** A work row's gesture step outlines: whose row, which project, and where a span lies. */
+type RowOutlines = {
+  readonly employeeId: string;
+  readonly projectId: string;
+  readonly place: OutlinePlace;
+};
+
 /**
  * One row under a person (D-15): its header, then one cell across every day with the bars placed
  * at hour precision — each day cell is the person's working hours, so a bar ending at 14:00 on an
@@ -210,6 +231,7 @@ function DayBarRows<T>({
   itemKey,
   renderBar,
   dayCell,
+  outlines,
 }: {
   /** The row's name, «Olena Kovalenko · Atlas CRM». */
   label: string;
@@ -221,9 +243,12 @@ function DayBarRows<T>({
   renderBar: (item: T, place: HourPlace) => React.ReactNode;
   /** A day cell's own content, such as its selection layer. */
   dayCell?: (date: string) => React.ReactNode;
+  /** A work row: the gesture step's outlines (AC-09), over the first lane. */
+  outlines?: RowOutlines | undefined;
 }) {
   const lanes = dayLanes(placed);
   const rows = lanes.length > 0 ? lanes : [[]];
+  const outlined = outlines ? <StepOutlines {...outlines} className="top-1 h-6" /> : null;
   const barsOf = (lane: ReadonlyArray<Placed<T>>) =>
     lane.map(({ item, place }) => (
       <div
@@ -280,6 +305,7 @@ function DayBarRows<T>({
                     style={{ width: `${days.length * 100}%` }}
                   >
                     {barsOf(lane)}
+                    {l === 0 ? outlined : null}
                   </div>
                 ) : null}
               </TableCell>
@@ -325,7 +351,10 @@ function DayBarRows<T>({
                 />
               ))}
             </span>
-            <div className="relative h-8">{barsOf(lane)}</div>
+            <div className="relative h-8">
+              {barsOf(lane)}
+              {l === 0 ? outlined : null}
+            </div>
           </TableCell>
         </TableRow>
       ))}
@@ -436,6 +465,11 @@ export function DayPersonRows({
               scale={scale}
             />
           )}
+          outlines={{
+            employeeId: row.employee.id,
+            projectId: projectRow.project.id,
+            place: outlinePlace(days, position),
+          }}
         />
       ))}
       {leave.length === 0 ? null : (
@@ -681,6 +715,11 @@ function DayProjectPersonRow({
         />
       )}
       dayCell={dayCell}
+      outlines={{
+        employeeId: row.employee.id,
+        projectId: group.key,
+        place: outlinePlace(days, position),
+      }}
     />
   );
 }

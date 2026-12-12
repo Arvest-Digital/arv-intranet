@@ -132,35 +132,6 @@ describe('allocation action: create', () => {
     });
   });
 
-  it('counts the later days the save cut off it as the booking, not as moves (D-22)', async () => {
-    const tuesday = {
-      allocationId: '01933b8e-0000-7000-8000-000000000703',
-      kind: 'created',
-      project: ATLAS,
-      title: null,
-      before: null,
-      after: {
-        startsAt: { date: '2026-11-24', minute: 540 },
-        endsAt: { date: '2026-11-24', minute: 660 },
-      },
-      touchesPast: false,
-      overflow: { pastEmploymentEnd: false, pastProjectClose: false },
-      dayPart: true,
-    };
-    const api = fakeApi(() =>
-      json({ allocation: allocationBody(), shifted: [tuesday, cobaltShifted] }, 201),
-    );
-    const result = await submit(api, create);
-    expect(result).toMatchObject({
-      ok: true,
-      saved: {
-        span: { ...SAVED_SPAN, endsOn: '2026-11-24', endsAtMinute: 660 },
-        estimateMinutes: 360,
-        shifted: [cobaltShiftedValues],
-      },
-    });
-  });
-
   it('sends no title when it is left blank', async () => {
     const api = fakeApi(() => json(saved(), 201));
     await submit(api, create);
@@ -554,6 +525,32 @@ describe('gesture outcome table (ADR-0003)', () => {
     });
   });
 
+  it('asks for a detach with its day (planner-tracker D-03)', async () => {
+    const api = fakeApi(() => json(table({ kind: 'detach' })));
+    const res = await readTable(
+      api,
+      `gesture=detach&scale=day&allocationId=${ALLOCATION}&from=2026-11-30&weeks=2&date=2026-12-01`,
+    );
+    expect(res.status).toBe(200);
+    expect(Object.fromEntries(new URL(api.requests[0]!.url).searchParams)).toEqual({
+      kind: 'detach',
+      scale: 'day',
+      from: '2026-11-30',
+      weeks: '2',
+      date: '2026-12-01',
+    });
+  });
+
+  it('refuses a detach without its day, and sends no day with a move', async () => {
+    const api = fakeApi(() => json(table()));
+    const detach = `gesture=detach&scale=day&allocationId=${ALLOCATION}&from=2026-11-30&weeks=2`;
+    expect((await readTable(api, detach)).status).toBe(400);
+    expect((await readTable(api, `${detach}&date=tuesday`)).status).toBe(400);
+    expect(api.requests).toHaveLength(0);
+    await readTable(api, `${query}&date=2026-12-01`);
+    expect(new URL(api.requests[0]!.url).searchParams.has('date')).toBe(false);
+  });
+
   it('says the permission is missing when the role lost it', async () => {
     const api = fakeApi(() =>
       apiError('Forbidden', 'platform.forbidden', 'Missing permission', 403),
@@ -826,6 +823,27 @@ describe('allocation action: gesture drop (AC-09, AC-10, AC-06, AC-17)', () => {
     expect(sent.method).toBe('PATCH');
     expect(new URL(sent.url).pathname).toBe(`/scheduling/allocations/${ALLOCATION}`);
     expect(await sent.json()).toEqual({ version: 3, startsOn: '2026-12-02', startsAtMinute: 600 });
+  });
+
+  it('saves a detach as the day and the new start of its part (planner-tracker D-03, AC-08)', async () => {
+    const api = fakeApi(() => json(saved(allocationBody({ version: 4 }))));
+    await submit(api, { ...drop, kind: 'detach', detachDay: '2026-12-01', startsOn: '2026-12-03' });
+    expect(await api.requests[0]!.json()).toEqual({
+      version: 3,
+      detachDay: '2026-12-01',
+      startsOn: '2026-12-03',
+      startsAtMinute: 600,
+    });
+  });
+
+  it('refuses a detach without its day, and on leave, without calling the api', async () => {
+    const api = fakeApi(() => json(saved(allocationBody({ version: 4 }))));
+    const refused = { data: { ok: false, kind: 'invalid' }, init: { status: 400 } };
+    expect(await submit(api, { ...drop, kind: 'detach' })).toMatchObject(refused);
+    expect(
+      await submit(api, { ...drop, kind: 'detach', detachDay: '2026-12-01', leave: 'true' }),
+    ).toMatchObject(refused);
+    expect(api.requests).toHaveLength(0);
   });
 
   it('saves a right-edge drag as the new estimate, keeping the start (AC-10, D-14)', async () => {

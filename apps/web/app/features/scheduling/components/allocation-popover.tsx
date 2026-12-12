@@ -4,6 +4,7 @@ import {
   HistoryIcon,
   PencilIcon,
   PlusIcon,
+  ScissorsIcon,
   Trash2Icon,
   TriangleAlertIcon,
   XIcon,
@@ -30,7 +31,8 @@ import {
   weekdayDate,
 } from '../allocation';
 import { allocationName, daysOverText, hours, mondayOf, TYPE_LABEL, weekName } from '../board';
-import type { Notice } from '../gesture';
+import { dayName } from '../day-view';
+import type { DetachOffer, Notice } from '../gesture';
 import type { AllocationDialogState } from './allocation-dialog';
 import { TypeChip } from './board-cell';
 import type { HistoryTarget } from './history-panel';
@@ -138,6 +140,7 @@ export function AllocationPopover({
   label,
   triggerClassName,
   triggerProps,
+  detach,
   children,
 }: {
   allocation: BoardAllocation;
@@ -156,6 +159,11 @@ export function AllocationPopover({
     readonly onKeyDown?: (event: React.KeyboardEvent<HTMLElement>) => void;
     readonly onBlur?: (event: React.FocusEvent<HTMLElement>) => void;
   };
+  /**
+   * A work bar over several days (planner-tracker D-03, AC-08): «Detach this day» for each day it
+   * offers — one day where the details belong to a day (the timeline), else each day shown.
+   */
+  detach?: DetachOffer | undefined;
   /** The block the trigger shows. */
   children: React.ReactNode;
 }) {
@@ -281,6 +289,9 @@ export function AllocationPopover({
             <span>{over}</span>
           </div>
         ) : null}
+        {mayChange && !allocation.away && detach && detach.days.length > 0 ? (
+          <DetachActions offer={detach} />
+        ) : null}
         {pastWeek && mayChange ? (
           <p className="mt-3 text-xs text-muted-foreground">
             This week is in the past. Changes here ask you to confirm what moves.
@@ -322,5 +333,44 @@ export function AllocationPopover({
         </div>
       </PopoverContent>
     </Popover>
+  );
+}
+
+/**
+ * «Detach this day» (planner-tracker D-03, AC-08): each starts a keyboard detach of its day — the
+ * arrow keys step it, Enter saves, Escape puts it back — with the focus back on the bar.
+ */
+function DetachActions({ offer }: { offer: DetachOffer }) {
+  const [only] = offer.days;
+  if (offer.days.length === 1 && only) {
+    return (
+      <div className="mt-3">
+        <PopoverClose
+          render={<Button variant="outline" size="sm" />}
+          aria-label={`Detach this day, ${dayName(only.date)}`}
+          onClick={() => offer.start(only.date)}
+        >
+          <ScissorsIcon aria-hidden="true" />
+          Detach this day
+        </PopoverClose>
+      </div>
+    );
+  }
+  return (
+    <fieldset className="mt-3 flex min-w-0 flex-col gap-1.5">
+      <legend className="mb-1.5 text-xs text-muted-foreground">Detach a day</legend>
+      <div className="flex flex-wrap gap-1">
+        {offer.days.map((day) => (
+          <PopoverClose
+            key={day.date}
+            render={<Button variant="outline" size="xs" className="num" />}
+            aria-label={`Detach ${dayName(day.date)}`}
+            onClick={() => offer.start(day.date)}
+          >
+            {dayName(day.date).split(' ').slice(0, 2).join(' ')}
+          </PopoverClose>
+        ))}
+      </div>
+    </fieldset>
   );
 }

@@ -3,16 +3,23 @@ import { describe, expect, it } from 'vitest';
 import { ALLOCATION_MESSAGE, type MoveValues } from './allocation';
 import {
   dayColumnsScale,
+  deltaText,
+  detachDaysOf,
   dropFields,
   type Gesture,
   type GestureState,
+  gestureModeText,
   gestureReducer,
+  gestureTableHref,
+  gestureTitle,
   IDLE,
   type Instant,
+  isGestureKind,
   previewOf,
   resolveAim,
   savedText,
   spanName,
+  stepOutlines,
 } from './gesture';
 import { ATLAS, COBALT } from './test-data';
 
@@ -381,5 +388,238 @@ describe('dayColumnsScale', () => {
     const none = dayColumnsScale({ scale: 'week', days, weeks: 1, columns: () => null });
     expect(none.at(200)).toBeNull();
     expect(none.extent({ startsAt: at('2026-11-16', 0), endsAt: at('2026-11-16', 60) })).toBeNull();
+  });
+});
+
+// planner-tracker T03 (D-03, AC-08): detach a day of a booking over several days. Atlas runs Mon 16
+// 09:00 – Tue 17 17:00; its Tuesday piece is detached.
+
+const tuesday = { startsAt: at('2026-11-17', 540), endsAt: at('2026-11-17', 1020) };
+const detach = (extra: Partial<Gesture> = {}) =>
+  gesture({
+    kind: 'detach',
+    detachDay: '2026-11-17',
+    origin: tuesday,
+    estimateMinutes: 480,
+    grab: at('2026-11-17', 720),
+    employeeId: 'p-olena',
+    projectId: ATLAS.id,
+    ...extra,
+  });
+
+describe('detach a day (planner-tracker D-03)', () => {
+  it('is a gesture kind, named by its day in the title and the mode', () => {
+    expect(isGestureKind('detach')).toBe(true);
+    expect(gestureTitle(detach())).toBe(`Detaching Tue 17 Nov of ${ATLAS.name}`);
+    expect(gestureTitle(gesture())).toBe(`Moving ${ATLAS.name}`);
+    expect(gestureModeText(detach({ keyboard: true }))).toMatch(
+      new RegExp(`^Detaching Tue 17 Nov of ${ATLAS.name}, Tue 17 Nov\\.`),
+    );
+  });
+
+  it('reads the table with its day, and only a detach sends one', () => {
+    const query = { allocationId: 'a', scale: 'week', from: '2026-11-16', weeks: 2 } as const;
+    const detached = new URL(
+      gestureTableHref('/a', { ...query, kind: 'detach', date: '2026-11-17' }),
+      'http://web.test',
+    );
+    expect(detached.searchParams.get('gesture')).toBe('detach');
+    expect(detached.searchParams.get('date')).toBe('2026-11-17');
+    const moved = new URL(
+      gestureTableHref('/a', { ...query, kind: 'move', date: '2026-11-17' }),
+      'http://web.test',
+    );
+    expect(moved.searchParams.has('date')).toBe(false);
+  });
+
+  it('aims the detached day like a one-day move: by the grab offset from its start', () => {
+    const table = {
+      ...weekTable(),
+      kind: 'detach' as const,
+      positions: [
+        position(1, at('2026-11-18', 540), at('2026-11-18', 1020), { estimateMinutes: 480 }),
+        position(2, at('2026-11-19', 540), at('2026-11-19', 1020), { estimateMinutes: 480 }),
+      ],
+    };
+    // Grabbed on Tue 12:00, the pointer on Thu 12:00: two days on.
+    expect(resolveAim(table, detach(), { by: 'point', at: at('2026-11-19', 720) })?.steps).toBe(2);
+    expect(resolveAim(table, detach(), { by: 'point', at: at('2026-11-17', 700) })).toBeNull();
+  });
+
+  it('drops as the day and the new start of its part', () => {
+    const outcome = position(2, at('2026-11-19', 540), at('2026-11-19', 1020));
+    expect(dropFields(detach(), outcome)).toEqual({
+      intent: 'gesture',
+      kind: 'detach',
+      allocationId: 'a-atlas',
+      version: '2',
+      projectName: ATLAS.name,
+      detachDay: '2026-11-17',
+      startsOn: '2026-11-19',
+      startsAtMinute: '540',
+    });
+  });
+
+  it('lists the booking’s own parts that a detach writes', () => {
+    const head = {
+      ...cobaltMove(
+        [at('2026-11-16', 540), at('2026-11-17', 1020)],
+        [at('2026-11-16', 540), at('2026-11-16', 1020)],
+      ),
+      allocationId: 'a-atlas',
+      kind: 'split' as const,
+      project: ATLAS,
+    };
+    const outcome = position(2, at('2026-11-19', 540), at('2026-11-19', 1020), {
+      estimateMinutes: 480,
+      shifted: [head],
+    });
+    expect(previewOf(detach(), outcome).shifted).toHaveLength(1);
+    expect(previewOf(gesture(), outcome).shifted).toHaveLength(0);
+  });
+
+  it('offers each day with work of a booking over several days, none for one day', () => {
+    const pieces = [
+      { date: '2026-11-16', startMinute: 540, endMinute: 780 },
+      { date: '2026-11-16', startMinute: 840, endMinute: 1020 },
+      { date: '2026-11-17', startMinute: 540, endMinute: 1020 },
+    ];
+    expect(
+      detachDaysOf({ startsAt: at('2026-11-16', 540), endsAt: at('2026-11-17', 1020), pieces }),
+    ).toEqual([
+      {
+        date: '2026-11-16',
+        span: { startsAt: at('2026-11-16', 540), endsAt: at('2026-11-16', 1020) },
+        minutes: 420,
+      },
+      { date: '2026-11-17', span: tuesday, minutes: 480 },
+    ]);
+    // A by-clock booking to midnight runs on one day.
+    expect(
+      detachDaysOf({
+        startsAt: at('2026-11-16', 1200),
+        endsAt: at('2026-11-17', 0),
+        byClock: true,
+        pieces: [{ date: '2026-11-16', startMinute: 1200, endMinute: 1440 }],
+      }),
+    ).toEqual([]);
+    // Over midnight it runs on two, its window piece is offered by the clock.
+    const night = detachDaysOf({
+      startsAt: at('2026-11-16', 1320),
+      endsAt: at('2026-11-17', 60),
+      byClock: true,
+      pieces: [{ date: '2026-11-17', startMinute: 0, endMinute: 60 }],
+    });
+    expect(night).toEqual([
+      {
+        date: '2026-11-17',
+        span: { startsAt: at('2026-11-17', 0), endsAt: at('2026-11-17', 60), byClock: true },
+        minutes: 60,
+      },
+    ]);
+  });
+});
+
+// planner-tracker T04 (AC-09): what a step writes, outlined on the grids.
+
+describe('deltaText', () => {
+  it('says a start’s move in minutes, hours or whole days', () => {
+    expect(deltaText(30)).toBe('+30m');
+    expect(deltaText(-60)).toBe('−1h');
+    expect(deltaText(150)).toBe('+2.5h');
+    expect(deltaText(2880)).toBe('+2d');
+    expect(deltaText(0)).toBe('');
+  });
+});
+
+describe('stepOutlines', () => {
+  const pushed = cobaltMove(
+    [at('2026-11-18', 540), at('2026-11-18', 1020)],
+    [at('2026-11-19', 540), at('2026-11-19', 1020)],
+  );
+
+  it('outlines each allocation the step moves at its new place with its start’s move', () => {
+    const outcome = position(1, at('2026-11-17', 540), at('2026-11-18', 1020), {
+      shifted: [pushed],
+    });
+    expect(stepOutlines(gesture(), outcome)).toEqual([
+      {
+        key: 'a-cobalt-0',
+        projectId: COBALT.id,
+        span: { startsAt: at('2026-11-19', 540), endsAt: at('2026-11-19', 1020) },
+        label: '+1d',
+        gone: false,
+      },
+    ]);
+  });
+
+  it('leaves the dragged allocation to its bar on a move, and shows nothing at the start or refused', () => {
+    const self = { ...pushed, allocationId: 'a-atlas', project: ATLAS };
+    expect(
+      stepOutlines(gesture(), position(1, tuesday.startsAt, tuesday.endsAt, { shifted: [self] })),
+    ).toEqual([]);
+    expect(stepOutlines(gesture(), null)).toEqual([]);
+    const refused = position(1, tuesday.startsAt, tuesday.endsAt, {
+      shifted: [pushed],
+      refusal: {
+        code: 'scheduling.project_closed',
+        rules: [],
+        lastBookableDate: null,
+      } as never,
+    });
+    expect(stepOutlines(gesture(), refused)).toEqual([]);
+  });
+
+  it('draws a join as one outline and the part it took crossed out where it was', () => {
+    const kept = {
+      ...cobaltMove(
+        [at('2026-11-18', 540), at('2026-11-18', 1020)],
+        [at('2026-11-18', 540), at('2026-11-19', 1020)],
+      ),
+      kind: 'joined' as const,
+    };
+    const taken = {
+      ...cobaltMove(
+        [at('2026-11-19', 540), at('2026-11-19', 1020)],
+        [at('2026-11-19', 540), at('2026-11-19', 1020)],
+      ),
+      allocationId: 'a-cobalt-2',
+      kind: 'removed' as const,
+      after: null,
+    };
+    const outlines = stepOutlines(
+      gesture(),
+      position(1, tuesday.startsAt, tuesday.endsAt, { shifted: [kept, taken] }),
+    );
+    expect(outlines.map((o) => [o.label, o.gone, o.span.startsAt.date])).toEqual([
+      ['joined', false, '2026-11-18'],
+      ['joined', true, '2026-11-19'],
+    ]);
+    const alone = stepOutlines(
+      gesture(),
+      position(1, tuesday.startsAt, tuesday.endsAt, { shifted: [taken] }),
+    );
+    expect(alone[0]?.label).toBe('removed');
+  });
+
+  it('outlines a detached day at its new place, and the booking’s own parts', () => {
+    const head = {
+      ...cobaltMove(
+        [at('2026-11-16', 540), at('2026-11-17', 1020)],
+        [at('2026-11-16', 540), at('2026-11-16', 1020)],
+      ),
+      allocationId: 'a-atlas',
+      kind: 'split' as const,
+      project: ATLAS,
+    };
+    const tail = { ...head, allocationId: null, kind: 'created' as const, before: null };
+    const outcome = position(2, at('2026-11-19', 540), at('2026-11-19', 1020), {
+      shifted: [head, tail],
+    });
+    expect(stepOutlines(detach(), outcome).map((o) => [o.key, o.label, o.projectId])).toEqual([
+      ['detached', '+2d', ATLAS.id],
+      ['a-atlas-0', '', ATLAS.id],
+      ['new-1', 'new', ATLAS.id],
+    ]);
   });
 });

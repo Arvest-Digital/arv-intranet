@@ -127,6 +127,30 @@ export function placeIn(span: TimeSpan, within: TimeSpan) {
   };
 }
 
+/**
+ * A span's part on `date` as the timeline draws it (planner-tracker AC-09): from its start, or the
+ * day's start where it began earlier; to its end, or the day's end where it goes on. The day's
+ * edges are the working hours (`hours`), or 00:00 and 24:00 for work by the clock or a day
+ * without working hours. Null when the span has no time on the day.
+ */
+export function spanOnDay(
+  span: {
+    readonly startsAt: { readonly date: string; readonly minute: number };
+    readonly endsAt: { readonly date: string; readonly minute: number };
+    readonly byClock?: boolean | undefined;
+  },
+  date: string,
+  hours: TimeSpan | null,
+): TimeSpan | null {
+  if (span.startsAt.date > date || span.endsAt.date < date) return null;
+  const clock = span.byClock === true || hours === null;
+  const startMinute =
+    span.startsAt.date < date ? (clock ? AXIS_START : hours.startMinute) : span.startsAt.minute;
+  const endMinute =
+    span.endsAt.date > date ? (clock ? AXIS_END : hours.endMinute) : span.endsAt.minute;
+  return endMinute > startMinute ? { startMinute, endMinute } : null;
+}
+
 // ---------- blocks ----------
 
 /**

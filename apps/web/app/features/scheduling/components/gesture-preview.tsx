@@ -3,11 +3,11 @@ import { HistoryIcon, LoaderCircleIcon, MoveHorizontalIcon, TriangleAlertIcon } 
 import { useRef, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  GESTURE_TITLE,
   type Gesture,
   type GestureState,
   gestureKeysHelp,
   gestureModeText,
+  gestureTitle,
   previewOf,
   STEP_NAME,
   spanName,
@@ -44,7 +44,7 @@ export function GesturePreview({ state }: { state: GestureState }) {
       <p className="flex items-center gap-2 font-medium">
         <MoveHorizontalIcon aria-hidden="true" className="size-4 shrink-0" />
         <span className="min-w-0 truncate">
-          {GESTURE_TITLE[gesture.kind]} {gesture.projectName} · {gesture.personName}
+          {gestureTitle(gesture)} · {gesture.personName}
         </span>
       </p>
       {preview === null ? (

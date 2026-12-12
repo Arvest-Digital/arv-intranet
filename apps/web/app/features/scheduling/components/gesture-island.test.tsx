@@ -65,12 +65,12 @@ describe('moving a bar (AC-09)', () => {
     expect(bar.dataset.shownTo).toBe('2026-11-19');
     const moved = bar.querySelector<HTMLElement>('[style]');
     expect(moved?.style.transform).toBe('translateX(200px)');
-    // The neighbour is drawn where the step pushes it: two days later.
+    // The neighbour stays, dimmed; the grid outlines it where the step pushes it, two days later
+    // (planner-tracker AC-09).
     expect(neighbour.dataset.shifted).toBe('');
     expect(neighbour.dataset.shownFrom).toBe('2026-11-20');
-    expect(neighbour.querySelector<HTMLElement>('[style]')?.style.transform).toBe(
-      'translateX(200px)',
-    );
+    expect(neighbour.querySelector<HTMLElement>('[style]')).toBeNull();
+    expect(neighbour.querySelector('.opacity-50')).not.toBeNull();
 
     // Vertical travel changes nothing (D-12): only x is read.
     moveTo(bar, 3, { clientY: 400 });

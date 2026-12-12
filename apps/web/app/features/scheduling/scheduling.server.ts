@@ -218,10 +218,13 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
         readonly scale: GestureScale;
         readonly from: string;
         readonly weeks: number;
+        /** `detach` only: the day detached (planner-tracker D-03). */
+        readonly date?: string;
       },
     ): Promise<ApiResult<GestureStepTable>> {
+      const { date, ...rest } = query;
       const res = await scheduling.scheduling.allocations[':allocationId']['gesture-outcomes'].$get(
-        { param: { allocationId }, query },
+        { param: { allocationId }, query: { ...rest, ...(date === undefined ? {} : { date }) } },
       );
       if (!res.ok) return failure(res, 'Could not work out where the allocation can go');
       return { ok: true, value: decodeGestureSteps(await res.json()) };

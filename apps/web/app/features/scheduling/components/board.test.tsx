@@ -732,6 +732,14 @@ describe.each([
     moveTo(bar, 9);
     await waitFor(() => expect(bar.dataset.shownTo).toBe('2026-11-25'));
     expect(barOf(WEEKS_COBALT).dataset.shownFrom).toBe('2026-11-26');
+    // On the grid (planner-tracker AC-09): Cobalt stays, dimmed, and its new place is outlined on
+    // its row — Thu 26 to Fri 27 Nov, days 10–11 of the window — with how far its start moves.
+    const outline = document.querySelector<HTMLElement>('[data-step-outline="moved"]');
+    expect(outline?.closest('[data-row]')?.getAttribute('data-row')).toMatch(/Cobalt billing/);
+    expect(outline?.textContent).toBe('+1d');
+    expect(outline?.style.left).toBe(`${(10 / 14) * 100}%`);
+    expect(outline?.style.width).toBe(`${(2 / 14) * 100}%`);
+    expect(barOf(WEEKS_COBALT).querySelector('.opacity-50')).not.toBeNull();
     release(bar, 9);
     await waitFor(() =>
       expect(report).toHaveBeenCalledWith(expect.objectContaining({ tone: 'done' })),

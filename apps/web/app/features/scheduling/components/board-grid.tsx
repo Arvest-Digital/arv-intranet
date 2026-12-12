@@ -25,6 +25,7 @@ import {
   leavePlace,
   mondayOf,
   overflowShare,
+  placeDays,
   type TeamGroup,
   weekName,
   weekRange,
@@ -32,12 +33,13 @@ import {
   workPlace,
 } from '../board';
 import { dayName, dayRangeName } from '../day-view';
-import { byClockOf, dayColumnsScale } from '../gesture';
+import { byClockOf, dayColumnsScale, detachDaysOf } from '../gesture';
 import { barAllocation, leaveAllocation } from '../person-rows';
 import { clockOf } from '../timeline';
 import { AllocationPopover, NewAllocationCellButton } from './allocation-popover';
 import { cellTone, OverCount, TypeChip, WeekCell, WeekDetailCell } from './board-cell';
 import { GestureBar, GestureScope, type GestureTarget } from './gesture-island';
+import { StepOutlines } from './step-outlines';
 
 /** Where a week sits relative to today, for its tint and «Past» mark (AC-01). */
 export const weekWhen = (week: string, currentMonday: string) =>
@@ -293,6 +295,9 @@ const workTarget = (bar: AllocationBar, row: BarsRow, to: string): GestureTarget
   projectName: bar.project.name,
   personName: row.employee.fullName,
   endInWindow: lastWorkDay(bar) <= to,
+  employeeId: row.employee.id,
+  projectId: bar.project.id,
+  detachDays: detachDaysOf(bar),
 });
 
 /** A leave bar as the gesture layer sees it: whole days (D-11). Its end has a handle up to `to`. */
@@ -339,7 +344,7 @@ export function WorkBar({
   const week = mondayOf(days[place.start] ?? bar.startsAt.date);
   return (
     <GestureBar target={workTarget(bar, row, to)}>
-      {(keys) => (
+      {(keys, detach) => (
         <AllocationPopover
           allocation={barAllocation(bar)}
           employeeName={row.employee.fullName}
@@ -349,6 +354,7 @@ export function WorkBar({
           label={`${description}. Open details`}
           triggerClassName="block w-full"
           triggerProps={keys}
+          detach={detach}
         >
           <span
             data-bar="work"
@@ -461,6 +467,7 @@ export function BarRows<T>({
   currentMonday,
   itemKey,
   renderBar,
+  outlines,
 }: {
   /** The row's name, «Olena Kovalenko · Atlas CRM». */
   label: string;
@@ -471,6 +478,8 @@ export function BarRows<T>({
   currentMonday: string;
   itemKey: (item: T) => string;
   renderBar: (item: T, place: DayPlace) => React.ReactNode;
+  /** A work row: whose and which project, for the gesture step's outlines (AC-09). */
+  outlines?: { readonly employeeId: string; readonly projectId: string };
 }) {
   const lanes = dayLanes(placed);
   const rows = lanes.length > 0 ? lanes : [[]];
@@ -523,6 +532,21 @@ export function BarRows<T>({
                   {renderBar(item, place)}
                 </div>
               ))}
+              {l === 0 && outlines ? (
+                <StepOutlines
+                  {...outlines}
+                  className="inset-y-1"
+                  place={(span) => {
+                    const p = placeDays(days, span.startsAt.date, lastWorkDay(span));
+                    return p
+                      ? {
+                          left: `${(p.start / days.length) * 100}%`,
+                          width: `${(p.span / days.length) * 100}%`,
+                        }
+                      : null;
+                  }}
+                />
+              ) : null}
             </div>
           </TableCell>
         </TableRow>
@@ -610,6 +634,7 @@ export function PersonRows({
           renderBar={(bar, place) => (
             <WorkBar bar={bar} row={row} days={days} place={place} to={board.to} />
           )}
+          outlines={{ employeeId: row.employee.id, projectId: projectRow.project.id }}
         />
       ))}
       {leave.length === 0 ? null : (

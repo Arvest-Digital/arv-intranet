@@ -154,6 +154,7 @@ function ProjectRows({
                 renderBar={(bar, place) => (
                   <WorkBar bar={bar} row={row} days={days} place={place} to={board.to} />
                 )}
+                outlines={{ employeeId: row.employee.id, projectId: group.key }}
               />
             );
           })

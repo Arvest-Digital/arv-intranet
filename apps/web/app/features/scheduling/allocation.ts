@@ -228,6 +228,8 @@ export const ALLOCATION_MESSAGE = {
     title_too_long: `Keep the title to ${TITLE_MAX} characters`,
     work_on_leave_project: 'Leave is booked with «Book leave».',
     end_date_on_work: 'Work has no end date — its end follows from the estimate.',
+    detach_day_not_in_booking:
+      'Only a day of a booking that runs over several days can be detached.',
   } satisfies Partial<Record<AllocationTermsRule, string>>,
   /** The start of work outside the employment period, naming the last bookable date (AC-13). */
   startOutsideEmployment: (last: string | null) =>
@@ -313,6 +315,7 @@ const TERMS_RULE_FIELD: Record<AllocationTermsRule, AllocationField> = {
   title_too_long: 'title',
   work_on_leave_project: 'projectId',
   end_date_on_work: 'startsOn',
+  detach_day_not_in_booking: 'startsOn',
 };
 
 /** Every broken start + estimate rule under its field, naming the last bookable date (AC-13). */
