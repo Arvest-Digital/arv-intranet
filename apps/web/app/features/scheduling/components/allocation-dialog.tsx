@@ -8,7 +8,7 @@ import {
   SquareCheckIcon,
   Trash2Icon,
 } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useFetcher } from 'react-router';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
@@ -95,7 +95,12 @@ export type AllocationDialogState =
       readonly fromSelection?: boolean;
     }
   | { readonly mode: 'edit'; readonly target: AllocationTarget }
-  | { readonly mode: 'remove'; readonly target: AllocationTarget };
+  | { readonly mode: 'remove'; readonly target: AllocationTarget }
+  /**
+   * «Unlink» (`follows: false`) or «Follow previous» (`true`) on a work allocation (planner-tracker
+   * D-05): sent as the dialog opens; it stays open only to confirm the past or show a conflict.
+   */
+  | { readonly mode: 'link'; readonly target: AllocationTarget; readonly follows: boolean };
 
 const PROJECT_GROUPS = ['client', 'internal', 'bench', 'training'] as const;
 
@@ -155,6 +160,8 @@ export function AllocationDialog({
       <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-[560px]">
         {state?.mode === 'remove' ? (
           <RemoveBody target={state.target} projects={projects} today={today} onDone={done} />
+        ) : state?.mode === 'link' ? (
+          <LinkBody target={state.target} follows={state.follows} onDone={done} />
         ) : state ? (
           <FormBody
             state={state}
@@ -204,7 +211,7 @@ type FormValues = {
 };
 
 function initialValues(
-  state: Exclude<AllocationDialogState, { mode: 'remove' }>,
+  state: Extract<AllocationDialogState, { mode: 'create' | 'edit' }>,
   today: string,
   person: Resource | undefined,
 ): FormValues {
@@ -246,7 +253,7 @@ function FormBody({
   onHistory,
   onRemove,
 }: {
-  state: Exclude<AllocationDialogState, { mode: 'remove' }>;
+  state: Extract<AllocationDialogState, { mode: 'create' | 'edit' }>;
   resources: ReadonlyArray<Resource>;
   person?: Resource | undefined;
   projects: ReadonlyArray<FilterOption>;
@@ -1162,6 +1169,128 @@ function ConflictView({
           {submitting ? 'Saving…' : reapplyLabel}
         </Button>
       </DialogFooter>
+    </div>
+  );
+}
+
+/**
+ * «Unlink» / «Follow previous» (planner-tracker D-05, AC-11): sent once as it opens, at the version
+ * the bar showed, with the usual answers: a change before today lists what moves and is resent
+ * with `confirm` (AC-06); a version conflict offers to keep the allocation or send again at the
+ * current version (AC-17); anything else is said here and nothing changed.
+ */
+function LinkBody({
+  target,
+  follows,
+  onDone,
+}: {
+  target: AllocationTarget;
+  follows: boolean;
+  onDone: (message: string) => void;
+}) {
+  const fetcher = useFetcher<AllocationActionResult>();
+  const [version, setVersion] = useState(target.allocation.version);
+  const name = allocationName(target.allocation);
+  const who = `${name} for ${target.employeeName}`;
+  const action = follows ? 'Follow previous' : 'Unlink';
+  const result = fetcher.state === 'idle' ? fetcher.data : undefined;
+  const failure = result && !result.ok ? result : null;
+  const submitting = fetcher.state !== 'idle';
+
+  const send = (atVersion: number, confirm = false) =>
+    fetcher.submit(
+      {
+        intent: 'link',
+        allocationId: target.allocation.id,
+        version: String(atVersion),
+        follows: String(follows),
+        projectName: name,
+        ...(confirm ? { confirm: 'true' } : {}),
+      },
+      { method: 'post', action: ALLOCATION_ACTION },
+    );
+
+  // Sent once as the dialog opens; the ref holds through a strict-mode remount of the effect.
+  const sent = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one send per opened dialog
+  useEffect(() => {
+    if (sent.current) return;
+    sent.current = true;
+    send(version);
+  }, []);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: run once per answer, not per render
+  useEffect(() => {
+    if (!result?.ok) return;
+    const moved = 'saved' in result ? (result.saved?.shifted.length ?? 0) : 0;
+    const what = follows
+      ? `${who} now follows the previous allocation.`
+      : `${who} unlinked: it stays where it starts now.`;
+    onDone(moved > 0 ? `${what} ${count(moved, 'other allocation')} moved.` : what);
+  }, [result]);
+
+  const kept = () => onDone(`${who} kept as it was.`);
+
+  if (failure?.kind === 'confirm-past') {
+    return (
+      <PastChangeView
+        personName={target.employeeName}
+        affected={failure.affected}
+        confirmLabel={action}
+        backLabel="Keep it"
+        submitting={submitting}
+        onBack={kept}
+        onConfirm={() => send(version, true)}
+      />
+    );
+  }
+
+  if (failure?.kind === 'conflict') {
+    return (
+      <ConflictView
+        personName={target.employeeName}
+        conflict={failure}
+        yours={null}
+        title="The allocation changed meanwhile"
+        useCurrentLabel="Keep it"
+        reapplyLabel={follows ? 'Follow anyway' : 'Unlink anyway'}
+        submitting={submitting}
+        onUseCurrent={kept}
+        onReapply={() => {
+          setVersion(failure.version);
+          send(failure.version);
+        }}
+      />
+    );
+  }
+
+  const error =
+    failure?.kind === 'error'
+      ? failure.error
+      : failure?.kind === 'invalid'
+        ? (failure.error ?? Object.values(failure.fieldErrors).flat()[0] ?? 'Nothing was changed.')
+        : null;
+  return (
+    <div role={error ? 'alertdialog' : 'status'} className="flex flex-col gap-4">
+      <DialogHeader>
+        <DialogTitle>{follows ? 'Follow the previous allocation' : 'Unlink'}</DialogTitle>
+        <DialogDescription>
+          {target.employeeName} · {name}
+        </DialogDescription>
+      </DialogHeader>
+      {error ? (
+        <Alert variant="destructive">
+          <CircleAlertIcon aria-hidden="true" />
+          <p>{error}</p>
+        </Alert>
+      ) : (
+        <p className="text-[13px] text-muted-foreground">{follows ? 'Linking…' : 'Unlinking…'}</p>
+      )}
+      {error ? (
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" />}>Close</DialogClose>
+        </DialogFooter>
+      ) : null}
     </div>
   );
 }

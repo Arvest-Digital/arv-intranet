@@ -318,6 +318,32 @@ describe('allocation action: change and remove', () => {
     });
   });
 
+  it('unlinks and follows with `follows` alone at the opened version (planner-tracker D-05)', async () => {
+    const api = fakeApi(() => json(saved(allocationBody({ version: 4 }))));
+    const link = { intent: 'link', allocationId: ALLOCATION, version: '3' };
+    expect(await submit(api, { ...link, follows: 'false' })).toMatchObject({
+      ok: true,
+      intent: 'change',
+      allocationId: ALLOCATION,
+      saved: { span: SAVED_SPAN, shifted: [] },
+    });
+    await submit(api, { ...link, follows: 'true', confirm: 'true' });
+    expect(api.requests[0]!.method).toBe('PATCH');
+    expect(await api.requests[0]!.json()).toEqual({ version: 3, follows: false });
+    expect(await api.requests[1]!.json()).toEqual({
+      version: 3,
+      follows: true,
+      confirmPast: true,
+    });
+  });
+
+  it('refuses a link without `follows` without calling the api', async () => {
+    const api = fakeApi(() => json({}));
+    const result = await submit(api, { intent: 'link', allocationId: ALLOCATION, version: '3' });
+    expect(status(result)).toBe(400);
+    expect(api.requests).toHaveLength(0);
+  });
+
   it('removes at the opened version; the whole allocation goes (AC-07a, D-09)', async () => {
     const api = fakeApi(() => json({ allocationId: ALLOCATION, shifted: [] }));
     const result = await submit(api, {

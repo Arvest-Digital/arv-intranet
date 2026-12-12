@@ -6,6 +6,7 @@ import { dayRangeName } from '../day-view';
 import { byClockOf, type DetachOffer, detachDaysOf, type TimeScale } from '../gesture';
 import { barAllocation, leaveAllocation } from '../person-rows';
 import { AllocationPopover } from './allocation-popover';
+import { PushedLabel, WithFollowsMark } from './anchor-marks';
 import { barDescription, barName, leaveName } from './board-grid';
 import { GestureBar, type GestureKeyProps, type GestureTarget } from './gesture-island';
 
@@ -98,25 +99,30 @@ export function DayWorkBar({
       ) : null}
       {/* Spaces keep the words apart in the text (WCAG 2.5.3); a flex row hides them. */}
       <span className="relative truncate">{barName(bar)}</span>{' '}
-      <span className="num relative ml-auto shrink-0">{hours(bar.estimateMinutes)}h</span>
+      <span className="relative ml-auto flex shrink-0 items-center gap-1.5">
+        <PushedLabel bar={bar} /> <span className="num">{hours(bar.estimateMinutes)}h</span>
+      </span>
     </span>
   );
   // A click opens the details as on the weeks board (owner ruling 2026-12-03 on open question
   // 12): Edit, Remove and History for editors, History for viewers.
+  const target = { allocation, employeeName: personName, employmentEnd: row.employmentEnd };
   const control = (keys: GestureKeyProps, detach?: DetachOffer) => (
-    <AllocationPopover
-      allocation={allocation}
-      employeeName={personName}
-      employmentEnd={row.employmentEnd}
-      week={week}
-      cell={row.weeks.find((w) => w.weekStart === week)}
-      label={`${description}. Open details`}
-      triggerClassName="block w-full"
-      triggerProps={keys}
-      detach={detach}
-    >
-      {block}
-    </AllocationPopover>
+    <WithFollowsMark bar={bar} target={target}>
+      <AllocationPopover
+        allocation={allocation}
+        employeeName={personName}
+        employmentEnd={row.employmentEnd}
+        week={week}
+        cell={row.weeks.find((w) => w.weekStart === week)}
+        label={`${description}. Open details`}
+        triggerClassName="block w-full"
+        triggerProps={keys}
+        detach={detach}
+      >
+        {block}
+      </AllocationPopover>
+    </WithFollowsMark>
   );
   return (
     <GestureBar target={workTarget(bar, row, to)} scale={scale}>

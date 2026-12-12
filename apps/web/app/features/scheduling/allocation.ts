@@ -554,6 +554,10 @@ export type WorkEffort = SpanValues & {
   readonly title: string | null;
   /** Laid out by the clock (overtime D-01); absent = ordinary work. */
   readonly byClock?: boolean;
+  /** Follows the allocation before it (planner-tracker D-05); absent = anchored. */
+  readonly follows?: true;
+  /** Clock minutes the queue pushed it past its anchor (planner-tracker D-04); absent = none. */
+  readonly pushedMinutes?: number;
 };
 
 type WithEffort = BoardAllocation & { readonly effort: WorkEffort };

@@ -1016,3 +1016,101 @@ describe('History and Remove in the edit form (schedule-daily-view AC-10)', () =
     expect(within(dialog).queryByRole('button', { name: 'Remove' })).toBeNull();
   });
 });
+
+describe('AllocationDialog: unlink and follow (planner-tracker D-05, AC-11)', () => {
+  it('unlinks as it opens, at the opened version, and closes with what happened', async () => {
+    const target = atlasForOlena();
+    const { forms, onDone } = renderDialog({ mode: 'link', target, follows: false }, [
+      { ok: true, intent: 'change', allocationId: 'a1' },
+    ]);
+    await waitFor(() =>
+      expect(onDone).toHaveBeenCalledWith(
+        'Atlas CRM for Olena Kovalenko unlinked: it stays where it starts now.',
+      ),
+    );
+    expect(forms).toHaveLength(1);
+    expect(Object.fromEntries(forms[0]!)).toMatchObject({
+      intent: 'link',
+      allocationId: target.allocation.id,
+      version: '3',
+      follows: 'false',
+    });
+  });
+
+  it('follows the previous allocation and says what else moved', async () => {
+    const { forms, onDone } = renderDialog(
+      { mode: 'link', target: atlasForOlena(), follows: true },
+      [
+        {
+          ok: true,
+          intent: 'change',
+          allocationId: 'a1',
+          saved: {
+            span: span(W47, 540, '2026-11-27', 1020),
+            estimateMinutes: 4800,
+            title: 'Discovery',
+            shifted: [cobaltShifted],
+          },
+        },
+      ],
+    );
+    await waitFor(() =>
+      expect(onDone).toHaveBeenCalledWith(
+        'Atlas CRM for Olena Kovalenko now follows the previous allocation. 1 other allocation moved.',
+      ),
+    );
+    expect(forms[0]!.get('follows')).toBe('true');
+  });
+
+  it('lists what a past change moves, then sends again with confirm (AC-06)', async () => {
+    const { forms, onDone } = renderDialog(
+      { mode: 'link', target: atlasForOlena(), follows: false },
+      [pastChange, { ok: true, intent: 'change', allocationId: 'a1' }],
+    );
+    const user = userEvent.setup();
+    const confirm = await screen.findByRole('alertdialog', { name: 'Change time before today?' });
+    await user.click(within(confirm).getByRole('button', { name: 'Unlink' }));
+    await waitFor(() => expect(forms).toHaveLength(2));
+    expect(forms[1]!.get('confirm')).toBe('true');
+    expect(forms[1]!.get('follows')).toBe('false');
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+  });
+
+  it('on a conflict, sends again at the current version (AC-17)', async () => {
+    const { forms } = renderDialog({ mode: 'link', target: atlasForOlena(), follows: false }, [
+      {
+        ok: false,
+        kind: 'conflict',
+        message: 'Marko Ivanov changed this allocation meanwhile',
+        version: 4,
+        changedBy: 'Marko Ivanov',
+        changedAt: '2026-11-18T14:32:00.000Z',
+        current: {
+          projectName: 'Atlas CRM',
+          startsOn: W47,
+          endsOn: '2026-11-27',
+          startsAtMinute: 540,
+          endsAtMinute: 1020,
+          estimateMinutes: 4800,
+          title: 'Discovery',
+        },
+      },
+      { ok: true, intent: 'change', allocationId: 'a1' },
+    ]);
+    const user = userEvent.setup();
+    const conflict = await screen.findByRole('alertdialog', {
+      name: 'The allocation changed meanwhile',
+    });
+    await user.click(within(conflict).getByRole('button', { name: 'Unlink anyway' }));
+    await waitFor(() => expect(forms).toHaveLength(2));
+    expect(forms[1]!.get('version')).toBe('4');
+  });
+
+  it('says why nothing changed', async () => {
+    renderDialog({ mode: 'link', target: atlasForOlena(), follows: true }, [
+      { ok: false, kind: 'error', error: ALLOCATION_MESSAGE.forbidden },
+    ]);
+    const dialog = await screen.findByRole('alertdialog');
+    expect(await within(dialog).findByText(ALLOCATION_MESSAGE.forbidden)).toBeTruthy();
+  });
+});

@@ -2,6 +2,9 @@ import type { BoardAllocation, BoardCell } from '@arv/contracts/scheduling';
 import {
   ClockIcon,
   HistoryIcon,
+  Link2Icon,
+  Link2OffIcon,
+  MoveRightIcon,
   PencilIcon,
   PlusIcon,
   ScissorsIcon,
@@ -30,6 +33,7 @@ import {
   timeText,
   weekdayDate,
 } from '../allocation';
+import { anchorOf, FOLLOWS_TEXT, pushedWords } from '../anchor';
 import { allocationName, daysOverText, hours, mondayOf, TYPE_LABEL, weekName } from '../board';
 import { dayName } from '../day-view';
 import type { DetachOffer, Notice } from '../gesture';
@@ -280,6 +284,7 @@ export function AllocationPopover({
             </span>
           </p>
         ) : null}
+        {effort ? <AnchorNotes effort={effort} /> : null}
         {over ? (
           <div className="mt-3 flex gap-2 rounded-md border border-overload/35 bg-overload/5 p-2 text-[13px] leading-5">
             <TriangleAlertIcon
@@ -287,6 +292,23 @@ export function AllocationPopover({
               className="mt-0.5 size-4 shrink-0 text-overload"
             />
             <span>{over}</span>
+          </div>
+        ) : null}
+        {mayChange && effort ? (
+          <div className="mt-3">
+            <PopoverClose
+              render={<Button variant="outline" size="sm" />}
+              onClick={() =>
+                editing.open({ mode: 'link', target, follows: effort.follows !== true })
+              }
+            >
+              {effort.follows === true ? (
+                <Link2OffIcon aria-hidden="true" />
+              ) : (
+                <Link2Icon aria-hidden="true" />
+              )}
+              {effort.follows === true ? 'Unlink' : 'Follow previous'}
+            </PopoverClose>
           </div>
         ) : null}
         {mayChange && !allocation.away && detach && detach.days.length > 0 ? (
@@ -333,6 +355,40 @@ export function AllocationPopover({
         </div>
       </PopoverContent>
     </Popover>
+  );
+}
+
+/**
+ * Where the allocation stands in the person's queue (planner-tracker D-04, D-05): it follows the
+ * one before it, and how far the queue pushed it past where it was put, with that place.
+ */
+function AnchorNotes({ effort }: { effort: ReturnType<typeof effortOf> }) {
+  const pushed = pushedWords(effort);
+  const anchor = anchorOf({
+    startsAt: { date: effort.startsOn, minute: effort.startsAtMinute },
+    pushedMinutes: effort.pushedMinutes,
+  });
+  return (
+    <>
+      {effort.follows === true ? (
+        <p data-follows="" className="mt-3 flex gap-2 text-[13px] leading-5">
+          <Link2Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          <span>{FOLLOWS_TEXT}: it moves with it.</span>
+        </p>
+      ) : null}
+      {pushed && anchor ? (
+        <p data-pushed="" className="mt-3 flex gap-2 text-[13px] leading-5">
+          <MoveRightIcon
+            aria-hidden="true"
+            className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+          />
+          <span>
+            {pushed} (<span className="num">{instantLine(anchor.date, anchor.minute)}</span>). It
+            returns when room frees up.
+          </span>
+        </p>
+      ) : null}
+    </>
   );
 }
 

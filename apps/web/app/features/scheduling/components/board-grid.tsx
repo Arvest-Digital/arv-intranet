@@ -12,6 +12,7 @@ import { useMemo, useRef, useState } from 'react';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
+import { anchorDescription } from '../anchor';
 import {
   cellView,
   type DayPlace,
@@ -37,6 +38,7 @@ import { byClockOf, dayColumnsScale, detachDaysOf } from '../gesture';
 import { barAllocation, leaveAllocation } from '../person-rows';
 import { clockOf } from '../timeline';
 import { AllocationPopover, NewAllocationCellButton } from './allocation-popover';
+import { PushedLabel, WithFollowsMark } from './anchor-marks';
 import { cellTone, OverCount, TypeChip, WeekCell, WeekDetailCell } from './board-cell';
 import { GestureBar, GestureScope, type GestureTarget } from './gesture-island';
 import { StepOutlines } from './step-outlines';
@@ -274,6 +276,7 @@ export const barDescription = (bar: AllocationBar) =>
     bar.title === null ? null : bar.project.name,
     barSpanText(bar),
     bar.byClock === true ? 'booked by the clock' : null,
+    ...anchorDescription(bar),
     bar.needsAttention === true ? 'needs attention' : null,
   ]
     .filter((part): part is string => part !== null)
@@ -342,49 +345,59 @@ export function WorkBar({
   const description = barDescription(bar);
   const overflow = overflowShare(days, bar);
   const week = mondayOf(days[place.start] ?? bar.startsAt.date);
+  const allocation = barAllocation(bar);
+  const target = {
+    allocation,
+    employeeName: row.employee.fullName,
+    employmentEnd: row.employmentEnd,
+  };
   return (
     <GestureBar target={workTarget(bar, row, to)}>
       {(keys, detach) => (
-        <AllocationPopover
-          allocation={barAllocation(bar)}
-          employeeName={row.employee.fullName}
-          employmentEnd={row.employmentEnd}
-          week={week}
-          cell={row.cells.find((c) => c.weekStart === week)}
-          label={`${description}. Open details`}
-          triggerClassName="block w-full"
-          triggerProps={keys}
-          detach={detach}
-        >
-          <span
-            data-bar="work"
-            title={description}
-            className="project-block relative flex h-6 w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm px-1.5 text-xs font-medium"
-            style={projectColorStyle(bar.project.id)}
+        <WithFollowsMark bar={bar} target={target}>
+          <AllocationPopover
+            allocation={allocation}
+            employeeName={row.employee.fullName}
+            employmentEnd={row.employmentEnd}
+            week={week}
+            cell={row.cells.find((c) => c.weekStart === week)}
+            label={`${description}. Open details`}
+            triggerClassName="block w-full"
+            triggerProps={keys}
+            detach={detach}
           >
-            {overflow ? (
-              <span
-                aria-hidden="true"
-                data-overflow=""
-                className="absolute inset-y-0 right-0 rounded-r-sm border border-l-2 border-dashed border-foreground bg-background/50"
-                style={{ left: `${overflow.left * 100}%` }}
-              />
-            ) : null}
-            {bar.needsAttention === true ? (
-              <CalendarXIcon aria-hidden="true" className="relative size-3 shrink-0" />
-            ) : null}
-            {bar.byClock === true ? (
-              <ClockIcon
-                aria-hidden="true"
-                data-mark="by-clock"
-                className="relative size-3 shrink-0"
-              />
-            ) : null}
-            {/* Spaces keep the words apart in the text (WCAG 2.5.3); a flex row hides them. */}
-            <span className="relative truncate">{barName(bar)}</span>{' '}
-            <span className="num relative ml-auto shrink-0">{hours(bar.estimateMinutes)}h</span>
-          </span>
-        </AllocationPopover>
+            <span
+              data-bar="work"
+              title={description}
+              className="project-block relative flex h-6 w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm px-1.5 text-xs font-medium"
+              style={projectColorStyle(bar.project.id)}
+            >
+              {overflow ? (
+                <span
+                  aria-hidden="true"
+                  data-overflow=""
+                  className="absolute inset-y-0 right-0 rounded-r-sm border border-l-2 border-dashed border-foreground bg-background/50"
+                  style={{ left: `${overflow.left * 100}%` }}
+                />
+              ) : null}
+              {bar.needsAttention === true ? (
+                <CalendarXIcon aria-hidden="true" className="relative size-3 shrink-0" />
+              ) : null}
+              {bar.byClock === true ? (
+                <ClockIcon
+                  aria-hidden="true"
+                  data-mark="by-clock"
+                  className="relative size-3 shrink-0"
+                />
+              ) : null}
+              {/* Spaces keep the words apart in the text (WCAG 2.5.3); a flex row hides them. */}
+              <span className="relative truncate">{barName(bar)}</span>{' '}
+              <span className="relative ml-auto flex shrink-0 items-center gap-1.5">
+                <PushedLabel bar={bar} /> <span className="num">{hours(bar.estimateMinutes)}h</span>
+              </span>
+            </span>
+          </AllocationPopover>
+        </WithFollowsMark>
       )}
     </GestureBar>
   );

@@ -325,6 +325,28 @@ export async function action({ request, context }: Route.ActionArgs) {
     return refused(result, true);
   }
 
+  if (intent === 'link') {
+    // «Unlink» / «Follow previous» (planner-tracker D-05): `follows` alone with the version, so
+    // the start, estimate and title stay; the queue then pulls a follower to the previous end.
+    const follows = field(form, 'follows');
+    if (follows !== 'true' && follows !== 'false') return invalid({}, 'Unknown link');
+    const result = await gateway.changeAllocation(allocationId, {
+      version,
+      follows: follows === 'true',
+      ...(confirm ? { confirmPast: true } : {}),
+    });
+    if (result.ok) {
+      const saved = savedWork(result.value);
+      return {
+        ok: true,
+        intent: 'change',
+        allocationId: result.value.allocation.id,
+        ...(saved ? { saved } : {}),
+      } satisfies AllocationActionResult;
+    }
+    return refused(result, true);
+  }
+
   if (intent === 'gesture') {
     // A drop (schedule-effort-allocations ADR-0003 «Drop»): the ordinary change with the version
     // the bar showed (AC-17). Work: a move sends the new start (the estimate is kept), an end the

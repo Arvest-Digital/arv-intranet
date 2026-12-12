@@ -20,6 +20,7 @@ import {
   PopoverTrigger,
 } from '~/shared/ui/popover';
 import { firstName } from '../allocation';
+import { anchorDescription, anchorOf } from '../anchor';
 import { lastWorkDay, mondayOf, TYPE_LABEL } from '../board';
 import { dayName } from '../day-view';
 import { byClockOf, type DetachOffer, detachDaysOf, type TimeScale } from '../gesture';
@@ -34,6 +35,7 @@ import {
   timeSpanText,
 } from '../timeline';
 import { AllocationPopover, useAllocationEditing } from './allocation-popover';
+import { FollowsMark, PushedLabel, WithFollowsMark } from './anchor-marks';
 import { TypeChip } from './board-cell';
 import { leaveTarget } from './board-grid';
 import { GestureBar, type GestureKeyProps, type GestureTarget } from './gesture-island';
@@ -137,10 +139,14 @@ export function TimelineBlockView({
   const byClock = source.kind === 'work' && source.bar.byClock === true;
   const firstDay = source.kind === 'work' ? source.bar.startsAt.date : source.leave.startsOn;
   const lastDay = source.kind === 'work' ? lastWorkDay(source.bar) : source.leave.endsOn;
+  // Anchor marks (planner-tracker D-04, D-05) sit on the bar's first day: its left edge is there.
+  const startDay = source.kind === 'work' && source.bar.startsAt.date === date;
+  const anchor = source.kind === 'work' ? anchorOf(source.bar) : null;
   const label = [
     name,
     hours,
     time,
+    ...(source.kind === 'work' && startDay ? anchorDescription(source.bar) : []),
     block.continuesBefore ? `continues from ${dayName(firstDay)}` : null,
     block.continuesAfter ? `continues to ${dayName(lastDay)}` : null,
     overbooked ? 'overtime' : null,
@@ -191,6 +197,9 @@ export function TimelineBlockView({
       ) : (
         <span className="relative truncate">{name}</span>
       )}{' '}
+      {source.kind === 'work' && startDay ? (
+        <PushedLabel bar={source.bar} className="@max-[5rem]:hidden" />
+      ) : null}{' '}
       <span data-block-hours className="num relative shrink-0 @max-[5rem]:hidden">
         {hours}
       </span>
@@ -216,56 +225,83 @@ export function TimelineBlockView({
   );
 
   return (
-    <div
-      data-block={block.away ? 'away' : 'work'}
-      className="absolute"
-      style={{
-        ...placeIn(clip(block.span, axis), axis),
-        top: LANE_GAP + lane * (LANE + LANE_GAP),
-        height: LANE,
-        zIndex: 2 + lane,
-      }}
-    >
-      {editing ? (
-        <EditableBlock
-          block={block}
-          row={row}
-          date={date}
-          label={label}
-          target={
-            editing.canEdit
-              ? block.away
-                ? leaveBlockTarget(block, row, date)
-                : workTarget(block, row, date)
-              : null
-          }
-          scale={block.away ? scales?.leave : scales?.work}
-          face={face}
+    <>
+      {anchor &&
+      anchor.date === date &&
+      anchor.minute >= axis.startMinute &&
+      anchor.minute <= axis.endMinute ? (
+        <span
+          aria-hidden="true"
+          data-anchor=""
+          className="pointer-events-none absolute w-px bg-foreground/60"
+          style={{
+            left: placeIn({ startMinute: anchor.minute, endMinute: anchor.minute }, axis).left,
+            top: LANE_GAP + lane * (LANE + LANE_GAP),
+            height: LANE,
+            zIndex: 2 + lane,
+          }}
         />
-      ) : (
-        <Popover>
-          <PopoverTrigger
-            aria-label={`${label}. Open details`}
-            title={label}
-            // A size container: a short block drops its hours before it cuts the name short.
-            className="@container block size-full min-w-0 cursor-pointer rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
-          >
-            {face}
-          </PopoverTrigger>
-          <ReadOnlyDetails
+      ) : null}
+      <div
+        data-block={block.away ? 'away' : 'work'}
+        className="absolute"
+        style={{
+          ...placeIn(clip(block.span, axis), axis),
+          top: LANE_GAP + lane * (LANE + LANE_GAP),
+          height: LANE,
+          zIndex: 2 + lane,
+        }}
+      >
+        {editing ? (
+          <EditableBlock
             block={block}
             row={row}
             date={date}
-            name={name}
-            time={time}
-            hours={hours}
-            overbooked={overbooked}
-            outside={outside.length > 0}
-            overlaps={mine}
+            label={label}
+            target={
+              editing.canEdit
+                ? block.away
+                  ? leaveBlockTarget(block, row, date)
+                  : workTarget(block, row, date)
+                : null
+            }
+            scale={block.away ? scales?.leave : scales?.work}
+            face={face}
           />
-        </Popover>
-      )}
-    </div>
+        ) : (
+          <Popover>
+            <PopoverTrigger
+              aria-label={`${label}. Open details`}
+              title={label}
+              // A size container: a short block drops its hours before it cuts the name short.
+              className="@container block size-full min-w-0 cursor-pointer rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
+            >
+              {face}
+            </PopoverTrigger>
+            <ReadOnlyDetails
+              block={block}
+              row={row}
+              date={date}
+              name={name}
+              time={time}
+              hours={hours}
+              overbooked={overbooked}
+              outside={outside.length > 0}
+              overlaps={mine}
+            />
+            {source.kind === 'work' && startDay && source.bar.follows === true ? (
+              <FollowsMark
+                target={{
+                  allocation: barAllocation(source.bar),
+                  employeeName: row.employee.fullName,
+                  employmentEnd: row.employmentEnd,
+                }}
+              />
+            ) : null}
+          </Popover>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -295,22 +331,33 @@ function EditableBlock({
     block.source.kind === 'work'
       ? barAllocation(block.source.bar)
       : leaveAllocation(block.source.leave);
+  const linkTarget = {
+    allocation,
+    employeeName: row.employee.fullName,
+    employmentEnd: row.employmentEnd,
+  };
   const popover = (keys: GestureKeyProps, detach?: DetachOffer) => (
-    <AllocationPopover
-      allocation={allocation}
-      employeeName={row.employee.fullName}
-      employmentEnd={row.employmentEnd}
-      week={mondayOf(date)}
-      cell={undefined}
-      label={`${label}. Open details`}
-      triggerClassName="@container block w-full"
-      triggerProps={keys}
-      detach={detach}
+    <WithFollowsMark
+      bar={block.source.kind === 'work' ? block.source.bar : {}}
+      target={linkTarget}
+      show={block.source.kind === 'work' && block.source.bar.startsAt.date === date}
     >
-      <span title={label} className="block w-full">
-        {face}
-      </span>
-    </AllocationPopover>
+      <AllocationPopover
+        allocation={allocation}
+        employeeName={row.employee.fullName}
+        employmentEnd={row.employmentEnd}
+        week={mondayOf(date)}
+        cell={undefined}
+        label={`${label}. Open details`}
+        triggerClassName="@container block w-full"
+        triggerProps={keys}
+        detach={detach}
+      >
+        <span title={label} className="block w-full">
+          {face}
+        </span>
+      </AllocationPopover>
+    </WithFollowsMark>
   );
   return target ? (
     <GestureBar target={target} scale={scale}>
