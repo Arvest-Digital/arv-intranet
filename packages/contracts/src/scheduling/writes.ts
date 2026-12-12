@@ -119,6 +119,11 @@ export const AllocationTermsChange = strict(
      * `startsOn` + `startsAtMinute` (both required with it); its other days stay where they are.
      */
     detachDay: Schema.optional(IsoDate),
+    /**
+     * Work only (planner-tracker D-05): `true` follows the allocation before it, `false` anchors it
+     * at its current start. Sent alone.
+     */
+    follows: Schema.optional(Schema.Boolean),
     confirmPast: Schema.optional(Schema.Boolean),
   }),
 );

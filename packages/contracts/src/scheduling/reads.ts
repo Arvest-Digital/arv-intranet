@@ -588,6 +588,13 @@ export const AllocationBar = Schema.Struct({
   estimateMinutes: Minutes,
   /** Laid out by the clock (overtime D-01): the bar carries the clock mark. Absent = ordinary work. */
   byClock: Schema.optional(Schema.Boolean),
+  /** Follows the allocation before it (planner-tracker D-05). Absent = anchored. */
+  follows: Schema.optional(Schema.Literal(true)),
+  /**
+   * Clock minutes the queue pushed it past where it was put (planner-tracker D-04): it returns when
+   * room frees up. Absent = at its anchor.
+   */
+  pushedMinutes: Schema.optional(Minutes),
   pieces: Schema.Array(BarPiece),
   minutesPerWeek: Schema.Array(WeekMinutes),
   needsAttention: Schema.NullOr(Schema.Boolean),
@@ -767,6 +774,13 @@ export const WorkAllocationDetail = Schema.Struct({
   estimateMinutes: Minutes,
   /** Laid out by the clock (overtime D-01): the form opens with «Any time» ticked. Absent = ordinary. */
   byClock: Schema.optional(Schema.Boolean),
+  /** Follows the allocation before it (planner-tracker D-05). Absent = anchored. */
+  follows: Schema.optional(Schema.Literal(true)),
+  /**
+   * Clock minutes the queue pushed it past where it was put (planner-tracker D-04): it returns when
+   * room frees up. Absent = at its anchor.
+   */
+  pushedMinutes: Schema.optional(Minutes),
   /** Empty only while the record is incomplete and no working time can take the estimate. */
   pieces: Schema.Array(LayoutPiece),
 });
