@@ -11,6 +11,7 @@ import { withDb } from '../../db';
 import { clickToOpen, open } from '../identity/session';
 import {
   addDays,
+  bookOrdinary,
   dayName,
   effortSeed,
   escapeRe,
@@ -52,6 +53,11 @@ type Terms = {
   estimateMinutes: number;
   /** Laid out by the clock (overtime D-01, D-09). */
   byClock?: boolean;
+  /**
+   * Anchored at its start, following nothing (planner-tracker D-04). The seed writes no anchor, and
+   * a row without one follows the work before it when no free time lies between (D-05).
+   */
+  anchored?: boolean;
 };
 
 /**
@@ -76,16 +82,22 @@ function seedPlan(plan: (p: { alpha: string; beta: string }) => ReadonlyArray<[s
     const rows = plan({ alpha: alpha.id, beta: beta.id });
     const seeded = await seedAllocations(
       db,
-      rows.map(([projectId, { byClock: _, ...terms }]) =>
+      rows.map(([projectId, { byClock: _, anchored: __, ...terms }]) =>
         makeAllocation({ employeeId: a.id, projectId, ...terms, lastChangedBy: by }),
       ),
     );
     const ids = seeded.map((s) => s.id);
-    // The seed has no mode: by-clock rows are marked directly (ids are UUIDs the seed made).
+    // The seed has no mode and no anchor: both are written directly (ids are UUIDs the seed made).
     for (const [i, [, terms]] of rows.entries()) {
       if (terms.byClock) {
         await db.execute(
           `UPDATE scheduling.allocations SET by_clock = true WHERE id = '${ids[i]}'`,
+        );
+      }
+      if (terms.anchored) {
+        await db.execute(
+          `UPDATE scheduling.allocations SET anchor_on = starts_on,
+             anchor_at_minute = starts_at_minute, follows = false WHERE id = '${ids[i]}'`,
         );
       }
     }
@@ -110,10 +122,20 @@ const gestureBar = (page: Page, id: string) =>
 const barControl = (page: Page, id: string) => gestureBar(page, id).getByRole('button').first();
 
 /** A work bar by its project, estimate and span, as its accessible name says them. */
-const workBar = (page: Page, project: string, estimate: number, span: string, clock = false) =>
+const workBar = (
+  page: Page,
+  project: string,
+  estimate: number,
+  span: string,
+  clock = false,
+  marks = '',
+) =>
   page.getByRole('button', {
-    name: `${project} ${estimate}h estimate, ${span}${clock ? ', booked by the clock' : ''}. Open details`,
+    name: `${project} ${estimate}h estimate, ${span}${clock ? ', booked by the clock' : ''}${marks}. Open details`,
   });
+
+/** A bar's words for following the allocation before it (planner-tracker D-05). */
+const FOLLOWS = ', follows the previous allocation';
 
 /** Every work bar of `project` on the view. */
 const barsOf = (page: Page, project: string) =>
@@ -230,7 +252,7 @@ test('AC-01: booked by the clock, Monday 22:00 + 3h is one allocation of 3h over
   ).toHaveCount(1);
 });
 
-test('AC-03: dragged over midnight the booking runs on from 00:00 and pushes what it meets; moved back, nothing of it is left on Tuesday', async ({
+test('AC-03, AC-10: dragged over midnight the booking runs on from 00:00 and pushes what it meets; moved back, nothing of it is left on Tuesday and what it pushed returns', async ({
   page,
   baseURL,
 }) => {
@@ -260,12 +282,20 @@ test('AC-03: dragged over midnight the booking runs on from 00:00 and pushes wha
   await page.mouse.up();
   await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${overMidnight}.`);
 
-  // One allocation over midnight, B shifted to 01:00–02:30.
+  // One allocation over midnight; B (after free time, so anchored at 00:30) shifted to 01:00–02:30
+  // and says how far it was pushed (planner-tracker D-04).
   await open(page, WEEK);
   await expect(workBar(page, ALPHA, 3, overMidnight, true)).toBeVisible();
   await expect(barsOf(page, ALPHA)).toHaveCount(1);
   await expect(
-    workBar(page, BETA, 1.5, spanName(nextTuesday, 1 * H, nextTuesday, 2 * H + 30), true),
+    workBar(
+      page,
+      BETA,
+      1.5,
+      spanName(nextTuesday, 1 * H, nextTuesday, 2 * H + 30),
+      true,
+      ', pushed 30m from where it was put',
+    ),
   ).toBeVisible();
 
   // Back to Monday 21:00 by its Monday piece: the part after 00:00 goes with it.
@@ -274,16 +304,19 @@ test('AC-03: dragged over midnight the booking runs on from 00:00 and pushes wha
   await pressAndTravel(page, bar, await timelineX(page, 23 * H), await timelineX(page, 22 * H));
   const back = spanName(nextMonday, 21 * H, nextMonday, 24 * H);
   await expect(preview).toContainText(back);
-  await expect(preview).toContainText('Nothing else moves.');
+  // AC-10: the room frees up, so B returns to its anchor, 00:30.
+  await expect(moves(preview)).toHaveText([
+    `${BETA}${spanName(nextTuesday, 30, nextTuesday, 2 * H)}`,
+  ]);
   await page.mouse.up();
   await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${back}.`);
 
   await open(page, WEEK);
   await expect(workBar(page, ALPHA, 3, back, true)).toBeVisible();
   await expect(barsOf(page, ALPHA)).toHaveCount(1);
-  // B stays at 01:00 until stage 2 (AC-10), and nothing of A is left on Tuesday.
+  // AC-10: B is back at 00:30, no longer pushed; nothing of A is left on Tuesday.
   await expect(
-    workBar(page, BETA, 1.5, spanName(nextTuesday, 1 * H, nextTuesday, 2 * H + 30), true),
+    workBar(page, BETA, 1.5, spanName(nextTuesday, 30, nextTuesday, 2 * H), true),
   ).toBeVisible();
   await open(page, `/schedule/timeline?date=${nextTuesday}`);
   await expect(page.getByRole('button', { name: new RegExp(`^${ALPHA},`) })).toHaveCount(0);
@@ -379,10 +412,11 @@ for (const view of [
     page,
     baseURL,
   }) => {
-    // Alpha Monday, Beta right behind it on Tuesday: Alpha a day later pushes Beta to Wednesday.
+    // Alpha Monday, Beta right behind it on Tuesday, anchored there: Alpha a day later pushes Beta
+    // to Wednesday (planner-tracker D-04; a follower would take Alpha's place first instead).
     const { token, ids } = await seedPlan((p) => [
       [p.alpha, effortSeed(nextMonday, 9)],
-      [p.beta, effortSeed(nextTuesday, 9)],
+      [p.beta, { ...effortSeed(nextTuesday, 9), anchored: true }],
     ]);
     const [a = '', b = ''] = ids;
     await signIn(page, baseURL, token);
@@ -423,3 +457,46 @@ for (const view of [
     await expect(outlines(page)).toHaveCount(0);
   });
 }
+
+test('D-05: work booked right behind another follows it, with a link mark; Unlink anchors it where it starts', async ({
+  page,
+  baseURL,
+}) => {
+  // Alpha Monday; Beta booked at Tuesday 09:00, the next working time after Alpha's end, follows it.
+  const { token } = await seedPlan((p) => [[p.alpha, effortSeed(nextMonday, 9)]]);
+  await signIn(page, baseURL, token);
+  await open(page, WEEK);
+  const dialog = page.getByRole('dialog', { name: 'New allocation' });
+  await clickToOpen(page.getByRole('button', { name: 'New allocation', exact: true }), dialog);
+  await dialog.getByLabel('Resource').click();
+  await page.getByRole('option', { name: new RegExp(A) }).click();
+  await dialog.getByLabel('Project').click();
+  await page.getByRole('option', { name: BETA }).click();
+  await dialog.getByLabel('Start date', { exact: true }).fill(nextTuesday);
+  await dialog.getByLabel('Start time', { exact: true }).fill('09:00');
+  await dialog.getByLabel('Estimate (hours)', { exact: true }).fill('9');
+  await bookOrdinary(dialog);
+  await dialog.getByRole('button', { name: 'Create allocation' }).click();
+  await expect(page.getByRole('dialog', { name: 'Allocation created' })).toBeVisible();
+  await page.getByRole('button', { name: 'Done' }).click();
+
+  const tuesday = spanName(nextTuesday, 9 * H, nextTuesday, 18 * H);
+  await expect(workBar(page, BETA, 9, tuesday, false, FOLLOWS)).toBeVisible();
+  await expect(
+    workBar(page, ALPHA, 9, spanName(nextMonday, 9 * H, nextMonday, 18 * H)),
+  ).toBeVisible();
+
+  // The link mark: one, on Beta, a button for an editor.
+  const mark = page.getByRole('button', { name: 'Follows the previous allocation. Unlink' });
+  await expect(mark).toHaveCount(1);
+  await expect(mark).toBeVisible();
+
+  // Unlink: Beta stays where it starts and no longer follows.
+  await mark.click();
+  await expect(
+    page.getByRole('status').filter({ hasText: `${BETA} for ${A} unlinked` }),
+  ).toContainText('it stays where it starts now.');
+  await open(page, WEEK);
+  await expect(workBar(page, BETA, 9, tuesday)).toBeVisible();
+  await expect(page.locator('[data-mark="follows"]')).toHaveCount(0);
+});

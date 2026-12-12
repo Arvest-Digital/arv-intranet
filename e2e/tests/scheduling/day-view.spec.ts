@@ -319,18 +319,20 @@ test('a planner books selected days over booked time: no overbooking question, t
   // to Friday 13:00: Monday to Thursday hold their 9 h window, none over (AC-03; working-day-lunch
   // AC-04).
   const at = (date: string, time: string) => `${dayName(date)} ${time}`;
-  const bar = (project: string, hours: number, from: string, to: string) =>
+  // Beta follows Alpha, and Alpha's rest follows Beta (planner-tracker D-05).
+  const follows = ', follows the previous allocation';
+  const bar = (project: string, hours: number, from: string, to: string, marks = '') =>
     days.getByRole('button', {
-      name: `${project} ${hours}h estimate, ${from} – ${to}. Open details`,
+      name: `${project} ${hours}h estimate, ${from} – ${to}${marks}. Open details`,
     });
   await expect(
     bar('Test Project Alpha', 18, at(nextMonday, '09:00'), at(nextTuesday, '18:00')),
   ).toBeVisible();
   await expect(
-    bar('Test Project Beta', 16, at(nextWednesday, '09:00'), at(nextThursday, '16:00')),
+    bar('Test Project Beta', 16, at(nextWednesday, '09:00'), at(nextThursday, '16:00'), follows),
   ).toBeVisible();
   await expect(
-    bar('Test Project Alpha', 6, at(nextThursday, '16:00'), at(nextFriday, '13:00')),
+    bar('Test Project Alpha', 6, at(nextThursday, '16:00'), at(nextFriday, '13:00'), follows),
   ).toBeVisible();
   for (const date of [nextMonday, nextTuesday, nextWednesday, nextThursday]) {
     await expect(stateOf(dayCell(days, a, date))).toContainText('Fully booked');

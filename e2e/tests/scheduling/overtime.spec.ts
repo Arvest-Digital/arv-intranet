@@ -115,9 +115,10 @@ test('an evening by the clock on top of a full Monday: nothing moves, Monday rea
   await expect(dialog.locator('[data-end-preview]')).toContainText('Nothing else moves.');
   await create(page, dialog);
 
-  // The bar runs Monday 18:00–21:00 and carries the clock mark.
+  // The bar runs Monday 18:00–21:00 and carries the clock mark; it starts where Alpha ends, so it
+  // follows it (planner-tracker D-05).
   const bar = page.getByRole('button', {
-    name: `${BETA} 3h estimate, ${spanName(nextMonday, 18 * H, nextMonday, 21 * H)}, booked by the clock. Open details`,
+    name: `${BETA} 3h estimate, ${spanName(nextMonday, 18 * H, nextMonday, 21 * H)}, booked by the clock, follows the previous allocation. Open details`,
   });
   await expect(bar).toBeVisible();
   await expect(bar.locator('[data-mark="by-clock"]')).toHaveCount(1);

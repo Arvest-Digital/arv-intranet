@@ -7,7 +7,7 @@ import {
   seedProjects,
 } from '@arv/db/testing';
 import { expect, type Locator, type Page, test } from '@playwright/test';
-import { withDb } from '../../db';
+import { type TestDb, withDb } from '../../db';
 import { clickToOpen, open } from '../identity/session';
 import {
   addDays,
@@ -63,6 +63,7 @@ type Projects = { alpha: string; beta: string; gamma: string; leave: string };
 function seedPlan(
   plan: (p: Projects) => ReadonlyArray<[string, Plan]>,
   extra: ReadonlyArray<string> = [],
+  anchored: ReadonlyArray<number> = [],
 ) {
   return withDb(async (db) => {
     const { userId: by, token } = await resetWithSignedInUser(db, 'Test Planner', [
@@ -86,8 +87,26 @@ function seedPlan(
         makeAllocation({ employeeId: a.id, projectId, ...terms, lastChangedBy: by }),
       ),
     );
-    return { token, ids: seeded.map((s) => s.id) };
+    const ids = seeded.map((s) => s.id);
+    await anchorAtStart(
+      db,
+      anchored.map((i) => ids[i] ?? ''),
+    );
+    return { token, ids };
   });
+}
+
+/**
+ * Anchors `ids` at their start, following nothing (planner-tracker D-04): the seed writes no anchor,
+ * and a row without one follows the work before it when no free time lies between (D-05).
+ */
+async function anchorAtStart(db: TestDb, ids: ReadonlyArray<string>) {
+  if (ids.length === 0) return;
+  // The ids are UUIDs the seed made, so inlining them is safe.
+  await db.execute(
+    `UPDATE scheduling.allocations SET anchor_on = starts_on, anchor_at_minute = starts_at_minute,
+       follows = false WHERE id IN (${ids.map((id) => `'${id}'`).join(', ')})`,
+  );
 }
 
 type Ids = { alpha: string; beta: string; gamma: string };
@@ -101,9 +120,12 @@ type Ids = { alpha: string; beta: string; gamma: string };
 async function seedQueue({
   timeline = false,
   extra = [],
+  anchorBeta = false,
 }: {
   timeline?: boolean;
   extra?: ReadonlyArray<string>;
+  /** Beta anchored where it is, so a change of Alpha pushes it rather than it following (D-04). */
+  anchorBeta?: boolean;
 } = {}) {
   const { token, ids } = await seedPlan(
     (p) =>
@@ -119,6 +141,7 @@ async function seedQueue({
             [p.gamma, effortSeed(nextFriday, 9)],
           ],
     extra,
+    anchorBeta ? [1] : [],
   );
   const [alpha, beta, gamma] = ids;
   if (!alpha || !beta || !gamma) throw new Error('seedQueue: no allocations');
@@ -233,14 +256,14 @@ const HOUR_STEP = {
   span: timeSpan,
   x: weekX,
   move: MOVE_A_DAY,
-  // Three hours shorter: Beta, on Tuesday, stays (a manual pull never crosses a day, kept in
-  // planner-tracker stage 1).
+  // Three hours shorter: Beta follows Alpha (it was seeded right behind it), so it is pulled back
+  // over the night to Monday 15:00 (planner-tracker D-05; a pull crosses days since stage 2).
   resize: {
     aim: at(nextMonday, 15 * H),
     to: [at(nextMonday, 9 * H), at(nextMonday, 15 * H)],
     estimate: 'Estimate 9h → 6h',
-    moves: [],
-    beta: [at(nextTuesday, 9 * H), at(nextTuesday, 18 * H)],
+    moves: [[BETA, at(nextMonday, 15 * H), at(nextTuesday, 15 * H)]],
+    beta: [at(nextMonday, 15 * H), at(nextTuesday, 15 * H)],
   },
   // An hour later: Monday 10:00 to Tuesday 10:00, one booking (planner-tracker D-01).
   keyStep: [at(nextMonday, 10 * H), at(nextTuesday, 10 * H)],
@@ -292,11 +315,16 @@ const gammaSpan = (view: View) =>
 function barNamed(page: Page, view: View, project: string, [from, to]: [Instant, Instant]) {
   const hhmm = (m: number) =>
     `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  // Either may add its anchor (planner-tracker D-04, D-05): «, follows the previous allocation»,
+  // «, pushed 1h from where it was put».
+  const anchor = '(?:, (?:follows|pushed) [^,.]+)*';
   const name = view.timeline
     ? // The timeline names a block by its project, its hours that day and its time.
-      new RegExp(`^${escapeRe(project)}, [\\d.]+h, ${hhmm(from.minute)}–${hhmm(to.minute)}\\.`)
+      new RegExp(
+        `^${escapeRe(project)}, [\\d.]+h, ${hhmm(from.minute)}–${hhmm(to.minute)}${anchor}\\.`,
+      )
     : new RegExp(
-        `^${escapeRe(project)} [\\d.]+h estimate, ${escapeRe(timeSpan(from, to))}\\. Open details$`,
+        `^${escapeRe(project)} [\\d.]+h estimate, ${escapeRe(timeSpan(from, to))}${anchor}\\. Open details$`,
       );
   return page.getByRole('button', { name });
 }
@@ -307,7 +335,9 @@ for (const view of VIEWS) {
       page,
       baseURL,
     }) => {
-      const { token, ids } = await seedQueue({ timeline: view.timeline });
+      // Beta anchored where it is: Alpha landing on it pushes it (D-04), rather than Beta, which
+      // would follow Alpha, taking Alpha's place first (stage 2 ruling «a move settles first»).
+      const { token, ids } = await seedQueue({ timeline: view.timeline, anchorBeta: true });
       await signIn(page, baseURL, token);
       await open(page, view.url);
       const bar = gestureBar(page, ids.alpha);
@@ -345,7 +375,7 @@ for (const view of VIEWS) {
       );
     });
 
-    test(`the right edge changes the estimate, moves the chain behind it on its day, and ignores vertical travel (AC-05, AC-09, AC-10)`, async ({
+    test(`the right edge changes the estimate, moves the chain that follows it both ways, and ignores vertical travel (AC-05, AC-09, AC-10)`, async ({
       page,
       baseURL,
     }) => {
@@ -473,11 +503,17 @@ async function historyFrom(page: Page, trigger: Locator) {
   return page.getByRole('list', { name: 'Changes, newest first' }).getByRole('listitem');
 }
 
-/** A work bar on the week zoom (editors), by its project, estimate and span. */
-const weekBar = (page: Page, project: string, estimate: number, span: string) =>
+/**
+ * A work bar on the week zoom (editors), by its project, estimate, span and what it says about its
+ * anchor (`marks`, e.g. FOLLOWS; planner-tracker D-04, D-05).
+ */
+const weekBar = (page: Page, project: string, estimate: number, span: string, marks = '') =>
   page.getByRole('button', {
-    name: `${project} ${estimate}h estimate, ${span}. Open details`,
+    name: `${project} ${estimate}h estimate, ${span}${marks}. Open details`,
   });
+
+/** A bar's words for following the allocation before it (planner-tracker D-05). */
+const FOLLOWS = ', follows the previous allocation';
 
 /** A person's row by its header, «Test Resource A · Test Project Alpha». */
 const rowOf = (page: Page, name: string) =>
@@ -567,11 +603,19 @@ test('booking inside an allocation splits it around the new one, with no overboo
   // A1 Monday, Beta Tuesday, A2 Wednesday–Thursday as one booking (planner-tracker D-01): A1 + A2
   // = 27 h, on Alpha's one row.
   const first = weekBar(page, ALPHA, 9, spanName(nextMonday, 9 * H, nextMonday, 18 * H));
-  const rest = weekBar(page, ALPHA, 18, spanName(nextWednesday, 9 * H, nextThursday, 18 * H));
+  // Beta follows A1 and A2 follows Beta (planner-tracker D-05: a split's continuation follows the
+  // new one); A2 sits 15 clock hours past where the split put it (Tuesday 18:00).
+  const rest = weekBar(
+    page,
+    ALPHA,
+    18,
+    spanName(nextWednesday, 9 * H, nextThursday, 18 * H),
+    FOLLOWS,
+  );
   await expect(first).toBeVisible();
   await expect(rest).toBeVisible();
   await expect(
-    weekBar(page, BETA, 9, spanName(nextTuesday, 9 * H, nextTuesday, 18 * H)),
+    weekBar(page, BETA, 9, spanName(nextTuesday, 9 * H, nextTuesday, 18 * H), FOLLOWS),
   ).toBeVisible();
   await expect(rowOf(page, ALPHA).getByRole('button', { name: /estimate/ })).toHaveCount(2);
 
@@ -597,7 +641,9 @@ test('a drag that splits an allocation and a drag back that joins its parts agai
   ]);
   const [alpha, beta] = ids as [string, string];
   await signIn(page, baseURL, token);
-  await open(page, WEEK);
+  // One week shown, so the 3 h bars are wide enough to grab clear of their marks and handles.
+  const ONE_WEEK = `/schedule?from=${nextMonday}&weeks=1`;
+  await open(page, ONE_WEEK);
 
   /** Drags Beta's bar by one constant-height move from `grab` to `aim`; returns the preview. */
   const dragBeta = async (grab: Instant, aim: Instant) => {
@@ -627,17 +673,18 @@ test('a drag that splits an allocation and a drag back that joins its parts agai
   await expect(savedNotice(page)).toHaveText(
     `${BETA} for ${A} now runs ${timeSpan(at(nextMonday, 12 * H), at(nextMonday, 15 * H))}.`,
   );
-  await open(page, WEEK);
+  await open(page, ONE_WEEK);
   await expect(
     weekBar(page, ALPHA, 3, spanName(nextMonday, 9 * H, nextMonday, 12 * H)),
   ).toBeVisible();
+  // The second part follows Beta (planner-tracker D-05).
   await expect(
-    weekBar(page, ALPHA, 2, spanName(nextMonday, 15 * H, nextMonday, 17 * H)),
+    weekBar(page, ALPHA, 2, spanName(nextMonday, 15 * H, nextMonday, 17 * H), FOLLOWS),
   ).toBeVisible();
 
   // Beta back to Friday: Alpha's parts are neighbours again and join (D-20, AC-23). The preview
   // shows the first part growing over Beta's old hours and the second one going.
-  const joined = await dragBeta(at(nextMonday, 13 * H), at(nextFriday, 10 * H));
+  const joined = await dragBeta(at(nextMonday, 13 * H + 30), at(nextFriday, 10 * H + 30));
   await expect(moves(joined)).toHaveText([
     `${ALPHA}${timeSpan(at(nextMonday, 9 * H), at(nextMonday, 14 * H))}`,
     `${ALPHA}removed`,
@@ -648,7 +695,7 @@ test('a drag that splits an allocation and a drag back that joins its parts agai
   );
 
   // One Alpha again, Monday 09:00–14:00 with all 5 h, under its first id.
-  await open(page, WEEK);
+  await open(page, ONE_WEEK);
   const whole = weekBar(page, ALPHA, 5, spanName(nextMonday, 9 * H, nextMonday, 14 * H));
   await expect(whole).toBeVisible();
   await expect(gestureBar(page, alpha)).toHaveCount(1);
@@ -719,14 +766,19 @@ test('a change touching days before today lists every allocation that moves; can
   baseURL,
 }) => {
   // Gamma ended two weeks ago; Alpha's 135 h (fifteen 9 h days) started last Monday and run to next
-  // Friday; Beta's 9 h follow on the Monday after.
+  // Friday; Beta's 9 h sit right behind on the Monday after, anchored there (planner-tracker D-04),
+  // so Alpha a day later pushes it rather than Beta, following Alpha, taking Alpha's place first.
   const twoWeeksAgo = addDays(lastMonday, -7);
   const afterNext = addDays(nextMonday, 7);
-  const { token } = await seedPlan((p) => [
-    [p.gamma, effortSeed(twoWeeksAgo, 8)],
-    [p.alpha, effortSeed(lastMonday, 135)],
-    [p.beta, effortSeed(afterNext, 9)],
-  ]);
+  const { token } = await seedPlan(
+    (p) => [
+      [p.gamma, effortSeed(twoWeeksAgo, 8)],
+      [p.alpha, effortSeed(lastMonday, 135)],
+      [p.beta, effortSeed(afterNext, 9)],
+    ],
+    [],
+    [2],
+  );
   await signIn(page, baseURL, token);
   const url = `/schedule?zoom=week&from=${twoWeeksAgo}&weeks=4`;
   await open(page, url);
@@ -774,7 +826,7 @@ test('a change touching days before today lists every allocation that moves; can
   await open(page, url);
   await expect(alpha).toBeVisible();
 
-  // Again, and confirm: Alpha starts a working day later, Beta follows a day later.
+  // Again, and confirm: Alpha starts a working day later and pushes Beta a day later.
   await clickToOpen(alpha, details);
   await details.getByRole('button', { name: 'Edit' }).click();
   await form.getByLabel('Start date', { exact: true }).fill(addDays(lastMonday, 1));
@@ -831,7 +883,14 @@ test('adding a holiday says what will move, moves the work from that day on, and
   await expect(
     weekBar(page, ALPHA, 9, spanName(nextMonday, 9 * H, nextMonday, 18 * H)),
   ).toBeVisible();
-  const beta = weekBar(page, BETA, 9, spanName(nextWednesday, 9 * H, nextWednesday, 18 * H));
+  // Beta still follows Alpha, a day past where it was put.
+  const beta = weekBar(
+    page,
+    BETA,
+    9,
+    spanName(nextWednesday, 9 * H, nextWednesday, 18 * H),
+    FOLLOWS,
+  );
   await expect(beta).toBeVisible();
   await expect(
     weekBar(page, GAMMA, 9, spanName(nextFriday, 9 * H, nextFriday, 18 * H)),

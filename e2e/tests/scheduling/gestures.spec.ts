@@ -67,7 +67,10 @@ const WED = range(nextWednesday, nextWednesday);
 /** A planner's work bar on the day view, by its accessible name «Project 18h estimate, span. Open details». */
 const workBar = (page: Page, project: string, span?: string) =>
   page.getByRole('table', { name: DAY_TABLE }).getByRole('button', {
-    name: new RegExp(`^${escapeRe(project)} .*${span ? escapeRe(span) : ''}\\. Open details$`),
+    // The span may be followed by its anchor's words (planner-tracker D-04, D-05).
+    name: new RegExp(
+      `^${escapeRe(project)} .*${span ? escapeRe(span) : ''}(?:, (?:follows|pushed) [^,.]+)*\\. Open details$`,
+    ),
   });
 
 const preview = (page: Page) => page.getByRole('region', { name: 'Change preview' });
@@ -118,7 +121,9 @@ async function tabTo(page: Page, target: Locator) {
 
 /**
  * A planner and «Test Resource A» (40h, Monday to Friday) with Alpha's 9 h from next Monday 09:00;
- * `beta` adds Beta's 9 h right behind it in the queue, next Tuesday.
+ * `beta` adds Beta's 9 h right behind it in the queue, next Tuesday, anchored there (planner-tracker
+ * D-04): Alpha landing on it pushes it, rather than Beta, which would follow Alpha, taking Alpha's
+ * place first (stage 2 ruling «a move settles first»).
  */
 function seedPlanner({ beta = false }: { beta?: boolean } = {}) {
   return withDb(async (db) => {
@@ -141,7 +146,7 @@ async function seedPlan(db: TestDb, by: string, beta = false) {
     makeProject({ name: BETA }),
   ]);
   if (!a || !alpha || !betaProject) throw new Error('seedPlan: no resource or project');
-  const [allocation] = await seedAllocations(db, [
+  const [allocation, second] = await seedAllocations(db, [
     makeAllocation({
       employeeId: a.id,
       projectId: alpha.id,
@@ -160,6 +165,13 @@ async function seedPlan(db: TestDb, by: string, beta = false) {
       : []),
   ]);
   if (!allocation) throw new Error('seedPlan: no allocation');
+  if (second) {
+    // The seed writes no anchor; the id is a UUID the seed made, so inlining it is safe.
+    await db.execute(
+      `UPDATE scheduling.allocations SET anchor_on = starts_on, anchor_at_minute = starts_at_minute,
+         follows = false WHERE id = '${second.id}'`,
+    );
+  }
   return allocation.id;
 }
 
