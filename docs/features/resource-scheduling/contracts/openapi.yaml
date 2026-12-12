@@ -37,6 +37,10 @@
 # question 8, ruled (a), T07). That delta is now history; this file is the contract.
 #
 # Changelog (`info.version`):
+#   0.11.0 (2026-12-12) — planner-tracker D-01–D-03: a booking over midnight or several days is one
+#     allocation again, so `AllocationMove.dayPart` is deprecated and never sent. Detach a day:
+#     `AllocationTermsChange.detachDay`, `GestureStepKind` `detach` with the `date` query parameter
+#     on `getGestureOutcomes`, and the rule `detach_day_not_in_booking`. Additive.
 #   0.10.0 (2026-12-11) — schedule-effort-allocations D-22 (one allocation per day) and overtime
 #     D-08: `AllocationMove.dayPart` (optional, `true`) marks a later day a save cut off its own
 #     allocation into its own allocation, so clients count it as the booking, not as a move. The
@@ -97,7 +101,7 @@ openapi: 3.1.0
 
 info:
   title: Resource scheduling API
-  version: 0.10.0
+  version: 0.11.0
   description: |
     Planning who works on what lives in a spreadsheet and in tracker tickets, with no combined view
     per person, so the people who plan cannot answer «who is free in the next 2 weeks?» without a
@@ -1502,6 +1506,10 @@ paths:
           name: weeks
           description: The view's number of weeks; its range per scale is the server's rule (`scheduling.window_out_of_range`)
           schema: { type: integer }
+        - in: query
+          name: date
+          description: "`kind=detach` only (planner-tracker D-03): the day whose piece is detached. Without it, or for leave, the table has no positions."
+          schema: { type: string, format: date }
       responses:
         "200":
           description: The table
@@ -2104,7 +2112,7 @@ components:
         leave-type project; `end_date_on_work`: an `endsOn` sent for work, whose end is computed.
         (`ends_after_midnight` was removed in 0.9.0, overtime D-07.)
       type: string
-      enum: [start_off_quarter_hour, estimate_off_quarter_hour, outside_employment_period, past_project_close_date, estimate_not_positive, title_blank, title_too_long, work_on_leave_project, end_date_on_work]
+      enum: [start_off_quarter_hour, estimate_off_quarter_hour, outside_employment_period, past_project_close_date, estimate_not_positive, title_blank, title_too_long, work_on_leave_project, end_date_on_work, detach_day_not_in_booking]
     AllocationTermsRuleViolations:
       x-stage: effort-allocations
       description: "`scheduling.invalid_allocation`, `scheduling.outside_employment_period` and `scheduling.past_project_close_date` on a work save: every rule the input breaks, and the last date the allocation can start (AC-13)."
@@ -2737,10 +2745,11 @@ components:
         dayPart:
           type: boolean
           enum: [true]
+          deprecated: true
           description: >-
-            A later day of the allocation this save books or changes, cut off it into its own
-            allocation (schedule-effort-allocations D-22): part of the booking, not another
-            allocation moved to make room. Absent otherwise.
+            Deprecated by planner-tracker D-01 and never sent: a booking is one allocation over all
+            its days. Was: a later day cut off the booked allocation (schedule-effort-allocations
+            D-22).
 
     AllocationTerms:
       x-stage: effort-allocations (replaces `AllocationCreate`)
@@ -2777,6 +2786,7 @@ components:
         title:
           oneOf: [{ $ref: "#/components/schemas/AllocationTitle" }, { type: "null" }]
         byClock: { type: boolean, description: "Work only (overtime D-01): switches the layout mode, relaid out from its start; left out keeps it. `true` on leave is refused (`interval_on_leave`)." }
+        detachDay: { type: string, format: date, description: "Work only (planner-tracker D-03): detach the allocation's piece on this day and move it to `startsOn` + `startsAtMinute`; its other days stay. A day it has no piece on, or its only day, is refused (`detach_day_not_in_booking`)." }
         confirmPast: { type: boolean, description: Confirms what a change touching days before today moves (AC-06) }
     AllocationSaveResult:
       x-stage: effort-allocations
@@ -3401,9 +3411,9 @@ components:
     # ── Gesture outcome table (schedule-effort-allocations ADR-0003, T10; folded by T23) ──
     GestureStepKind:
       x-stage: effort-allocations
-      description: "`move` moves the start and keeps the estimate; `end` drags the right edge and changes the estimate (D-14)."
+      description: "`move` moves the start and keeps the estimate; `end` drags the right edge and changes the estimate (D-14); `detach` moves one day of a booking over several days on its own (planner-tracker D-03, with `date`)."
       type: string
-      enum: [move, end]
+      enum: [move, end, detach]
     GestureScale:
       x-stage: effort-allocations
       description: "`week` = one working day (weeks board), `day` = one working hour (week view), `quarter` = 15 working minutes (day timeline) (D-13)."

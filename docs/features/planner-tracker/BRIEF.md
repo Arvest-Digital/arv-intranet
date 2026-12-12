@@ -1,0 +1,106 @@
+---
+status: Draft
+owner: "dmitro.b"
+reviewers: ["Tech Lead"]
+updated_at: "2026-12-12"
+feature_size: "L"
+ticket: "Owner review of the allocation rules (ALLOCATION-RULES.md), 2026-12-12"
+---
+
+# Brief — planner-tracker
+
+The schedule becomes a **planner-tracker**. It plans work days and weeks ahead, and it tracks progress in real time. This brief records why the current allocation rules feel implicit, the owner's rulings of 2026-12-12, and the stages that build them. The [tasks](./tasks/_epic.md) cover stage 1. Later stages get their tasks when they start.
+
+## 1. Raw idea (owner, 2026-12-12)
+
+> «Основная идея — Планер-трекер. То есть это дает возможность как планировать работу в долгую (например на несколько недель/дней вперед), так и должно давать возможность отслеживать прогресс в real-time. Сейчас на UI многие вещи работают не явно (например переносы задач, моменты склейки и т. д.).»
+
+Requirements:
+1. Work can be booked at any time, whatever the working schedule, and the time scale shows it.
+2. Joining is smarter: two parts of an allocation that touch are joined.
+3. Moving across 24:00 is intuitive. A booking moved past midnight goes on from 00:00 of the next day and pushes what it runs into. A booking dragged back pulls its after-midnight part back with it.
+
+## 2. Why it feels implicit today
+
+| # | Finding | Where |
+|---|---|---|
+| F-1 | **A booking is stored as one allocation per day** ([schedule-effort-allocations](../schedule-effort-allocations/BRIEF.md) D-22). A booking over midnight becomes two allocations, each with its own id, estimate and history. This causes «5 other allocations moved», `split` in history instead of a shift, «All N parts» on remove, and `AllocationMove.dayPart`. | `reflow.ts` `cutIntoDays`; `gesture-outcomes.ts` `stepOf`; `routes/board-actions.ts` |
+| F-2 | **Parts never join across a day.** `meet` needs one date, and Mon 24:00 and Tue 00:00 are different dates, so the two halves of a booking over midnight stay apart forever. | `reflow.ts:855` |
+| F-3 | **Joining depends on invisible state**: whether the time between two parts was free before the save or vacated by it. | `reflow.ts` `meet` |
+| F-4 | **Four pull rules**: contiguous in working time, contiguous in clock time for by-clock work, a manual pull never crosses a day, events do cross. A push crosses days, a pull does not. | `reflow.ts` `ripple` |
+| F-5 | **Two modes with different geometry.** An ordinary bar dropped at 20:00 snaps to the next morning, a by-clock bar stays at 20:00. On the week view a day cell is the working window, widened per row to the by-clock work in it, so the scale differs between rows and changes during a drag. | `gesture-outcomes.ts`, `day-view.ts` |
+| F-6 | **By-clock is the default for every new booking** (overtime D-07), so 20 h from Mon 09:00 runs Mon 09:00–24:00 and Tue 00:00–05:00 without a break. That is useless for planning days or weeks ahead. | `create-allocation.ts`, `allocation-dialog.tsx` |
+
+The requirement-3 scenario on the current code: A by the clock Mon 20:00–23:00 (3 h), B Tue 00:30–02:00. Drag A to 22:00: A becomes Mon 22–24 (2 h) plus a separate A′ Tue 00–01, and B is pushed to 01:00. Drag A back to 21:00: A becomes Mon 21–23 (2 h, not 3), A′ stays on Tuesday, and B stays at 01:00.
+
+## 3. Decisions (owner, 2026-12-12)
+
+| # | Question | Decision |
+|---|---|---|
+| D-01 | A booking that runs past midnight or onto later days: one record, or one allocation per day? | **One booking, drawn per day.** It is one allocation whose day pieces live in `allocation_segments`, as before schedule-effort-allocations D-22. Dragging any piece moves the whole booking by the same delta. Dragging back shortens or removes the part after 00:00. Remove and history act on the whole booking. **Supersedes** schedule-effort-allocations D-22 and the day rule of D-20 (2026-12-11). |
+| D-02 | When do parts join? | **When they touch**: two parts of one split (same `split_root`) with no free time between them join, measured in the later part's own time (clock time for by-clock work, working time for ordinary work). Midnight counts as touching (24:00 = 00:00), and so do a night, a weekend or leave between ordinary parts. The kept part takes the whole estimate. Stage 1 keeps the vacated-time case (S-6). Stage 2 replaces it with «follows» (D-05). |
+| D-03 | Gestures on a booking with several day pieces | Any piece grabs the whole booking. The right-edge resize sits on the booking's last piece and changes the estimate. **Detach a day** on purpose: Alt-drag of a piece, or «Detach this day» in the popover. That day becomes its own part of the split (D-06), and the pieces before and after it stay where they are. |
+| D-04 | Pushed work, when the push goes away (B pushed by A, A dragged back) | **It returns.** Every allocation remembers where it was put (its **anchor**). The queue may push it later, and it returns when the time frees up, never earlier than its anchor. A pushed bar shows «+Nh» and a mark at its anchor. *(stage 2)* |
+| D-05 | Work placed right after other work | **Follows it.** An allocation created or dropped exactly at another's end, and the continuation a split creates (A2 after X), follows the one before it both ways (push and pull). A link mark between the bars shows it, and a click on the mark unlinks the allocation, which then anchors at its current start. D-04 and D-05 replace the inferred contiguity rules: schedule-effort-allocations D-05's gap rule, «a manual pull never crosses a day» (D-22) and the vacated-time join (D-20 S-6). *(stage 2)* |
+| D-06 | Default layout of a new booking | **By its estimate.** An estimate up to the person's working window (capacity + reserve, 9 h at 40 h / 5) is a block by the clock. A longer one is laid out over working days. The form shows the choice with a preview and can switch it. This is a default, not a limit: a 12 h block by the clock can still be chosen. **Supersedes** overtime D-07 «Any time by default». *(stage 3)* |
+| D-07 | Any time on the time scale | Every view shows each day as 00:00–24:00 on **one scale for all rows**: the working window wide, evenings and nights narrower but visible and reachable. No per-row widening. An ordinary bar dropped outside the working window starts where it was dropped and turns by-clock, and the preview says so. **Amends** overtime «gestures never change the mode». *(stage 3)* |
+| D-08 | What does real-time tracking start with? | **A «now» line with quick actions.** The booking under «now» shows elapsed of estimate («1h 40m of 3h») and three actions: «Done now» (end = now), «+30m / +1h», «Switch to…» (insert at now, splitting the current one, D-06). All three run existing queue operations. The company time zone is `COMPANY_TIME_ZONE` (`apps/api/src/env.ts`). *(stage 4)* |
+| D-09 | Plan and fact | **Kept apart**, after D-08. Logged time is stored separately from the plan: progress = logged / estimate, and the plan stays as the baseline. Once logged time exists, the D-08 actions log fact and leave the plan alone. Until then they change the plan. *(stage 5)* |
+
+Defaults taken without asking (change them here if wrong):
+
+- **Stored data.** Allocations cut by D-22 are contiguous parts of one split, so D-02 joins them on the next save in the person's chain. No data migration.
+- **Remove.** Remove takes the whole booking. «All N parts» (schedule-effort-allocations D-21) stays for parts that other work separates (A1 → X → A2).
+- **Manual pull in stage 1.** «A manual pull never crosses a day» stays until stage 2 replaces it. Its reason (D-20 refilling a shortened day from the next day's part) is gone, but anchors are the real fix.
+- **Contract.** `AllocationMove.dayPart` stays in the schema as optional and is no longer sent. Removing it would break strict clients, so it is deprecated instead.
+- **History.** A save that joins old day parts records `joined` on the kept part and `removed` via join on the others (schedule-effort-allocations AC-23).
+- **Grid preview.** While a gesture runs, every allocation it would move is drawn at its new place on the grid as an outline marked «+Nh» / «−Nh». The parts that would join are drawn as one outline. The text panel stays. *(stage 1, from the existing outcome table)*
+
+## 4. Acceptance criteria — stage 1
+
+| AC | Story | Criterion |
+|---|---|---|
+| AC-01 | over midnight | By the clock, book A Mon 22:00 + 3h → **one** allocation with pieces Mon 22:00–24:00 and Tue 00:00–01:00. The saved dialog, popover and history name one allocation of 3 h. No other allocation is created. |
+| AC-02 | over days | Ordinary work, window 09:00–18:00: A Mon 09:00 + 20h → one allocation with pieces Mon 09–18, Tue 09–18, Wed 09–11 (schedule-effort-allocations AC-01). |
+| AC-03 | drag over midnight | A by the clock Mon 20:00–23:00 and B Tue 00:30–02:00. Move A to Mon 22:00 → A Mon 22–24 + Tue 00–01 (one allocation), B Tue 01:00–02:30 (`shifted`). Then move A to Mon 21:00 → A Mon 21:00–24:00, nothing of A on Tuesday. *(B returns to 00:30 in stage 2, AC-10.)* |
+| AC-04 | grab any piece | Moving A by its Tuesday piece moves the whole booking by the same delta (the outcome table is per allocation; the grab point only sets the offset). |
+| AC-05 | join at midnight | Parts A1 Mon 22:00–24:00 and A2 Tue 00:00–01:00 of one split (stored, e.g. cut by D-22) → the next save in the person's chain joins them into A1: Mon 22–24 + Tue 00–01. History: A1 `joined`, A2 `removed` via join. |
+| AC-06 | join over the night | Ordinary parts A1 Mon 09–18 and A2 Tue 09–18 of one split, no free working time between → joined on the next save. A2 starting Tue 10:00, with Tue 09:00–10:00 free → stays apart. |
+| AC-07 | free time keeps apart | By-clock parts A1 Mon 20:00–22:00 and A2 Tue 10:00–11:00 (free clock time between) stay two allocations. A1 grown until it touches A2 → joined. |
+| AC-08 | detach a day | A Mon 09–18, Tue 09–18, Wed 09–11 (ordinary). Alt-drag the Tuesday piece to Thu 09:00 → A Mon 09–18; A′ (the old Tuesday, 9 h) Thu 09–18; A″ Wed 09–11. A′ and A″ are parts of A's split. Mon and Wed keep their time. The preview shows it before the drop. Keyboard: «Detach this day» in the popover, then M. |
+| AC-09 | grid preview | During any move or resize, every allocation the step would move is drawn at its new place as an outline with «+Nh» / «−Nh», and parts that would join are drawn as one outline, on the timeline, the week view and the weeks board. |
+
+Stage 2 ([T06](./tasks/t06-anchor-and-follows-domain.md)):
+
+| AC | Story | Criterion |
+|---|---|---|
+| AC-10 | pushed returns | B pushed to 01:00 by AC-03 returns to 00:30 when A is dragged back. |
+| AC-11 | follows | B created at A's end follows it: A shrinks by 1 h and B starts 1 h earlier, across a night for ordinary work too. |
+| AC-12 | continuation | A1 → X → A2, with X moved away: A2 follows A1 and joins it, with no vacated-time rule. |
+
+## 5. Stages
+
+| Stage | What | Where |
+|---|---|---|
+| 1 | One booking over days and midnight, join on contact, detach a day, grid preview (D-01–D-03) | `reflow.ts`, `gesture-outcomes.ts`, gesture layer and grids on the web. No migration. |
+| 2 | Anchor and «follows», pushed work returns (D-04, D-05) | reflow core, one additive column, link and «+Nh» marks |
+| 3 | Default mode by estimate, one 24 h day scale, start where dropped (D-06, D-07) | mostly web, application create default |
+| 4 | «Now» line and quick actions (D-08) | web, api «now» |
+| 5 | Plan and fact apart (D-09) | new table, logged-time UI |
+
+## 6. What this changes
+
+| Doc | Item | After this feature |
+|---|---|---|
+| schedule-effort-allocations | D-22, AC-25 (one allocation per day) | Superseded by D-01: one booking, drawn per day |
+| schedule-effort-allocations | D-20 as amended 2026-12-11 (same day only) | Amended by D-02: parts join when they touch, across days and midnight |
+| schedule-effort-allocations | D-05 gap rule, D-22 «a manual pull never crosses a day» | Replaced by D-04, D-05 in stage 2 |
+| overtime | D-07 «Any time by default» | Superseded by D-06 in stage 3 |
+| overtime | «Gestures never change the mode» | Amended by D-07 in stage 3 |
+| overtime | D-08 «every later day is its own allocation» | Superseded by D-01 |
+| `CONTEXT.md` | split | One booking over days, joined when parts touch |
+
+## 7. Open questions
+
+1. Stage 5: is fact logged per day per booking (timesheet), or as clock spans? Decide when stage 5 starts.
+2. Stage 2: does a public holiday or leave that pushes an anchored allocation let it return when it is removed? Assumed yes: the anchor is the plan.
