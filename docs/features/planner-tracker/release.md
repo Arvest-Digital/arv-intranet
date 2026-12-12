@@ -27,3 +27,19 @@ A booking over midnight or several days is one allocation again, parts of a spli
 - Alt-drag (or «Detach this day») moves a single day of a booking.
 - Split parts that meet again join automatically, also across midnight and over the night.
 - While you drag, the board outlines where everything else would move.
+
+---
+
+# Stage 2 — anchor and «follows»
+
+## What changes
+
+- **One migration, additive.** `0013_scheduling_anchor.sql` (drizzle-generated) adds the nullable columns `anchor_on`, `anchor_at_minute` and `follows` to `scheduling.allocations`. Existing rows keep NULL: their start counts as the anchor, and «follows» is inferred from contact with the work before them until they are next written.
+- **Contract 0.12.0, additive.** `follows` and `pushedMinutes` on bars and the detail, and `follows` on a change.
+- **Behaviour:** pushed work returns to where it was put. Work placed right after other work follows it both ways, across the night too. The old rule «a manual pull never crosses a day» is gone.
+
+## Steps
+
+1. `DATABASE_URL=<direct url> pnpm db:migrate`, then `pnpm db:status` shows nothing pending. The old api ignores the new columns.
+2. Deploy api, then web.
+3. Smoke check: move A over B so B is pushed, then move A back. B returns to its place.

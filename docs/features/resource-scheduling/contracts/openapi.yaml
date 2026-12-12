@@ -37,6 +37,9 @@
 # question 8, ruled (a), T07). That delta is now history; this file is the contract.
 #
 # Changelog (`info.version`):
+#   0.12.0 (2026-12-12) — planner-tracker D-04, D-05 (stage 2): `AllocationBar` and
+#     `WorkAllocationDetail` gain optional `follows` and `pushedMinutes`; `AllocationTermsChange`
+#     gains `follows` (follow the previous allocation, or anchor at the current start). Additive.
 #   0.11.0 (2026-12-12) — planner-tracker D-01–D-03: a booking over midnight or several days is one
 #     allocation again, so `AllocationMove.dayPart` is deprecated and never sent. Detach a day:
 #     `AllocationTermsChange.detachDay`, `GestureStepKind` `detach` with the `date` query parameter
@@ -101,7 +104,7 @@ openapi: 3.1.0
 
 info:
   title: Resource scheduling API
-  version: 0.11.0
+  version: 0.12.0
   description: |
     Planning who works on what lives in a spreadsheet and in tracker tickets, with no combined view
     per person, so the people who plan cannot answer «who is free in the next 2 weeks?» without a
@@ -2786,6 +2789,7 @@ components:
         title:
           oneOf: [{ $ref: "#/components/schemas/AllocationTitle" }, { type: "null" }]
         byClock: { type: boolean, description: "Work only (overtime D-01): switches the layout mode, relaid out from its start; left out keeps it. `true` on leave is refused (`interval_on_leave`)." }
+        follows: { type: boolean, description: "Work only (planner-tracker D-05): `true` follows the allocation before it, `false` anchors it at its current start. Sent alone." }
         detachDay: { type: string, format: date, description: "Work only (planner-tracker D-03): detach the allocation's piece on this day and move it to `startsOn` + `startsAtMinute`; its other days stay. A day it has no piece on, or its only day, is refused (`detach_day_not_in_booking`)." }
         confirmPast: { type: boolean, description: Confirms what a change touching days before today moves (AC-06) }
     AllocationSaveResult:
@@ -2868,6 +2872,8 @@ components:
         endsAt: { $ref: "#/components/schemas/AllocationInstant" }
         estimateMinutes: { $ref: "#/components/schemas/Minutes" }
         byClock: { type: boolean, description: "Laid out by the clock (overtime D-01); always sent by the api" }
+        follows: { type: boolean, enum: [true], description: "Follows the allocation before it in the person's queue (planner-tracker D-05). Absent = anchored." }
+        pushedMinutes: { type: number, minimum: 0, description: "Clock minutes the queue pushed it past where it was put (planner-tracker D-04); it returns when room frees up. Absent = at its anchor." }
         pieces:
           type: array
           description: Empty only for an incomplete record, whose working time cannot take the estimate
@@ -3122,6 +3128,8 @@ components:
         endsAt: { $ref: "#/components/schemas/AllocationInstant" }
         estimateMinutes: { $ref: "#/components/schemas/Minutes" }
         byClock: { type: boolean, description: "Laid out by the clock (overtime D-01): the bar carries the clock mark; always sent by the api" }
+        follows: { type: boolean, enum: [true], description: "Follows the allocation before it in the person's queue (planner-tracker D-05). Absent = anchored." }
+        pushedMinutes: { type: number, minimum: 0, description: "Clock minutes the queue pushed it past where it was put (planner-tracker D-04); it returns when room frees up. Absent = at its anchor." }
         pieces:
           type: array
           items: { $ref: "#/components/schemas/BarPiece" }

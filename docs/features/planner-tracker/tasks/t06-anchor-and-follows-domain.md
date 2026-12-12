@@ -7,7 +7,7 @@ acs: ["AC-10", "AC-11", "AC-12"]
 owner: "TBD lead"
 estimate: "L"
 stage: "S2"
-status: "todo"
+status: "review"
 ---
 
 # T06 — Anchor and «follows» (D-04, D-05)

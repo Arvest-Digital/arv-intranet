@@ -7,7 +7,7 @@ acs: ["AC-10", "AC-11"]
 owner: "TBD lead"
 estimate: "M"
 stage: "S2"
-status: "todo"
+status: "review"
 ---
 
 # T07 — Storage, contract, api

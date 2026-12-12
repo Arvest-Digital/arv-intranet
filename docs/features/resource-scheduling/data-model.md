@@ -198,6 +198,8 @@ Applying the course defaults: `created_at TIMESTAMPTZ NOT NULL DEFAULT now()` on
 | `version` | INTEGER | NOT NULL | AC-07b: `UPDATE … WHERE id = $1 AND version = $2` and 0 rows → `Conflict` |
 | `last_changed_by` | UUID | NOT NULL | AC-07. For a project-close trim it is the closer (AC-16). |
 | `last_changed_at` | TIMESTAMPTZ | NOT NULL DEFAULT now() | AC-07 |
+| `anchor_on`, `anchor_at_minute` | DATE, INT | NULL | planner-tracker D-04 (migration 0013): where the work was put. The queue may push it later and brings it back, never earlier. NULL for work stored before anchors (its start counts) and for leave. |
+| `follows` | BOOLEAN | NULL | planner-tracker D-05 (migration 0013): the work follows the allocation before it in the person's queue, both ways. NULL for work stored before anchors (the queue infers it from contact) and for leave. |
 | `split_root` | UUID | NULL | schedule-effort-allocations D-20 (T30, migrations 0010/0011): for a part a split made, the original the first split started from, through every later split. Set on insert, never updated; NULL for an allocation never split off and for leave. No FK: the original may be gone. Two neighbouring parts with the same root (or one being the other's root) join on the next save. |
 | `created_at` | TIMESTAMPTZ | NOT NULL DEFAULT now() | |
 

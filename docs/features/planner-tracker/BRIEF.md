@@ -56,6 +56,14 @@ Defaults taken without asking (change them here if wrong):
 - **History.** A save that joins old day parts records `joined` on the kept part and `removed` via join on the others (schedule-effort-allocations AC-23).
 - **Grid preview.** While a gesture runs, every allocation it would move is drawn at its new place on the grid as an outline marked «+Nh» / «−Nh». The parts that would join are drawn as one outline. The text panel stays. *(stage 1, from the existing outcome table)*
 
+Rulings made while building stage 2 (change them here if wrong):
+
+- **Following ordinary work.** Ordinary work starts «at the end» of other work when no free working time lies between them. So work put at Tue 09:00 follows work that ended Mon 18:00, the same test the old contiguous chain used.
+- **Leaving hands the place on.** When work is removed or moved away, the work that followed it takes its anchor and its «follows». This is how A1 → X → A2 joins after X moves away.
+- **A move settles first.** The queue closes up behind the moved work before it lands, so whether it lands «at the end» of other work is judged where that work now is. One consequence: dragging A onto the next day where B followed it puts B first and A after it, like reordering a list.
+- **Stored data.** Rows without an anchor are anchored at their start. They follow the work before them when no free time lies between, judged on the calendar their layout was made on. They are written with an explicit anchor on their next change.
+- **«Already in place» is untouched.** Work whose layout comes out as stored is not written, even if a step of the save moved it and moved it back.
+
 ## 4. Acceptance criteria — stage 1
 
 | AC | Story | Criterion |
