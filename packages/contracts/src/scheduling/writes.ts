@@ -114,6 +114,11 @@ export const AllocationTermsChange = strict(
     title: Schema.optional(Schema.NullOr(AllocationTitle)),
     /** Work only (overtime D-01): switch the layout mode; left out keeps it. `true` on leave is refused. */
     byClock: Schema.optional(Schema.Boolean),
+    /**
+     * Work only (planner-tracker D-03): detach the allocation's piece on this day and move it to
+     * `startsOn` + `startsAtMinute` (both required with it); its other days stay where they are.
+     */
+    detachDay: Schema.optional(IsoDate),
     confirmPast: Schema.optional(Schema.Boolean),
   }),
 );
@@ -207,7 +212,9 @@ export type AllocationRemovalResultEncoded = typeof AllocationRemovalResult.Enco
  * open at the start). There is no past rule any more: the past is confirmed, not refused (D-09).
  * `estimate_not_positive`, `title_blank` and `title_too_long` are refused by the body schemas
  * first and reach a client only from the import (T11); `work_on_leave_project`: work booked on a
- * leave-type project; `end_date_on_work`: an end date sent for work, whose end is computed.
+ * leave-type project; `end_date_on_work`: an end date sent for work, whose end is computed;
+ * `detach_day_not_in_booking` (planner-tracker D-03): `detachDay` names no day of the allocation, or
+ * its only day.
  */
 export const AllocationTermsRule = Schema.Literal(
   'start_off_quarter_hour',
@@ -219,6 +226,7 @@ export const AllocationTermsRule = Schema.Literal(
   'title_too_long',
   'work_on_leave_project',
   'end_date_on_work',
+  'detach_day_not_in_booking',
 );
 export type AllocationTermsRule = typeof AllocationTermsRule.Type;
 

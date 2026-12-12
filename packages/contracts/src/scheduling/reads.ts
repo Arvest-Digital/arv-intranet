@@ -524,9 +524,8 @@ export const AllocationMove = Schema.Struct({
   touchesPast: Schema.Boolean,
   overflow: AllocationOverflow,
   /**
-   * A later day of the allocation this save books or changes, cut off it into its own allocation
-   * (schedule-effort-allocations D-22): part of the booking, not another allocation moved. Absent
-   * otherwise.
+   * Deprecated (planner-tracker D-01): no longer sent, since a booking is one allocation over all
+   * its days. Was: a later day cut off the booked allocation (schedule-effort-allocations D-22).
    */
   dayPart: Schema.optional(Schema.Literal(true)),
 });

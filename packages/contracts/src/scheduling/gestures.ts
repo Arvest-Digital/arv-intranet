@@ -15,8 +15,11 @@ import { AllocationTermsRule, EstimateMinutes } from './writes';
 // only: the drop is the ordinary `updateAllocation`. It replaced the stage 2 table of
 // schedule-daily-view (ADR-0004), removed in T15.
 
-/** OpenAPI `GestureStepKind` (D-14): move the start (estimate kept), or drag the right edge (estimate). */
-export const GestureStepKind = Schema.Literal('move', 'end');
+/**
+ * OpenAPI `GestureStepKind` (D-14): move the start (estimate kept), drag the right edge (estimate),
+ * or detach one day of a booking over several days and move it (planner-tracker D-03; `date`).
+ */
+export const GestureStepKind = Schema.Literal('move', 'end', 'detach');
 export type GestureStepKind = typeof GestureStepKind.Type;
 
 /**
@@ -85,6 +88,8 @@ export const GestureStepsQuery = Schema.Struct({
   scale: GestureScale,
   from: Schema.optional(IsoDate),
   weeks: Schema.optional(Schema.NumberFromString.pipe(Schema.int())),
+  /** `kind=detach` only: the day to detach (planner-tracker D-03). No positions without it. */
+  date: Schema.optional(IsoDate),
 });
 export type GestureStepsQuery = typeof GestureStepsQuery.Type;
 
