@@ -255,7 +255,8 @@ describe('reflow — resizeEnd (AC-10, AC-04, AC-05)', () => {
     ]);
   });
 
-  it('a manual pull never crosses a day: B on the next day stays where it is', () => {
+  it('a follower is pulled across the night (planner-tracker D-05, AC-11); C, anchored after a gap, stays', () => {
+    // B (stored before anchors) touches A's end across the night: it follows A.
     const result = reflow(
       queue,
       { kind: 'resizeEnd', id: 'A', estimateMinutes: hours(6) },
@@ -263,7 +264,12 @@ describe('reflow — resizeEnd (AC-10, AC-04, AC-05)', () => {
     );
     expect(summary(result.queue)).toEqual([
       { id: 'A', change: 'edited', estimate: 6, pieces: [piece(MON, '09:00', '15:00')] },
-      { id: 'B', change: 'unchanged', estimate: 4, pieces: [piece(TUE, '09:00', '13:00')] },
+      {
+        id: 'B',
+        change: 'shifted',
+        estimate: 4,
+        pieces: [piece(MON, '15:00', '17:00'), piece(TUE, '09:00', '11:00')],
+      },
       { id: 'C', change: 'unchanged', estimate: 8, pieces: [piece(WED, '09:00', '17:00')] },
     ]);
   });
@@ -302,12 +308,12 @@ describe('reflow — remove (AC-05)', () => {
     expect(result.removed).toEqual([{ id: 'X', touchesPast: false }]);
   });
 
-  it('a manual pull stops at the day: the next day’s allocation stays, even across the night', () => {
+  it('a follower takes the removed one’s place across the night (planner-tracker D-05)', () => {
     const x = stored('X', at(MON, '13:00'), 4);
-    const b = stored('B', at(TUE, '09:00'), 4); // contiguous with X across the night
+    const b = stored('B', at(TUE, '09:00'), 4); // contiguous with X across the night: follows it
     const result = reflow([x, b], { kind: 'remove', id: 'X' }, context());
     expect(summary(result.queue)).toEqual([
-      { id: 'B', change: 'unchanged', estimate: 4, pieces: [piece(TUE, '09:00', '13:00')] },
+      { id: 'B', change: 'shifted', estimate: 4, pieces: [piece(MON, '13:00', '17:00')] },
     ]);
   });
 
@@ -324,9 +330,10 @@ describe('reflow — remove (AC-05)', () => {
       context({ calendar: after }),
     );
     expect(plain(byId(result.queue, 'B').pieces)).toEqual([piece(NEXT_MON, '09:00', '13:00')]);
-    // A manual remove of X leaves B where it is: the pull stops at the day.
+    // A manual remove of X: B followed X, so it takes X's place (planner-tracker D-05).
     const removed = reflow([x, b], { kind: 'remove', id: 'X' }, context({ calendar: before }));
-    expect(byId(removed.queue, 'B').change).toBe('unchanged');
+    expect(byId(removed.queue, 'B').change).toBe('shifted');
+    expect(plain(byId(removed.queue, 'B').pieces)).toEqual([piece(FRI, '09:00', '13:00')]);
   });
 
   it('D-21: removes the other parts of a split too, the chain closing up behind each', () => {
@@ -336,10 +343,11 @@ describe('reflow — remove (AC-05)', () => {
     const b = stored('B', at(TUE, '13:00'), 4);
     const c = stored('C', at(THU, '09:00'), 4); // after a gap: stays
     const result = reflow([a1, x, a2, b, c], { kind: 'remove', id: 'A2', also: ['A1'] }, context());
-    // Each closes up on its own day: a manual pull never crosses a day.
+    // The followers close up across the night (planner-tracker D-05): X takes A1's place, B
+    // follows X. C, anchored after a gap, stays.
     expect(summary(result.queue)).toEqual([
       { id: 'X', change: 'shifted', estimate: 4, pieces: [piece(MON, '09:00', '13:00')] },
-      { id: 'B', change: 'shifted', estimate: 4, pieces: [piece(TUE, '09:00', '13:00')] },
+      { id: 'B', change: 'shifted', estimate: 4, pieces: [piece(MON, '13:00', '17:00')] },
       { id: 'C', change: 'unchanged', estimate: 4, pieces: [piece(THU, '09:00', '13:00')] },
     ]);
     // In time order, each judged by where it was stored.
@@ -353,13 +361,19 @@ describe('reflow — remove (AC-05)', () => {
   });
 });
 
-describe('reflow — move (start only, push, never pull)', () => {
+describe('reflow — move (planner-tracker D-04, D-05: followers close up, anchored work is pushed)', () => {
   const a = stored('A', at(MON, '09:00'), 8);
   const x = stored('X', at(TUE, '09:00'), 8);
   const b = stored('B', at(WED, '09:00'), 8);
+  // B put at its start on purpose: anchored, not following X.
+  const anchoredB: QueuedAllocation = { ...b, anchor: b.start, follows: false };
 
-  it('moving X 4 h later leaves the hour before it free and pushes the chain behind', () => {
-    const result = reflow([a, x, b], { kind: 'move', id: 'X', start: at(TUE, '13:00') }, context());
+  it('moving X 4 h later leaves the hours before it free and pushes the anchored B behind', () => {
+    const result = reflow(
+      [a, x, anchoredB],
+      { kind: 'move', id: 'X', start: at(TUE, '13:00') },
+      context(),
+    );
     expect(summary(result.queue)).toEqual([
       { id: 'A', change: 'unchanged', estimate: 8, pieces: [piece(MON, '09:00', '17:00')] },
       {
@@ -377,7 +391,27 @@ describe('reflow — move (start only, push, never pull)', () => {
     ]);
   });
 
-  it('moving X into A splits A around it; B behind stays because X’s old slot absorbs A2', () => {
+  it('moving X 4 h later: B, which followed X, closes up behind A and X lands inside it (D-05)', () => {
+    const result = reflow([a, x, b], { kind: 'move', id: 'X', start: at(TUE, '13:00') }, context());
+    expect(summary(result.queue)).toEqual([
+      { id: 'A', change: 'unchanged', estimate: 8, pieces: [piece(MON, '09:00', '17:00')] },
+      { id: 'B', change: 'split', estimate: 4, pieces: [piece(TUE, '09:00', '13:00')] },
+      {
+        id: 'X',
+        change: 'edited',
+        estimate: 8,
+        pieces: [piece(TUE, '13:00', '17:00'), piece(WED, '09:00', '13:00')],
+      },
+      {
+        id: 'new-1',
+        change: 'createdBySplit',
+        estimate: 4,
+        pieces: [piece(WED, '13:00', '17:00')],
+      },
+    ]);
+  });
+
+  it('moving X into A splits A around it; B, following, ends where it was stored (unchanged)', () => {
     const result = reflow([a, x, b], { kind: 'move', id: 'X', start: at(MON, '13:00') }, context());
     expect(summary(result.queue)).toEqual([
       { id: 'A', change: 'split', estimate: 4, pieces: [piece(MON, '09:00', '13:00')] },
@@ -397,11 +431,25 @@ describe('reflow — move (start only, push, never pull)', () => {
     ]);
   });
 
-  it('moving X earlier into free time leaves B where it was (no pull on a move)', () => {
+  it('moving X earlier into free time: B, which followed X, takes X’s place (D-05)', () => {
     const lone = stored('X', at(WED, '09:00'), 4);
     const after = stored('B', at(WED, '13:00'), 4);
     const result = reflow(
       [lone, after],
+      { kind: 'move', id: 'X', start: at(TUE, '09:00') },
+      context(),
+    );
+    expect(summary(result.queue)).toEqual([
+      { id: 'X', change: 'edited', estimate: 4, pieces: [piece(TUE, '09:00', '13:00')] },
+      { id: 'B', change: 'shifted', estimate: 4, pieces: [piece(WED, '09:00', '13:00')] },
+    ]);
+  });
+
+  it('moving X earlier leaves an anchored B where it was', () => {
+    const lone = stored('X', at(WED, '09:00'), 4);
+    const after = stored('B', at(WED, '13:00'), 4);
+    const result = reflow(
+      [lone, { ...after, anchor: after.start, follows: false }],
       { kind: 'move', id: 'X', start: at(TUE, '09:00') },
       context(),
     );

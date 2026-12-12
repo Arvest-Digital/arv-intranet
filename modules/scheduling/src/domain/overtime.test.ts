@@ -422,11 +422,26 @@ describe('overtime — reflow keeps each allocation’s mode (D-02, AC-05–AC-0
     ]);
   });
 
-  it('AC-07: an ordinary allocation on a later day is not pulled by a manual change (the pull stops at the day)', () => {
+  it('AC-07: an ordinary allocation following A on a later day is pulled across the weekend (planner-tracker D-05)', () => {
+    const a = stored('A', at(FRI, '09:00'), 9);
+    const b = stored('B', at(NEXT_MON, '09:00'), 2); // no working time between: follows A
+    const result = reflow(
+      [a, b],
+      { kind: 'resizeEnd', id: 'A', estimateMinutes: 8 * H },
+      reflowCtx(),
+    );
+    expect(rows(result.queue)[1]).toMatchObject({
+      id: 'B',
+      change: 'shifted',
+      pieces: [piece(FRI, '17:00', '18:00'), piece(NEXT_MON, '09:00', '10:00')],
+    });
+  });
+
+  it('AC-07: an ordinary allocation anchored on a later day stays when A shrinks', () => {
     const a = stored('A', at(FRI, '09:00'), 9);
     const b = stored('B', at(NEXT_MON, '09:00'), 2);
     const result = reflow(
-      [a, b],
+      [a, { ...b, anchor: b.start, follows: false }],
       { kind: 'resizeEnd', id: 'A', estimateMinutes: 8 * H },
       reflowCtx(),
     );

@@ -427,7 +427,15 @@ export const workGestureOutcomes = (input: WorkGestureInput): ReadonlyArray<Gest
                 w.after.startsAtMinute === tail[0]?.startsAtMinute
               ),
           )?.allocationId ?? allocation.id);
-      const step = stepOf(n, detachedId, result.right, aimed);
+      // The detached part as the save writes it: a part it joins is not subtracted here (a detach
+      // drop sends only the start, never an estimate).
+      const detachedAfter = result.right.writes.find((w) => w.allocationId === detachedId)?.after;
+      const step = {
+        ...stepOf(n, detachedId, result.right, aimed),
+        ...(detachedAfter?.kind === 'work'
+          ? { estimateMinutes: detachedAfter.estimateMinutes }
+          : {}),
+      };
       if (step.end.date >= window.from && !same(step.end, { date: window.from, minute: 0 })) {
         steps.push(step);
       }

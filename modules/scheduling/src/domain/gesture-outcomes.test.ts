@@ -104,7 +104,7 @@ const moved = (step: GestureStep) =>
   }));
 
 describe('workGestureOutcomes — move', () => {
-  it('week scale: one working day per step, the start minute kept, B and C pushed (AC-09)', () => {
+  it('week scale: one working day per step, the start minute kept; B, following A, takes its place (AC-09, planner-tracker D-05)', () => {
     const steps = outcomes({ scale: 'week' });
     // Mon → Tue … Fri in the window; the current Monday is not listed.
     expect(steps.map((s) => s.steps)).toEqual([1, 2, 3, 4]);
@@ -114,11 +114,12 @@ describe('workGestureOutcomes — move', () => {
     expect(tue.estimateMinutes).toBe(8 * H);
     expect(tue.refusal).toBeNull();
     expect(tue.touchesPast).toBe(false);
-    // A lands at B's start: B goes behind it and fills the gap; C, after the gap, stays.
-    expect(moved(tue)).toEqual([{ id: B.id, kind: 'shifted', startsOn: WED }]);
+    // B followed A, so it closes up to A's old start (D-05) and A lands after it; C, anchored
+    // after the gap, stays.
+    expect(moved(tue)).toEqual([{ id: B.id, kind: 'shifted', startsOn: MON }]);
   });
 
-  it('day scale: one working hour per step, splitting B or pushing C', () => {
+  it('day scale: one working hour per step; B closes up behind A’s old place, C is pushed', () => {
     const steps = outcomes({ scale: 'day' });
     // Mon 10:00 … Fri 16:00 in working hours, and the 7 starts of the Friday before whose bar
     // still ends inside the window (Fri 10:00 → Mon 10:00 … Fri 16:00 → Mon 16:00).
@@ -127,16 +128,17 @@ describe('workGestureOutcomes — move', () => {
     const tue10 = at(steps, 9);
     expect(tue10.start).toEqual({ date: TUE, minute: 10 * H });
     expect(tue10.end).toEqual({ date: WED, minute: 10 * H });
-    // A starts inside B: B is split (D-06), its 7 h rest runs Wed 10:00–17:00 in the gap; C stays.
-    expect(moved(tue10)).toEqual([
-      { id: B.id, kind: 'split', startsOn: TUE },
-      { id: null, kind: 'created', startsOn: WED },
-    ]);
-    // Wed 10:00 runs into C, which is pushed an hour.
+    // B followed A: it takes A's old place on Monday (planner-tracker D-05), so A at Tue 10:00
+    // lands in free time; C, anchored after the gap, stays.
+    expect(moved(tue10)).toEqual([{ id: B.id, kind: 'shifted', startsOn: MON }]);
+    // Wed 10:00 runs into C, which is pushed an hour; B again takes A's old place.
     const wed10 = at(steps, 17);
     expect(wed10.start).toEqual({ date: WED, minute: 10 * H });
-    expect(moved(wed10)).toEqual([{ id: C.id, kind: 'shifted', startsOn: THU }]);
-    const c = wed10.shifted[0]?.after;
+    expect(moved(wed10)).toEqual([
+      { id: B.id, kind: 'shifted', startsOn: MON },
+      { id: C.id, kind: 'shifted', startsOn: THU },
+    ]);
+    const c = wed10.shifted[1]?.after;
     expect(c?.kind === 'work' && c.startsAtMinute).toBe(10 * H);
   });
 
@@ -234,13 +236,13 @@ describe('workGestureOutcomes — end (right-edge resize)', () => {
     expect(moved(tue)).toEqual([{ id: B.id, kind: 'shifted', startsOn: WED }]);
   });
 
-  it('day scale: an hour per step both ways; shrinking leaves B on its own day', () => {
+  it('day scale: an hour per step both ways; shrinking pulls the following B across the night (planner-tracker D-05)', () => {
     const steps = outcomes({ scale: 'day', kind: 'end' });
     const shorter = at(steps, -1);
     expect(shorter.estimateMinutes).toBe(7 * H);
     expect(shorter.end).toEqual({ date: MON, minute: 16 * H });
-    // B starts on Tuesday: a manual pull never crosses a day.
-    expect(moved(shorter)).toEqual([]);
+    // B follows A across the night: it starts where A now ends, Mon 16:00.
+    expect(moved(shorter)).toEqual([{ id: B.id, kind: 'shifted', startsOn: MON }]);
     expect(at(steps, 1).estimateMinutes).toBe(9 * H);
     // The smallest is one hour; the largest ends Sunday's last working minute: Fri 17:00.
     expect(steps[0]?.estimateMinutes).toBe(H);

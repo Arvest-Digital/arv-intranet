@@ -81,10 +81,20 @@ export interface QueuedAllocation {
    * left out for an ordinary allocation, laid out over the working window only.
    */
   readonly byClock?: boolean;
+  /**
+   * Where it was put (planner-tracker D-04): the queue may push it later and brings it back, never
+   * earlier. Null or left out for data stored before anchors: its start, `follows` inferred.
+   */
+  readonly anchor?: Instant | null;
+  /**
+   * Follows the allocation before it in the queue (planner-tracker D-05): starts at its end, both
+   * ways. Left out for data stored before anchors (inferred from contact with the one before).
+   */
+  readonly follows?: boolean;
 }
 
-/** A new allocation to insert: no layout yet. */
-export type NewAllocation = Omit<QueuedAllocation, 'pieces' | 'splitRoot'>;
+/** A new allocation to insert: no layout yet; the insert sets its anchor and `follows`. */
+export type NewAllocation = Omit<QueuedAllocation, 'pieces' | 'splitRoot' | 'anchor' | 'follows'>;
 
 export type ReflowOperation =
   | { readonly kind: 'insert'; readonly allocation: NewAllocation }
@@ -103,6 +113,11 @@ export type ReflowOperation =
       readonly start: Instant;
     }
   | { readonly kind: 'resizeEnd'; readonly id: string; readonly estimateMinutes: number }
+  /**
+   * Makes `id` follow the allocation before it (planner-tracker D-05), or anchors it at its
+   * current start (`follows: false`); the queue then settles.
+   */
+  | { readonly kind: 'link'; readonly id: string; readonly follows: boolean }
   /**
    * Lays `id` out again from its start with its own mode and estimate, as the queue holds them
    * (overtime: its mode changed, the start did not); the chain behind is pushed or pulled.
@@ -162,6 +177,10 @@ export interface ReflowedAllocation {
   readonly splitRoot: string | null;
   /** Laid out by the clock (overtime D-01); a split part has its original's mode. */
   readonly byClock: boolean;
+  /** Where it was put (planner-tracker D-04); its start is never earlier. */
+  readonly anchor: Instant;
+  /** Follows the allocation before it (planner-tracker D-05). */
+  readonly follows: boolean;
   /** A closed project's allocation: a fixed block. */
   readonly fixed: boolean;
   /** The change touches days before today (D-09: confirm before saving). */
@@ -256,6 +275,8 @@ interface Entry {
   readonly splitOf: string | null;
   readonly splitRoot: string | null;
   readonly byClock: boolean;
+  readonly anchor: Instant;
+  readonly follows: boolean;
   readonly fixed: boolean;
   /** The stored allocation it continues (same id), null for a new one. */
   readonly stored: QueuedAllocation | null;
@@ -285,6 +306,9 @@ const fromStored = (q: QueuedAllocation, today: IsoDate, targets: ReadonlySet<st
   splitOf: null,
   splitRoot: q.splitRoot ?? null,
   byClock: q.byClock ?? false,
+  // Data stored before anchors: anchored at its start; `follows` is inferred in `reflow`.
+  anchor: q.anchor ?? q.start,
+  follows: q.follows ?? false,
   fixed: !targets.has(q.id) && q.projectCloseDate !== null && q.projectCloseDate < today,
   stored: q,
 });
@@ -431,6 +455,18 @@ const hasFreeClockTimeBetween = (tl: Timeline, from: Instant, to: Instant): bool
   return false;
 };
 
+/**
+ * Free time from `from` to `to` in `e`'s own time (fixed blocks not counted): clock time for a
+ * by-clock allocation (overtime), working time for an ordinary one.
+ */
+const hasFreeTimeIn = (
+  e: Pick<Entry, 'byClock'>,
+  tl: Timeline,
+  from: Instant,
+  to: Instant,
+): boolean =>
+  e.byClock ? hasFreeClockTimeBetween(tl, from, to) : hasFreeTimeBetween(tl.calendar, tl, from, to);
+
 /** The clock day of an allocation laid out afresh from `from`: that day when it is by the clock. */
 const clockDayFrom = (e: Pick<Entry, 'byClock'>, from: Instant): IsoDate | null =>
   e.byClock ? from.date : null;
@@ -484,6 +520,9 @@ const fromParts = (
     change: 'createdBySplit',
     splitOf,
     splitRoot,
+    // The rest after a fixed block goes on behind the part before it (planner-tracker D-05).
+    anchor: firstStart({ start: part.start, pieces: part.pieces }),
+    follows: true,
     stored: null,
     joinedFrom: undefined,
   }));
@@ -501,73 +540,98 @@ const fromParts = (
 };
 
 // ---------------------------------------------------------------------------------------------
-// The ripple
+// Settling the queue (planner-tracker D-04, D-05)
 
-interface RippleMode {
-  readonly pull: boolean;
-  /** `recalculate`: lay every allocation out again over the new calendar, never stop early. */
+interface SettleMode {
+  /** `recalculate`: lay every allocation out again over the new calendar. */
   readonly relayoutAll: boolean;
   readonly floor: Instant | null;
-  /** The calendar contiguity is judged on: the one the stored layouts were made on. */
-  readonly contiguity: WorkCalendar;
   readonly moved: 'shifted' | 'reflowed';
 }
 
-/** Pushes or pulls `rest` (time order) behind a change whose new end is `cursor`. */
-const ripple = (
+const manual: SettleMode = { relayoutAll: false, floor: null, moved: 'shifted' };
+
+/**
+ * Lays `entries` (queue order) out where each belongs: a following one at the end of the one
+ * before it, an anchored one at `max(anchor, end of the one before)`. One already there keeps its
+ * stored layout (only a `recalculate` lays everything out again). Fixed blocks stay and are
+ * flowed around. `cursor`: the end of the work before `entries`, null for none.
+ */
+const settle = (
   tl: Timeline,
-  rest: ReadonlyArray<Entry>,
-  start: { readonly cursor: Instant; readonly oldEnd: Instant | null },
-  mode: RippleMode,
+  entries: ReadonlyArray<Entry>,
+  mode: SettleMode,
   ctx: ReflowContext,
+  start: Instant | null = null,
 ): Entry[] => {
   const out: Entry[] = [];
-  let { cursor, oldEnd } = start;
-  for (let i = 0; i < rest.length; i++) {
-    const b = rest[i] as Entry;
+  let cursor = start;
+  for (const b of entries) {
     if (b.fixed) {
       out.push(b);
       continue;
     }
-    const bStart = firstStart(b);
-    const overlapped = cmp(cursor, bStart) > 0;
-    // The gap before a by-clock allocation is clock time (overtime), before any other working time.
-    // A manual pull stays on its day (D-22): work on a later day keeps its place.
-    const contiguous =
-      mode.pull &&
-      oldEnd !== null &&
-      (mode.relayoutAll || bStart.date === oldEnd.date) &&
-      !(b.byClock
-        ? hasFreeClockTimeBetween(tl, oldEnd, bStart)
-        : hasFreeTimeBetween(mode.contiguity, tl, oldEnd, bStart));
-    let from: Instant;
-    if (overlapped || contiguous) from = cursor;
-    else if (mode.relayoutAll) from = later(b.start, cursor);
-    else {
-      out.push(...rest.slice(i));
-      break;
+    let target = cursor === null ? b.anchor : b.follows ? cursor : later(b.anchor, cursor);
+    if (mode.floor !== null) target = later(target, mode.floor);
+    // Already there: at the target, or ordinary work whose first piece is the next working time
+    // after it (laying it out again would give the same pieces).
+    const first = firstStart(b);
+    const there =
+      cmp(target, b.start) === 0 ||
+      cmp(target, first) === 0 ||
+      (!b.byClock && cmp(target, first) < 0 && !hasFreeTimeBetween(tl.calendar, tl, target, first));
+    if (!mode.relayoutAll && there && (cursor === null || cmp(firstStart(b), cursor) >= 0)) {
+      out.push(b);
+      cursor = lastEnd(b);
+      continue;
     }
-    if (mode.floor !== null) from = later(from, mode.floor);
     // Held at the floor while its start lies before it (a by-clock start on leave, laid out like
     // ordinary work): the floor day is one of its later days, the working window.
     const heldAtFloor =
-      mode.floor !== null && cmp(from, mode.floor) === 0 && cmp(b.start, mode.floor) < 0;
-    const clockDay = heldAtFloor ? null : clockDayFrom(b, from);
-    const moved = fromParts(b, layAround(tl, from, b.estimateMinutes, clockDay), mode.moved, ctx);
+      mode.floor !== null && cmp(target, mode.floor) === 0 && cmp(b.start, mode.floor) < 0;
+    const clockDay = heldAtFloor ? null : clockDayFrom(b, target);
+    const change = b.change === 'unchanged' ? mode.moved : b.change;
+    const moved = fromParts(b, layAround(tl, target, b.estimateMinutes, clockDay), change, ctx);
     out.push(...moved);
-    oldEnd = lastEnd(b);
     cursor = lastEnd(moved[moved.length - 1] as Entry);
   }
   return out;
 };
 
-const manual = (calendar: WorkCalendar, pull: boolean): RippleMode => ({
-  pull,
-  relayoutAll: false,
-  floor: null,
-  contiguity: calendar,
-  moved: 'shifted',
-});
+/**
+ * `entries` without the one at `index`, its place handed to the allocation that followed it
+ * (planner-tracker D-05): that one takes its anchor and whether it followed, so it moves up to
+ * where the one that left started, not to the end of the one before (a split's continuation
+ * then meets the part before it and joins, S-6).
+ */
+const leave = (entries: ReadonlyArray<Entry>, index: number): Entry[] => {
+  const x = entries[index] as Entry;
+  const rest = [...entries.slice(0, index), ...entries.slice(index + 1)];
+  const next = rest.findIndex((e, i) => i >= index && !e.fixed);
+  const follower = rest[next];
+  if (follower?.follows) {
+    rest[next] = { ...follower, anchor: x.anchor, follows: x.follows };
+  }
+  return rest;
+};
+
+/**
+ * Whether `x`, put at `at`, starts at the end of the work before it in `before` (queue order): no
+ * free time lies between in `x`'s own time (planner-tracker D-05), so ordinary work put at the
+ * next morning's start follows work that ended the evening before. The same test as for data
+ * stored before anchors.
+ */
+const startsAtEnd = (
+  tl: Timeline,
+  before: ReadonlyArray<Entry>,
+  x: Pick<Entry, 'byClock'>,
+  at: Instant,
+): boolean => {
+  const prev = before.filter((e) => !e.fixed && e.pieces.length > 0).at(-1);
+  if (prev === undefined) return false;
+  const end = lastEnd(prev);
+  return cmp(end, at) <= 0 && !hasFreeTimeIn(x, tl, end, at);
+};
 
 // ---------------------------------------------------------------------------------------------
 // Operations
@@ -592,8 +656,17 @@ const insertAt = (
     const isBefore = e.pieces.length > 0 ? cmp(lastEnd(e), at) <= 0 : cmp(e.start, at) < 0;
     (isBefore ? before : after).push(e);
   }
+  // Put at its start (planner-tracker D-04), following the work it starts at the end of (D-05),
+  // the head of what it splits included.
+  const splitHead =
+    inside === undefined ? [] : [{ ...inside, pieces: cutBefore(inside.pieces, at) }];
+  const anchored: Entry = {
+    ...x,
+    anchor: at,
+    follows: startsAtEnd(tl, [...before, ...splitHead], x, at),
+  };
   const placed = fromParts(
-    x,
+    anchored,
     layAround(tl, at, x.estimateMinutes, clockDayFrom(x, at)),
     x.change,
     ctx,
@@ -602,12 +675,14 @@ const insertAt = (
       start: at,
     },
   );
-  let cursor = lastEnd(placed[placed.length - 1] as Entry);
-  const out = [...before, ...placed];
+  const cursor = lastEnd(placed[placed.length - 1] as Entry);
+  const out = [...before];
+  const tail: Entry[] = [];
   if (inside !== undefined) {
     const head = cutBefore(inside.pieces, at);
     const headMinutes = minutesOf(head);
     out.push({ ...inside, pieces: head, estimateMinutes: headMinutes, change: 'split' });
+    // The rest goes on behind what split it (planner-tracker D-05).
     const tailBase: Entry = {
       ...inside,
       id: ctx.newId(),
@@ -616,19 +691,20 @@ const insertAt = (
       change: 'createdBySplit',
       splitOf: inside.id,
       splitRoot: rootOf(inside),
+      anchor: cursor,
+      follows: true,
       stored: null,
     };
-    const tail = fromParts(
-      tailBase,
-      layAround(tl, cursor, tailBase.estimateMinutes, clockDayFrom(tailBase, cursor)),
-      'createdBySplit',
-      ctx,
+    tail.push(
+      ...fromParts(
+        tailBase,
+        layAround(tl, cursor, tailBase.estimateMinutes, clockDayFrom(tailBase, cursor)),
+        'createdBySplit',
+        ctx,
+      ),
     );
-    out.push(...tail);
-    cursor = lastEnd(tail[tail.length - 1] as Entry);
   }
-  out.push(...ripple(tl, after, { cursor, oldEnd: null }, manual(tl.calendar, false), ctx));
-  return out;
+  return [...out, ...placed, ...tail, ...after];
 };
 
 const detach = (
@@ -656,6 +732,8 @@ const detach = (
     change: 'createdBySplit',
     splitOf,
     splitRoot: rootOf(x),
+    anchor: firstStart({ start: x.start, pieces }),
+    follows: false,
     stored: null,
     joinedFrom: undefined,
   });
@@ -697,18 +775,7 @@ const resizeEnd = (
     const grown = layAround(tl, lastEnd(x), estimateMinutes - laidMinutes, ownClockDay(x));
     edited = fromParts(x, grown, 'edited', ctx, { pieces: x.pieces, start: x.start });
   }
-  const cursor = lastEnd(edited[edited.length - 1] as Entry);
-  return [
-    ...entries.slice(0, index),
-    ...edited,
-    ...ripple(
-      tl,
-      entries.slice(index + 1),
-      { cursor, oldEnd: lastEnd(x) },
-      manual(tl.calendar, true),
-      ctx,
-    ),
-  ];
+  return [...entries.slice(0, index), ...edited, ...entries.slice(index + 1)];
 };
 
 const relayout = (
@@ -734,50 +801,18 @@ const relayout = (
     ctx,
     { pieces: [], start: from },
   );
-  const cursor = lastEnd(edited[edited.length - 1] as Entry);
-  return [
-    ...entries.slice(0, index),
-    ...edited,
-    ...ripple(
-      tl,
-      entries.slice(index + 1),
-      { cursor, oldEnd: lastEnd(x) },
-      manual(tl.calendar, true),
-      ctx,
-    ),
-  ];
-};
-
-const remove = (
-  tl: Timeline,
-  entries: ReadonlyArray<Entry>,
-  index: number,
-  ctx: ReflowContext,
-): Entry[] => {
-  const x = entries[index] as Entry;
-  return [
-    ...entries.slice(0, index),
-    ...ripple(
-      tl,
-      entries.slice(index + 1),
-      { cursor: firstStart(x), oldEnd: lastEnd(x) },
-      manual(tl.calendar, true),
-      ctx,
-    ),
-  ];
+  return [...entries.slice(0, index), ...edited, ...entries.slice(index + 1)];
 };
 
 const recalculate = (
   tl: Timeline,
   entries: ReadonlyArray<Entry>,
-  before: WorkCalendar,
   floorDate: IsoDate,
   ctx: ReflowContext,
 ): Entry[] => {
   const floor: Instant = { date: floorDate, minute: 0 };
   const out: Entry[] = [];
   let cursor = floor;
-  let oldEnd: Instant | null = null;
   let i = 0;
   for (; i < entries.length; i++) {
     const e = entries[i] as Entry;
@@ -795,17 +830,10 @@ const recalculate = (
       const rest = layAround(tl, floor, e.estimateMinutes - minutesOf(past), ownClockDay(e));
       out.push(...fromParts(e, rest, 'reflowed', ctx, { pieces: past, start: e.start }));
     } else break;
-    oldEnd = lastEnd(e);
     cursor = lastEnd(out[out.length - 1] as Entry);
   }
-  const mode: RippleMode = {
-    pull: true,
-    relayoutAll: true,
-    floor,
-    contiguity: withoutEmploymentEnd(before),
-    moved: 'reflowed',
-  };
-  return [...out, ...ripple(tl, entries.slice(i), { cursor, oldEnd }, mode, ctx)];
+  const mode: SettleMode = { relayoutAll: true, floor, moved: 'reflowed' };
+  return [...out, ...settle(tl, entries.slice(i), mode, ctx, cursor)];
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -867,7 +895,6 @@ const joinNeighbours = (
   entries: ReadonlyArray<Entry>,
   floor: Instant | null,
   ctx: ReflowContext,
-  before: ReadonlyArray<QueuedAllocation>,
 ): { readonly entries: Entry[]; readonly joined: Array<{ id: string; into: string }> } => {
   /**
    * Whether `prev` and `next` meet (planner-tracker D-02): no free time between them in `next`'s
@@ -880,16 +907,7 @@ const joinNeighbours = (
     const end = lastEnd(prev);
     const start = firstStart(next);
     if (cmp(end, start) >= 0) return true;
-    const vacated = before
-      .filter((q) => q.id !== prev.id && q.id !== next.id)
-      .flatMap((q) => q.pieces);
-    const withVacated: Timeline = {
-      calendar: tl.calendar,
-      obstacles: indexPieces([...[...tl.obstacles.values()].flat(), ...vacated]),
-    };
-    return next.byClock
-      ? !hasFreeClockTimeBetween(withVacated, end, start)
-      : !hasFreeTimeBetween(tl.calendar, withVacated, end, start);
+    return !hasFreeTimeIn(next, tl, end, start);
   };
   const out: Entry[] = [];
   const joined: Array<{ id: string; into: string }> = [];
@@ -954,6 +972,8 @@ const report = (e: Entry, ctx: ReflowContext): ReflowedAllocation => {
     splitOf: e.splitOf,
     splitRoot: e.splitRoot,
     byClock: e.byClock,
+    anchor: e.anchor,
+    follows: e.follows,
     fixed: e.fixed,
     touchesPast: touchesPast(e, ctx.today),
     overflow: {
@@ -966,6 +986,7 @@ const report = (e: Entry, ctx: ReflowContext): ReflowedAllocation => {
 const targetOf = (op: ReflowOperation): string | null =>
   op.kind === 'move' ||
   op.kind === 'detach' ||
+  op.kind === 'link' ||
   op.kind === 'resizeEnd' ||
   op.kind === 'relayout' ||
   op.kind === 'remove'
@@ -1000,6 +1021,25 @@ export const reflow = (
     calendar: withoutEmploymentEnd(ctx.calendar),
     obstacles: indexObstacles(entries.filter((e) => e.fixed)),
   };
+  // Data stored before anchors (planner-tracker D-05): it follows the work before it when no free
+  // time lies between them in its own time, as the old contiguous chain did; else it is anchored.
+  // Judged on the calendar the stored layouts were made on (a `recalculate`'s `before`).
+  const storedOn: Timeline =
+    operation.kind === 'recalculate'
+      ? { calendar: withoutEmploymentEnd(operation.before), obstacles: tl.obstacles }
+      : tl;
+  for (let i = 0, prev: Entry | undefined; i < entries.length; i++) {
+    const e = entries[i] as Entry;
+    if (e.fixed) continue;
+    if (e.stored !== null && (e.stored.anchor ?? null) === null && e.stored.follows === undefined) {
+      const follows =
+        prev !== undefined &&
+        cmp(lastEnd(prev), firstStart(e)) <= 0 &&
+        !hasFreeTimeIn(e, storedOn, lastEnd(prev), firstStart(e));
+      entries[i] = { ...e, follows };
+    }
+    prev = entries[i];
+  }
 
   let next: Entry[];
   const removed: Array<ReflowResult['removed'][number]> = [];
@@ -1012,6 +1052,8 @@ export const reflow = (
         byClock: operation.allocation.byClock ?? false,
         splitOf: null,
         splitRoot: null,
+        anchor: operation.allocation.start,
+        follows: false,
         fixed: false,
         stored: null,
       };
@@ -1021,12 +1063,25 @@ export const reflow = (
     case 'move': {
       const x = entries[index] as Entry;
       const moved: Entry = { ...x, start: operation.start, pieces: [], change: 'edited' };
-      next = insertAt(tl, [...entries.slice(0, index), ...entries.slice(index + 1)], moved, ctx);
+      // The queue closes up behind it first, so whether it lands at the end of other work is
+      // judged where that work now is (planner-tracker D-05).
+      next = insertAt(tl, settle(tl, leave(entries, index), manual, ctx), moved, ctx);
       break;
     }
     case 'detach':
       next = detach(tl, entries, index, operation.date, operation.start, ctx);
       break;
+    case 'link': {
+      const x = entries[index] as Entry;
+      const linked: Entry = {
+        ...x,
+        follows: operation.follows,
+        anchor: operation.follows ? x.anchor : firstStart(x),
+        change: 'edited',
+      };
+      next = [...entries.slice(0, index), linked, ...entries.slice(index + 1)];
+      break;
+    }
     case 'resizeEnd':
       next = resizeEnd(tl, entries, index, operation.estimateMinutes, ctx);
       break;
@@ -1048,19 +1103,34 @@ export const reflow = (
           touchesPast:
             stored.start.date < ctx.today || stored.pieces.some((p) => p.date < ctx.today),
         });
-        next = remove(
-          tl,
+        next = leave(
           next,
           next.findIndex((e) => e.id === x.id),
-          ctx,
         );
       }
       break;
     }
     case 'recalculate':
-      next = recalculate(tl, entries, operation.before, operation.floor, ctx);
+      next = recalculate(tl, entries, operation.floor, ctx);
       break;
   }
+  if (operation.kind !== 'recalculate') next = settle(tl, next, manual, ctx);
+  // A stored allocation that ends up exactly as stored (moved away and back within this save) is
+  // unchanged: no write, no history.
+  next = next.map((e) => {
+    const s = e.stored;
+    if (
+      s === null ||
+      (e.change !== 'shifted' && e.change !== 'reflowed') ||
+      e.estimateMinutes !== s.estimateMinutes ||
+      !samePieces(e.pieces, s.pieces) ||
+      (!e.follows && cmp(e.anchor, s.anchor ?? s.start) !== 0) ||
+      (s.follows !== undefined && e.follows !== s.follows)
+    ) {
+      return e;
+    }
+    return fromStored(s, ctx.today, targets);
+  });
 
   const floor: Instant | null =
     operation.kind === 'recalculate' ? { date: operation.floor, minute: 0 } : null;
@@ -1069,7 +1139,6 @@ export const reflow = (
     next.sort((a, b) => cmp(firstStart(a), firstStart(b))),
     floor,
     ctx,
-    queue,
   );
   const result = after.entries.map((e) => report(e, ctx));
   // A part that went in a join touches the past as far as the join does.

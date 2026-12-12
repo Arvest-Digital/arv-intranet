@@ -108,6 +108,8 @@ const effortInWindow =
               estimateMinutes: a.estimateMinutes,
               title: a.title,
               byClock: a.byClock,
+              anchor: a.anchor,
+              follows: a.follows ?? null,
               layout: a.pieces,
             },
           }

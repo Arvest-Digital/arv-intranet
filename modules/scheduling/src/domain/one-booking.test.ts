@@ -177,12 +177,14 @@ describe('one booking over days and midnight (D-01)', () => {
       pieces: plain(r.pieces),
       projectCloseDate: null,
       byClock: r.byClock,
+      anchor: r.anchor,
+      follows: r.follows,
     }));
     const back = reflow(saved, { kind: 'move', id: 'A', start: at(MON, '21:00') }, context());
     expect(rows(back.queue).map((r) => [r.id, r.estimate, r.pieces])).toEqual([
       ['A', 3 * H, [piece(MON, '21:00', '24:00')]],
-      // Stage 2 (anchors, AC-10) brings B back to 00:30.
-      ['B', 90, [piece(TUE, '01:00', '02:30')]],
+      // AC-10 (planner-tracker D-04): pushed B returns to its anchor, 00:30.
+      ['B', 90, [piece(TUE, '00:30', '02:00')]],
     ]);
   });
 
@@ -407,6 +409,102 @@ describe('detach a day (D-03, AC-08)', () => {
     expect(rows(result.queue).map((r) => [r.id, r.change, r.pieces])).toEqual([
       ['A', 'split', [piece(MON, '22:00', '24:00')]],
       ['new-1', 'createdBySplit', [piece(TUE, '10:00', '11:00')]],
+    ]);
+  });
+});
+
+describe('anchor and follows (planner-tracker D-04, D-05, AC-10–AC-12)', () => {
+  const saved = (result: ReturnType<typeof reflow>): QueuedAllocation[] =>
+    result.queue.map((r) => ({
+      id: r.id,
+      projectId: r.projectId,
+      title: r.title,
+      start: r.start,
+      estimateMinutes: r.estimateMinutes,
+      pieces: plain(r.pieces),
+      projectCloseDate: null,
+      splitRoot: r.splitRoot,
+      byClock: r.byClock,
+      anchor: r.anchor,
+      follows: r.follows,
+    }));
+
+  it('AC-10: pushed work returns to its anchor when the push goes away, never earlier', () => {
+    const a = stored('A', at(MON, '09:00'), 2 * H, { anchor: at(MON, '09:00'), follows: false });
+    const b = stored('B', at(MON, '12:00'), H, { anchor: at(MON, '12:00'), follows: false });
+    const grown = reflow([a, b], { kind: 'resizeEnd', id: 'A', estimateMinutes: 4 * H }, context());
+    expect(rows(grown.queue).map((r) => [r.id, r.pieces])).toEqual([
+      ['A', [piece(MON, '09:00', '13:00')]],
+      ['B', [piece(MON, '13:00', '14:00')]],
+    ]);
+    expect(grown.queue.find((r) => r.id === 'B')?.anchor).toEqual(at(MON, '12:00'));
+    const shrunk = reflow(
+      saved(grown),
+      { kind: 'resizeEnd', id: 'A', estimateMinutes: H },
+      context(),
+    );
+    expect(rows(shrunk.queue).map((r) => [r.id, r.pieces])).toEqual([
+      ['A', [piece(MON, '09:00', '10:00')]],
+      ['B', [piece(MON, '12:00', '13:00')]],
+    ]);
+  });
+
+  it('AC-11: work created at the end of other work follows it both ways, across the night', () => {
+    const a = stored('A', at(MON, '09:00'), 9 * H, { anchor: at(MON, '09:00'), follows: false });
+    const created = reflow([a], insert('B', at(MON, '18:00'), 2 * H, false), context());
+    const b = created.queue.find((r) => r.id === 'B');
+    expect(b?.follows).toBe(true);
+    // Ordinary B at 18:00 starts on Tuesday's window; it still follows A.
+    const shorter = reflow(
+      saved(created),
+      { kind: 'resizeEnd', id: 'A', estimateMinutes: 8 * H },
+      context(),
+    );
+    expect(rows(shorter.queue).map((r) => [r.id, r.pieces])).toEqual([
+      ['A', [piece(MON, '09:00', '17:00')]],
+      ['B', [piece(MON, '17:00', '18:00'), piece(TUE, '09:00', '10:00')]],
+    ]);
+  });
+
+  it('work put after a gap is anchored and stays when the work before it shrinks', () => {
+    const a = stored('A', at(MON, '09:00'), 4 * H, { anchor: at(MON, '09:00'), follows: false });
+    const created = reflow([a], insert('B', at(MON, '15:00'), H, false), context());
+    expect(created.queue.find((r) => r.id === 'B')?.follows).toBe(false);
+    const shorter = reflow(
+      saved(created),
+      { kind: 'resizeEnd', id: 'A', estimateMinutes: 2 * H },
+      context(),
+    );
+    expect(shorter.queue.find((r) => r.id === 'B')?.change).toBe('unchanged');
+  });
+
+  it('AC-12: X moved away from A1 → X → A2, the continuation A2 takes its place and joins A1', () => {
+    const a = stored('A', at(MON, '09:00'), 6 * H, { anchor: at(MON, '09:00'), follows: false });
+    const split = reflow([a], insert('X', at(MON, '11:00'), 2 * H, false), context());
+    expect(rows(split.queue).map((r) => [r.id, r.pieces])).toEqual([
+      ['A', [piece(MON, '09:00', '11:00')]],
+      ['X', [piece(MON, '11:00', '13:00')]],
+      ['new-1', [piece(MON, '13:00', '17:00')]],
+    ]);
+    const away = reflow(
+      saved(split),
+      { kind: 'move', id: 'X', start: at(WED, '09:00') },
+      context(),
+    );
+    expect(rows(away.queue).map((r) => [r.id, r.estimate, r.pieces])).toEqual([
+      ['A', 6 * H, [piece(MON, '09:00', '15:00')]],
+      ['X', 2 * H, [piece(WED, '09:00', '11:00')]],
+    ]);
+  });
+
+  it('removing anchored work hands its anchor to the work that followed it', () => {
+    const a = stored('A', at(MON, '09:00'), 2 * H, { anchor: at(MON, '09:00'), follows: false });
+    const x = stored('X', at(MON, '13:00'), H, { anchor: at(MON, '13:00'), follows: false });
+    const b = stored('B', at(MON, '14:00'), H, { anchor: at(MON, '14:00'), follows: true });
+    const result = reflow([a, x, b], { kind: 'remove', id: 'X' }, context());
+    expect(rows(result.queue).map((r) => [r.id, r.pieces])).toEqual([
+      ['A', [piece(MON, '09:00', '11:00')]],
+      ['B', [piece(MON, '13:00', '14:00')]],
     ]);
   });
 });

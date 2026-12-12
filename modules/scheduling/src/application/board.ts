@@ -152,6 +152,10 @@ export interface AllocationBar {
   readonly estimateMinutes: number;
   /** Laid out by the clock (overtime D-01): the bar carries the clock mark. */
   readonly byClock: boolean;
+  /** Follows the allocation before it (planner-tracker D-05); absent = anchored. */
+  readonly follows?: boolean;
+  /** Clock minutes the queue pushed it past its anchor (planner-tracker D-04); absent or 0 at it. */
+  readonly pushedMinutes?: number;
   /** The laid-out days in the window, in date order. */
   readonly pieces: ReadonlyArray<BarPiece>;
   readonly allocatedPerWeek: ReadonlyArray<WeekTicks>;
@@ -312,6 +316,12 @@ const pieceMinutes = (piece: Piece): number => piece.endMinute - piece.startMinu
  * date range model (until T08–T11 move its writers) shows its segments in the window, a piece per
  * working day, with the estimate those pieces sum to.
  */
+/** Clock minutes from `a` to `b` (negative when `b` is earlier). */
+const clockMinutesBetween = (
+  a: { readonly date: IsoDate; readonly minute: number },
+  b: { readonly date: IsoDate; readonly minute: number },
+): number => (Date.parse(b.date) - Date.parse(a.date)) / 60_000 + b.minute - a.minute;
+
 const spanOf = (
   allocation: AllocationInWindow,
   window: DateWindow,
@@ -327,6 +337,18 @@ const spanOf = (
     return {
       title: work.title,
       byClock: work.byClock,
+      follows: work.follows === true,
+      // A follower has no anchor of its own to be pushed from (planner-tracker D-05).
+      pushedMinutes:
+        work.anchor === null || work.follows === true
+          ? 0
+          : Math.max(
+              0,
+              clockMinutesBetween(work.anchor, {
+                date: work.startsOn,
+                minute: work.startsAtMinute,
+              }),
+            ),
       startsAt: { date: work.startsOn, minute: work.startsAtMinute },
       endsAt: { date: last.date, minute: last.endsAtMinute },
       estimateMinutes: cut ? Math.min(work.estimateMinutes, laidOut) : work.estimateMinutes,
@@ -353,6 +375,8 @@ const spanOf = (
   return {
     title: null,
     byClock: false,
+    follows: false,
+    pushedMinutes: 0,
     startsAt: { date: first.startsOn, minute: first.startsAtMinute ?? 0 },
     endsAt: { date: lastSegment.endsOn, minute: lastSegment.endsAtMinute ?? 0 },
     estimateMinutes: pieces.reduce((sum, p) => sum + pieceMinutes(p), 0),
@@ -432,6 +456,8 @@ export const personRows = (
       endsAt: span.endsAt,
       estimateMinutes: span.estimateMinutes,
       byClock: span.byClock,
+      follows: span.follows,
+      pushedMinutes: span.pushedMinutes,
       pieces: span.pieces.map((piece) => ({ ...piece, needsAttention: pastLimit(piece.date) })),
       needsAttention: pastLimit(span.endsAt.date),
     };

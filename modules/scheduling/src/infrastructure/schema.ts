@@ -37,6 +37,13 @@ export const allocations = scheduling.table(
     // Laid out by the clock (overtime D-01, D-09): clock time, past 24:00 on from 00:00. False for
     // ordinary work, for leave and for imported rows.
     byClock: boolean().notNull().default(false),
+    // Where the work was put (planner-tracker D-04): the queue may push it later and brings it
+    // back, never earlier. Null for work stored before anchors (its start counts) and for leave.
+    anchorOn: date({ mode: 'string' }),
+    anchorAtMinute: integer(),
+    // Follows the allocation before it (planner-tracker D-05). Null for work stored before
+    // anchors (the queue infers it from contact) and for leave.
+    follows: boolean(),
     // Optimistic concurrency (AC-07b) and «last changed by» (AC-07).
     version: integer().notNull(),
     lastChangedBy: uuid().notNull(),

@@ -480,9 +480,10 @@ describe('what an owner sees of their own writes past a hidden employment end (o
   it('cuts what moves at the end and marks nothing past it', async () => {
     const { a, b } = await seed();
     const removed = right(await run(removeAllocation(a.id, 1), owner));
-    // A manual pull never crosses a day (D-22): `b` stays on Tuesday, nothing past the end shows.
-    expect(removed.shifted).toEqual([]);
-    expect(stored(b.id)).toMatchObject({ startsOn: TUE, version: 1 });
+    // `b` followed `a` (planner-tracker D-05): it moves up to Monday and runs into Tuesday. The
+    // owner sees it cut at the end on both sides: nothing past Tuesday shows.
+    expect(removed.shifted.map((w) => w.allocationId)).toEqual([b.id]);
+    expect(stored(b.id)).toMatchObject({ startsOn: MON, version: 2 });
     for (const w of removed.shifted) {
       expect(w.overflow.pastEmploymentEnd).toBe(false);
       for (const side of [w.before, w.after]) {

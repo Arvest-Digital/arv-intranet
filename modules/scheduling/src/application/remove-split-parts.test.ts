@@ -136,7 +136,7 @@ describe('remove all parts of a split (D-21, AC-24)', () => {
     expect(listed.parts.reduce((sum, p) => sum + p.estimateMinutes, 0)).toBe(4 * FULL_DAY);
   });
 
-  it('removes A1, A2 and A3 in one save; X and Y stay on their days; history `removed` per part', async () => {
+  it('removes A1, A2 and A3 in one save; X and Y, following, close up; history `removed` per part', async () => {
     const { a1, x, a2, y, a3 } = await splitTwice();
     const historyBefore = fakes.termsHistory().length;
     const locksBefore = fakes.locks().length;
@@ -146,14 +146,17 @@ describe('remove all parts of a split (D-21, AC-24)', () => {
     );
 
     expect(removed.allocationId).toBe(a2);
-    // The other parts; a manual pull never crosses a day, so X and Y stay put.
+    // The other parts go; X followed A1 and Y followed A2, so each takes the place of the part
+    // it followed and the queue closes up across the nights (planner-tracker D-05).
     expect(removed.shifted.map((w) => [w.allocationId, w.history.changeKind])).toEqual([
       [a1, 'removed'],
       [a3, 'removed'],
+      [x, 'shifted'],
+      [y, 'shifted'],
     ]);
     for (const id of [a1, a2, a3]) expect(fakes.effortAllocation(id)).toBeUndefined();
-    expect(stored(x)).toMatchObject({ startsOn: TUE, pieces: [day(TUE)] });
-    expect(stored(y)).toMatchObject({ startsOn: THU, pieces: [day(THU)] });
+    expect(stored(x)).toMatchObject({ startsOn: MON, pieces: [day(MON)] });
+    expect(stored(y)).toMatchObject({ startsOn: TUE, pieces: [day(TUE)] });
 
     // One save: one lock, one entry per write.
     expect(fakes.locks().slice(locksBefore)).toEqual([ann]);
@@ -162,23 +165,29 @@ describe('remove all parts of a split (D-21, AC-24)', () => {
       [a2, 'removed'],
       [a1, 'removed'],
       [a3, 'removed'],
+      [x, 'shifted'],
+      [y, 'shifted'],
     ]);
     for (const h of entries.filter((h) => h.entry.changeKind === 'removed')) {
       expect(h.entry).toMatchObject({ after: null, joinedInto: null });
     }
   });
 
-  it('«Only this part» (the default scope) removes A2 alone, as before', async () => {
+  it('«Only this part» (the default scope) removes A2 alone; Y, which followed it, takes its place', async () => {
     const { a1, x, a2, y, a3 } = await splitTwice();
     const removed = right(await run(removeAllocation(a2, stored(a2).version)));
-    // Nothing follows across a day (a manual pull never crosses a day): Wednesday is left free.
-    expect(removed.shifted).toEqual([]);
+    // Y followed A2: it moves up to Wednesday and A3, following Y, comes along (planner-tracker
+    // D-05). A1 and X before it stay.
+    expect(removed.shifted.map((w) => [w.allocationId, w.history.changeKind])).toEqual([
+      [y, 'shifted'],
+      [a3, 'shifted'],
+    ]);
     expect(fakes.effortAllocation(a2)).toBeUndefined();
     for (const id of [a1, x, y, a3]) expect(fakes.effortAllocation(id)).toBeDefined();
     expect(stored(a1)).toMatchObject({ startsOn: MON, pieces: [day(MON)] });
     expect(stored(x)).toMatchObject({ startsOn: TUE });
-    expect(stored(y)).toMatchObject({ startsOn: THU });
-    expect(stored(a3).pieces.map((p) => p.date)).toEqual(['2026-11-06', '2026-11-09']);
+    expect(stored(y)).toMatchObject({ startsOn: WED, pieces: [day(WED)] });
+    expect(stored(a3).pieces.map((p) => p.date)).toEqual([THU, '2026-11-06']);
   });
 
   it('a never-split allocation lists only itself; scope `split` removes it alone', async () => {
@@ -189,11 +198,15 @@ describe('remove all parts of a split (D-21, AC-24)', () => {
     expect(right(await run(listSplitParts(a.id))).parts.map((p) => p.id)).toEqual([a.id]);
 
     const removed = right(await run(removeAllocation(a.id, 1, undefined, await listedScope(a.id))));
-    // Removed alone; the work on later days stays put (a manual pull never crosses a day).
-    expect(removed.shifted).toEqual([]);
+    // Removed alone, `twin` untouched as a part; `b` and `twin`, each put at the next morning
+    // after the one before, follow and close up (planner-tracker D-05).
+    expect(removed.shifted.map((w) => [w.allocationId, w.history.changeKind])).toEqual([
+      [b.id, 'shifted'],
+      [twin.id, 'shifted'],
+    ]);
     expect(fakes.effortAllocation(a.id)).toBeUndefined();
-    expect(stored(b.id)).toMatchObject({ startsOn: TUE });
-    expect(stored(twin.id)).toMatchObject({ startsOn: WED });
+    expect(stored(b.id)).toMatchObject({ startsOn: MON });
+    expect(stored(twin.id)).toMatchObject({ startsOn: TUE });
   });
 
   it('a part whose other parts are gone lists only itself', async () => {
@@ -322,9 +335,11 @@ describe('remove all parts with a part before today (D-09, AC-06)', () => {
     );
     expect(asked).toBeInstanceOf(PastChangeNeedsConfirmation);
     const affected = (asked as PastChangeNeedsConfirmation).affected;
+    // X followed A1: it takes A1's place last Monday, so it is listed as moving into the past.
     expect(affected.map((w) => [w.allocationId, w.history.changeKind, w.touchesPast])).toEqual([
       [a2, 'removed', false],
       [a1, 'removed', true],
+      [x, 'shifted', true],
     ]);
     // Not re-sent with the confirmation: nothing changed.
     expect(snapshot()).toEqual(before);
@@ -332,8 +347,8 @@ describe('remove all parts with a part before today (D-09, AC-06)', () => {
     right(await run(removeAllocation(a2, stored(a2).version, true, await listedScope(a2))));
     expect(fakes.effortAllocation(a1)).toBeUndefined();
     expect(fakes.effortAllocation(a2)).toBeUndefined();
-    // X stays on its day (a manual pull never crosses a day).
-    expect(stored(x)).toMatchObject({ startsOn: PAST_TUE, pieces: [day(PAST_TUE)] });
+    // X, following A1, takes its place (planner-tracker D-05).
+    expect(stored(x)).toMatchObject({ startsOn: PAST_MON, pieces: [day(PAST_MON)] });
   });
 });
 
@@ -360,10 +375,11 @@ describe('an owner removing their own split work (own-schedule-editing T05; AC-2
         owner,
       ),
     );
-    expect(removed.shifted.map((w) => w.allocationId)).toEqual([a2, a3]);
+    // X and Y, following the parts, close up (planner-tracker D-05).
+    expect(removed.shifted.map((w) => w.allocationId)).toEqual([a2, a3, x, y]);
     for (const id of [a1, a2, a3]) expect(fakes.effortAllocation(id)).toBeUndefined();
-    expect(stored(x)).toMatchObject({ startsOn: TUE });
-    expect(stored(y)).toMatchObject({ startsOn: THU });
+    expect(stored(x)).toMatchObject({ startsOn: MON });
+    expect(stored(y)).toMatchObject({ startsOn: TUE });
     expect(fakes.termsHistory().at(-3)?.changedBy).toBe(
       (owner as Extract<Actor, { _tag: 'User' }>).id,
     );
@@ -409,11 +425,15 @@ describe('a part after an employment end the owner may not see (resource-schedul
         owner,
       ),
     );
-    // A2 is not removed, and nothing is pulled across a day: X and A2 stay.
-    expect(removed.shifted).toEqual([]);
-    expect(stored(x)).toMatchObject({ startsOn: TUE });
+    // A2 is not removed. X followed A1 and A2 follows X: both close up a day (planner-tracker
+    // D-05); the owner sees A2 only up to the end, as one that appears (`before` null).
+    expect(removed.shifted.map((w) => [w.allocationId, w.before === null])).toEqual([
+      [x, false],
+      [a2, true],
+    ]);
+    expect(stored(x)).toMatchObject({ startsOn: MON });
     expect(fakes.effortAllocation(a1)).toBeUndefined();
-    expect(stored(a2)).toMatchObject({ startsOn: WED, pieces: [day(WED), day(THU)] });
+    expect(stored(a2)).toMatchObject({ startsOn: TUE, pieces: [day(TUE), day(WED)] });
   });
 
   it('asking for the hidden part itself answers as a missing one', async () => {

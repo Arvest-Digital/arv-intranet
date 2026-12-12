@@ -169,7 +169,7 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
     }
   });
 
-  it('week scale: working days, B pushed into the gap, C left after it (AC-09)', async () => {
+  it('week scale: working days; B, following A, takes its place; C, anchored after the gap, stays (AC-09)', async () => {
     const s = await setup();
     const table = await tableOf(s.a, s.planner, {
       kind: 'move',
@@ -194,14 +194,18 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
         kind: 'shifted',
         project: expect.objectContaining({ id: s.atlas, name: 'Atlas' }),
         before: { startsAt: { date: TUE, minute: 9 * H }, endsAt: { date: TUE, minute: 18 * H } },
-        after: { startsAt: { date: WED, minute: 9 * H }, endsAt: { date: WED, minute: 18 * H } },
+        // B was put at A's end, so it follows A and moves up to A's old place (planner-tracker
+        // D-05); A lands after it.
+        after: { startsAt: { date: MON, minute: 9 * H }, endsAt: { date: MON, minute: 18 * H } },
       }),
     ]);
-    // Wednesday: A in the gap, nothing else moves.
-    expect(at(table, 2).shifted).toEqual([]);
+    // Wednesday: A in the gap; B again takes A's place, C stays.
+    expect(at(table, 2).shifted.map((m) => [m.allocationId, m.after?.startsAt])).toEqual([
+      [s.b, { date: MON, minute: 9 * H }],
+    ]);
   });
 
-  it('day scale: working hours, a split of B and a push of C', async () => {
+  it('day scale: working hours; B, following A, takes its place; a push of C', async () => {
     const s = await setup();
     const table = await tableOf(s.a, s.planner, {
       kind: 'move',
@@ -209,21 +213,26 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
       from: MON,
       weeks: 1,
     });
-    // Tue 10:00 (10 hours on): B is split; A runs on to Wed 10:00 as one allocation (planner-tracker
-    // D-01), and B's rest takes the gap after it.
+    // Tue 10:00 (10 hours on): B, following A, moves up to Monday (planner-tracker D-05), so A
+    // runs from free time on to Wed 10:00 as one allocation (D-01) and splits nothing.
     const tue10 = table.positions.find(
       (p) => p.startsAt.date === TUE && p.startsAt.minute === 10 * H,
     );
     expect(tue10).toMatchObject({ endsAt: { date: WED, minute: 10 * H }, estimateMinutes: 9 * H });
     expect(tue10?.shifted.map((m) => [m.allocationId, m.kind, m.after?.startsAt])).toEqual([
-      [s.b, 'split', { date: TUE, minute: 9 * H }],
-      [null, 'created', { date: WED, minute: 10 * H }],
+      [s.b, 'shifted', { date: MON, minute: 9 * H }],
     ]);
-    // Wed 10:00 runs into C with A's Thursday hour: C is pushed an hour, whole, on to Friday.
+    // Wed 10:00 runs into C with A's Thursday hour: C is pushed an hour, whole, on to Friday; B
+    // again takes A's place.
     const wed10 = table.positions.find(
       (p) => p.startsAt.date === WED && p.startsAt.minute === 10 * H,
     );
     expect(wed10?.shifted).toEqual([
+      expect.objectContaining({
+        allocationId: s.b,
+        kind: 'shifted',
+        after: { startsAt: { date: MON, minute: 9 * H }, endsAt: { date: MON, minute: 18 * H } },
+      }),
       expect.objectContaining({
         allocationId: s.c,
         kind: 'shifted',
@@ -233,14 +242,21 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
         },
       }),
     ]);
-    // Resize by the hour: one hour shorter leaves B on Tuesday (a manual pull never crosses a day).
+    // Resize by the hour: one hour shorter pulls B, following A, across the night to Mon 17:00
+    // (planner-tracker D-05).
     const end = await tableOf(s.a, s.planner, { kind: 'end', scale: 'day', from: MON, weeks: 1 });
     const shorter = at(end, -1);
     expect(shorter).toMatchObject({
       estimateMinutes: 8 * H,
       endsAt: { date: MON, minute: 17 * H },
     });
-    expect(shorter.shifted).toEqual([]);
+    expect(shorter.shifted.map((m) => [m.allocationId, m.kind, m.after])).toEqual([
+      [
+        s.b,
+        'shifted',
+        { startsAt: { date: MON, minute: 17 * H }, endsAt: { date: TUE, minute: 17 * H } },
+      ],
+    ]);
   });
 
   it('quarter scale: 15-minute steps on the one day', async () => {

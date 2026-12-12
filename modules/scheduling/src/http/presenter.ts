@@ -144,6 +144,8 @@ const allocationBarDto = (refs: Refs) => (bar: AllocationBar) => ({
   endsAt: bar.endsAt,
   estimateMinutes: bar.estimateMinutes,
   byClock: bar.byClock,
+  ...(bar.follows ? { follows: true as const } : {}),
+  ...((bar.pushedMinutes ?? 0) > 0 ? { pushedMinutes: bar.pushedMinutes } : {}),
   pieces: bar.pieces.map((p) => ({
     date: p.date,
     startMinute: p.startMinute,

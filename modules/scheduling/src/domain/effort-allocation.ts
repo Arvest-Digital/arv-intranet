@@ -89,6 +89,18 @@ export class WorkAllocation extends Schema.Class<WorkAllocation>('WorkAllocation
    * from 00:00 of the next open day. False for ordinary work. Reflow keeps it on every relayout.
    */
   byClock: Schema.optionalWith(Schema.Boolean, { default: () => false }),
+  /**
+   * Where it was put (planner-tracker D-04): the queue may push it later and brings it back, never
+   * earlier. Null for work stored before anchors (its start then counts).
+   */
+  anchor: Schema.optionalWith(Schema.NullOr(Schema.Struct({ date: IsoDate, minute: Schema.Int })), {
+    default: () => null,
+  }),
+  /**
+   * Follows the allocation before it in the queue (planner-tracker D-05). Left out for work stored
+   * before anchors: the queue infers it from contact.
+   */
+  follows: Schema.optional(Schema.Boolean),
 }) {}
 
 /** Leave (D-11, AC-20): whole days, both dates inclusive; no time, estimate or title. */
@@ -322,6 +334,8 @@ const queued = (a: WorkAllocation, ctx: QueueContext): QueuedAllocation => ({
   projectCloseDate: closeDateOf(ctx, a.projectId),
   splitRoot: a.splitRoot,
   byClock: a.byClock,
+  anchor: a.anchor,
+  ...(a.follows === undefined ? {} : { follows: a.follows }),
 });
 
 const plainPieces = (pieces: ReadonlyArray<DayPiece>): LayoutPiece[] =>
@@ -371,6 +385,8 @@ const writesOf = (
         pieces: plainPieces(r.pieces),
         splitRoot: r.splitRoot as AllocationId | null,
         byClock: r.byClock,
+        anchor: r.anchor,
+        follows: r.follows,
       },
       true,
     );
@@ -536,6 +552,11 @@ export interface WorkChange {
    * other days stay. Only with a new start; estimate, title and mode are then left as they are.
    */
   readonly detachDay?: IsoDate;
+  /**
+   * Follow the allocation before it (`true`), or stay anchored at the current start (`false`):
+   * planner-tracker D-05. Only alone; it moves nothing else of the allocation itself.
+   */
+  readonly follows?: boolean;
 }
 
 const touchesDaysBefore = (a: WorkAllocation, today: IsoDate): boolean =>
@@ -565,6 +586,9 @@ export const changeWorkAllocation = (
     const closeDate = closeDateOf(ctx, current.projectId);
     yield* checkProjectOpen(current.projectId, closeDate, ctx.today);
 
+    if (change.follows !== undefined) {
+      return runReflow(queue, queue, { kind: 'link', id, follows: change.follows }, id, ctx);
+    }
     if (change.detachDay !== undefined) {
       const day = change.detachDay;
       const days = new Set(current.pieces.map((p) => p.date));

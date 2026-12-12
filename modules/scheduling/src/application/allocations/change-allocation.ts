@@ -40,6 +40,8 @@ export interface AllocationChangeInput {
   readonly byClock?: boolean;
   /** Work only: detach the piece on this day to the new start (planner-tracker D-03). */
   readonly detachDay?: IsoDate;
+  /** Work only: follow the allocation before it, or anchor at the current start (planner-tracker D-05). */
+  readonly follows?: boolean;
   /** The user saw what a change touching days before today moves, and confirms it (AC-06). */
   readonly confirmPast?: boolean;
 }
@@ -106,6 +108,7 @@ export const changeAllocation = (id: AllocationId, input: AllocationChangeInput)
               ...(input.title === undefined ? {} : { title: input.title }),
               ...(input.byClock === undefined ? {} : { byClock: input.byClock }),
               ...(input.detachDay === undefined ? {} : { detachDay: input.detachDay }),
+              ...(input.follows === undefined ? {} : { follows: input.follows }),
             },
             queue.context(),
           );

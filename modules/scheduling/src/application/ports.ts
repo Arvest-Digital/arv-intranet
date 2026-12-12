@@ -87,6 +87,10 @@ export interface WorkInWindow {
   readonly title: string | null;
   /** Laid out by the clock (overtime D-01). */
   readonly byClock: boolean;
+  /** Where it was put (planner-tracker D-04); null for work stored before anchors. */
+  readonly anchor: { readonly date: IsoDate; readonly minute: number } | null;
+  /** Follows the allocation before it (planner-tracker D-05); null for work stored before anchors. */
+  readonly follows: boolean | null;
   /** Every laid-out day, in date order; never empty. */
   readonly layout: ReadonlyArray<LayoutPiece>;
 }
