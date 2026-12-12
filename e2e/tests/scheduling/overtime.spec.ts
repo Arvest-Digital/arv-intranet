@@ -170,17 +170,13 @@ test('by the clock past 24:00, Monday 22:00 + 3h runs to 24:00 and continues Tue
   await expect(dialog.getByRole('button', { name: 'Create allocation' })).toBeEnabled();
   await create(page, dialog);
 
-  // Monday 22:00–24:00 and Tuesday 00:00–01:00, one allocation per day
-  // (schedule-effort-allocations D-22).
+  // One booking, Monday 22:00–24:00 and Tuesday 00:00–01:00 (planner-tracker D-01, AC-01).
   await expect(
-    page.getByRole('button', {
-      name: `${BETA} 2h estimate, ${spanName(nextMonday, 22 * H, nextMonday, 24 * H)}, booked by the clock. Open details`,
-    }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole('button', {
-      name: `${BETA} 1h estimate, ${spanName(tuesday, 0, tuesday, 1 * H)}, booked by the clock. Open details`,
-    }),
+    page
+      .getByRole('button', {
+        name: `${BETA} 3h estimate, ${spanName(nextMonday, 22 * H, tuesday, 1 * H)}, booked by the clock. Open details`,
+      })
+      .first(),
   ).toBeVisible();
   await expect(dayState(page, A, tuesday)).toContainText('1/8');
 });

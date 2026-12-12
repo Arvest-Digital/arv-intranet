@@ -39,8 +39,8 @@ import {
 // 300 ms preview budget (QG-3) is `gestures-perf.spec.ts`.
 // Dates follow today (UTC, as the web counts them); every allocation starts next week, so none has
 // started. Work is start + estimate laid out 09:00–18:00 (`effortSeed`; working-day-lunch: 8 h of
-// capacity plus the reserve hour): Alpha's 9 h fill next Monday. Every saved allocation lies on one
-// day (schedule-effort-allocations D-22), so a change that runs past a day saves day parts.
+// capacity plus the reserve hour): Alpha's 9 h fill next Monday. A change that runs past a day keeps
+// one booking, drawn per day (planner-tracker D-01).
 
 const nextTuesday = addDays(nextMonday, 1);
 const nextWednesday = addDays(nextMonday, 2);
@@ -271,10 +271,9 @@ test('the pointer reaches starts before the window: dragged past its first day, 
   page,
   baseURL,
 }) => {
-  // Alpha's 27 h from next Friday run Friday, and Monday and Tuesday the week after, stored as one
-  // allocation before the day cut (schedule-effort-allocations D-22: old data is cut on its next
-  // save). The view shows that later week, so the bar enters it from the left; the move's table
-  // lists starts before it.
+  // Alpha's 27 h from next Friday run Friday, and Monday and Tuesday the week after: one booking
+  // drawn per day (planner-tracker D-01). The view shows that later week, so the bar enters it from
+  // the left; the move's table lists starts before it.
   const nextFriday = addDays(nextMonday, 4);
   const laterMonday = addDays(nextMonday, 7);
   const laterTuesday = addDays(nextMonday, 8);
@@ -323,8 +322,8 @@ test('the pointer reaches starts before the window: dragged past its first day, 
 
   await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${earlier}.`);
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
-  // Saved one allocation per day: the view's week now shows the Monday part.
-  await expect(workBar(page, ALPHA, range(laterMonday, laterMonday))).toBeVisible();
+  // Saved as one booking (planner-tracker D-01): the bar still runs Thursday to Monday.
+  await expect(workBar(page, ALPHA, earlier)).toBeVisible();
 });
 
 test('dragging shows the allocation the queue pushes, and the drop saves it there (D-04, D-16)', async ({
@@ -510,10 +509,9 @@ test('a planner moves an allocation and changes its estimate with the keyboard o
   await page.keyboard.press('Enter');
   await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${stretched}.`);
 
-  // The focus comes back to the saved bar, Monday; Tuesday's hour is its own day part (D-22).
-  await expect(workBar(page, ALPHA, MON)).toBeFocused();
-  await expect(
-    workBar(page, ALPHA, range(nextTuesday, nextTuesday, '09:00', '10:00')),
-  ).toBeVisible();
+  // The focus comes back to the saved bar: one booking, Monday to Tuesday 10:00
+  // (planner-tracker D-01).
+  await expect(workBar(page, ALPHA, stretched)).toBeFocused();
+  await expect(workBar(page, ALPHA)).toHaveCount(1);
   await expectNoAxeViolations(page);
 });

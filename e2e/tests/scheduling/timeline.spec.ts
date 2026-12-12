@@ -416,13 +416,12 @@ test('moving the working-day start to 08:00 says what will move and moves the wo
   );
   await dialog.getByRole('button', { name: 'Save changes' }).click();
 
-  // What will move, before anything is saved (T21): the allocation, estimates kept. Its start
+  // What will move, before anything is saved (T21): the one allocation, estimates kept. Its start
   // (09:00, still working time) stays: the queue is laid out again from it, so only its end moves
-  // (ADR-0001 reflow; an allocation after a gap keeps its start). Its last hour lands on Wednesday,
-  // a day part of its own (schedule-effort-allocations D-22): two allocations.
+  // (ADR-0001 reflow; an allocation after a gap keeps its start).
   const confirm = page.getByRole('dialog', { name: 'Saving moves scheduled work' });
   await expect(confirm).toBeVisible();
-  await expect(confirm).toContainText('2 allocations of 1 person will move');
+  await expect(confirm).toContainText('1 allocation of 1 person will move');
   await expect(confirm).toContainText('Estimates stay the same');
   await confirm.getByRole('button', { name: 'Save and move' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Employee record saved' })).toBeVisible();
@@ -435,18 +434,23 @@ test('moving the working-day start to 08:00 says what will move and moves the wo
   await page.keyboard.press('Escape');
   await expect(created).toBeHidden();
 
-  // On the timeline: 08:00–17:00; the 9 h from 09:00 now run to 17:00 and the last hour is
-  // Wednesday's part, at 08:00.
+  // On the timeline: 08:00–17:00; the 9 h from 09:00 now run to 17:00 and the last hour continues
+  // on Wednesday at 08:00.
   await open(page, `/schedule/timeline?date=${nextTuesday}`);
   await expect(row.locator('[data-mark="working-hours"]')).toContainText('08:00–17:00');
-  await expect(block(timeline, 'Test Project Alpha, 8h, 09:00–17:00')).toBeVisible();
+  await expect(
+    block(timeline, `Test Project Alpha, 8h, 09:00–17:00, continues to ${dayName(nextWednesday)}`),
+  ).toBeVisible();
   await expect(figureCell(timeline, a, nextTuesday)).toContainText('8/8');
   const free = row.locator('[data-mark="free"]');
   await expect(free).toHaveCount(1);
   await expect(free.nth(0)).toHaveAttribute('title', 'Free 08:00–09:00');
   await page.getByRole('link', { name: 'Next day' }).click();
   await expect(
-    block(timelineTable(page, nextWednesday), 'Test Project Alpha, 1h, 08:00–09:00'),
+    block(
+      timelineTable(page, nextWednesday),
+      `Test Project Alpha, 1h, 08:00–09:00, continues from ${dayName(nextTuesday)}`,
+    ),
   ).toBeVisible();
 });
 

@@ -94,9 +94,8 @@ type Ids = { alpha: string; beta: string; gamma: string };
 
 /**
  * A's queue: on the day step and hour step Alpha 9 h next Monday (09:00–18:00), Beta 9 h right
- * behind it (Tue), and Gamma 9 h on Friday after a free Wednesday and Thursday (one allocation per
- * day, schedule-effort-allocations D-22); on the 15-minute step
- * (`timeline`) the same shape inside next Tuesday: Alpha 09:00–13:00, Beta 13:00–15:00, a free
+ * behind it (Tue), and Gamma 9 h on Friday after a free Wednesday and Thursday; on the 15-minute
+ * step (`timeline`) the same shape inside next Tuesday: Alpha 09:00–13:00, Beta 13:00–15:00, a free
  * hour, Gamma 16:00–17:00 (and the window free to 18:00).
  */
 async function seedQueue({
@@ -165,16 +164,15 @@ type View = {
   /** Where to press on Alpha to move it, and where to aim it one move later. */
   readonly move: { grab: Instant; aim: Instant; to: [Instant, Instant]; beta: [Instant, Instant] };
   /**
-   * Where Alpha's right edge goes, and what follows from it: the step's span (`to`), what the
-   * preview lists as moving (a day part Alpha's growth makes included, D-22), Alpha's saved bar
-   * (`saved`: its first day) and Beta's.
+   * Where Alpha's right edge goes, and what follows from it: the step's span (`to`, also Alpha's
+   * saved bar: one booking over its days, planner-tracker D-01), what the preview lists as moving,
+   * and Beta's saved bar.
    */
   readonly resize: {
     aim: Instant;
     to: [Instant, Instant];
     estimate: string;
     moves: ReadonlyArray<[string, Instant, Instant]>;
-    saved: [Instant, Instant];
     beta: [Instant, Instant];
   };
   /** One arrow-key step of M from where Alpha was. */
@@ -218,14 +216,13 @@ const DAY_STEP = {
   span: daySpan,
   x: weeksX,
   move: MOVE_A_DAY,
-  // A day longer: Tuesday is a new day part of Alpha (D-22), counted as the booking, not as a
-  // move; Beta is pushed to Wednesday.
+  // A day longer: Alpha runs Monday and Tuesday as one booking (planner-tracker D-01); Beta is
+  // pushed to Wednesday.
   resize: {
     aim: at(nextTuesday, 12 * H),
     to: [at(nextMonday, 9 * H), at(nextTuesday, 18 * H)],
     estimate: 'Estimate 9h → 18h',
     moves: [[BETA, at(nextWednesday, 9 * H), at(nextWednesday, 18 * H)]],
-    saved: [at(nextMonday, 9 * H), at(nextMonday, 18 * H)],
     beta: [at(nextWednesday, 9 * H), at(nextWednesday, 18 * H)],
   },
   keyStep: [at(nextTuesday, 9 * H), at(nextTuesday, 18 * H)],
@@ -236,16 +233,16 @@ const HOUR_STEP = {
   span: timeSpan,
   x: weekX,
   move: MOVE_A_DAY,
-  // Three hours shorter: Beta, on Tuesday, stays (a manual pull never crosses a day, D-22).
+  // Three hours shorter: Beta, on Tuesday, stays (a manual pull never crosses a day, kept in
+  // planner-tracker stage 1).
   resize: {
     aim: at(nextMonday, 15 * H),
     to: [at(nextMonday, 9 * H), at(nextMonday, 15 * H)],
     estimate: 'Estimate 9h → 6h',
     moves: [],
-    saved: [at(nextMonday, 9 * H), at(nextMonday, 15 * H)],
     beta: [at(nextTuesday, 9 * H), at(nextTuesday, 18 * H)],
   },
-  // An hour later: Monday 10:00 to Tuesday 10:00, Tuesday's hour a day part (D-22).
+  // An hour later: Monday 10:00 to Tuesday 10:00, one booking (planner-tracker D-01).
   keyStep: [at(nextMonday, 10 * H), at(nextTuesday, 10 * H)],
 } satisfies Omit<View, 'name' | 'url'>;
 
@@ -269,7 +266,6 @@ const VIEWS: ReadonlyArray<View> = [
       to: [at(nextTuesday, 9 * H), at(nextTuesday, 12 * H)],
       estimate: 'Estimate 4h → 3h',
       moves: [[BETA, at(nextTuesday, 12 * H), at(nextTuesday, 14 * H)]],
-      saved: [at(nextTuesday, 9 * H), at(nextTuesday, 12 * H)],
       beta: [at(nextTuesday, 12 * H), at(nextTuesday, 14 * H)],
     },
     keyStep: [at(nextTuesday, 9 * H + 15), at(nextTuesday, 13 * H + 15)],
@@ -386,7 +382,7 @@ for (const view of VIEWS) {
         `${ALPHA} for ${A} now runs ${view.span(...view.resize.to)}.`,
       );
       await open(page, view.url);
-      await expect(barNamed(page, view, ALPHA, view.resize.saved)).toBeVisible();
+      await expect(barNamed(page, view, ALPHA, view.resize.to)).toBeVisible();
       await expect(barNamed(page, view, BETA, view.resize.beta)).toBeVisible();
       await expect(gestureBar(page, ids.gamma).getByRole('button').first()).toHaveAccessibleName(
         new RegExp(escapeRe(view.timeline ? '16:00–17:00' : gammaSpan(view))),
@@ -525,23 +521,23 @@ test('a planner books Monday 10:00 + 20 h and sees it end Wednesday 12:00, with 
     `Allocated ${A} to ${BETA}.`,
   );
 
-  // One allocation per day (D-22): three bars on A's Beta row, each with the title (AC-16); the
-  // first is Monday's, and its details say the same.
-  const span = spanName(nextMonday, 10 * H, nextMonday, 18 * H);
+  // One booking over its days (planner-tracker D-01): the bar on A's Beta row carries the title
+  // (AC-16) and the span; its details say the same.
+  const span = spanName(nextMonday, 10 * H, nextWednesday, 12 * H);
   const bar = page.getByRole('button', {
-    name: `Discovery workshop 8h estimate, ${BETA}, ${span}. Open details`,
+    name: `Discovery workshop 20h estimate, ${BETA}, ${span}. Open details`,
   });
   await expect(bar).toBeVisible();
   await expect(rowOf(page, BETA).getByRole('button', { name: /^Discovery workshop/ })).toHaveCount(
-    3,
+    1,
   );
   // The details are headed by the project; the title is a field.
   const details = page.getByRole('dialog', { name: BETA });
   await clickToOpen(bar, details);
   await expect(details).toContainText('TitleDiscovery workshop');
   await expect(details).toContainText(`${dayName(nextMonday)}, 10:00`);
-  await expect(details).toContainText(`${dayName(nextMonday)}, 18:00`);
-  await expect(details).toContainText('Estimate8h');
+  await expect(details).toContainText(`${dayName(nextWednesday)}, 12:00`);
+  await expect(details).toContainText('Estimate20h');
 });
 
 test('booking inside an allocation splits it around the new one, with no overbooking prompt, and history says so (AC-03, AC-18)', async ({
@@ -568,19 +564,16 @@ test('booking inside an allocation splits it around the new one, with no overboo
   await expect(saved.getByRole('table', { name: 'Moved allocations' })).toContainText(ALPHA);
   await page.getByRole('button', { name: 'Done' }).click();
 
-  // A1 Monday, Beta Tuesday, the rest Wednesday and Thursday, one allocation per day (D-22): 27 h
-  // in all, on Alpha's one row.
+  // A1 Monday, Beta Tuesday, A2 Wednesday–Thursday as one booking (planner-tracker D-01): A1 + A2
+  // = 27 h, on Alpha's one row.
   const first = weekBar(page, ALPHA, 9, spanName(nextMonday, 9 * H, nextMonday, 18 * H));
-  const rest = weekBar(page, ALPHA, 9, spanName(nextWednesday, 9 * H, nextWednesday, 18 * H));
+  const rest = weekBar(page, ALPHA, 18, spanName(nextWednesday, 9 * H, nextThursday, 18 * H));
   await expect(first).toBeVisible();
   await expect(rest).toBeVisible();
   await expect(
-    weekBar(page, ALPHA, 9, spanName(nextThursday, 9 * H, nextThursday, 18 * H)),
-  ).toBeVisible();
-  await expect(
     weekBar(page, BETA, 9, spanName(nextTuesday, 9 * H, nextTuesday, 18 * H)),
   ).toBeVisible();
-  await expect(rowOf(page, ALPHA).getByRole('button', { name: /estimate/ })).toHaveCount(3);
+  await expect(rowOf(page, ALPHA).getByRole('button', { name: /estimate/ })).toHaveCount(2);
 
   // History: the first part was split, the second split off from it.
   const firstHistory = await historyFrom(page, first);
@@ -596,8 +589,8 @@ test('a drag that splits an allocation and a drag back that joins its parts agai
   page,
   baseURL,
 }) => {
-  // Alpha's 5 h run Monday 09:00–14:00; Beta's 3 h sit on Friday 09:00–12:00. Parts join only
-  // within one day (D-20 as amended by D-22), so the split happens inside Monday.
+  // Alpha's 5 h run Monday 09:00–14:00; Beta's 3 h sit on Friday 09:00–12:00. The split
+  // happens inside Monday, and the parts join again when they touch (planner-tracker D-02).
   const { token, ids } = await seedPlan((p) => [
     [p.alpha, effortSeed(nextMonday, 5)],
     [p.beta, effortSeed(nextFriday, 3)],
@@ -740,9 +733,9 @@ test('a change touching days before today lists every allocation that moves; can
   const alpha = page.getByRole('button', {
     name: `${ALPHA} 135h estimate, ${spanName(lastMonday, 9 * H, nextFriday, 18 * H)}. Open details`,
   });
-  // Saved, Alpha is one allocation per day (D-22): its own one starts last Tuesday.
+  // Saved, Alpha stays one booking (planner-tracker D-01), a working day later.
   const alphaLater = page.getByRole('button', {
-    name: `${ALPHA} 9h estimate, ${spanName(addDays(lastMonday, 1), 9 * H, addDays(lastMonday, 1), 18 * H)}. Open details`,
+    name: `${ALPHA} 135h estimate, ${spanName(addDays(lastMonday, 1), 9 * H, afterNext, 18 * H)}. Open details`,
   });
 
   // An ended allocation offers History, Edit and Remove (owner rulings 2026-12-03, 2026-12-04, D-09).

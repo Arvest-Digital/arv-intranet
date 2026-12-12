@@ -49,6 +49,7 @@ const OTHER = 'Test Resource Other';
 const ALPHA = 'Test Project Alpha';
 const BETA = 'Test Project Beta';
 const nextTuesday = addDays(nextMonday, 1);
+const nextWednesday = addDays(nextMonday, 2);
 const nextThursday = addDays(nextMonday, 3);
 const nextFriday = addDays(nextMonday, 4);
 const MY_DAY_VIEW = `/schedule/mine?zoom=day&from=${nextMonday}`;
@@ -98,8 +99,8 @@ function seedMembership() {
 }
 
 /**
- * An employee with no access roles, signed in as themselves and a member of Alpha only: 9 h titled
- * «API work» on Alpha next Monday 09:00–18:00, annual leave next Friday. Beta is
+ * An employee with no access roles, signed in as themselves and a member of Alpha only: 18 h titled
+ * «API work» on Alpha from next Monday 09:00 (Monday–Tuesday), annual leave next Friday. Beta is
  * open but they are not a member. «Test Resource Other» has 9 h on Alpha next Monday.
  * `pastAlpha` puts Alpha's work from last Monday instead (45 h: last week, all of it).
  */
@@ -125,7 +126,7 @@ function seedEmployee({ pastAlpha = false }: { pastAlpha?: boolean } = {}) {
         alpha.id,
         pastAlpha
           ? effortSeed(lastMonday, 45, 9 * H, { title: 'API work' })
-          : effortSeed(nextMonday, 9, 9 * H, { title: 'API work' }),
+          : effortSeed(nextMonday, 18, 9 * H, { title: 'API work' }),
       ),
       allocate(other.id, alpha.id, effortSeed(nextMonday, 9)),
       allocate(me.id, leave.id, { segments: [fullDay(nextFriday)] }),
@@ -148,8 +149,8 @@ const ownBar = (page: Page, label: string, estimate: number, span: string) =>
   page.getByRole('button', { name: `${label} ${estimate}h estimate, ${span}. Open details` });
 
 const API_WORK = `API work`;
-const API_LABEL = `${API_WORK} 9h estimate, ${ALPHA}`;
-const MON = spanName(nextMonday, 9 * H, nextMonday, 18 * H);
+const API_LABEL = `${API_WORK} 18h estimate, ${ALPHA}`;
+const MON_TUE = spanName(nextMonday, 9 * H, nextTuesday, 18 * H);
 
 test('a project manager adds an employee to a project and removes another; a planner sees the members read only (AC-11)', async ({
   page,
@@ -233,38 +234,33 @@ test('an employee creates work only on a member project, moves it with M, change
   await expectNoAxeViolations(page);
 
   // M with the arrow keys: the start moves one working hour per key, only their own queue.
-  const api = page.getByRole('button', { name: `${API_LABEL}, ${MON}. Open details` });
+  const api = page.getByRole('button', { name: `${API_LABEL}, ${MON_TUE}. Open details` });
   await api.focus();
   await expect(api).toBeFocused();
   await page.keyboard.press('m');
   await expect(gestureAnnouncement(page)).toHaveText(
-    new RegExp(`^Moving ${ALPHA}, ${escapeRe(MON)}\\.`),
+    new RegExp(`^Moving ${ALPHA}, ${escapeRe(MON_TUE)}\\.`),
   );
   await expect(gesturePreview(page)).not.toContainText('Calculating');
   await page.keyboard.press('ArrowRight');
-  // 9 h from Monday 10:00 run to Tuesday 10:00; Tuesday's hour is a day part of its own
-  // (schedule-effort-allocations D-22).
-  const moved = spanName(nextMonday, 10 * H, nextTuesday, 10 * H);
+  const moved = spanName(nextMonday, 10 * H, nextWednesday, 10 * H);
   await expect(gesturePreview(page)).toContainText(moved);
   await page.keyboard.press('Enter');
   await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${ME} now runs ${moved}.`);
 
-  // E: the end one working hour later makes Monday's part 9 h again.
-  const monday = spanName(nextMonday, 10 * H, nextMonday, 18 * H);
-  const movedBar = page.getByRole('button', {
-    name: `${API_WORK} 8h estimate, ${ALPHA}, ${monday}. Open details`,
-  });
+  // E: the end one working hour later makes the estimate 19 h.
+  const movedBar = page.getByRole('button', { name: `${API_LABEL}, ${moved}. Open details` });
   await expect(movedBar).toBeFocused();
   await page.keyboard.press('e');
   await expect(gesturePreview(page)).not.toContainText('Calculating');
   await page.keyboard.press('ArrowRight');
-  await expect(gesturePreview(page)).toContainText('Estimate 8h → 9h');
+  await expect(gesturePreview(page)).toContainText('Estimate 18h → 19h');
   await page.keyboard.press('Enter');
-  await expect(savedNotice(page)).toHaveText(
-    `${ALPHA} for ${ME} now runs ${spanName(nextMonday, 10 * H, nextTuesday, 10 * H)}.`,
-  );
-  // Monday's part keeps its day; the grown hour is on Tuesday with the rest.
-  const stretchedBar = movedBar;
+  const stretched = spanName(nextMonday, 10 * H, nextWednesday, 11 * H);
+  await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${ME} now runs ${stretched}.`);
+  const stretchedBar = page.getByRole('button', {
+    name: `${API_WORK} 19h estimate, ${ALPHA}, ${stretched}. Open details`,
+  });
   await expect(stretchedBar).toBeVisible();
 
   // History names the employee as the changer (AC-09).
