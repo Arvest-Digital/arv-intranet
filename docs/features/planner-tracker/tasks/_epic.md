@@ -30,3 +30,7 @@ Build order: T01 first (it changes every save), then T02 and T04 in parallel, th
 ## Stage 3 (D-06, D-07)
 
 [T09](./t09-mode-by-estimate.md) → [T10](./t10-drop-outside-window.md) → [T12](./t12-form-and-gesture-ui.md) → [T13](./t13-e2e-and-docs.md), with [T11](./t11-one-day-scale.md) in parallel. AC-13–AC-16 in the [BRIEF](../BRIEF.md).
+
+## Stage 4 (D-08)
+
+[T14](./t14-now-from-the-api.md) → [T15](./t15-now-line-and-actions.md) → [T16](./t16-now-e2e-and-docs.md). AC-17–AC-19 in the [BRIEF](../BRIEF.md).

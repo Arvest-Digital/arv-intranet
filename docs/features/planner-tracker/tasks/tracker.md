@@ -1,4 +1,4 @@
-# Tracker — planner-tracker (stages 1–3)
+# Tracker — planner-tracker (stages 1–4)
 
 > States: `todo` · `in_progress` · `blocked` · `review` · `done`. Sizing: S = 2 h, M = half a day, L = one day.
 
@@ -17,3 +17,6 @@
 | [T11](./t11-one-day-scale.md) | One 00:00–24:00 day scale for all rows on the day grids | S3 | ui | TBD lead | M | — | review |
 | [T12](./t12-form-and-gesture-ui.md) | Form shows the mode by estimate; drag preview «turns by the clock» | S3 | ui | TBD lead | M | T09, T10, T11 | review |
 | [T13](./t13-e2e-and-docs.md) | E2E for AC-13–AC-16, docs, release note | S3 | tests | TBD lead | S | T12 | review |
+| [T14](./t14-now-from-the-api.md) | «Now» from the api: kernel `Today.now`, `now` on day views and timelines | S4 | app | TBD lead | S | — | review |
+| [T15](./t15-now-line-and-actions.md) | «Now» line; time gone and quick actions on the booking under it | S4 | ui | TBD lead | M | T14 | review |
+| [T16](./t16-now-e2e-and-docs.md) | E2E for the line and «+1h»; docs and release note | S4 | tests | TBD lead | S | T15 | review |

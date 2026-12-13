@@ -37,6 +37,9 @@
 # question 8, ruled (a), T07). That delta is now history; this file is the contract.
 #
 # Changelog (`info.version`):
+#   0.14.0 (2026-12-13) — planner-tracker D-08 (stage 4): `DayView`, `MyDayView`, `Timeline` and
+#     `MyTimeline` gain optional `now` (`AllocationInstant`): the moment the api answered, on the
+#     company-time-zone calendar, for the «now» line. Additive.
 #   0.13.0 (2026-12-13) — planner-tracker D-06, D-07 (stage 3): `AllocationTerms.byClock` left out
 #     now books by the estimate (by the clock up to the person's usual window, else over working
 #     days) and no longer defaults to `true`; `getLayoutPreview` for a create without it previews
@@ -110,7 +113,7 @@ openapi: 3.1.0
 
 info:
   title: Resource scheduling API
-  version: 0.13.0
+  version: 0.14.0
   description: |
     Planning who works on what lives in a spreadsheet and in tracker tickets, with no combined view
     per person, so the people who plan cannot answer «who is free in the next 2 weeks?» without a
@@ -3333,6 +3336,7 @@ components:
         rows:
           type: array
           items: { $ref: "#/components/schemas/DayViewPersonRow" }
+        now: { $ref: "#/components/schemas/AllocationInstant", description: "Planner-tracker D-08 (0.14.0): the moment the api answered, on the company-time-zone calendar; the client moves it on by its own clock for the «now» line" }
     MyDayView:
       x-stage: S1 (schedule-daily-view) · effort-allocations (person rows)
       x-effect-schema: MyDayViewByPerson
@@ -3361,6 +3365,7 @@ components:
           type: array
           description: What the create form offers; see `OwnEditing`
           items: { $ref: "#/components/schemas/ProjectOption" }
+        now: { $ref: "#/components/schemas/AllocationInstant", description: "Planner-tracker D-08 (0.14.0): the moment the api answered, on the company-time-zone calendar; the client moves it on by its own clock for the «now» line" }
     Timeline:
       x-stage: S3 (schedule-daily-view) · effort-allocations (person rows)
       x-effect-schema: TimelineByPerson
@@ -3372,6 +3377,7 @@ components:
         rows:
           type: array
           items: { $ref: "#/components/schemas/TimelinePersonRow" }
+        now: { $ref: "#/components/schemas/AllocationInstant", description: "Planner-tracker D-08 (0.14.0): the moment the api answered, on the company-time-zone calendar; the client moves it on by its own clock for the «now» line" }
     MyTimeline:
       x-stage: S3 (schedule-daily-view) · effort-allocations (person rows)
       x-effect-schema: MyTimelineByPerson
@@ -3389,6 +3395,7 @@ components:
           type: array
           description: What the create form offers; see `OwnEditing`
           items: { $ref: "#/components/schemas/ProjectOption" }
+        now: { $ref: "#/components/schemas/AllocationInstant", description: "Planner-tracker D-08 (0.14.0): the moment the api answered, on the company-time-zone calendar; the client moves it on by its own clock for the «now» line" }
     ProjectOption:
       x-effect-schema: ProjectOption
       description: |

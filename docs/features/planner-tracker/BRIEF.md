@@ -71,6 +71,14 @@ Rulings made while starting stage 3 (change them here if wrong):
 - **The one scale (D-07)** is per grid: its window runs from the earliest working-day start to the latest window end among the rows shown (09:00–18:00 when none has one) and takes 60 % of a day column; the other hours share 40 %. The one-day timeline stays linear 00:00–24:00, which is already one scale. Day columns widen from 72px to at least 160px (the window gets about 96px), because a short bar that follows another must keep room to grab between its link mark and its resize handle.
 - **Contract 0.13.0, additive:** `LayoutPreview.byClock` and `GestureStepOutcome.byClock`, the mode the save would use.
 
+Rulings made while starting stage 4 (change them here if wrong):
+
+- **Where «now» comes from.** The api says the moment it answered, on the company-time-zone calendar (`now` on the day view, the timeline and their own-schedule versions; kernel `Today.now`). The browser moves it on by its own clock, so the web needs no time zone. The line appears after the page mounts, never in the server's HTML.
+- **Where the line is.** On the timeline and the day grids (week view, 2-week day view, own schedule), on today's column or track. Not on the weeks board, which has no hours.
+- **Who sees what.** Everyone who opens the booking under «now» sees «1h 40m of 3h». Only editors see the actions.
+- **«Done now»** saves the time laid out before now, to the nearest quarter hour and at least a quarter, as the new estimate (a right-edge drop). **«+30m / +1h»** add to the estimate. **«Switch to…»** opens «New allocation» for the person at now, to the nearest quarter hour; the create splits the booking there (schedule-effort-allocations D-06), and its mode follows its estimate (D-06).
+- **Contract 0.14.0, additive:** optional `now` on `DayView`, `MyDayView`, `Timeline` and `MyTimeline`.
+
 ## 4. Acceptance criteria — stage 1
 
 | AC | Story | Criterion |
@@ -101,6 +109,14 @@ Stage 3 ([T09](./tasks/t09-mode-by-estimate.md)–[T13](./tasks/t13-e2e-and-docs
 | AC-14 | form | «New allocation» shows the mode the estimate chose, with the preview, before saving, and can switch it. Once switched, the user's choice is kept when the estimate changes. |
 | AC-15 | drop outside the window | Ordinary A Mon 10:00–13:00, window 09:00–18:00. Drag A to Mon 20:00 → A Mon 20:00–23:00 by the clock; the preview says «turns by the clock» before the drop. |
 | AC-16 | one scale | Two people with windows 09:00–18:00 and 10:00–14:00 on one week view: 12:00 on a day lies at the same x in both rows, and a by-clock bar Mon 20:00–23:00 lies inside Monday after the window. No row widens. |
+
+Stage 4 ([T14](./tasks/t14-now-from-the-api.md)–[T16](./tasks/t16-now-e2e-and-docs.md)):
+
+| AC | Story | Criterion |
+|---|---|---|
+| AC-17 | now line | The day grids and the timeline draw a thin line at now on today, moving with the clock. Without `now` from the api, no line. |
+| AC-18 | time gone | A booking 13:00–17:00 and on to the next day (6 h), opened at 14:00, says «Now: 1h of 6h». A booking not under now says nothing. |
+| AC-19 | quick actions | On it, an editor can press «Done now» (estimate 1h), «+30m» (6.5h), «+1h» (7h) or «Switch to…» («New allocation» for the person at 14:00, splitting it). Each is an ordinary save: past changes ask to confirm, a conflict shows the other values. Viewers see no actions. |
 
 ## 5. Stages
 

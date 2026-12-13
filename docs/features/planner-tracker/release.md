@@ -72,3 +72,24 @@ A booking over midnight or several days is one allocation again, parts of a spli
 - New work chooses its layout by its length: up to a working day it is booked as one block by the clock, longer work is spread over working days. You can still switch it.
 - Every day on the week view runs from midnight to midnight on the same scale for everyone; evenings and nights are narrower and shaded, but you can drop work there.
 - Dropping a bar in the evening, at night or on a weekend books it right there, by the clock.
+
+---
+
+# Stage 4 — the «now» line and quick actions
+
+## What changes
+
+- **No migration.**
+- **Contract 0.14.0, additive.** Optional `now` on `DayView`, `MyDayView`, `Timeline` and `MyTimeline`: the moment the api answered in `COMPANY_TIME_ZONE`.
+- **Kernel:** `Today` gains `now` (date and minute). Every Layer that fakes `Today` provides it.
+- **Deploy order:** api, then web. The old web ignores `now`; the new web draws no line without it.
+
+## Steps
+
+1. Deploy api, then web.
+2. Smoke check: on the week view and today's timeline a thin line sits at the current time. Open the booking under it: «Now: … of …». «+30m» adds half an hour; «Done now» ends it at now.
+
+## Release notes
+
+- A thin line shows the current time on the week view and the timeline.
+- The booking you are on says how much of it has gone, and lets you finish it now, add 30 minutes or an hour, or switch to something else from now.
