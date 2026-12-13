@@ -618,3 +618,49 @@ test('D-08: the week view draws the «now» line, and «+1h» adds an hour to th
     /^Test Project Alpha 73h estimate,/,
   );
 });
+
+// Stage 5 (BRIEF D-09): logged time kept apart from the plan.
+
+test('D-09: «Start timer» marks the booking; «Logged time…» logs a span and the booking says how much is logged', async ({
+  page,
+  baseURL,
+}) => {
+  const yesterday = addDays(today, -1);
+  const { token } = await seedPlan((p) => [
+    [
+      p.alpha,
+      {
+        segments: [0, 1, 2].map((d) => ({
+          startsOn: addDays(yesterday, d),
+          endsOn: addDays(yesterday, d),
+          startsAtMinute: 0,
+          endsAtMinute: 24 * H,
+        })),
+        startsOn: yesterday,
+        startsAtMinute: 0,
+        estimateMinutes: 72 * H,
+        byClock: true,
+      },
+    ],
+  ]);
+  await signIn(page, baseURL, token);
+  await open(page, `/schedule?from=${addDays(nextMonday, -14)}&weeks=4`);
+
+  const bar = barsOf(page, ALPHA).first();
+  await centre(bar);
+  const details = page.getByRole('dialog', { name: ALPHA });
+  await clickToOpen(bar, details);
+  await details.getByRole('button', { name: 'Start timer' }).click();
+  await expect(page.locator('[data-mark="timer"]').first()).toBeAttached();
+
+  await clickToOpen(barsOf(page, ALPHA).first(), details);
+  await expect(details.getByRole('button', { name: 'Stop timer' })).toBeVisible();
+  const log = page.getByRole('dialog', { name: 'Logged time' });
+  await clickToOpen(details.getByRole('button', { name: 'Logged time…' }), log);
+  await log.getByLabel('Date').fill(yesterday);
+  await log.getByLabel('From').fill('10:00');
+  await log.getByLabel('To').fill('11:30');
+  await log.getByRole('button', { name: 'Log time' }).click();
+  await expect(log.getByRole('table', { name: 'Logged time' }).getByRole('row')).toHaveCount(3);
+  await expect(log).toContainText(/Logged 1h 30m of 72h/);
+});
