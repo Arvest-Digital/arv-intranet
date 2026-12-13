@@ -1,5 +1,7 @@
 import type { BoardAllocation, BoardCell } from '@arv/contracts/scheduling';
 import {
+  ArrowRightLeftIcon,
+  CheckIcon,
   ClockIcon,
   HistoryIcon,
   Link2Icon,
@@ -37,9 +39,18 @@ import { anchorOf, FOLLOWS_TEXT, pushedWords } from '../anchor';
 import { allocationName, daysOverText, hours, mondayOf, TYPE_LABEL, weekName } from '../board';
 import { dayName } from '../day-view';
 import type { DetachOffer, Notice } from '../gesture';
+import {
+  doneNowEstimate,
+  elapsedMinutes,
+  elapsedText,
+  type Instant,
+  isUnderNow,
+  nowStart,
+} from '../now';
 import type { AllocationDialogState } from './allocation-dialog';
 import { TypeChip } from './board-cell';
 import type { HistoryTarget } from './history-panel';
+import { useNow } from './now';
 
 /**
  * What the board offers on an allocation: set by the board route (absent in tests that render the
@@ -137,6 +148,7 @@ const instantLine = (date: string, minute: number) =>
  */
 export function AllocationPopover({
   allocation,
+  employeeId,
   employeeName,
   employmentEnd,
   week,
@@ -148,6 +160,8 @@ export function AllocationPopover({
   children,
 }: {
   allocation: BoardAllocation;
+  /** The person, for «Switch to…» on the booking under «now» (planner-tracker D-08). */
+  employeeId?: string | undefined;
   employeeName: string;
   employmentEnd: string | null;
   week: string;
@@ -172,6 +186,7 @@ export function AllocationPopover({
   children: React.ReactNode;
 }) {
   const editing = useAllocationEditing();
+  const now = useNow();
   if (!editing) return children;
   const terms = allocationTerms(allocation, editing.today);
   const name = allocationName(allocation);
@@ -285,6 +300,27 @@ export function AllocationPopover({
           </p>
         ) : null}
         {effort ? <AnchorNotes effort={effort} /> : null}
+        {effort && now !== null ? (
+          <NowActions
+            allocation={allocation}
+            effort={effort}
+            now={now}
+            mayChange={mayChange}
+            employeeId={employeeId}
+            onEstimate={(estimateMinutes, action) =>
+              editing.open({ mode: 'estimate', target, estimateMinutes, action })
+            }
+            onSwitch={(employee, at) =>
+              editing.open({
+                mode: 'create',
+                employeeId: employee,
+                startsOn: at.date,
+                endsOn: null,
+                startsAtMinute: at.minute,
+              })
+            }
+          />
+        ) : null}
         {over ? (
           <div className="mt-3 flex gap-2 rounded-md border border-overload/35 bg-overload/5 p-2 text-[13px] leading-5">
             <TriangleAlertIcon
@@ -355,6 +391,106 @@ export function AllocationPopover({
         </div>
       </PopoverContent>
     </Popover>
+  );
+}
+
+/**
+ * The minutes of the booking laid out before `now` (planner-tracker D-08). A bar's segments are its
+ * day pieces in the view's window: when the window cuts off its start, what is left after `now` is
+ * taken from the estimate instead.
+ */
+function elapsedOf(allocation: BoardAllocation, effort: ReturnType<typeof effortOf>, now: Instant) {
+  const pieces = allocation.segments
+    .filter((s) => s.startsOn === s.endsOn && s.startsAtMinute !== null && s.endsAtMinute !== null)
+    .map((s) => ({
+      date: s.startsOn,
+      startMinute: s.startsAtMinute ?? 0,
+      endMinute: s.endsAtMinute ?? 0,
+    }));
+  const first = pieces[0];
+  const startsShown =
+    first !== undefined &&
+    first.date === effort.startsOn &&
+    first.startMinute === effort.startsAtMinute;
+  if (startsShown) return elapsedMinutes(pieces, now);
+  const after =
+    pieces.reduce((sum, p) => sum + p.endMinute - p.startMinute, 0) - elapsedMinutes(pieces, now);
+  return Math.max(0, effort.estimateMinutes - after);
+}
+
+/**
+ * The booking under «now» (planner-tracker D-08): how much of its estimate has gone, and for
+ * editors «Done now» (end = now), «+30m», «+1h» and «Switch to…» (new work from now, which splits
+ * this one). Each is an ordinary save: a new estimate, or a create at now.
+ */
+function NowActions({
+  allocation,
+  effort,
+  now,
+  mayChange,
+  employeeId,
+  onEstimate,
+  onSwitch,
+}: {
+  allocation: BoardAllocation;
+  effort: ReturnType<typeof effortOf>;
+  now: Instant;
+  mayChange: boolean;
+  employeeId: string | undefined;
+  onEstimate: (estimateMinutes: number, action: string) => void;
+  onSwitch: (employeeId: string, at: Instant) => void;
+}) {
+  const span = {
+    startsAt: { date: effort.startsOn, minute: effort.startsAtMinute },
+    endsAt: { date: effort.endsOn, minute: effort.endsAtMinute },
+  };
+  if (!isUnderNow(span, now)) return null;
+  const elapsed = elapsedOf(allocation, effort, now);
+  const done = doneNowEstimate(elapsed);
+  return (
+    <div data-now-actions="" className="mt-3 flex flex-col gap-2 border-t border-border pt-3">
+      <p className="flex items-center gap-2 text-[13px] leading-5">
+        <span aria-hidden="true" className="h-3 w-0.5 shrink-0 rounded-full bg-primary" />
+        <span>
+          Now: <span className="num">{elapsedText(elapsed, effort.estimateMinutes)}</span>
+        </span>
+      </p>
+      {mayChange ? (
+        <div className="flex flex-wrap gap-1">
+          <PopoverClose
+            render={<Button variant="outline" size="xs" />}
+            disabled={done === effort.estimateMinutes}
+            onClick={() => onEstimate(done, 'Done now')}
+          >
+            <CheckIcon aria-hidden="true" />
+            Done now
+          </PopoverClose>
+          <PopoverClose
+            render={<Button variant="outline" size="xs" className="num" />}
+            aria-label="Add 30 minutes"
+            onClick={() => onEstimate(effort.estimateMinutes + 30, 'Add 30 minutes')}
+          >
+            +30m
+          </PopoverClose>
+          <PopoverClose
+            render={<Button variant="outline" size="xs" className="num" />}
+            aria-label="Add 1 hour"
+            onClick={() => onEstimate(effort.estimateMinutes + 60, 'Add 1 hour')}
+          >
+            +1h
+          </PopoverClose>
+          {employeeId ? (
+            <PopoverClose
+              render={<Button variant="outline" size="xs" aria-haspopup="dialog" />}
+              onClick={() => onSwitch(employeeId, nowStart(now))}
+            >
+              <ArrowRightLeftIcon aria-hidden="true" />
+              Switch to…
+            </PopoverClose>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

@@ -44,6 +44,7 @@ import { nameCellClass, PersonName, rowClass, weekCellClass } from './board-grid
 import { DayCellContent } from './day-cell';
 import { useIsPhone } from './day-selection';
 import { GestureScope } from './gesture-island';
+import { NowLine, useNow } from './now';
 import { StepOutlines } from './step-outlines';
 import { type BarScales, LANE, LANE_GAP, TimelineBlockView } from './timeline-block';
 
@@ -286,12 +287,15 @@ export function TimelineGrid({
  */
 function Track({
   axis,
+  date,
   height,
   select,
   className,
   children,
 }: {
   axis: TimelineAxis;
+  /** The day shown: the «now» line is drawn on today (planner-tracker D-08). */
+  date: string;
   height: number;
   select: ((range: TimeSpan) => void) | null;
   className?: string;
@@ -299,6 +303,7 @@ function Track({
 }) {
   const press = useRef<{ readonly pointerId: number; readonly anchor: number } | null>(null);
   const [selected, setSelected] = useState<TimeSpan | null>(null);
+  const now = useNow();
   const minuteAt = (el: Element, clientX: number) => {
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0) return null;
@@ -359,6 +364,9 @@ function Track({
       {...handlers}
     >
       {children}
+      {now !== null && now.date === date ? (
+        <NowLine left={placeOf({ startMinute: now.minute, endMinute: now.minute }, axis).left} />
+      ) : null}
       {selected && selected.endMinute > selected.startMinute ? (
         <span
           data-selection
@@ -426,7 +434,7 @@ function BlockRow({
         {header}
       </TableHead>
       <TableCell className={cn(weekCellClass, 'isolate p-0 align-top')}>
-        <Track axis={axis} height={laneHeight(laneCount)} select={select}>
+        <Track axis={axis} date={date} height={laneHeight(laneCount)} select={select}>
           {blocks.map((block, i) => (
             <TimelineBlockView
               key={block.allocationId}
@@ -581,7 +589,7 @@ function TimelineSummaryRow({
             'bg-[repeating-linear-gradient(135deg,var(--border)_0_1px,transparent_1px_6px)]',
         )}
       >
-        <Track axis={axis} height={laneHeight(1)} select={select}>
+        <Track axis={axis} date={date} height={laneHeight(1)} select={select}>
           {row.workingHours ? (
             <span
               aria-hidden="true"

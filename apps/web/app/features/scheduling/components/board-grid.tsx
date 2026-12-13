@@ -357,6 +357,7 @@ export function WorkBar({
         <WithFollowsMark bar={bar} target={target}>
           <AllocationPopover
             allocation={allocation}
+            employeeId={row.employee.id}
             employeeName={row.employee.fullName}
             employmentEnd={row.employmentEnd}
             week={week}

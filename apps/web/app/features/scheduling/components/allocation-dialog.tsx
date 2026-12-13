@@ -100,7 +100,17 @@ export type AllocationDialogState =
    * «Unlink» (`follows: false`) or «Follow previous» (`true`) on a work allocation (planner-tracker
    * D-05): sent as the dialog opens; it stays open only to confirm the past or show a conflict.
    */
-  | { readonly mode: 'link'; readonly target: AllocationTarget; readonly follows: boolean };
+  | { readonly mode: 'link'; readonly target: AllocationTarget; readonly follows: boolean }
+  /**
+   * A quick action on the booking under «now» (planner-tracker D-08): «Done now» or «+30m / +1h»
+   * as a new estimate, sent as the dialog opens like «Unlink». `action` names it in the messages.
+   */
+  | {
+      readonly mode: 'estimate';
+      readonly target: AllocationTarget;
+      readonly estimateMinutes: number;
+      readonly action: string;
+    };
 
 const PROJECT_GROUPS = ['client', 'internal', 'bench', 'training'] as const;
 
@@ -162,6 +172,13 @@ export function AllocationDialog({
           <RemoveBody target={state.target} projects={projects} today={today} onDone={done} />
         ) : state?.mode === 'link' ? (
           <LinkBody target={state.target} follows={state.follows} onDone={done} />
+        ) : state?.mode === 'estimate' ? (
+          <QuickEstimateBody
+            target={state.target}
+            estimateMinutes={state.estimateMinutes}
+            action={state.action}
+            onDone={done}
+          />
         ) : state ? (
           <FormBody
             state={state}
@@ -1311,6 +1328,126 @@ function LinkBody({
         </Alert>
       ) : (
         <p className="text-[13px] text-muted-foreground">{follows ? 'Linking…' : 'Unlinking…'}</p>
+      )}
+      {error ? (
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" />}>Close</DialogClose>
+        </DialogFooter>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * A quick action on the booking under «now» (planner-tracker D-08): the new estimate is sent once
+ * as it opens, at the version the bar showed, as a right-edge drop is. It answers like «Unlink»: a
+ * change before today lists what moves and is resent with `confirm` (AC-06); a version conflict
+ * offers to keep the allocation or send again at the current version (AC-17).
+ */
+function QuickEstimateBody({
+  target,
+  estimateMinutes,
+  action,
+  onDone,
+}: {
+  target: AllocationTarget;
+  estimateMinutes: number;
+  action: string;
+  onDone: (message: string) => void;
+}) {
+  const fetcher = useFetcher<AllocationActionResult>();
+  const [version, setVersion] = useState(target.allocation.version);
+  const name = allocationName(target.allocation);
+  const who = `${name} for ${target.employeeName}`;
+  const result = fetcher.state === 'idle' ? fetcher.data : undefined;
+  const failure = result && !result.ok ? result : null;
+  const submitting = fetcher.state !== 'idle';
+
+  const send = (atVersion: number, confirm = false) =>
+    fetcher.submit(
+      {
+        intent: 'gesture',
+        kind: 'end',
+        allocationId: target.allocation.id,
+        version: String(atVersion),
+        projectName: name,
+        estimateMinutes: String(estimateMinutes),
+        ...(confirm ? { confirm: 'true' } : {}),
+      },
+      { method: 'post', action: ALLOCATION_ACTION },
+    );
+
+  // Sent once as the dialog opens; the ref holds through a strict-mode remount of the effect.
+  const sent = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one send per opened dialog
+  useEffect(() => {
+    if (sent.current) return;
+    sent.current = true;
+    send(version);
+  }, []);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: run once per answer, not per render
+  useEffect(() => {
+    if (!result?.ok) return;
+    onDone(`${action}: ${who} now has an estimate of ${estimateText(estimateMinutes)}.`);
+  }, [result]);
+
+  const kept = () => onDone(`${who} kept as it was.`);
+
+  if (failure?.kind === 'confirm-past') {
+    return (
+      <PastChangeView
+        personName={target.employeeName}
+        affected={failure.affected}
+        confirmLabel={action}
+        backLabel="Keep it"
+        submitting={submitting}
+        onBack={kept}
+        onConfirm={() => send(version, true)}
+      />
+    );
+  }
+
+  if (failure?.kind === 'conflict') {
+    return (
+      <ConflictView
+        personName={target.employeeName}
+        conflict={failure}
+        yours={null}
+        title="The allocation changed meanwhile"
+        useCurrentLabel="Keep it"
+        reapplyLabel={`${action} anyway`}
+        submitting={submitting}
+        onUseCurrent={kept}
+        onReapply={() => {
+          setVersion(failure.version);
+          send(failure.version);
+        }}
+      />
+    );
+  }
+
+  const error =
+    failure?.kind === 'error'
+      ? failure.error
+      : failure?.kind === 'invalid'
+        ? (failure.error ?? Object.values(failure.fieldErrors).flat()[0] ?? 'Nothing was changed.')
+        : null;
+  return (
+    <div role={error ? 'alertdialog' : 'status'} className="flex flex-col gap-4">
+      <DialogHeader>
+        <DialogTitle>{action}</DialogTitle>
+        <DialogDescription>
+          {target.employeeName} · {name}
+        </DialogDescription>
+      </DialogHeader>
+      {error ? (
+        <Alert variant="destructive">
+          <CircleAlertIcon aria-hidden="true" />
+          <p>{error}</p>
+        </Alert>
+      ) : (
+        <p className="text-[13px] text-muted-foreground">Saving…</p>
       )}
       {error ? (
         <DialogFooter>

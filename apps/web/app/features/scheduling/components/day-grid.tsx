@@ -52,6 +52,7 @@ import { DayLeaveBar, DayWorkBar } from './day-bar';
 import { DayCellContent } from './day-cell';
 import { DaySelectCell, DaySelectionScope } from './day-selection';
 import { GestureScope } from './gesture-island';
+import { NowLine, useNow } from './now';
 import { type OutlinePlace, StepOutlines } from './step-outlines';
 
 /** A day column's frame: the board's week cell, today tinted. */
@@ -277,7 +278,14 @@ function DayBarRows<T>({
 }) {
   const lanes = dayLanes(placed);
   const rows = lanes.length > 0 ? lanes : [[]];
-  const offHours = { backgroundImage: offHoursBackground(useDayScale()) };
+  const dayScale = useDayScale();
+  const offHours = { backgroundImage: offHoursBackground(dayScale) };
+  // The «now» line over every lane, where today is shown (planner-tracker D-08).
+  const now = useNow();
+  const nowLine =
+    now !== null && days.includes(now.date) ? (
+      <NowLine left={`${(dayPosition(days, dayScale)(now) / days.length) * 100}%`} />
+    ) : null;
   const outlined = outlines ? <StepOutlines {...outlines} className="top-1 h-6" /> : null;
   const barsOf = (lane: ReadonlyArray<Placed<T>>) =>
     lane.map(({ item, place }) => (
@@ -336,6 +344,7 @@ function DayBarRows<T>({
                     style={{ width: `${days.length * 100}%` }}
                   >
                     {barsOf(lane)}
+                    {nowLine}
                     {l === 0 ? outlined : null}
                   </div>
                 ) : null}
@@ -385,6 +394,7 @@ function DayBarRows<T>({
             </span>
             <div className="relative h-8">
               {barsOf(lane)}
+              {nowLine}
               {l === 0 ? outlined : null}
             </div>
           </TableCell>

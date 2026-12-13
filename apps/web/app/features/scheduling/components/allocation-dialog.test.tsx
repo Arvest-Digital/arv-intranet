@@ -1056,6 +1056,40 @@ describe('History and Remove in the edit form (schedule-daily-view AC-10)', () =
   });
 });
 
+describe('AllocationDialog: quick actions on the booking under now (planner-tracker D-08)', () => {
+  it('sends «Done now» as the new estimate as it opens, at the opened version, and says it', async () => {
+    const target = atlasForOlena();
+    const { forms, onDone } = renderDialog(
+      { mode: 'estimate', target, estimateMinutes: 105, action: 'Done now' },
+      [{ ok: true, intent: 'change', allocationId: 'a1' }],
+    );
+    await waitFor(() =>
+      expect(onDone).toHaveBeenCalledWith(
+        'Done now: Atlas CRM for Olena Kovalenko now has an estimate of 1.75h.',
+      ),
+    );
+    expect(forms).toHaveLength(1);
+    expect(Object.fromEntries(forms[0]!)).toMatchObject({
+      intent: 'gesture',
+      kind: 'end',
+      allocationId: target.allocation.id,
+      version: '3',
+      estimateMinutes: '105',
+    });
+  });
+
+  it('lists what a past change moves, then sends again with confirm (AC-06)', async () => {
+    const { forms, onDone } = renderDialog(
+      { mode: 'estimate', target: atlasForOlena(), estimateMinutes: 600, action: 'Add 1 hour' },
+      [pastChange, { ok: true, intent: 'change', allocationId: 'a1' }],
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Add 1 hour' }));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(forms[1]!.get('confirm')).toBe('true');
+  });
+});
+
 describe('AllocationDialog: unlink and follow (planner-tracker D-05, AC-11)', () => {
   it('unlinks as it opens, at the opened version, and closes with what happened', async () => {
     const target = atlasForOlena();

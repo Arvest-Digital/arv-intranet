@@ -56,6 +56,7 @@ import { PeopleDayGrid, ProjectDayGrid } from '../components/day-grid';
 import { FreeListDrawer } from '../components/free-list-drawer';
 import { HistoryPanel, type HistoryTarget } from '../components/history-panel';
 import { LeaveDialog, type LeaveDialogState } from '../components/leave-dialog';
+import { NowProvider } from '../components/now';
 import { dayName } from '../day-view';
 import type { FreeListResult } from '../free-list';
 import type { Notice } from '../gesture';
@@ -368,164 +369,166 @@ function BoardScreen({
 
   return (
     <AllocationEditingContext.Provider value={editing}>
-      <main className="flex flex-col gap-4">
-        <h1 className="text-2xl font-semibold">Schedule</h1>
-        {done ? (
-          <Alert role="status" className="pr-12">
-            <CircleCheckIcon aria-hidden="true" />
-            <p>{done}</p>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Dismiss"
-              className="absolute top-2 right-2"
-              onClick={() => setDone(null)}
-            >
-              <XIcon aria-hidden="true" />
-            </Button>
-          </Alert>
-        ) : null}
-        {refused ? (
-          <Alert role="alert" variant="destructive" className="pr-12">
-            <TriangleAlertIcon aria-hidden="true" />
-            <p>{refused}</p>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Dismiss"
-              className="absolute top-2 right-2"
-              onClick={() => setRefused(null)}
-            >
-              <XIcon aria-hidden="true" />
-            </Button>
-          </Alert>
-        ) : null}
-        <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:[--namew:168px]">
-          <BoardToolbar
-            params={params}
-            from={shown.from}
-            weeks={shown.weeks}
-            today={today}
-            teams={teams}
-            projects={projects}
-            canSeeLeaveReasons={canSeeLeaveReasons}
-            actions={
-              canEdit ? (
-                <>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    aria-haspopup="dialog"
-                    onClick={() => {
-                      setDone(null);
-                      setLeave({ employeeId: null });
-                    }}
-                  >
-                    <PlaneIcon aria-hidden="true" />
-                    Book leave
-                  </Button>
-                  <Button
-                    size="sm"
-                    aria-haspopup="dialog"
-                    onClick={() =>
-                      editing.open({
-                        mode: 'create',
-                        employeeId: null,
-                        startsOn: null,
-                        endsOn: null,
-                      })
-                    }
-                  >
-                    <PlusIcon aria-hidden="true" />
-                    New allocation
-                  </Button>
-                </>
-              ) : null
-            }
-          />
-          {loaderData.kind === 'day' ? (
-            shown.from < today ? (
-              <PastNote>
-                Days before today ({dayName(today)}) are in the past.{pastChanges}
-              </PastNote>
-            ) : null
-          ) : firstWeek < currentMonday ? (
-            <PastNote>
-              Weeks before W{isoWeek(currentMonday)} are in the past.{pastChanges}
-            </PastNote>
+      <NowProvider serverNow={loaderData.kind === 'day' ? loaderData.view.now : undefined}>
+        <main className="flex flex-col gap-4">
+          <h1 className="text-2xl font-semibold">Schedule</h1>
+          {done ? (
+            <Alert role="status" className="pr-12">
+              <CircleCheckIcon aria-hidden="true" />
+              <p>{done}</p>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Dismiss"
+                className="absolute top-2 right-2"
+                onClick={() => setDone(null)}
+              >
+                <XIcon aria-hidden="true" />
+              </Button>
+            </Alert>
           ) : null}
-          {/* Scroll padding: what focus scrolls into view (a bar, a day) clears the sticky name
+          {refused ? (
+            <Alert role="alert" variant="destructive" className="pr-12">
+              <TriangleAlertIcon aria-hidden="true" />
+              <p>{refused}</p>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Dismiss"
+                className="absolute top-2 right-2"
+                onClick={() => setRefused(null)}
+              >
+                <XIcon aria-hidden="true" />
+              </Button>
+            </Alert>
+          ) : null}
+          <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:[--namew:168px]">
+            <BoardToolbar
+              params={params}
+              from={shown.from}
+              weeks={shown.weeks}
+              today={today}
+              teams={teams}
+              projects={projects}
+              canSeeLeaveReasons={canSeeLeaveReasons}
+              actions={
+                canEdit ? (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      aria-haspopup="dialog"
+                      onClick={() => {
+                        setDone(null);
+                        setLeave({ employeeId: null });
+                      }}
+                    >
+                      <PlaneIcon aria-hidden="true" />
+                      Book leave
+                    </Button>
+                    <Button
+                      size="sm"
+                      aria-haspopup="dialog"
+                      onClick={() =>
+                        editing.open({
+                          mode: 'create',
+                          employeeId: null,
+                          startsOn: null,
+                          endsOn: null,
+                        })
+                      }
+                    >
+                      <PlusIcon aria-hidden="true" />
+                      New allocation
+                    </Button>
+                  </>
+                ) : null
+              }
+            />
+            {loaderData.kind === 'day' ? (
+              shown.from < today ? (
+                <PastNote>
+                  Days before today ({dayName(today)}) are in the past.{pastChanges}
+                </PastNote>
+              ) : null
+            ) : firstWeek < currentMonday ? (
+              <PastNote>
+                Weeks before W{isoWeek(currentMonday)} are in the past.{pastChanges}
+              </PastNote>
+            ) : null}
+            {/* Scroll padding: what focus scrolls into view (a bar, a day) clears the sticky name
               column and header instead of hiding under them (WCAG 2.4.11; AC-20 keyboard-only). */}
-          <div className="relative max-h-[calc(100dvh-16rem)] min-h-64 scroll-pt-14 scroll-pl-[var(--namew)] overflow-auto overscroll-none">
-            {empty && filtered ? (
-              noResults
-            ) : loaderData.kind === 'day' ? (
-              params.view === 'project' ? (
-                <ProjectDayGrid
-                  data={loaderData.view}
-                  today={today}
-                  dayHref={timelineOf}
+            <div className="relative max-h-[calc(100dvh-16rem)] min-h-64 scroll-pt-14 scroll-pl-[var(--namew)] overflow-auto overscroll-none">
+              {empty && filtered ? (
+                noResults
+              ) : loaderData.kind === 'day' ? (
+                params.view === 'project' ? (
+                  <ProjectDayGrid
+                    data={loaderData.view}
+                    today={today}
+                    dayHref={timelineOf}
+                    membership={membership}
+                    empty={noGroup}
+                  />
+                ) : (
+                  <PeopleDayGrid data={loaderData.view} today={today} dayHref={timelineOf} />
+                )
+              ) : params.view === 'project' ? (
+                <ProjectGrid
+                  board={loaderData.board}
+                  currentMonday={currentMonday}
                   membership={membership}
                   empty={noGroup}
                 />
               ) : (
-                <PeopleDayGrid data={loaderData.view} today={today} dayHref={timelineOf} />
-              )
-            ) : params.view === 'project' ? (
-              <ProjectGrid
-                board={loaderData.board}
-                currentMonday={currentMonday}
-                membership={membership}
-                empty={noGroup}
-              />
-            ) : (
-              <PeopleGrid board={loaderData.board} currentMonday={currentMonday} />
-            )}
-            {!filtered && rows.every((r) => r.projects.length === 0 && r.leave.length === 0) ? (
-              <EmptyWindow weeks={shown.weeks.length} />
-            ) : null}
+                <PeopleGrid board={loaderData.board} currentMonday={currentMonday} />
+              )}
+              {!filtered && rows.every((r) => r.projects.length === 0 && r.leave.length === 0) ? (
+                <EmptyWindow weeks={shown.weeks.length} />
+              ) : null}
+            </div>
+            <BoardLegend showAttention={showAttention} zoom={params.zoom} />
           </div>
-          <BoardLegend showAttention={showAttention} zoom={params.zoom} />
-        </div>
-        {params.free && free ? (
-          <FreeListDrawer params={params} free={params.free} result={free} canEdit={canEdit} />
-        ) : null}
-        {canEdit ? (
-          <AllocationDialog
-            state={openDialog}
-            resources={resources}
-            projects={projects}
-            today={today}
+          {params.free && free ? (
+            <FreeListDrawer params={params} free={params.free} result={free} canEdit={canEdit} />
+          ) : null}
+          {canEdit ? (
+            <AllocationDialog
+              state={openDialog}
+              resources={resources}
+              projects={projects}
+              today={today}
+              onOpenChange={(open) => {
+                if (!open) closeDialog();
+              }}
+              onDone={setDone}
+              onHistory={({ allocation, employeeName }) => {
+                closeDialog();
+                setHistory({ allocation, employeeName });
+              }}
+              onRemove={(target) => setDialog({ mode: 'remove', target })}
+            />
+          ) : null}
+          {canEdit ? (
+            <LeaveDialog
+              state={leave}
+              resources={resources}
+              projects={projects}
+              today={today}
+              onOpenChange={(open) => {
+                if (!open) setLeave(null);
+              }}
+              onDone={setDone}
+            />
+          ) : null}
+          <HistoryPanel
+            target={history}
             onOpenChange={(open) => {
-              if (!open) closeDialog();
+              if (!open) setHistory(null);
             }}
-            onDone={setDone}
-            onHistory={({ allocation, employeeName }) => {
-              closeDialog();
-              setHistory({ allocation, employeeName });
-            }}
-            onRemove={(target) => setDialog({ mode: 'remove', target })}
           />
-        ) : null}
-        {canEdit ? (
-          <LeaveDialog
-            state={leave}
-            resources={resources}
-            projects={projects}
-            today={today}
-            onOpenChange={(open) => {
-              if (!open) setLeave(null);
-            }}
-            onDone={setDone}
-          />
-        ) : null}
-        <HistoryPanel
-          target={history}
-          onOpenChange={(open) => {
-            if (!open) setHistory(null);
-          }}
-        />
-      </main>
+        </main>
+      </NowProvider>
     </AllocationEditingContext.Provider>
   );
 }

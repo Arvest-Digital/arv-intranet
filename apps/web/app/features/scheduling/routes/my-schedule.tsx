@@ -30,6 +30,7 @@ import {
   READ_ONLY_NOTE,
 } from '../components/my-schedule';
 import { MyTimelineList } from '../components/my-timeline-list';
+import { NowProvider } from '../components/now';
 import { NewOwnAllocationButton, OwnScheduleEditing } from '../components/own-schedule-editing';
 import { nothingOn, TimelineGrid, TimelineLegend } from '../components/timeline-grid';
 import { getMyDayView, getMyTimeline, schedulingGateway } from '../scheduling.server';
@@ -283,75 +284,77 @@ export default function MyScheduleRoute({ loaderData }: Route.ComponentProps) {
     const nav = windowNav(today, view.from, weeks);
     const team = view.row.employee.team?.name ?? 'No team';
     return (
-      <OwnScheduleEditing
-        canEdit={view.canEdit}
-        employee={view.row.employee}
-        projectOptions={view.projectOptions}
-        today={today}
-      >
-        {(notice) => (
-          <main className="flex flex-col gap-4">
-            <Heading>
-              {view.row.employee.fullName} · {team}
-              <span className="sm:hidden"> · read-only</span>
-            </Heading>
-            {notice}
-            <div className="flex flex-wrap items-center gap-1">
-              <ZoomSwitch
-                zoom="day"
-                from={view.from}
-                today={today}
-                day={timelineDayOf(today, view.from, view.weeks.length)}
-              />
-              <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />
-              <WindowSteps
-                nav={nav}
-                href={(from) => myDayHref({ from, weeks: params.weeks })}
-                label={windowLabel(view.weeks)}
-              />
-              <Segmented
-                label="Zoom: number of week columns"
-                className="ml-2 max-sm:hidden"
-                options={Array.from({ length: MAX_DAY_WEEKS }, (_, i) => i + 1).map((n) => ({
-                  key: String(n),
-                  label: n === 1 ? '1 week' : `${n} weeks`,
-                  href: myDayHref({
-                    from: params.from === null ? null : clampFrom(today, params.from, n),
-                    weeks: n,
-                  }),
-                  active: weeks === n,
-                }))}
-              />
-              <NewOwnAllocationButton className="ml-auto max-sm:hidden" />
-            </div>
-            <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:hidden">
-              {/* Read only, nothing inside takes the focus: the region itself is the tab stop that
+      <NowProvider serverNow={view.now}>
+        <OwnScheduleEditing
+          canEdit={view.canEdit}
+          employee={view.row.employee}
+          projectOptions={view.projectOptions}
+          today={today}
+        >
+          {(notice) => (
+            <main className="flex flex-col gap-4">
+              <Heading>
+                {view.row.employee.fullName} · {team}
+                <span className="sm:hidden"> · read-only</span>
+              </Heading>
+              {notice}
+              <div className="flex flex-wrap items-center gap-1">
+                <ZoomSwitch
+                  zoom="day"
+                  from={view.from}
+                  today={today}
+                  day={timelineDayOf(today, view.from, view.weeks.length)}
+                />
+                <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />
+                <WindowSteps
+                  nav={nav}
+                  href={(from) => myDayHref({ from, weeks: params.weeks })}
+                  label={windowLabel(view.weeks)}
+                />
+                <Segmented
+                  label="Zoom: number of week columns"
+                  className="ml-2 max-sm:hidden"
+                  options={Array.from({ length: MAX_DAY_WEEKS }, (_, i) => i + 1).map((n) => ({
+                    key: String(n),
+                    label: n === 1 ? '1 week' : `${n} weeks`,
+                    href: myDayHref({
+                      from: params.from === null ? null : clampFrom(today, params.from, n),
+                      weeks: n,
+                    }),
+                    active: weeks === n,
+                  }))}
+                />
+                <NewOwnAllocationButton className="ml-auto max-sm:hidden" />
+              </div>
+              <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:hidden">
+                {/* Read only, nothing inside takes the focus: the region itself is the tab stop that
               lets the keyboard scroll it (WCAG 2.1.1). Editable, its days and bars do. */}
-              <section
-                aria-label="My days"
-                tabIndex={view.canEdit ? undefined : 0}
-                className="overflow-x-auto overscroll-x-none outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
-              >
-                <MyDayGrid view={view} today={today} />
-              </section>
-              <BoardLegend showAttention={false} zoom="day" />
-            </div>
-            <div className="sm:hidden">
-              <MyDayCards view={view} today={today} />
-            </div>
-            <div className="max-sm:hidden">
-              <MyAllocations
-                schedule={{
-                  projects: view.row.projects,
-                  leave: view.row.leave,
-                  weeks: view.weeks,
-                  canEdit: view.canEdit,
-                }}
-              />
-            </div>
-          </main>
-        )}
-      </OwnScheduleEditing>
+                <section
+                  aria-label="My days"
+                  tabIndex={view.canEdit ? undefined : 0}
+                  className="overflow-x-auto overscroll-x-none outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
+                >
+                  <MyDayGrid view={view} today={today} />
+                </section>
+                <BoardLegend showAttention={false} zoom="day" />
+              </div>
+              <div className="sm:hidden">
+                <MyDayCards view={view} today={today} />
+              </div>
+              <div className="max-sm:hidden">
+                <MyAllocations
+                  schedule={{
+                    projects: view.row.projects,
+                    leave: view.row.leave,
+                    weeks: view.weeks,
+                    canEdit: view.canEdit,
+                  }}
+                />
+              </div>
+            </main>
+          )}
+        </OwnScheduleEditing>
+      </NowProvider>
     );
   }
 
@@ -423,69 +426,71 @@ function MyTimelineScreen({ today, timeline }: { today: string; timeline: MyTime
   const team = row.employee.team?.name ?? 'No team';
   const dayLabel = timelineDayName(date);
   return (
-    <OwnScheduleEditing
-      canEdit={canEdit}
-      employee={row.employee}
-      projectOptions={timeline.projectOptions}
-      today={today}
-    >
-      {(notice, selectTime) => (
-        <main className="flex flex-col gap-4">
-          <Heading>
-            {row.employee.fullName} · {team}
-            <span className="sm:hidden"> · read-only</span>
-          </Heading>
-          {notice}
-          <div className="flex flex-wrap items-center gap-1">
-            <ZoomSwitch zoom="timeline" from={mondayOf(date)} today={today} day={date} />
-            <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />
-            {/* One group that never splits: previous, today, next and the day they step. */}
-            <div data-day-steps className="flex items-center gap-1">
-              <Step to={nav.prev === null ? null : myTimelineHref(nav.prev)} label="Previous day">
-                <ChevronLeftIcon aria-hidden="true" />
-              </Step>
-              <Step to={nav.today === null ? null : myTimelineHref(null)}>Today</Step>
-              <Step to={nav.next === null ? null : myTimelineHref(nav.next)} label="Next day">
-                <ChevronRightIcon aria-hidden="true" />
-              </Step>
-              <span className="num mx-1 ml-2 text-[13px] whitespace-nowrap" aria-live="polite">
-                {dayLabel}
-              </span>
+    <NowProvider serverNow={timeline.now}>
+      <OwnScheduleEditing
+        canEdit={canEdit}
+        employee={row.employee}
+        projectOptions={timeline.projectOptions}
+        today={today}
+      >
+        {(notice, selectTime) => (
+          <main className="flex flex-col gap-4">
+            <Heading>
+              {row.employee.fullName} · {team}
+              <span className="sm:hidden"> · read-only</span>
+            </Heading>
+            {notice}
+            <div className="flex flex-wrap items-center gap-1">
+              <ZoomSwitch zoom="timeline" from={mondayOf(date)} today={today} day={date} />
+              <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />
+              {/* One group that never splits: previous, today, next and the day they step. */}
+              <div data-day-steps className="flex items-center gap-1">
+                <Step to={nav.prev === null ? null : myTimelineHref(nav.prev)} label="Previous day">
+                  <ChevronLeftIcon aria-hidden="true" />
+                </Step>
+                <Step to={nav.today === null ? null : myTimelineHref(null)}>Today</Step>
+                <Step to={nav.next === null ? null : myTimelineHref(nav.next)} label="Next day">
+                  <ChevronRightIcon aria-hidden="true" />
+                </Step>
+                <span className="num mx-1 ml-2 text-[13px] whitespace-nowrap" aria-live="polite">
+                  {dayLabel}
+                </span>
+              </div>
+              <NewOwnAllocationButton className="ml-auto max-sm:hidden" startsOn={date} />
             </div>
-            <NewOwnAllocationButton className="ml-auto max-sm:hidden" startsOn={date} />
-          </div>
-          <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:hidden">
-            {/* Read only, nothing inside takes the focus: the region itself is the tab stop that
+            <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:hidden">
+              {/* Read only, nothing inside takes the focus: the region itself is the tab stop that
             lets the keyboard scroll it (WCAG 2.1.1). Editable, its bars do. */}
-            <section
-              aria-label="My timeline"
-              tabIndex={canEdit ? undefined : 0}
-              className="overflow-x-auto overscroll-x-none outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
-            >
-              <TimelineGrid
-                data={{ date, rows: [row] }}
-                label={`My timeline for ${dayLabel}`}
-                onSelect={selectTime}
-              />
-              {nothingOn({ date, rows: [row] }) ? (
-                <p
-                  role="status"
-                  className="sticky left-0 w-max px-4 py-2.5 text-sm text-muted-foreground"
-                >
-                  No allocations on this day.
-                </p>
-              ) : null}
-            </section>
-            <TimelineLegend />
-          </div>
-          {canEdit ? null : (
-            <p className="text-xs text-muted-foreground max-sm:hidden">{READ_ONLY_NOTE}</p>
-          )}
-          <div className="sm:hidden">
-            <MyTimelineList data={timeline} />
-          </div>
-        </main>
-      )}
-    </OwnScheduleEditing>
+              <section
+                aria-label="My timeline"
+                tabIndex={canEdit ? undefined : 0}
+                className="overflow-x-auto overscroll-x-none outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
+              >
+                <TimelineGrid
+                  data={{ date, rows: [row] }}
+                  label={`My timeline for ${dayLabel}`}
+                  onSelect={selectTime}
+                />
+                {nothingOn({ date, rows: [row] }) ? (
+                  <p
+                    role="status"
+                    className="sticky left-0 w-max px-4 py-2.5 text-sm text-muted-foreground"
+                  >
+                    No allocations on this day.
+                  </p>
+                ) : null}
+              </section>
+              <TimelineLegend />
+            </div>
+            {canEdit ? null : (
+              <p className="text-xs text-muted-foreground max-sm:hidden">{READ_ONLY_NOTE}</p>
+            )}
+            <div className="sm:hidden">
+              <MyTimelineList data={timeline} />
+            </div>
+          </main>
+        )}
+      </OwnScheduleEditing>
+    </NowProvider>
   );
 }

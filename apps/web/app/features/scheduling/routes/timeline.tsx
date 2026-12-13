@@ -37,6 +37,7 @@ import {
 } from '../components/board-states';
 import { NavStep, ScheduleFilters, Segmented } from '../components/board-toolbar';
 import { HistoryPanel, type HistoryTarget } from '../components/history-panel';
+import { NowProvider } from '../components/now';
 import { nothingOn, TimelineGrid, TimelineLegend } from '../components/timeline-grid';
 import type { Notice } from '../gesture';
 import { schedulingGateway } from '../scheduling.server';
@@ -214,56 +215,58 @@ function TimelineScreen({
 
   return (
     <AllocationEditingContext.Provider value={editing}>
-      <main className="flex flex-col gap-4">
-        <h1 className="text-2xl font-semibold">Schedule</h1>
-        {done ? (
-          <NoticeAlert tone="done" onDismiss={() => setDone(null)}>
-            {done}
-          </NoticeAlert>
-        ) : null}
-        {refused ? (
-          <NoticeAlert tone="refused" onDismiss={() => setRefused(null)}>
-            {refused}
-          </NoticeAlert>
-        ) : null}
-        <TimelineBody
-          loaderData={loaderData}
-          nav={nav}
-          filtered={filtered}
-          canSeeLeaveReasons={canSeeLeaveReasons}
-          go={go}
-          onSelect={canEdit ? startFromTime : undefined}
-          onNew={
-            canEdit
-              ? () =>
-                  editing.open({ mode: 'create', employeeId: null, startsOn: date, endsOn: null })
-              : undefined
-          }
-        />
-        {canEdit ? (
-          <AllocationDialog
-            state={dialog}
-            resources={resources}
-            projects={projects}
-            today={today}
-            onOpenChange={(open) => {
-              if (!open) setDialog(null);
-            }}
-            onDone={setDone}
-            onHistory={({ allocation, employeeName }) => {
-              setDialog(null);
-              setHistory({ allocation, employeeName });
-            }}
-            onRemove={(target) => setDialog({ mode: 'remove', target })}
+      <NowProvider serverNow={timeline.now}>
+        <main className="flex flex-col gap-4">
+          <h1 className="text-2xl font-semibold">Schedule</h1>
+          {done ? (
+            <NoticeAlert tone="done" onDismiss={() => setDone(null)}>
+              {done}
+            </NoticeAlert>
+          ) : null}
+          {refused ? (
+            <NoticeAlert tone="refused" onDismiss={() => setRefused(null)}>
+              {refused}
+            </NoticeAlert>
+          ) : null}
+          <TimelineBody
+            loaderData={loaderData}
+            nav={nav}
+            filtered={filtered}
+            canSeeLeaveReasons={canSeeLeaveReasons}
+            go={go}
+            onSelect={canEdit ? startFromTime : undefined}
+            onNew={
+              canEdit
+                ? () =>
+                    editing.open({ mode: 'create', employeeId: null, startsOn: date, endsOn: null })
+                : undefined
+            }
           />
-        ) : null}
-        <HistoryPanel
-          target={history}
-          onOpenChange={(open) => {
-            if (!open) setHistory(null);
-          }}
-        />
-      </main>
+          {canEdit ? (
+            <AllocationDialog
+              state={dialog}
+              resources={resources}
+              projects={projects}
+              today={today}
+              onOpenChange={(open) => {
+                if (!open) setDialog(null);
+              }}
+              onDone={setDone}
+              onHistory={({ allocation, employeeName }) => {
+                setDialog(null);
+                setHistory({ allocation, employeeName });
+              }}
+              onRemove={(target) => setDialog({ mode: 'remove', target })}
+            />
+          ) : null}
+          <HistoryPanel
+            target={history}
+            onOpenChange={(open) => {
+              if (!open) setHistory(null);
+            }}
+          />
+        </main>
+      </NowProvider>
     </AllocationEditingContext.Provider>
   );
 }

@@ -1,0 +1,68 @@
+import { durationText } from './anchor';
+import { addDays } from './board';
+
+// The «now» line and its quick actions (planner-tracker D-08, stage 4). The api says when it
+// answered, on the company-time-zone calendar (`now` on the day view and the timeline); the client
+// moves that moment on by its own clock, so it needs no time zone of its own. The booking under
+// «now» shows how much of its estimate has gone, and offers «Done now», «+30m / +1h» and
+// «Switch to…», each an ordinary save.
+
+/** A moment on the company calendar: a date and minutes from midnight. */
+export type Instant = { readonly date: string; readonly minute: number };
+
+const DAY = 24 * 60;
+const QUARTER = 15;
+
+/** `at` moved on by `minutes` (whole or not), across midnight onto later days. */
+export function advance(at: Instant, minutes: number): Instant {
+  const total = at.minute + minutes;
+  const days = Math.floor(total / DAY);
+  return { date: days === 0 ? at.date : addDays(at.date, days), minute: total - days * DAY };
+}
+
+const cmp = (a: Instant, b: Instant) =>
+  a.date < b.date ? -1 : a.date > b.date ? 1 : a.minute - b.minute;
+
+/** The span of a booking from its start to its computed end. */
+type Span = { readonly startsAt: Instant; readonly endsAt: Instant };
+
+/** Whether `now` lies inside the booking: at or after its start and before its end. */
+export const isUnderNow = (span: Span, now: Instant): boolean =>
+  cmp(span.startsAt, now) <= 0 && cmp(now, span.endsAt) < 0;
+
+/** One day's laid-out piece of a booking. */
+type Piece = { readonly date: string; readonly startMinute: number; readonly endMinute: number };
+
+/**
+ * The minutes of the booking laid out before `now`: whole pieces on earlier days, and the part of
+ * today's pieces up to `now` (D-08: «1h 40m of 3h»).
+ */
+export function elapsedMinutes(pieces: ReadonlyArray<Piece>, now: Instant): number {
+  let total = 0;
+  for (const p of pieces) {
+    if (p.date < now.date) total += p.endMinute - p.startMinute;
+    else if (p.date === now.date) {
+      total += Math.max(0, Math.min(p.endMinute, now.minute) - p.startMinute);
+    }
+  }
+  return total;
+}
+
+/** «1h 40m of 3h»: what has gone of the estimate. */
+export const elapsedText = (elapsed: number, estimate: number) =>
+  `${durationText(elapsed)} of ${durationText(estimate)}`;
+
+/**
+ * The estimate «Done now» saves (D-08: end = now): the time laid out so far, to the nearest quarter
+ * hour (estimates go in 0.25 h steps, schedule-effort-allocations D-01), at least a quarter.
+ */
+export const doneNowEstimate = (elapsed: number): number =>
+  Math.max(QUARTER, Math.round(elapsed / QUARTER) * QUARTER);
+
+/**
+ * Where «Switch to…» starts the new work (D-08: insert at now, splitting the current one): `now`
+ * to the nearest quarter hour, a start's step (schedule-effort-allocations D-01).
+ */
+export function nowStart(now: Instant): Instant {
+  return advance({ date: now.date, minute: 0 }, Math.round(now.minute / QUARTER) * QUARTER);
+}

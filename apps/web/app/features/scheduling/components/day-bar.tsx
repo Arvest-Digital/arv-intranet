@@ -111,6 +111,7 @@ export function DayWorkBar({
     <WithFollowsMark bar={bar} target={target}>
       <AllocationPopover
         allocation={allocation}
+        employeeId={row.employee.id}
         employeeName={personName}
         employmentEnd={row.employmentEnd}
         week={week}
