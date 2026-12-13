@@ -1,4 +1,4 @@
-# Tracker — planner-tracker (stages 1–4)
+# Tracker — planner-tracker (stages 1–5)
 
 > States: `todo` · `in_progress` · `blocked` · `review` · `done`. Sizing: S = 2 h, M = half a day, L = one day.
 
@@ -20,3 +20,6 @@
 | [T14](./t14-now-from-the-api.md) | «Now» from the api: kernel `Today.now`, `now` on day views and timelines | S4 | app | TBD lead | S | — | review |
 | [T15](./t15-now-line-and-actions.md) | «Now» line; time gone and quick actions on the booking under it | S4 | ui | TBD lead | M | T14 | review |
 | [T16](./t16-now-e2e-and-docs.md) | E2E for the line and «+1h»; docs and release note | S4 | tests | TBD lead | S | T15 | review |
+| [T17](./t17-logged-time-domain-and-storage.md) | Logged time backend: rules, `time_entries`, use cases, routes | S5 | domain | TBD lead | L | — | review |
+| [T18](./t18-logged-time-ui.md) | Logged time on the web: timer, dialog, D-08 with fact, timer mark | S5 | ui | TBD lead | M | T17 | review |
+| [T19](./t19-logged-time-e2e-and-docs.md) | E2E for the timer and logged time; docs and release note | S5 | tests | TBD lead | S | T18 | review |

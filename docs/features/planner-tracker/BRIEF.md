@@ -79,6 +79,17 @@ Rulings made while starting stage 4 (change them here if wrong):
 - **«Done now»** saves the time laid out before now, to the nearest quarter hour and at least a quarter, as the new estimate (a right-edge drop). **«+30m / +1h»** add to the estimate. **«Switch to…»** opens «New allocation» for the person at now, to the nearest quarter hour; the create splits the booking there (schedule-effort-allocations D-06), and its mode follows its estimate (D-06).
 - **Contract 0.14.0, additive:** optional `now` on `DayView`, `MyDayView`, `Timeline` and `MyTimeline`.
 
+Owner rulings on open question 1 (2026-12-13), and rulings made while building stage 5 (change them here if wrong):
+
+- **Form of the fact (owner): a timer and spans.** Logged time is spans of clock time on the company calendar (start–end) per work allocation, entered by hand or by a timer; a running timer is a span without an end. Stored in `scheduling.time_entries`.
+- **Who logs (owner): the person and planners**, the same writers as the plan. Everyone who may open the allocation sees its logged time.
+- **D-08 with fact (owner): as D-09 says.** Until time is logged, the quick actions change the plan; once any is logged, «Done now» stops the running timer, «+30m / +1h» log that much ending now (stopping the running timer at its start), and the plan stays the baseline.
+- **Rules.** Whole minutes; the end after the start (across midnight too); nothing in the future; one person's logged time never overlaps, a running timer counting up to now; one running timer per person, so starting one stops the other at now; a stop under a minute drops the entry.
+- **Plan changes keep the fact.** A join moves the later part's logged time to the part that stays. A split leaves it on the allocation it was logged on. Work with logged time is not removed (`scheduling.has_logged_time`): its logged time is removed first.
+- **«Switch to…» with fact** opens «New allocation» as before; the running timer keeps running until it is stopped or another starts.
+- **Not in stage 5:** editing an entry in the dialog (the api takes it, `PATCH /scheduling/time-entries/:id`), and drawing fact next to the plan on the time scale.
+- **Contract 0.15.0, additive:** the time log routes and schemas, `loggedMinutes` and `timerStartedAt` on bars, and four error codes.
+
 ## 4. Acceptance criteria — stage 1
 
 | AC | Story | Criterion |
@@ -118,6 +129,16 @@ Stage 4 ([T14](./tasks/t14-now-from-the-api.md)–[T16](./tasks/t16-now-e2e-and-
 | AC-18 | time gone | A booking 13:00–17:00 and on to the next day (6 h), opened at 14:00, says «Now: 1h of 6h». A booking not under now says nothing. |
 | AC-19 | quick actions | On it, an editor can press «Done now» (estimate 1h), «+30m» (6.5h), «+1h» (7h) or «Switch to…» («New allocation» for the person at 14:00, splitting it). Each is an ordinary save: past changes ask to confirm, a conflict shows the other values. Viewers see no actions. |
 
+Stage 5 ([T17](./tasks/t17-logged-time-domain-and-storage.md)–[T19](./tasks/t19-logged-time-e2e-and-docs.md)):
+
+| AC | Story | Criterion |
+|---|---|---|
+| AC-20 | timer | «Start timer» on a booking starts it at now; a timer running on other work of the person stops there. «Stop timer» ends it at now; under a minute nothing is logged. The bar shows a timer mark while it runs. |
+| AC-21 | spans | In «Logged time…» an editor logs 23:00–01:00 (across midnight) and removes an entry. A span in the future or sharing time with other logged time is refused with the reason. |
+| AC-22 | progress | A booking of 6 h with 1 h logged and a timer running for 30 min says «Logged 1h 30m of 6h estimated». The plan does not change. |
+| AC-23 | D-08 with fact | On that booking under now, «Done now» stops the timer and «+30m» logs 30 min ending now; without logged time they change the estimate as in stage 4. |
+| AC-24 | plan changes | Parts of a split that join keep all their logged time. Removing work with logged time is refused until its time is removed. |
+
 ## 5. Stages
 
 | Stage | What | Where |
@@ -142,5 +163,5 @@ Stage 4 ([T14](./tasks/t14-now-from-the-api.md)–[T16](./tasks/t16-now-e2e-and-
 
 ## 7. Open questions
 
-1. Stage 5: is fact logged per day per booking (timesheet), or as clock spans? Decide when stage 5 starts.
+1. ~~Stage 5: is fact logged per day per booking (timesheet), or as clock spans?~~ Ruled 2026-12-13: a timer and spans (§3, stage 5 rulings).
 2. Stage 2: does a public holiday or leave that pushes an anchored allocation let it return when it is removed? Assumed yes: the anchor is the plan.

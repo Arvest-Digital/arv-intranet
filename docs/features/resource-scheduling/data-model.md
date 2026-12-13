@@ -238,6 +238,28 @@ Applying the course defaults: `created_at TIMESTAMPTZ NOT NULL DEFAULT now()` on
 
 **Aggregate root:** append-only log owned by the Allocation aggregate. Rows are hard-deleted by the monthly purge (PRD §6, SAD §7).
 
+### Aggregate: Time entry (`scheduling`, planner-tracker D-09)
+
+#### `scheduling.time_entries`
+
+Logged time, the fact, kept apart from the plan: a span of clock time on the company calendar spent on one work allocation. A running timer is an entry without an end. Migration `0014_scheduling_time_entries`.
+
+| Column | Type | Constraints | Notes |
+|---|---|---|---|
+| `id` | UUID | PK, `DEFAULT uuidv7()` | |
+| `allocation_id` | UUID | NOT NULL, FK → `scheduling.allocations(id)` (no cascade) | The work it was spent on. No cascade: work with logged time is not removed (`scheduling.has_logged_time`), and a join moves the entries to the part that stays before the other goes. |
+| `employee_id` | UUID | NOT NULL | The allocation's person (`org.employee_records(id)`, no FK): the person's entries share no time and hold one running timer, checked by the domain under the person's lock. |
+| `starts_on` | DATE | NOT NULL | Start, on the company calendar |
+| `starts_at_minute` | INTEGER | NOT NULL | Minutes from midnight |
+| `ends_on` | DATE | NULL | End; null while the timer runs |
+| `ends_at_minute` | INTEGER | NULL | 1–1440; null while the timer runs |
+| `version` | INTEGER | NOT NULL | Optimistic concurrency for a change or removal of an entry |
+| `last_changed_by` | UUID | NOT NULL | Who logged or last changed it (`identity.users(id)`, no FK) |
+| `last_changed_at` | TIMESTAMPTZ | NOT NULL DEFAULT now() | |
+| `created_at` | TIMESTAMPTZ | NOT NULL DEFAULT now() | |
+
+**Aggregate root:** root, referencing its allocation. Rules (end after start, nothing in the future, no shared time, one running timer) live in `scheduling/domain/time-entry.ts`.
+
 ### Aggregate: Import run (`scheduling`)
 
 #### `scheduling.import_runs`
@@ -271,6 +293,8 @@ Each index serves a concrete query from SAD §6. PK indexes are implicit and not
 | `idx_allocation_segments_ends_on_starts_on` | `scheduling.allocation_segments (ends_on, starts_on)` | Flows 3, 4: «allocation segments overlapping the window» (`ends_on >= :from AND starts_on <= :to`). Flow 2: segments past the close date. `ends_on` leads because past segments pile up and the window is mostly in the future. |
 | `idx_allocation_history_allocation_id_created_at` | `scheduling.allocation_history (allocation_id, created_at)` | Flow 7: «history entries of the allocation from the last 12 months in order» |
 | `idx_allocation_history_created_at` | `scheduling.allocation_history (created_at)` | Purge: «delete history entries recorded before the cut-off» |
+| `idx_time_entries_allocation_id` | `scheduling.time_entries (allocation_id)` | FK index. An allocation's time log; logged minutes per bar on the views; the join reassign; the removal check. |
+| `idx_time_entries_employee_id` | `scheduling.time_entries (employee_id)` | A time write: the person's entries (no shared time, one running timer). |
 | `import_runs_one_time_unique` (UNIQUE) | `scheduling.import_runs ((true))` | Flow 13: «completed import run, present or none». Enforces AC-32 under concurrency. |
 
 At PRD scale (100 resources, 300 projects, low thousands of segments per year, SAD §7) several of these are near-free scans today. They are kept because each matches a named query and the write volume is tiny.

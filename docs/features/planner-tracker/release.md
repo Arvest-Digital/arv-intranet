@@ -93,3 +93,24 @@ A booking over midnight or several days is one allocation again, parts of a spli
 
 - A thin line shows the current time on the week view and the timeline.
 - The booking you are on says how much of it has gone, and lets you finish it now, add 30 minutes or an hour, or switch to something else from now.
+
+---
+
+# Stage 5 — logged time, kept apart from the plan
+
+## What changes
+
+- **One migration, additive.** `0014_scheduling_time_entries.sql` (drizzle-generated) creates `scheduling.time_entries` with two indexes and a foreign key to `allocations` (no cascade). Nothing is backfilled.
+- **Contract 0.15.0, additive.** Routes `GET|POST /scheduling/allocations/{id}/time-entries`, `POST …/time-entries/until-now`, `POST …/timer/start`, `POST …/timer/stop`, `PATCH|DELETE /scheduling/time-entries/{id}`; schemas `TimeLog`, `TimeEntry`; `loggedMinutes` and `timerStartedAt` on bars; codes `scheduling.invalid_time_entry`, `time_entry_not_found`, `time_on_leave`, `has_logged_time`.
+- **Behaviour:** removing work with logged time is refused until its time is removed.
+
+## Steps
+
+1. `DATABASE_URL=<direct url> pnpm db:migrate`, then `pnpm db:status` shows nothing pending. The old api ignores the new table.
+2. Deploy api, then web.
+3. Smoke check: start a timer on a booking, see the timer mark; stop it after a few minutes; «Logged time…» lists the span and the booking says «Logged … of …».
+
+## Release notes
+
+- Log the time you actually spend, kept apart from the plan: start and stop a timer on a booking, or add a span in «Logged time…».
+- A booking shows how much of its estimate is logged. Once time is logged, «Done now» stops your timer and «+30m / +1h» log that time instead of changing the plan.

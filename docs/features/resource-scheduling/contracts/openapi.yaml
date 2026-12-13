@@ -37,6 +37,12 @@
 # question 8, ruled (a), T07). That delta is now history; this file is the contract.
 #
 # Changelog (`info.version`):
+#   0.15.0 (2026-12-13) — planner-tracker D-09 (stage 5): logged time kept apart from the plan.
+#     Paths `getTimeLog`, `logTime`, `logTimeUntilNow`, `startTimer`, `stopTimer`, `changeTimeEntry`,
+#     `removeTimeEntry`; schemas `TimeLog`, `TimeEntry`, `TimeInstant`; `AllocationBar` gains
+#     optional `loggedMinutes` and `timerStartedAt`; codes `scheduling.invalid_time_entry`,
+#     `scheduling.time_entry_not_found`, `scheduling.time_on_leave`, `scheduling.has_logged_time`
+#     (`removeAllocation` answers 409 `has_logged_time` for work with logged time). Additive.
 #   0.14.0 (2026-12-13) — planner-tracker D-08 (stage 4): `DayView`, `MyDayView`, `Timeline` and
 #     `MyTimeline` gain optional `now` (`AllocationInstant`): the moment the api answered, on the
 #     company-time-zone calendar, for the «now» line. Additive.
@@ -113,7 +119,7 @@ openapi: 3.1.0
 
 info:
   title: Resource scheduling API
-  version: 0.14.0
+  version: 0.15.0
   description: |
     Planning who works on what lives in a spreadsheet and in tracker tickets, with no combined view
     per person, so the people who plan cannot answer «who is free in the next 2 weeks?» without a
@@ -1441,6 +1447,164 @@ paths:
                 versionConflict: { $ref: "#/components/examples/AllocationVersionConflict" }
                 past: { $ref: "#/components/examples/PastChangeNeedsConfirmation" }
 
+  /scheduling/allocations/{allocationId}/time-entries:
+    parameters:
+      - $ref: "#/components/parameters/AllocationId"
+    get:
+      tags: [scheduling]
+      x-stage: planner-tracker stage 5 (D-09)
+      summary: The allocation's logged time
+      description: Whoever may open the allocation (as `getAllocation`) reads its logged time.
+      operationId: getTimeLog
+      responses:
+        "200":
+          description: The time log
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TimeLog" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+    post:
+      tags: [scheduling]
+      x-stage: planner-tracker stage 5 (D-09)
+      summary: Log a span of clock time
+      description: |
+        The plan's writers (edit-allocations, or the person on their own work). Whole minutes; the
+        end after the start, across midnight too; nothing in the future; no time shared with the
+        person's other logged time (a running timer counts up to now). Refused on leave
+        (`scheduling.time_on_leave`) and on a project closed before today.
+      operationId: logTime
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [startsAt, endsAt]
+              additionalProperties: false
+              properties:
+                startsAt: { $ref: "#/components/schemas/TimeInstant" }
+                endsAt: { $ref: "#/components/schemas/TimeInstant" }
+      responses:
+        "201":
+          description: The time log after it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TimeLog" }
+        "400": { description: "`scheduling.invalid_time_entry` (`details.rules`) or `scheduling.time_on_leave`" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+  /scheduling/allocations/{allocationId}/time-entries/until-now:
+    parameters:
+      - $ref: "#/components/parameters/AllocationId"
+    post:
+      tags: [scheduling]
+      x-stage: planner-tracker stage 5 (D-08, D-09)
+      summary: Log minutes ending now («+30m / +1h» once time is logged)
+      description: The person's running timer, if any, stops at the span's start first. Same writers and rules as `logTime`.
+      operationId: logTimeUntilNow
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [minutes]
+              additionalProperties: false
+              properties:
+                minutes: { type: integer, minimum: 1, maximum: 1440 }
+      responses:
+        "201":
+          description: The time log after it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TimeLog" }
+        "400": { description: "`scheduling.invalid_time_entry`" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+  /scheduling/allocations/{allocationId}/timer/start:
+    parameters:
+      - $ref: "#/components/parameters/AllocationId"
+    post:
+      tags: [scheduling]
+      x-stage: planner-tracker stage 5 (D-09)
+      summary: Start a timer at now
+      description: A timer running on the person's other work stops at now first (one running timer per person).
+      operationId: startTimer
+      responses:
+        "200":
+          description: The time log after it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TimeLog" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+  /scheduling/allocations/{allocationId}/timer/stop:
+    parameters:
+      - $ref: "#/components/parameters/AllocationId"
+    post:
+      tags: [scheduling]
+      x-stage: planner-tracker stage 5 (D-08, D-09)
+      summary: Stop the timer at now («Done now» once time is logged)
+      description: A timer that ran under a minute is dropped. No timer running on this allocation → 404 `scheduling.time_entry_not_found`.
+      operationId: stopTimer
+      responses:
+        "200":
+          description: The time log after it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TimeLog" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: "`scheduling.time_entry_not_found`" }
+  /scheduling/time-entries/{timeEntryId}:
+    parameters:
+      - name: timeEntryId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [scheduling]
+      x-stage: planner-tracker stage 5 (D-09)
+      summary: Change a logged span at the version shown
+      operationId: changeTimeEntry
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, startsAt, endsAt]
+              additionalProperties: false
+              properties:
+                version: { type: integer, minimum: 1 }
+                startsAt: { $ref: "#/components/schemas/TimeInstant" }
+                endsAt:
+                  oneOf: [{ $ref: "#/components/schemas/TimeInstant" }, { type: "null" }]
+      responses:
+        "200":
+          description: The time log after it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TimeLog" }
+        "400": { description: "`scheduling.invalid_time_entry`" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: "`scheduling.time_entry_not_found`" }
+        "409": { description: "`scheduling.version_conflict`" }
+    delete:
+      tags: [scheduling]
+      x-stage: planner-tracker stage 5 (D-09)
+      summary: Remove a logged span at the version shown
+      operationId: removeTimeEntry
+      parameters:
+        - name: version
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The time log after it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TimeLog" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: "`scheduling.time_entry_not_found`" }
+        "409": { description: "`scheduling.version_conflict`" }
   /scheduling/allocations/{allocationId}/split-parts:
     parameters:
       - $ref: "#/components/parameters/AllocationId"
@@ -1933,6 +2097,41 @@ components:
             notFound: { $ref: "#/components/examples/ProjectNotFound" }
 
   schemas:
+    TimeInstant:
+      x-stage: planner-tracker stage 5 (D-09)
+      description: A moment the user enters, on the company-time-zone calendar; 1440 = 24:00 ends a day.
+      type: object
+      required: [date, minute]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        minute: { type: integer, minimum: 0, maximum: 1440 }
+    TimeEntry:
+      x-stage: planner-tracker stage 5 (D-09)
+      description: One logged span; `endsAt` null while its timer runs.
+      type: object
+      required: [id, startsAt, endsAt, version]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        startsAt: { $ref: "#/components/schemas/AllocationInstant" }
+        endsAt:
+          oneOf: [{ $ref: "#/components/schemas/AllocationInstant" }, { type: "null" }]
+        version: { type: integer, minimum: 1 }
+    TimeLog:
+      x-stage: planner-tracker stage 5 (D-09)
+      description: An allocation's logged time — its entries by start, the minutes of the closed ones, and when its running timer started. Progress is logged time over the estimate; the plan stays the baseline.
+      type: object
+      required: [allocationId, loggedMinutes, runningSince, entries]
+      additionalProperties: false
+      properties:
+        allocationId: { type: string, format: uuid }
+        loggedMinutes: { $ref: "#/components/schemas/Minutes" }
+        runningSince:
+          oneOf: [{ $ref: "#/components/schemas/AllocationInstant" }, { type: "null" }]
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/TimeEntry" }
     # ── Error envelope (repo ApiErrorBody + ADR-0010 details + code) ──
     ApiErrorBody:
       type: object
@@ -1997,6 +2196,10 @@ components:
             - scheduling.import_already_completed
             - scheduling.import_problem_rows
             - scheduling.import_confirmation_required
+            - scheduling.invalid_time_entry
+            - scheduling.time_entry_not_found
+            - scheduling.time_on_leave
+            - scheduling.has_logged_time
         message:
           type: string
           description: Human-readable, safe to show; never contains personal data the viewer may not see
@@ -3139,6 +3342,8 @@ components:
         byClock: { type: boolean, description: "Laid out by the clock (overtime D-01): the bar carries the clock mark; always sent by the api" }
         follows: { type: boolean, enum: [true], description: "Follows the allocation before it in the person's queue (planner-tracker D-05). Absent = anchored." }
         pushedMinutes: { type: number, minimum: 0, description: "Clock minutes the queue pushed it past where it was put (planner-tracker D-04); it returns when room frees up. Absent = at its anchor." }
+        loggedMinutes: { type: number, minimum: 0, description: "Planner-tracker D-09 (0.15.0): minutes of closed logged time. Absent = none logged." }
+        timerStartedAt: { $ref: "#/components/schemas/AllocationInstant", description: "Planner-tracker D-09 (0.15.0): when the timer running on it started. Absent = none runs." }
         pieces:
           type: array
           items: { $ref: "#/components/schemas/BarPiece" }

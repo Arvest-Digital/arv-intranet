@@ -34,3 +34,7 @@ Build order: T01 first (it changes every save), then T02 and T04 in parallel, th
 ## Stage 4 (D-08)
 
 [T14](./t14-now-from-the-api.md) → [T15](./t15-now-line-and-actions.md) → [T16](./t16-now-e2e-and-docs.md). AC-17–AC-19 in the [BRIEF](../BRIEF.md).
+
+## Stage 5 (D-09)
+
+[T17](./t17-logged-time-domain-and-storage.md) → [T18](./t18-logged-time-ui.md) → [T19](./t19-logged-time-e2e-and-docs.md). AC-20–AC-24 in the [BRIEF](../BRIEF.md).

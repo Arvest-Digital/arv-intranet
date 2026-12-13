@@ -10,7 +10,7 @@ Stages 1 and 2 of 5 are built, tested and committed on `fix/owner-findings`. Sta
 | 2 | Anchor and «follows», pushed work returns (D-04, D-05, AC-10–AC-12) | Done. Commits after `7928e8e` |
 | 3 | Default mode by estimate, one 24 h day scale, start where dropped (D-06, D-07, AC-13–AC-16) | Built 2026-12-13, in review (T09–T13). Rulings made while starting it are in the BRIEF |
 | 4 | «Now» line and quick actions (D-08, AC-17–AC-19) | Built 2026-12-13, in review (T14–T16) |
-| 5 | Plan and fact apart (D-09) | Not started. Open question 1 in the BRIEF |
+| 5 | Plan and fact apart (D-09, AC-20–AC-24) | Built 2026-12-13, in review (T17–T19). Open question 1 ruled: a timer and spans |
 
 ## What changed for users
 
