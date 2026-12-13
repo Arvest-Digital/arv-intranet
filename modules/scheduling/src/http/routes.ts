@@ -16,7 +16,7 @@ import {
   MyTimelineQuery,
   TimelineQuery,
 } from '@arv/contracts/scheduling';
-import { EmployeeId, ProjectId } from '@arv/kernel';
+import { EmployeeId, ProjectId, Today } from '@arv/kernel';
 import { type HttpEnv, runEffect, validate } from '@arv/platform/http';
 import { Effect, Option } from 'effect';
 import { Hono } from 'hono';
@@ -69,6 +69,16 @@ import {
 } from './presenter';
 
 /** A query-string number as AC-05 reads it: blank or not a number is `NaN`, which fails the range. */
+/**
+ * A view's answer with the moment it was read on the company calendar (planner-tracker D-08): the
+ * «now» line starts there, and the client moves it on by its own clock.
+ */
+const withNow = <A extends object>(dto: A) =>
+  Effect.map(
+    Effect.flatMap(Today, (today) => today.now),
+    (now) => ({ ...dto, now }),
+  );
+
 const queryNumber = (raw: string) => (raw.trim() === '' ? Number.NaN : Number(raw));
 
 /** The names an allocation answer shows beside its ids. */
@@ -187,6 +197,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
           })),
         ),
         Effect.map(presentDayView),
+        Effect.flatMap(withNow),
         Effect.catchTag('DayWindowOutOfRange', (error) => Effect.fail(dayWindowOutOfRange(error))),
         mapSchedulingErrors,
       ),
@@ -203,6 +214,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
           })),
         ),
         Effect.map(presentMyDayView),
+        Effect.flatMap(withNow),
         Effect.catchTag('DayWindowOutOfRange', (error) => Effect.fail(dayWindowOutOfRange(error))),
         mapSchedulingErrors,
       ),
@@ -221,6 +233,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
           })),
         ),
         Effect.map(presentTimeline),
+        Effect.flatMap(withNow),
         Effect.catchTag('DayWindowOutOfRange', (error) => Effect.fail(dayWindowOutOfRange(error))),
         mapSchedulingErrors,
       ),
@@ -234,6 +247,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
           withRefs((mine) => ({ teamIds: [mine.row.teamId], userIds: changersOf(mine.row) })),
         ),
         Effect.map(presentMyTimeline),
+        Effect.flatMap(withNow),
         Effect.catchTag('DayWindowOutOfRange', (error) => Effect.fail(dayWindowOutOfRange(error))),
         mapSchedulingErrors,
       ),

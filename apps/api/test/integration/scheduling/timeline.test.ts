@@ -206,6 +206,10 @@ describe('GET /scheduling/timeline (AC-21, AC-22, AC-25, AC-29)', () => {
     const timeline = await body(Timeline, res);
 
     expect(timeline.date).toBe(NEXT_TUESDAY());
+    // The moment it answered, on the company calendar, for the «now» line (planner-tracker D-08).
+    expect(timeline.now?.minute).toBeGreaterThanOrEqual(0);
+    expect(timeline.now?.minute).toBeLessThan(1440);
+    expect(timeline.now?.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     // Always grouped by resource, by full name.
     expect(timeline.rows.map((r) => r.employee.fullName)).toEqual([
       'Ann Resource',
