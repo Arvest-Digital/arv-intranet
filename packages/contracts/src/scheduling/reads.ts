@@ -717,7 +717,19 @@ export const MyScheduleByPerson = Schema.Struct({
 export type MyScheduleByPerson = typeof MyScheduleByPerson.Type;
 export type MyScheduleByPersonEncoded = typeof MyScheduleByPerson.Encoded;
 
-const DayWindowFields = { from: IsoDate, to: IsoDate, days: DayViewDays, weeks: DayViewWeeks };
+/**
+ * Planner-tracker D-08 (contract 0.14.0): the moment the api answered, on the company-time-zone
+ * calendar, for the «now» line. The client moves it on by its own clock. Left out by an older api.
+ */
+const NowField = { now: Schema.optional(AllocationInstant) };
+
+const DayWindowFields = {
+  from: IsoDate,
+  to: IsoDate,
+  days: DayViewDays,
+  weeks: DayViewWeeks,
+  ...NowField,
+};
 
 /** `getDayView` 200 from this feature on (OpenAPI `DayView`, AC-14). */
 export const DayViewByPerson = Schema.Struct({
@@ -740,6 +752,7 @@ export type MyDayViewByPersonEncoded = typeof MyDayViewByPerson.Encoded;
 export const TimelineByPerson = Schema.Struct({
   date: IsoDate,
   rows: Schema.Array(TimelinePersonRow),
+  ...NowField,
 });
 export type TimelineByPerson = typeof TimelineByPerson.Type;
 export type TimelineByPersonEncoded = typeof TimelineByPerson.Encoded;
@@ -749,6 +762,7 @@ export const MyTimelineByPerson = Schema.Struct({
   date: IsoDate,
   row: TimelinePersonRow,
   ...OwnEditingFields,
+  ...NowField,
 });
 export type MyTimelineByPerson = typeof MyTimelineByPerson.Type;
 export type MyTimelineByPersonEncoded = typeof MyTimelineByPerson.Encoded;
