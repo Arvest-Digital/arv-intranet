@@ -19,6 +19,11 @@ export const SchedulingErrorCode = Schema.Literal(
   'scheduling.import_already_completed',
   'scheduling.import_problem_rows',
   'scheduling.import_confirmation_required',
+  // planner-tracker D-09 (contract 0.15.0): logged time
+  'scheduling.invalid_time_entry',
+  'scheduling.time_entry_not_found',
+  'scheduling.time_on_leave',
+  'scheduling.has_logged_time',
 );
 export type SchedulingErrorCode = typeof SchedulingErrorCode.Type;
 
@@ -40,6 +45,10 @@ export const SchedulingErrorCodes = {
   importAlreadyCompleted: 'scheduling.import_already_completed',
   importProblemRows: 'scheduling.import_problem_rows',
   importConfirmationRequired: 'scheduling.import_confirmation_required',
+  invalidTimeEntry: 'scheduling.invalid_time_entry',
+  timeEntryNotFound: 'scheduling.time_entry_not_found',
+  timeOnLeave: 'scheduling.time_on_leave',
+  hasLoggedTime: 'scheduling.has_logged_time',
 } as const satisfies Record<string, SchedulingErrorCode>;
 
 /** `details` of `scheduling.window_out_of_range` (OpenAPI `RuleViolations`, AC-01; day view AC-03). */
@@ -65,3 +74,21 @@ export const PastChangeNeedsConfirmation = Schema.Struct({
 });
 export type PastChangeNeedsConfirmation = typeof PastChangeNeedsConfirmation.Type;
 export type PastChangeNeedsConfirmationEncoded = typeof PastChangeNeedsConfirmation.Encoded;
+
+/**
+ * A rule a time entry breaks (planner-tracker D-09): the end not after the start, a span in the
+ * future, time shared with the person's other entries, or a minute off the whole.
+ */
+export const TimeEntryRule = Schema.Literal(
+  'end_not_after_start',
+  'in_the_future',
+  'overlaps_logged_time',
+  'not_whole_minutes',
+);
+export type TimeEntryRule = typeof TimeEntryRule.Type;
+
+/** `details` of `scheduling.invalid_time_entry`. */
+export const TimeEntryRuleViolations = Schema.Struct({
+  rules: Schema.NonEmptyArray(TimeEntryRule),
+});
+export type TimeEntryRuleViolations = typeof TimeEntryRuleViolations.Type;

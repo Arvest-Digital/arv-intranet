@@ -595,6 +595,13 @@ export const AllocationBar = Schema.Struct({
    * room frees up. Absent = at its anchor.
    */
   pushedMinutes: Schema.optional(Minutes),
+  /**
+   * Planner-tracker D-09 (contract 0.15.0): minutes of closed logged time. Absent = none logged.
+   * Progress is this, plus a running timer's time, over the estimate.
+   */
+  loggedMinutes: Schema.optional(Minutes),
+  /** Planner-tracker D-09: when its running timer started. Absent = no timer runs on it. */
+  timerStartedAt: Schema.optional(AllocationInstant),
   pieces: Schema.Array(BarPiece),
   minutesPerWeek: Schema.Array(WeekMinutes),
   needsAttention: Schema.NullOr(Schema.Boolean),
