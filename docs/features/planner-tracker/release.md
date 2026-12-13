@@ -43,3 +43,32 @@ A booking over midnight or several days is one allocation again, parts of a spli
 1. `DATABASE_URL=<direct url> pnpm db:migrate`, then `pnpm db:status` shows nothing pending. The old api ignores the new columns.
 2. Deploy api, then web.
 3. Smoke check: move A over B so B is pushed, then move A back. B returns to its place.
+
+---
+
+# Stage 3 — mode by estimate, one day scale, drop outside the window
+
+## What changes
+
+- **No migration.**
+- **Contract 0.13.0, additive.** `byClock` on `LayoutPreview` and `GestureStepOutcome` (the mode the save would store). `AllocationTerms.byClock` left out now means «by the estimate» instead of «by the clock».
+- **Behaviour:**
+  - a create without a mode is booked by the clock when its estimate fits the person's usual window (9 h at 40 h / 5), otherwise over working days;
+  - the week view, the 2-week day view and the own schedule draw every day 00:00–24:00 on one scale for all rows;
+  - an ordinary bar dropped outside the working window turns by-clock and starts where it was dropped.
+- **Deploy order:** api, then web. The old web always sends `byClock` on create, so it keeps its old behaviour against the new api; the new web leaves it out until the user chooses.
+- **Load:** the hour-step move table of ordinary work now lists every hour of every open day (about 4× the positions). The 4-week worst case (a 40-allocation chain) stays within the 150 ms budget after memoising date arithmetic.
+
+## Steps
+
+1. Deploy api, then web.
+2. Smoke check:
+   1. New allocation of 3 h: «Any time» is ticked and says «Chosen by the estimate». 20 h: unticked, spread over working days.
+   2. On the week view, 12:00 lines up in every row; an evening bar sits after the shaded window.
+   3. Drag an ordinary bar to 20:00: the preview says it turns by the clock, and after the drop it runs 20:00 on.
+
+## Release notes
+
+- New work chooses its layout by its length: up to a working day it is booked as one block by the clock, longer work is spread over working days. You can still switch it.
+- Every day on the week view runs from midnight to midnight on the same scale for everyone; evenings and nights are narrower and shaded, but you can drop work there.
+- Dropping a bar in the evening, at night or on a weekend books it right there, by the clock.

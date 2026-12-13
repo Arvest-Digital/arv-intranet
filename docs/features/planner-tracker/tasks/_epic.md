@@ -26,3 +26,7 @@ flowchart LR
 ```
 
 Build order: T01 first (it changes every save), then T02 and T04 in parallel, then T03, then T05.
+
+## Stage 3 (D-06, D-07)
+
+[T09](./t09-mode-by-estimate.md) → [T10](./t10-drop-outside-window.md) → [T12](./t12-form-and-gesture-ui.md) → [T13](./t13-e2e-and-docs.md), with [T11](./t11-one-day-scale.md) in parallel. AC-13–AC-16 in the [BRIEF](../BRIEF.md).

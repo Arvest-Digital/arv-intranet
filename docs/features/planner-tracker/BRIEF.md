@@ -64,6 +64,13 @@ Rulings made while building stage 2 (change them here if wrong):
 - **Stored data.** Rows without an anchor are anchored at their start. They follow the work before them when no free time lies between, judged on the calendar their layout was made on. They are written with an explicit anchor on their next change.
 - **«Already in place» is untouched.** Work whose layout comes out as stored is not written, even if a step of the save moved it and moved it back.
 
+Rulings made while starting stage 3 (change them here if wrong):
+
+- **The window D-06 compares with** is the person's usual one: daily share of the contract hours plus the reserve, whatever the start day. A 6 h booking on a Saturday is by the clock. An incomplete record books by the clock, since an ordinary layout has no working time to take.
+- **Which drops turn by-clock (D-07).** Only a move on the hour or quarter step, of ordinary work, to a start outside that day's working window. The weeks board, the right-edge resize and detach keep the mode. By-clock work never turns ordinary by a gesture.
+- **The one scale (D-07)** is per grid: its window runs from the earliest working-day start to the latest window end among the rows shown (09:00–18:00 when none has one) and takes 60 % of a day column; the other hours share 40 %. The one-day timeline stays linear 00:00–24:00, which is already one scale. Day columns widen from 72px to at least 160px (the window gets about 96px), because a short bar that follows another must keep room to grab between its link mark and its resize handle.
+- **Contract 0.13.0, additive:** `LayoutPreview.byClock` and `GestureStepOutcome.byClock`, the mode the save would use.
+
 ## 4. Acceptance criteria — stage 1
 
 | AC | Story | Criterion |
@@ -85,6 +92,15 @@ Stage 2 ([T06](./tasks/t06-anchor-and-follows-domain.md)):
 | AC-10 | pushed returns | B pushed to 01:00 by AC-03 returns to 00:30 when A is dragged back. |
 | AC-11 | follows | B created at A's end follows it: A shrinks by 1 h and B starts 1 h earlier, across a night for ordinary work too. |
 | AC-12 | continuation | A1 → X → A2, with X moved away: A2 follows A1 and joins it, with no vacated-time rule. |
+
+Stage 3 ([T09](./tasks/t09-mode-by-estimate.md)–[T13](./tasks/t13-e2e-and-docs.md)):
+
+| AC | Story | Criterion |
+|---|---|---|
+| AC-13 | mode by estimate | 40 h / 5. A create of 3 h at Mon 20:00 without a mode is by the clock: Mon 20:00–23:00. A create of 20 h at Mon 09:00 without a mode is over working days: Mon 09–18, Tue 09–18, Wed 09–11. 9 h is by the clock, 9¼ h is not. An explicit mode wins. |
+| AC-14 | form | «New allocation» shows the mode the estimate chose, with the preview, before saving, and can switch it. Once switched, the user's choice is kept when the estimate changes. |
+| AC-15 | drop outside the window | Ordinary A Mon 10:00–13:00, window 09:00–18:00. Drag A to Mon 20:00 → A Mon 20:00–23:00 by the clock; the preview says «turns by the clock» before the drop. |
+| AC-16 | one scale | Two people with windows 09:00–18:00 and 10:00–14:00 on one week view: 12:00 on a day lies at the same x in both rows, and a by-clock bar Mon 20:00–23:00 lies inside Monday after the window. No row widens. |
 
 ## 5. Stages
 

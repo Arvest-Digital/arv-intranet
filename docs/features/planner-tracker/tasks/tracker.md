@@ -1,4 +1,4 @@
-# Tracker — planner-tracker (stage 1)
+# Tracker — planner-tracker (stages 1–3)
 
 > States: `todo` · `in_progress` · `blocked` · `review` · `done`. Sizing: S = 2 h, M = half a day, L = one day.
 
@@ -12,3 +12,8 @@
 | [T06](./t06-anchor-and-follows-domain.md) | Anchor and «follows» in the queue: pushed work returns, following work moves both ways | S2 | domain | TBD lead | L | T01 | review |
 | [T07](./t07-anchor-contract-and-app.md) | Anchor and follows through storage, contract and api | S2 | app | TBD lead | M | T06 | review |
 | [T08](./t08-anchor-ui.md) | Link mark, «+Nh» and anchor tick, unlink by click | S2 | ui | TBD lead | M | T07 | review |
+| [T09](./t09-mode-by-estimate.md) | Default mode by the estimate: create and preview without a mode, `LayoutPreview.byClock` | S3 | domain | TBD lead | M | — | review |
+| [T10](./t10-drop-outside-window.md) | Ordinary work dropped outside the window turns by the clock; `GestureStepOutcome.byClock` | S3 | domain | TBD lead | M | T09 | review |
+| [T11](./t11-one-day-scale.md) | One 00:00–24:00 day scale for all rows on the day grids | S3 | ui | TBD lead | M | — | review |
+| [T12](./t12-form-and-gesture-ui.md) | Form shows the mode by estimate; drag preview «turns by the clock» | S3 | ui | TBD lead | M | T09, T10, T11 | review |
+| [T13](./t13-e2e-and-docs.md) | E2E for AC-13–AC-16, docs, release note | S3 | tests | TBD lead | S | T12 | review |

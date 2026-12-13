@@ -37,6 +37,12 @@
 # question 8, ruled (a), T07). That delta is now history; this file is the contract.
 #
 # Changelog (`info.version`):
+#   0.13.0 (2026-12-13) — planner-tracker D-06, D-07 (stage 3): `AllocationTerms.byClock` left out
+#     now books by the estimate (by the clock up to the person's usual window, else over working
+#     days) and no longer defaults to `true`; `getLayoutPreview` for a create without it previews
+#     the same. `LayoutPreview` and `GestureStepOutcome` gain optional `byClock` (`true`): the mode
+#     the save would store. A move step of ordinary work outside the working window carries it, and
+#     the drop sends `byClock: true`. Additive.
 #   0.12.0 (2026-12-12) — planner-tracker D-04, D-05 (stage 2): `AllocationBar` and
 #     `WorkAllocationDetail` gain optional `follows` and `pushedMinutes`; `AllocationTermsChange`
 #     gains `follows` (follow the previous allocation, or anchor at the current start). Additive.
@@ -104,7 +110,7 @@ openapi: 3.1.0
 
 info:
   title: Resource scheduling API
-  version: 0.12.0
+  version: 0.13.0
   description: |
     Planning who works on what lives in a spreadsheet and in tracker tickets, with no combined view
     per person, so the people who plan cannot answer «who is free in the next 2 weeks?» without a
@@ -2767,7 +2773,7 @@ components:
         startsAtMinute: { $ref: "#/components/schemas/MinuteOfDay" }
         estimateMinutes: { $ref: "#/components/schemas/EstimateMinutes" }
         title: { $ref: "#/components/schemas/AllocationTitle" }
-        byClock: { type: boolean, default: true, description: "Laid out by the clock (overtime D-01, D-07): the start day is open 00:00–24:00 unless on leave; what runs past 24:00 goes on over the next working days' window. Left out = by the clock (D-07); `false` = ordinary work over the working window." }
+        byClock: { type: boolean, description: "Laid out by the clock (overtime D-01, D-09): in clock time from the start, past 24:00 on from 00:00 of the next day that is not leave. `false` = ordinary work over the working window. Left out = by the estimate (planner-tracker D-06, 0.13.0): by the clock when it fits the person's usual window (daily share + reserve, 9 h at 40 h / 5), else ordinary." }
         confirmPast: { type: boolean, description: Confirms what a save touching days before today moves (AC-06) }
     AllocationChange:
       x-stage: effort-allocations
@@ -3468,6 +3474,10 @@ components:
         overflow: { $ref: "#/components/schemas/AllocationOverflow" }
         refusal:
           oneOf: [{ $ref: "#/components/schemas/GestureStepRefusal" }, { type: "null" }]
+        byClock:
+          type: boolean
+          enum: [true]
+          description: "Planner-tracker D-07 (0.13.0): the step saves the allocation by the clock. On an ordinary bar the drop turns it by-clock (a start outside the working window) and sends `byClock: true`. Left out = ordinary."
     GestureStepTable:
       x-stage: effort-allocations (supersedes the schedule-daily-view stage 2 `GestureOutcomeTable`)
       description: "`getGestureOutcomes` answer: the table for one allocation, gesture kind, scale and window."
@@ -3499,6 +3509,10 @@ components:
           items: { $ref: "#/components/schemas/AllocationMove" }
         touchesPast: { type: boolean }
         overflow: { $ref: "#/components/schemas/AllocationOverflow" }
+        byClock:
+          type: boolean
+          enum: [true]
+          description: "Planner-tracker D-06 (0.13.0): the save would lay it out by the clock; for a create without a mode, the mode its estimate chose. Left out = ordinary."
     FreeListEntry:
       type: object
       required: [employee, freeMinutesTotal, freeMinutesPerWeek]
