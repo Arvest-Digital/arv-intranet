@@ -120,7 +120,7 @@ const terms = (s: Setup, overrides: Record<string, unknown> = {}) => ({
   startsOn: MON,
   startsAtMinute: 9 * H,
   estimateMinutes: DAY,
-  // Ordinary unless a test says otherwise: a create without a mode is by the clock (D-07).
+  // Ordinary unless a test says otherwise: a create without a mode up to 9 h is by the clock (planner-tracker D-06).
   byClock: false,
   ...overrides,
 });
@@ -279,7 +279,7 @@ describe('POST /scheduling/allocations by the clock (overtime AC-01–AC-04)', (
     expect(saved.shifted).toEqual([]);
   });
 
-  it('books and previews a create without byClock by the clock (D-07)', async () => {
+  it('books and previews a create without byClock that fits the window by the clock (planner-tracker D-06)', async () => {
     const s = await setup();
     const query = new URLSearchParams({
       employeeId: s.olena.id,
@@ -292,6 +292,7 @@ describe('POST /scheduling/allocations by the clock (overtime AC-01–AC-04)', (
     expect(preview.status, await preview.clone().text()).toBe(200);
     expect(await body(LayoutPreview, preview)).toMatchObject({
       endsAt: { date: MON, minute: 20 * H },
+      byClock: true,
     });
     const o = await created(s, {
       startsAtMinute: 15 * H,
@@ -300,6 +301,27 @@ describe('POST /scheduling/allocations by the clock (overtime AC-01–AC-04)', (
     });
     expect(o).toMatchObject({ byClock: true, pieces: [piece(MON, 15 * H, 20 * H)] });
     expect(await byClockColumn(o.id)).toBe(true);
+  });
+
+  it('books a create without byClock longer than the window over working days (planner-tracker D-06, AC-13)', async () => {
+    const s = await setup();
+    const query = new URLSearchParams({
+      employeeId: s.olena.id,
+      projectId: s.atlas.id,
+      startsOn: MON,
+      startsAtMinute: String(9 * H),
+      estimateMinutes: String(20 * H),
+    });
+    const preview = await send('GET', `/scheduling/layout-preview?${query}`, s.plannerToken);
+    expect(preview.status, await preview.clone().text()).toBe(200);
+    expect((await body(LayoutPreview, preview)).byClock).toBeUndefined();
+    const o = await created(s, {
+      startsAtMinute: 9 * H,
+      estimateMinutes: 20 * H,
+      byClock: undefined,
+    });
+    expect(o).not.toMatchObject({ byClock: true });
+    expect(await byClockColumn(o.id)).toBe(false);
   });
 });
 

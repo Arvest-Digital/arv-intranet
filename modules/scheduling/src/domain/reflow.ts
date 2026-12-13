@@ -9,17 +9,13 @@ import { freeSpans } from './working-hours';
  * AC-03–AC-05, AC-07, AC-08, AC-10). Pure and synchronous: the gesture outcome table calls it once
  * per step (T10). Rules fixed here, beyond the ADR (T04 notes, ADR-0001 «Rulings after acceptance»):
  *
- * - **Gap** (D-05): two neighbours are contiguous when no free working time lies between the end of
- *   one and the start of the next. Nights, non-working days, holidays, leave and fixed blocks are
- *   not working time, so they never make a gap; one free working minute does.
- * - **Push** (insert, move, growth): each allocation behind the change that the new layout now
- *   overlaps is laid out again from the previous one's new end; the first one it does not overlap
- *   stops the ripple, so a gap absorbs growth first.
- * - **Pull** (shrink, remove, a freed working day): each allocation contiguous with the previous
- *   one's old end follows its new end; the first one after a gap stops the ripple. A manual pull
- *   (shrink, remove, a move away) never crosses a day (schedule-effort-allocations D-22, kept until
- *   planner-tracker stage 2): an allocation that starts on a later day than the previous one's old
- *   end stays put. An event (`recalculate`) pulls as before.
+ * - **Settle** (planner-tracker D-04, D-05; replaces the gap, push and pull rules): every allocation
+ *   either follows the one before it (`follows`) or is anchored (`anchor`). After any operation the
+ *   queue is laid out in order: a follower at the previous one's end, an anchored one at
+ *   `max(anchor, previous end)`. So pushed work returns to its anchor when the time frees up, and
+ *   followers move both ways. One already in place keeps its stored layout.
+ * - **Leaving hands the place on**: when an allocation is removed or moved away, the one that
+ *   followed it takes its anchor and whether it followed (`leave`).
  * - **Move** changes only the start (AC-09): the allocation leaves its old place without a pull (its
  *   old slot stays free) and is inserted at the new start, splitting what it lands inside (D-06)
  *   and pushing the chain behind it.
@@ -41,23 +37,21 @@ import { freeSpans } from './working-hours';
  *   piece before the floor is never joined away: events never rewrite the past. Only parts that
  *   touch join (planner-tracker D-02): no free time lies between them in the later part's own
  *   time (clock or working), so 24:00 touches 00:00 of the next day and a night or weekend lies
- *   between ordinary parts; time another allocation held before the save and left counts as not
- *   free (S-6). A part with free time before it stays until the earlier one grows into it.
+ *   between ordinary parts. A part with free time before it stays until the earlier one grows
+ *   into it; S-6 (A1 → X → A2, X moved away) joins because A2 takes X's place (`leave`).
  * - **One booking** (planner-tracker D-01): an allocation keeps every day piece its layout gives
  *   it, past midnight and onto later days; only a fixed block or a split cuts it.
  * - **By the clock** (overtime BRIEF D-01–D-03, defaults; AC-05–AC-09): an allocation carries its
  *   layout mode (`byClock`), and every layout of it uses its own mode: laid out afresh from a start
  *   (insert, move, push, pull, a split's later part, an event) or grown or joined from its own end,
- *   it runs in clock time, past 24:00 on from 00:00 of the next open day (D-09). The gap
- *   before a by-clock allocation is measured in clock time: any free clock time (not a fixed block)
- *   between the previous one's old end and its start is a gap, so an evening or Saturday block that
- *   does not touch the allocation before it stays put on a pull; one starting exactly at that end is
- *   contiguous and pulled. Push is unchanged: started before the previous one's new end, it moves
- *   there. Parts of a split by-clock allocation are by the clock, the later one from the end of what
- *   split it; a join keeps the mode of the part that stays.
+ *   it runs in clock time, past 24:00 on from 00:00 of the next open day (D-09). «At the end» of
+ *   the work before it (follows, a join) is judged in its own time: clock time for by-clock work,
+ *   working time for ordinary work, so an evening block that does not touch the work before it is
+ *   anchored. Parts of a split by-clock allocation are by the clock, the later one from the end of
+ *   what split it; a join keeps the mode of the part that stays.
  * - **Relayout** (`relayout`, a mode change): the allocation is laid out again from its start (or
  *   the end of the one before it, if later, which then becomes its start) with its own mode and
- *   estimate; the chain behind is pushed or pulled as for a resize.
+ *   estimate; the queue behind settles as for a resize.
  */
 
 /** A stored work allocation of the person, as the repository loads it. */
@@ -426,7 +420,10 @@ const hasFreeTimeBetween = (
       endMinute: Math.min(slot.value.endMinute, date === to.date ? to.minute : 1440),
     };
     if (within.endMinute <= within.startMinute) continue;
-    const busy = (tl.obstacles.get(date) ?? []).map((o) => ({
+    // No fixed block that day (the usual case): the time is free.
+    const obstacles = tl.obstacles.get(date);
+    if (obstacles === undefined || obstacles.length === 0) return true;
+    const busy = obstacles.map((o) => ({
       startMinute: o.startsAtMinute,
       endMinute: o.endsAtMinute,
     }));
@@ -446,7 +443,10 @@ const hasFreeClockTimeBetween = (tl: Timeline, from: Instant, to: Instant): bool
       endMinute: date === to.date ? to.minute : 1440,
     };
     if (within.endMinute <= within.startMinute) continue;
-    const busy = (tl.obstacles.get(date) ?? []).map((o) => ({
+    // No fixed block that day (the usual case): the time is free.
+    const obstacles = tl.obstacles.get(date);
+    if (obstacles === undefined || obstacles.length === 0) return true;
+    const busy = obstacles.map((o) => ({
       startMinute: o.startsAtMinute,
       endMinute: o.endsAtMinute,
     }));
@@ -898,10 +898,8 @@ const joinNeighbours = (
 ): { readonly entries: Entry[]; readonly joined: Array<{ id: string; into: string }> } => {
   /**
    * Whether `prev` and `next` meet (planner-tracker D-02): no free time between them in `next`'s
-   * own time (clock or working), across midnight and days, with time another allocation held
-   * before this save and left (a removed or moved one, S-6) counted as not free. Time free before
-   * the save keeps them apart, and so does a part's own old place (a part dragged away from its
-   * sibling stays where it was dropped).
+   * own time (clock or working), across midnight and days. Free time keeps them apart, so a part
+   * dragged away from its sibling stays where it was dropped (it is anchored there).
    */
   const meet = (prev: Entry, next: Entry): boolean => {
     const end = lastEnd(prev);

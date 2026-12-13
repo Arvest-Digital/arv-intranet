@@ -833,6 +833,7 @@ export const presentGestureOutcomes = ({ value: table, refs }: WithRefs<GestureO
       touchesPast: position.touchesPast,
       overflow: position.overflow,
       refusal: position.refusal === null ? null : gestureRefusalDto(position.refusal),
+      ...(position.byClock ? { byClock: true as const } : {}),
     })),
   });
 };
@@ -853,6 +854,7 @@ export const presentLayoutPreview = ({ value: preview, refs }: WithRefs<LayoutPr
     })),
     touchesPast: preview.touchesPast,
     overflow: preview.overflow,
+    ...(preview.byClock ? { byClock: true as const } : {}),
   });
 };
 

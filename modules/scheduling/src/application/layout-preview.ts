@@ -10,6 +10,7 @@ import {
 import { AllocationNotFound } from '../domain/errors';
 import { endOf, type GestureStep, startOf, stepOf } from '../domain/gesture-outcomes';
 import { stepUntil } from '../domain/visibility';
+import { byClockByEstimate } from '../domain/work-calendar';
 import { loadProject } from './allocations/context';
 import { readQueue } from './allocations/queue';
 import { AllocationRepository } from './ports';
@@ -28,8 +29,8 @@ export type LayoutPreviewInput = {
   readonly startsAtMinute: number;
   readonly estimateMinutes: number;
   /**
-   * Laid out by the clock (overtime D-01). Left out: a create previews by the clock (D-07), a
-   * change keeps the allocation's mode.
+   * Laid out by the clock (overtime D-01). Left out: a create previews by the estimate
+   * (planner-tracker D-06, as the create defaults), a change keeps the allocation's mode.
    */
   readonly byClock?: boolean;
 } & (
@@ -41,7 +42,7 @@ export type LayoutPreviewInput = {
 /** What saving would do (contract `LayoutPreview`): the step the gesture table would list here. */
 export type LayoutPreview = Pick<
   GestureStep,
-  'start' | 'end' | 'estimateMinutes' | 'shifted' | 'touchesPast' | 'overflow'
+  'start' | 'end' | 'estimateMinutes' | 'shifted' | 'touchesPast' | 'overflow' | 'byClock'
 >;
 
 /**
@@ -102,6 +103,7 @@ const computePreview = (writer: AllocationWriter, input: LayoutPreviewInput) =>
     yield* requireOwnCreate(writer, input);
     const project = yield* loadProject(input.projectId);
     const queue = yield* readQueue(input.employeeId, today, [input.startsOn], [project]);
+    const ctx = queue.context();
     const update = yield* createWorkAllocation(
       queue.work,
       {
@@ -111,10 +113,10 @@ const computePreview = (writer: AllocationWriter, input: LayoutPreviewInput) =>
         startsAtMinute: input.startsAtMinute,
         estimateMinutes: input.estimateMinutes,
         title: null,
-        // A create without a mode previews by the clock, as the create defaults (overtime D-07).
-        byClock: input.byClock ?? true,
+        // A create without a mode previews by the estimate, as the create defaults (D-06).
+        byClock: input.byClock ?? byClockByEstimate(input.estimateMinutes, ctx.calendar),
       },
-      queue.context(),
+      ctx,
     );
     // The aggregate puts the created allocation first.
     const own = update.writes[0];
@@ -150,6 +152,7 @@ const previewOf = (
       shifted: kept.shifted,
       touchesPast: kept.touchesPast,
       overflow: kept.overflow,
+      byClock: kept.byClock,
     };
   }
   const step = stepOf(
@@ -158,7 +161,7 @@ const previewOf = (
     update,
     current === null
       ? { start: { date: '' as IsoDate, minute: 0 }, end: { date: '' as IsoDate, minute: 0 } }
-      : { start: startOf(current), end: endOf(current) },
+      : { start: startOf(current), end: endOf(current), byClock: current.byClock },
   );
   return {
     start: step.start,
@@ -167,5 +170,6 @@ const previewOf = (
     shifted: step.shifted,
     touchesPast: step.touchesPast,
     overflow: step.overflow,
+    byClock: step.byClock,
   };
 };

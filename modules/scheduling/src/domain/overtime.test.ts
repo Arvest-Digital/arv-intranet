@@ -1044,8 +1044,8 @@ describe('overtime — gestures keep the mode (AC-11)', () => {
     ]);
   });
 
-  it('an ordinary bar moved into the evening still snaps to the next working time', () => {
-    const a = workAllocation(1, at(MON, '09:00'), 2);
+  it('an ordinary bar moved outside the window turns by the clock (planner-tracker D-07, AC-15)', () => {
+    const a = workAllocation(1, at(MON, '10:00'), 3);
     const steps = workGestureOutcomes({
       queue: [a],
       allocation: a,
@@ -1054,9 +1054,29 @@ describe('overtime — gestures keep the mode (AC-11)', () => {
       window,
       ctx: queueCtx(),
     });
-    expect(
-      steps.every((s) => s.start.minute >= minute('09:00') && s.start.minute < minute('18:00')),
-    ).toBe(true);
-    expect(steps.some((s) => s.start.date === SAT)).toBe(false);
+    const inside = (s: { start: Instant }) =>
+      s.start.date !== SAT &&
+      s.start.date !== SUN &&
+      s.start.minute >= minute('09:00') &&
+      s.start.minute < minute('18:00');
+    for (const s of steps) expect(s.byClock).toBe(!inside(s));
+    // Mon 20:00: starts where it was dropped, by the clock, 20:00–23:00.
+    const evening = steps.find((s) => s.start.date === MON && s.start.minute === minute('20:00'));
+    expect(evening).toMatchObject({ byClock: true, end: at(MON, '23:00') });
+    expect(steps.some((s) => s.start.date === SAT && s.byClock)).toBe(true);
+  });
+
+  it('the weeks board step keeps ordinary work ordinary (planner-tracker D-07)', () => {
+    const a = workAllocation(1, at(MON, '10:00'), 3);
+    const steps = workGestureOutcomes({
+      queue: [a],
+      allocation: a,
+      kind: 'move',
+      scale: 'week',
+      window,
+      ctx: queueCtx(),
+    });
+    expect(steps.length).toBeGreaterThan(0);
+    expect(steps.every((s) => !s.byClock)).toBe(true);
   });
 });

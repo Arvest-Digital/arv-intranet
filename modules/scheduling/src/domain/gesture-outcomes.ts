@@ -40,9 +40,12 @@ import {
  * - By the clock (overtime AC-11): a by-clock allocation keeps its mode, and its steps are of clock
  *   time on the days a by-clock start can take (any day but leave): a move steps through every hour
  *   or quarter of those days (`week`: one such day), previewing the clock layout; a resize steps its
- *   end through the clock time of every open day (D-09: past 24:00 it goes on from 00:00). An
- *   ordinary allocation still steps by working time: moved into the evening it snaps to the next
- *   working time, as before.
+ *   end through the clock time of every open day (D-09: past 24:00 it goes on from 00:00).
+ * - A move of ordinary work on the hour and quarter steps (planner-tracker D-07) steps through
+ *   the clock time of every open day too: a start inside that day's working window saves as
+ *   before, a start outside it (evening, night, weekend, holiday) starts there and turns the
+ *   allocation by the clock (`byClock` on the step). The `week` step, a resize and a detach keep
+ *   the mode, and no gesture turns by-clock work ordinary.
  * - Leave (D-11, AC-20) steps by whole working days on every scale (the person's weekdays minus
  *   public holidays); a move keeps its count of working days. Its outcomes are the application's
  *   to compute (`leavePositions` lists them), since the leave save reflows the queue there.
@@ -77,6 +80,8 @@ export interface GestureStep {
   /** The edited allocation would run past a limit: saved, needs attention (D-17, AC-08). */
   readonly overflow: Overflow;
   readonly refusal: GestureRefusal | null;
+  /** The layout mode the save would store (planner-tracker D-07); false for leave. */
+  readonly byClock: boolean;
 }
 
 const NO_OVERFLOW: Overflow = { pastEmploymentEnd: false, pastProjectClose: false };
@@ -227,9 +232,28 @@ export const endOf = (a: WorkAllocation): Instant => {
 const signedMinutes = (a: Instant, b: Instant, calendar: WorkCalendar): number =>
   cmp(b, a) >= 0 ? estimateUntil(a, b, calendar) : -estimateUntil(b, a, calendar);
 
+/**
+ * Whether a move of `allocation` to `start` turns it by the clock (planner-tracker D-07): ordinary
+ * work on the hour or quarter step, started outside that day's working window.
+ */
+const turnsByClock = (
+  allocation: WorkAllocation,
+  scale: Scale,
+  start: Instant,
+  calendar: WorkCalendar,
+): boolean =>
+  !allocation.byClock &&
+  scale !== 'week' &&
+  Option.match(workingSlotOn(calendar, start.date), {
+    onNone: () => true,
+    onSome: (slot) => start.minute < slot.startMinute || start.minute >= slot.endMinute,
+  });
+
 /** The candidate starts of a move, before the window check on the bar's end. */
 const moveStarts = (input: WorkGestureInput, calendar: WorkCalendar): Instant[] => {
   const { allocation, scale, window } = input;
+  // By the clock, or ordinary work on the hour and quarter steps (D-07): every open day's clock.
+  const clockDays = allocation.byClock || scale !== 'week';
   const start = startOf(allocation);
   // A bar that starts before the window still shows while its end is in it: reach back its length.
   // By the clock every non-leave day is open whole (no midnight limit, D-07), so the same applies.
@@ -241,7 +265,7 @@ const moveStarts = (input: WorkGestureInput, calendar: WorkCalendar): Instant[] 
     calendar,
     addDays(window.from, -(2 * length + 7)),
     window.to,
-    () => allocation.byClock,
+    () => clockDays,
   );
   const raw =
     scale === 'week'
@@ -279,6 +303,7 @@ const refused = (
   end: Instant,
   estimateMinutes: number | null,
   refusal: GestureRefusal,
+  byClock = false,
 ): GestureStep => ({
   steps,
   start,
@@ -288,6 +313,7 @@ const refused = (
   touchesPast: false,
   overflow: NO_OVERFLOW,
   refusal,
+  byClock,
 });
 
 /**
@@ -298,7 +324,7 @@ export const stepOf = (
   steps: number,
   id: string,
   update: QueueUpdate,
-  fallback: { readonly start: Instant; readonly end: Instant },
+  fallback: { readonly start: Instant; readonly end: Instant; readonly byClock?: boolean },
 ): GestureStep => {
   // Dropped right behind an earlier part of its own split, it joins that part (D-20, AC-23): its
   // own write is then a removal, so the step keeps the aimed span (the drop sends that start) and
@@ -331,6 +357,7 @@ export const stepOf = (
     touchesPast: update.touchesPast,
     overflow: own?.overflow ?? NO_OVERFLOW,
     refusal: null,
+    byClock: after?.kind === 'work' ? after.byClock : (fallback.byClock ?? false),
   };
 };
 
@@ -358,12 +385,18 @@ export const workGestureOutcomes = (input: WorkGestureInput): ReadonlyArray<Gest
     startsAtMinute?: number;
     estimateMinutes?: number;
     detachDay?: IsoDate;
+    byClock?: boolean;
   }) => changeWorkAllocation(input.queue, allocation.id, allocation.version, change, ctx);
 
   const steps: GestureStep[] = [];
   const outcome = (
     n: number,
-    aimed: { readonly start: Instant; readonly end: Instant; readonly estimateMinutes: number },
+    aimed: {
+      readonly start: Instant;
+      readonly end: Instant;
+      readonly estimateMinutes: number;
+      readonly byClock: boolean;
+    },
     result: ReturnType<typeof save>,
   ): GestureStep | null => {
     if (Either.isRight(result)) return stepOf(n, allocation.id, result.right, aimed);
@@ -373,7 +406,7 @@ export const workGestureOutcomes = (input: WorkGestureInput): ReadonlyArray<Gest
     // Grid and estimate rules cannot break on a listed position; any other rule the save could
     // answer makes the position unreachable (dropped, the rest numbered again).
     return isGestureRefusal(error)
-      ? refused(n, aimed.start, aimed.end, aimed.estimateMinutes, error)
+      ? refused(n, aimed.start, aimed.end, aimed.estimateMinutes, error, aimed.byClock)
       : null;
   };
 
@@ -407,7 +440,7 @@ export const workGestureOutcomes = (input: WorkGestureInput): ReadonlyArray<Gest
       ).end;
       if (aimedEnd.date < window.from) continue;
       const result = save({ detachDay: day, startsOn: start.date, startsAtMinute: start.minute });
-      const aimed = { start, end: aimedEnd, estimateMinutes: minutes };
+      const aimed = { start, end: aimedEnd, estimateMinutes: minutes, byClock: allocation.byClock };
       if (Either.isLeft(result)) {
         const step = outcome(n, aimed, result);
         if (step !== null) steps.push(step);
@@ -447,20 +480,26 @@ export const workGestureOutcomes = (input: WorkGestureInput): ReadonlyArray<Gest
       startOf(allocation),
     )) {
       if (start.date > window.to) continue;
+      const turns = turnsByClock(allocation, input.scale, start, calendar);
+      const byClock = allocation.byClock || turns;
       const aimedEnd = layoutPastLimits(
         start,
         allocation.estimateMinutes,
         calendar,
         closeDate,
-        allocation.byClock,
+        byClock,
       ).end;
       // Cheap check first: the save's layout ends no earlier than the plain one (only fixed
       // blocks push it later), so a bar whose plain end is before the window never shows in it.
       if (aimedEnd.date < window.from) continue;
       const step = outcome(
         n,
-        { start, end: aimedEnd, estimateMinutes: allocation.estimateMinutes },
-        save({ startsOn: start.date, startsAtMinute: start.minute }),
+        { start, end: aimedEnd, estimateMinutes: allocation.estimateMinutes, byClock },
+        save({
+          startsOn: start.date,
+          startsAtMinute: start.minute,
+          ...(turns ? { byClock: true } : {}),
+        }),
       );
       if (
         step !== null &&
@@ -484,7 +523,11 @@ export const workGestureOutcomes = (input: WorkGestureInput): ReadonlyArray<Gest
         closeDate,
         allocation.byClock,
       ).end;
-      const step = outcome(n, { start, end: aimedEnd, estimateMinutes }, save({ estimateMinutes }));
+      const step = outcome(
+        n,
+        { start, end: aimedEnd, estimateMinutes, byClock: allocation.byClock },
+        save({ estimateMinutes }),
+      );
       if (step !== null) steps.push(step);
     }
   }

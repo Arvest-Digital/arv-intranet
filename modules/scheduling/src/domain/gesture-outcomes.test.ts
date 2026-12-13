@@ -96,6 +96,15 @@ const at = (steps: ReadonlyArray<GestureStep>, n: number) => {
   if (found === undefined) throw new Error(`no position at ${n} steps`);
   return found;
 };
+/** The position whose start is `start` (planner-tracker D-07 lists the clock hours too). */
+const startingAt = (steps: ReadonlyArray<GestureStep>, date: string, minute: number) => {
+  const found = steps.find((s) => s.start.date === date && s.start.minute === minute);
+  if (found === undefined) throw new Error(`no position at ${date} ${minute}`);
+  return found;
+};
+/** The positions that keep ordinary work ordinary: starts inside the working window. */
+const inWindow = (steps: ReadonlyArray<GestureStep>) => steps.filter((s) => !s.byClock);
+
 const moved = (step: GestureStep) =>
   step.shifted.map((w) => ({
     id: w.before === null ? null : w.allocationId,
@@ -122,17 +131,23 @@ describe('workGestureOutcomes — move', () => {
   it('day scale: one working hour per step; B closes up behind A’s old place, C is pushed', () => {
     const steps = outcomes({ scale: 'day' });
     // Mon 10:00 … Fri 16:00 in working hours, and the 7 starts of the Friday before whose bar
-    // still ends inside the window (Fri 10:00 → Mon 10:00 … Fri 16:00 → Mon 16:00).
-    expect(steps).toHaveLength(5 * 8 - 1 + 7);
-    expect(steps[0]).toMatchObject({ steps: -7, start: { date: '2026-10-30', minute: 10 * H } });
-    const tue10 = at(steps, 9);
+    // still ends inside the window (Fri 10:00 → Mon 10:00 … Fri 16:00 → Mon 16:00). The clock
+    // hours outside the window are listed too (planner-tracker D-07), each turning A by-clock.
+    expect(inWindow(steps)).toHaveLength(5 * 8 - 1 + 7);
+    expect(inWindow(steps)[0]?.start).toEqual({ date: '2026-10-30', minute: 10 * H });
+    // One key press is one listed position, clock hours included: −n…−1, then 1…m.
+    const earlier = steps.filter((s) => s.steps < 0).length;
+    expect(steps.map((s) => s.steps)).toEqual(
+      steps.map((_, i) => (i < earlier ? i - earlier : i - earlier + 1)),
+    );
+    const tue10 = startingAt(steps, TUE, 10 * H);
     expect(tue10.start).toEqual({ date: TUE, minute: 10 * H });
     expect(tue10.end).toEqual({ date: WED, minute: 10 * H });
     // B followed A: it takes A's old place on Monday (planner-tracker D-05), so A at Tue 10:00
     // lands in free time; C, anchored after the gap, stays.
     expect(moved(tue10)).toEqual([{ id: B.id, kind: 'shifted', startsOn: MON }]);
     // Wed 10:00 runs into C, which is pushed an hour; B again takes A's old place.
-    const wed10 = at(steps, 17);
+    const wed10 = startingAt(steps, WED, 10 * H);
     expect(wed10.start).toEqual({ date: WED, minute: 10 * H });
     expect(moved(wed10)).toEqual([
       { id: B.id, kind: 'shifted', startsOn: MON },
@@ -144,11 +159,17 @@ describe('workGestureOutcomes — move', () => {
 
   it('quarter scale: 15 working minutes per step on a one-day window', () => {
     const steps = outcomes({ scale: 'quarter', window: { from: TUE, to: TUE } });
-    // A shows on Tuesday from Mon 09:15 (ends Tue 09:15) up to Tue 16:45.
-    expect(steps[0]?.start).toEqual({ date: MON, minute: 9 * H + 15 });
-    expect(steps.at(-1)?.start).toEqual({ date: TUE, minute: 16 * H + 45 });
+    // In working time A shows on Tuesday from Mon 09:15 (ends Tue 09:15) up to Tue 16:45.
+    const working = inWindow(steps);
+    expect(working[0]?.start).toEqual({ date: MON, minute: 9 * H + 15 });
+    expect(working.at(-1)?.start).toEqual({ date: TUE, minute: 16 * H + 45 });
     expect(steps.map((s) => s.steps)).toEqual(steps.map((_, i) => i + 1));
-    expect(steps).toHaveLength(32 + 31);
+    expect(working).toHaveLength(32 + 31);
+    // Outside the window (planner-tracker D-07): every quarter of Monday's evening and the night,
+    // by the clock, up to Tue 23:45.
+    const clock = steps.filter((s) => s.byClock);
+    expect(clock.every((s) => s.start.minute < 9 * H || s.start.minute >= 17 * H)).toBe(true);
+    expect(clock.at(-1)?.start).toEqual({ date: TUE, minute: 23 * H + 45 });
   });
 
   it('predicts exactly what the save does at every step', () => {
@@ -158,10 +179,16 @@ describe('workGestureOutcomes — move', () => {
           QUEUE,
           A.id,
           A.version,
-          { startsOn: step.start.date, startsAtMinute: step.start.minute },
+          {
+            startsOn: step.start.date,
+            startsAtMinute: step.start.minute,
+            ...(step.byClock ? { byClock: true } : {}),
+          },
           ctx(),
         );
         if (Either.isLeft(saved)) throw saved.left;
+        const own = saved.right.writes[0]?.after;
+        expect(own?.kind === 'work' && own.byClock).toBe(step.byClock);
         expect(saved.right.writes.slice(1).map((w) => w.after?.startsOn)).toEqual(
           step.shifted.map((w) => w.after?.startsOn),
         );
@@ -275,8 +302,10 @@ describe('workGestureOutcomes — end (right-edge resize)', () => {
 });
 
 /**
- * ADR-0003 / T10 budget: a 4-week table in ≤ 150 ms locally. Run alone, this chain takes about
- * 35 ms (move) and 70 ms (resize) on a laptop. `pnpm test` runs every workspace in parallel, which
+ * ADR-0003 / T10 budget: a 4-week table in ≤ 150 ms locally. Since planner-tracker D-07 an
+ * ordinary move steps through every hour of every open day (685 positions instead of 166), and
+ * run alone this chain takes about 145 ms (move) on a laptop, after memoising the date arithmetic
+ * and the daily share; the resize steps are unchanged. `pnpm test` runs every workspace in parallel, which
  * can slow it several times over, so the suite checks the budget with that headroom; set
  * `GESTURE_BUDGET_MS=150` to check the bare budget when running this file alone.
  */
@@ -304,7 +333,7 @@ describe('workGestureOutcomes — budget (ADR-0003: ≤ 150 ms for a 4-week tabl
         });
       const steps = compute();
       expect(steps.length).toBeGreaterThan(150);
-      expect(steps.length).toBeLessThanOrEqual(200);
+      expect(steps.length).toBeLessThanOrEqual(kind === 'move' ? 700 : 200);
       // The best of five warm runs: the cost of the computation, not of a busy test machine.
       const runs = [0, 1, 2, 3, 4].map(() => {
         const started = performance.now();

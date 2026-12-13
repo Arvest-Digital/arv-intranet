@@ -266,7 +266,15 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
     const starts = table.positions.map((p) => p.startsAt);
     expect(starts.every((s) => s.minute % 15 === 0)).toBe(true);
     expect(at(table, 1).startsAt).toEqual({ date: TUE, minute: 9 * H + 15 });
-    expect(at(table, -1).startsAt).toEqual({ date: MON, minute: 18 * H - 15 });
+    // The step before is in the night, outside the window: B turns by the clock there
+    // (planner-tracker D-07). Inside the window the last earlier start is Mon 17:45.
+    expect(at(table, -1)).toMatchObject({
+      startsAt: { date: TUE, minute: 9 * H - 15 },
+      byClock: true,
+    });
+    expect(at(table, 1).byClock).toBeUndefined();
+    const ordinary = table.positions.filter((p) => p.byClock !== true && p.steps < 0);
+    expect(ordinary.at(-1)?.startsAt).toEqual({ date: MON, minute: 18 * H - 15 });
     const end = await tableOf(s.b, s.planner, { kind: 'end', scale: 'quarter', from: TUE });
     // B ends at the day's end: on a one-day window its edge only goes back, a quarter at a time.
     expect(end.positions.map((p) => p.estimateMinutes)).toEqual(
@@ -317,7 +325,10 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
         // The request, its reads and the table; T10's budget for the table alone is 150 ms
         // (checked on the domain function), this leaves room for the reads under load.
         expect(ms, `${kind}/${scale}`).toBeLessThan(1000);
-        expect(table.positions.length).toBeLessThanOrEqual(200);
+        // An hour-step move lists every hour of every open day (planner-tracker D-07).
+        expect(table.positions.length).toBeLessThanOrEqual(
+          kind === 'move' && scale === 'day' ? 700 : 200,
+        );
       }
     }
     console.info('gesture table positions', sizes, 'request ms', timings);

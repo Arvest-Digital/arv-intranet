@@ -2,6 +2,7 @@ import { type EmployeeId, type ProjectId, Today } from '@arv/kernel';
 import { Effect } from 'effect';
 import type { IsoDate } from '../../domain/allocation';
 import { createWorkAllocation } from '../../domain/effort-allocation';
+import { byClockByEstimate } from '../../domain/work-calendar';
 import {
   failuresSeenBy,
   requireAllocationWriter,
@@ -30,8 +31,8 @@ export interface AllocationCreateInput {
   readonly title: string | null;
   /**
    * Laid out by the clock (overtime D-01, D-09): in clock time from its start, past 24:00 on from
-   * 00:00 of the next open day. Left out = by the clock (D-07); `false` = ordinary
-   * work over the working window.
+   * 00:00 of the next open day; `false` = ordinary work over the working window. Left out = by
+   * the estimate (planner-tracker D-06): by the clock when it fits the person's usual window.
    */
   readonly byClock?: boolean;
   /** The user saw what a create touching days before today moves, and confirms it (AC-06). */
@@ -68,6 +69,7 @@ export const createAllocation = (input: AllocationCreateInput) =>
       Effect.gen(function* () {
         const project = yield* loadProject(input.projectId);
         const queue = yield* loadQueue(input.employeeId, today, [input.startsOn], [project]);
+        const ctx = queue.context();
         const update = yield* createWorkAllocation(
           queue.work,
           {
@@ -77,9 +79,9 @@ export const createAllocation = (input: AllocationCreateInput) =>
             startsAtMinute: input.startsAtMinute,
             estimateMinutes: input.estimateMinutes,
             title: input.title,
-            byClock: input.byClock ?? true,
+            byClock: input.byClock ?? byClockByEstimate(input.estimateMinutes, ctx.calendar),
           },
-          queue.context(),
+          ctx,
         );
         yield* requirePastConfirmation(update, input.confirmPast);
         yield* storeNewWrites(queue, update.writes, actor);

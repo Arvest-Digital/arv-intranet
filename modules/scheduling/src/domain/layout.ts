@@ -16,10 +16,9 @@ import {
  *
  * By the clock (overtime BRIEF D-01–D-03, D-07–D-09, defaults): an allocation laid out by the
  * clock (`byClock`) runs in clock time from its start, ignoring the working window, on any day but
- * leave (`isOpenByClock`): past 24:00 it goes on from 00:00 of the next open day (D-09). Each day
- * is its own allocation (schedule-effort-allocations D-22, the reflow's cut). A start day that is
- * not open (leave, outside the employment) lays it out like ordinary work from the next working
- * time. One rule covers a booking and a ripple that pushes it into the evening (D-02).
+ * leave (`isOpenByClock`): past 24:00 it goes on from 00:00 of the next open day (D-09). The days
+ * are pieces of one allocation (planner-tracker D-01). A start day that is not open (leave,
+ * outside the employment) lays it out like ordinary work from the next working time. One rule covers a booking and a ripple that pushes it into the evening (D-02).
  */
 
 /** A point in time: a business date and minutes from midnight, 0–1440 (1440 = 24:00). */
