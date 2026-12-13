@@ -62,6 +62,10 @@ export const barAllocation = (bar: AllocationBar): BoardAllocation =>
       ...(bar.pushedMinutes !== undefined && bar.pushedMinutes > 0
         ? { pushedMinutes: bar.pushedMinutes }
         : {}),
+      ...(bar.loggedMinutes !== undefined && bar.loggedMinutes > 0
+        ? { loggedMinutes: bar.loggedMinutes }
+        : {}),
+      ...(bar.timerStartedAt ? { timerStartedAt: bar.timerStartedAt } : {}),
     },
   );
 

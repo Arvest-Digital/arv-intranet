@@ -15,8 +15,10 @@ import {
   type FieldErrors,
   type LayoutPreviewResult,
   moveValues,
+  parseClock,
   type SavedWork,
   type SplitPartsResult,
+  type TimeLogResult,
   workTerms,
 } from '../allocation';
 import { allocationFailure } from '../allocation-action.server';
@@ -78,6 +80,7 @@ const savedWork = ({ allocation, shifted }: AllocationSaveResult): SavedWork | u
  */
 export async function loader({ request, context }: Route.LoaderArgs) {
   const query = new URL(request.url).searchParams;
+  if (query.get('time') === 'log') return timeLog(query, request, context);
   if (query.get('preview') === 'layout') return layoutPreview(query, request, context);
   if (query.get('parts') === 'split') return splitParts(query, request, context);
   const kind = query.get('gesture');
@@ -117,6 +120,83 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 }
 
 const previewAnswer = (body: LayoutPreviewResult) => Response.json(body);
+
+/** With `time=log`: the allocation's logged time for the time dialog (planner-tracker D-09). */
+async function timeLog(
+  query: URLSearchParams,
+  request: Request,
+  context: Route.LoaderArgs['context'],
+) {
+  const allocationId = query.get('allocationId') ?? '';
+  const answer = (body: TimeLogResult) => Response.json(body);
+  if (!UUID.test(allocationId)) return answer({ ok: false, text: ALLOCATION_MESSAGE.gone });
+  const gateway = schedulingGateway(context.cloudflare.env.API, await getSessionToken(request));
+  const result = await gateway.getTimeLog(allocationId);
+  if (result.ok) return answer({ ok: true, log: result.value });
+  if (result.status === 401) throw await refusalResponse(result, request);
+  return answer({ ok: false, text: result.message });
+}
+
+const TIME_INTENTS = new Set([
+  'timer-start',
+  'timer-stop',
+  'log-until-now',
+  'log-time',
+  'time-change',
+  'time-remove',
+]);
+
+/** «2026-11-17» + «14:30» → an instant; null when either does not read (24:00 ends a day). */
+const instantOf = (date: string, time: string) => {
+  const minute = parseClock(time);
+  return isIsoDate(date) && minute !== null && minute <= 1440 ? { date, minute } : null;
+};
+
+/**
+ * One logged time write (planner-tracker D-09) from its form fields; null when a field does not
+ * read. The api checks the rules (end after start, nothing in the future, no shared time).
+ */
+async function timeWrite(
+  gateway: ReturnType<typeof schedulingGateway>,
+  intent: string,
+  form: FormData,
+) {
+  const allocationId = field(form, 'allocationId');
+  const timeEntryId = field(form, 'timeEntryId');
+  const version = Number(field(form, 'version'));
+  const start = instantOf(field(form, 'startsOn'), field(form, 'startsAt'));
+  const endsOn = field(form, 'endsOn');
+  const end = endsOn === '' ? null : instantOf(endsOn, field(form, 'endsAt'));
+  switch (intent) {
+    case 'timer-start':
+      return UUID.test(allocationId) ? gateway.startTimer(allocationId) : null;
+    case 'timer-stop':
+      return UUID.test(allocationId) ? gateway.stopTimer(allocationId) : null;
+    case 'log-until-now': {
+      const minutes = Number(field(form, 'minutes'));
+      return UUID.test(allocationId) && Number.isInteger(minutes) && minutes > 0
+        ? gateway.logTimeUntilNow(allocationId, minutes)
+        : null;
+    }
+    case 'log-time':
+      return UUID.test(allocationId) && start !== null && end !== null
+        ? gateway.logTime(allocationId, { startsAt: start, endsAt: end })
+        : null;
+    case 'time-change':
+      return UUID.test(timeEntryId) &&
+        Number.isInteger(version) &&
+        start !== null &&
+        (endsOn === '' || end !== null)
+        ? gateway.changeTimeEntry(timeEntryId, { version, startsAt: start, endsAt: end })
+        : null;
+    case 'time-remove':
+      return UUID.test(timeEntryId) && Number.isInteger(version)
+        ? gateway.removeTimeEntry(timeEntryId, version)
+        : null;
+    default:
+      return null;
+  }
+}
 
 /**
  * With `parts=split`: the Remove dialog's parts of the split `allocationId` belongs to
@@ -293,6 +373,24 @@ export async function action({ request, context }: Route.ActionArgs) {
       } satisfies AllocationActionResult;
     }
     return refused(result);
+  }
+
+  // Logged time (planner-tracker D-09): each answers the allocation's time log.
+  if (TIME_INTENTS.has(intent)) {
+    const result = await timeWrite(gateway, intent, form);
+    if (result === null) {
+      return data<AllocationActionResult>(
+        { ok: false, kind: 'error', error: 'The time could not be read: check the start and end' },
+        { status: 400 },
+      );
+    }
+    if (result.ok)
+      return { ok: true, intent: 'time', log: result.value } satisfies AllocationActionResult;
+    if (result.status === 401) throw await refusalResponse(result, request);
+    return data<AllocationActionResult>(
+      { ok: false, kind: 'error', error: result.message },
+      { status: result.status },
+    );
   }
 
   const allocationId = field(form, 'allocationId');

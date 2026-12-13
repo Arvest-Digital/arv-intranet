@@ -1090,6 +1090,91 @@ describe('AllocationDialog: quick actions on the booking under now (planner-trac
   });
 });
 
+describe('AllocationDialog: logged time (planner-tracker D-09)', () => {
+  const log = (entries: Array<[number, number | null]>) => ({
+    allocationId: 'a1',
+    loggedMinutes: entries.reduce((sum, [from, to]) => sum + (to === null ? 0 : to - from), 0),
+    runningSince: null,
+    entries: entries.map(([from, to], i) => ({
+      id: `01933b8e-0000-7000-8000-00000000090${i}`,
+      startsAt: { date: TODAY, minute: from },
+      endsAt: to === null ? null : { date: TODAY, minute: to },
+      version: 1,
+    })),
+  });
+
+  it('starts a timer as it opens and says what is logged', async () => {
+    const { forms, onDone } = renderDialog(
+      {
+        mode: 'fact',
+        target: atlasForOlena(),
+        operation: { intent: 'timer-start' },
+        action: 'Start timer',
+      },
+      [{ ok: true, intent: 'time', log: log([[540, 600]]) }],
+    );
+    await waitFor(() =>
+      expect(onDone).toHaveBeenCalledWith(
+        'Start timer: Atlas CRM for Olena Kovalenko has 1h logged.',
+      ),
+    );
+    expect(Object.fromEntries(forms[0]!)).toMatchObject({ intent: 'timer-start' });
+  });
+
+  it('says why nothing was logged', async () => {
+    renderDialog(
+      {
+        mode: 'fact',
+        target: atlasForOlena(),
+        operation: { intent: 'log-until-now', minutes: 30 },
+        action: 'Add 30 minutes',
+      },
+      [{ ok: false, kind: 'error', error: 'This time is already logged on other work' }],
+    );
+    expect(await screen.findByText('This time is already logged on other work')).toBeTruthy();
+  });
+
+  it('lists the logged time, logs a span across midnight and removes one', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ ok: true, log: log([[540, 600]]) })),
+    );
+    const { forms } = renderDialog({ mode: 'time', target: atlasForOlena(), canEdit: true }, [
+      {
+        ok: true,
+        intent: 'time',
+        log: log([
+          [540, 600],
+          [1380, 1440],
+        ]),
+      },
+      { ok: true, intent: 'time', log: log([[1380, 1440]]) },
+    ]);
+    const table = await screen.findByRole('table', { name: 'Logged time' });
+    expect(within(table).getAllByRole('row')).toHaveLength(2);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('From'), '23:00');
+    await user.type(screen.getByLabelText('To'), '01:00');
+    await user.click(screen.getByRole('button', { name: 'Log time' }));
+    await waitFor(() => expect(forms).toHaveLength(1));
+    expect(Object.fromEntries(forms[0]!)).toMatchObject({
+      intent: 'log-time',
+      startsOn: TODAY,
+      startsAt: '23:00',
+      endsAt: '01:00',
+    });
+    expect(forms[0]!.get('endsOn')).not.toBe(TODAY);
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('table', { name: 'Logged time' })).getAllByRole('row'),
+      ).toHaveLength(3),
+    );
+    await user.click(screen.getAllByRole('button', { name: /^Remove / })[0]!);
+    await waitFor(() => expect(forms).toHaveLength(2));
+    expect(Object.fromEntries(forms[1]!)).toMatchObject({ intent: 'time-remove', version: '1' });
+  });
+});
+
 describe('AllocationDialog: unlink and follow (planner-tracker D-05, AC-11)', () => {
   it('unlinks as it opens, at the opened version, and closes with what happened', async () => {
     const target = atlasForOlena();

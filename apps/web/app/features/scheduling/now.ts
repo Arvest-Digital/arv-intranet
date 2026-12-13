@@ -66,3 +66,26 @@ export const doneNowEstimate = (elapsed: number): number =>
 export function nowStart(now: Instant): Instant {
   return advance({ date: now.date, minute: 0 }, Math.round(now.minute / QUARTER) * QUARTER);
 }
+
+/** What a booking has logged (planner-tracker D-09): closed minutes and a running timer. */
+type Logged = {
+  readonly loggedMinutes?: number | undefined;
+  readonly timerStartedAt?: Instant | undefined;
+};
+
+/** Whether the booking has any logged time: the quick actions then log fact (D-09). */
+export const hasFact = (logged: Logged): boolean =>
+  (logged.loggedMinutes ?? 0) > 0 || logged.timerStartedAt !== undefined;
+
+/**
+ * The logged minutes now: the closed ones plus the running timer's time up to `now` (whole
+ * minutes; nothing for a timer when `now` is not known yet).
+ */
+export function loggedNow(logged: Logged, now: Instant | null): number {
+  const closed = logged.loggedMinutes ?? 0;
+  const since = logged.timerStartedAt;
+  if (since === undefined || now === null) return closed;
+  const running =
+    (Date.parse(now.date) - Date.parse(since.date)) / 60_000 + now.minute - since.minute;
+  return closed + Math.max(0, Math.floor(running));
+}

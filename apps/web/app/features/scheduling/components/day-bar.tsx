@@ -1,5 +1,5 @@
 import type { AllocationBar, DayViewPersonRow, LeaveBar } from '@arv/contracts/scheduling';
-import { CalendarXIcon, ClockIcon, PlaneIcon } from 'lucide-react';
+import { CalendarXIcon, ClockIcon, PlaneIcon, TimerIcon } from 'lucide-react';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { hours, lastWorkDay, mondayOf } from '../board';
 import { dayRangeName } from '../day-view';
@@ -96,6 +96,10 @@ export function DayWorkBar({
       ) : null}
       {bar.byClock === true ? (
         <ClockIcon aria-hidden="true" data-mark="by-clock" className="relative size-3 shrink-0" />
+      ) : null}
+      {bar.timerStartedAt ? (
+        // A timer runs on it (planner-tracker D-09).
+        <TimerIcon aria-hidden="true" data-mark="timer" className="relative size-3 shrink-0" />
       ) : null}
       {/* Spaces keep the words apart in the text (WCAG 2.5.3); a flex row hides them. */}
       <span className="relative truncate">{barName(bar)}</span>{' '}

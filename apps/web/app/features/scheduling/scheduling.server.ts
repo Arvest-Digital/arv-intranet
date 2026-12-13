@@ -11,6 +11,7 @@ import {
   type AllocationTermsChange,
   AllocationTermsRemovalQuery,
   BoardByPerson,
+  type ChangeTimeEntryBody,
   DayViewByPerson,
   FreeList,
   type GestureScale,
@@ -21,9 +22,11 @@ import {
   LayoutPreview,
   type LeaveBooking,
   type ListedSplitPart,
+  type LogTimeBody,
   MyDayViewByPerson,
   MyScheduleByPerson,
   MyTimelineByPerson,
+  TimeLog,
   TimelineByPerson,
 } from '@arv/contracts/scheduling';
 import { PAGE_LIMIT_MAX } from '@arv/contracts/shared';
@@ -47,6 +50,7 @@ const decodeSplitParts = Schema.decodeUnknownSync(AllocationSplitParts);
 const encodeRemovalQuery = Schema.encodeSync(AllocationTermsRemovalQuery);
 const decodeGestureSteps = Schema.decodeUnknownSync(GestureStepTable);
 const decodeLayoutPreview = Schema.decodeUnknownSync(LayoutPreview);
+const decodeTimeLog = Schema.decodeUnknownSync(TimeLog);
 
 const decodeHistoryPage = Schema.decodeUnknownSync(AllocationHistoryPage);
 const decodeImportStatus = Schema.decodeUnknownSync(ImportStatus);
@@ -258,6 +262,77 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
       });
       if (!res.ok) return failure(res, 'Could not work out where the allocation would end');
       return { ok: true, value: decodeLayoutPreview(await res.json()) };
+    },
+
+    // ─── Logged time (planner-tracker D-09) ───────────────────────────────────────────────────
+
+    /** The allocation's logged time: its entries, closed minutes and running timer. */
+    async getTimeLog(allocationId: string): Promise<ApiResult<TimeLog>> {
+      const res = await scheduling.scheduling.allocations[':allocationId']['time-entries'].$get({
+        param: { allocationId },
+      });
+      if (!res.ok) return failure(res, 'Could not read the logged time');
+      return { ok: true, value: decodeTimeLog(await res.json()) };
+    },
+
+    /** Logs a span of clock time on the allocation. */
+    async logTime(allocationId: string, body: LogTimeBody): Promise<ApiResult<TimeLog>> {
+      const res = await scheduling.scheduling.allocations[':allocationId']['time-entries'].$post({
+        param: { allocationId },
+        json: body,
+      });
+      if (!res.ok) return failure(res, 'Could not log the time');
+      return { ok: true, value: decodeTimeLog(await res.json()) };
+    },
+
+    /** «+30m / +1h» once time is logged: `minutes` ending now (D-08, D-09). */
+    async logTimeUntilNow(allocationId: string, minutes: number): Promise<ApiResult<TimeLog>> {
+      const res = await scheduling.scheduling.allocations[':allocationId']['time-entries'][
+        'until-now'
+      ].$post({ param: { allocationId }, json: { minutes } });
+      if (!res.ok) return failure(res, 'Could not log the time');
+      return { ok: true, value: decodeTimeLog(await res.json()) };
+    },
+
+    /** Starts a timer on the allocation at now; the person's running one stops there. */
+    async startTimer(allocationId: string): Promise<ApiResult<TimeLog>> {
+      const res = await scheduling.scheduling.allocations[':allocationId'].timer.start.$post({
+        param: { allocationId },
+      });
+      if (!res.ok) return failure(res, 'Could not start the timer');
+      return { ok: true, value: decodeTimeLog(await res.json()) };
+    },
+
+    /** Stops the timer running on the allocation at now. */
+    async stopTimer(allocationId: string): Promise<ApiResult<TimeLog>> {
+      const res = await scheduling.scheduling.allocations[':allocationId'].timer.stop.$post({
+        param: { allocationId },
+      });
+      if (!res.ok) return failure(res, 'Could not stop the timer');
+      return { ok: true, value: decodeTimeLog(await res.json()) };
+    },
+
+    /** Changes a logged span at the version shown. */
+    async changeTimeEntry(
+      timeEntryId: string,
+      body: ChangeTimeEntryBody,
+    ): Promise<ApiResult<TimeLog>> {
+      const res = await scheduling.scheduling['time-entries'][':timeEntryId'].$patch({
+        param: { timeEntryId },
+        json: body,
+      });
+      if (!res.ok) return failure(res, 'Could not change the logged time');
+      return { ok: true, value: decodeTimeLog(await res.json()) };
+    },
+
+    /** Removes a logged span at the version shown. */
+    async removeTimeEntry(timeEntryId: string, version: number): Promise<ApiResult<TimeLog>> {
+      const res = await scheduling.scheduling['time-entries'][':timeEntryId'].$delete({
+        param: { timeEntryId },
+        query: { version: String(version) },
+      });
+      if (!res.ok) return failure(res, 'Could not remove the logged time');
+      return { ok: true, value: decodeTimeLog(await res.json()) };
     },
 
     /**

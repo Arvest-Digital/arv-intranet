@@ -829,6 +829,63 @@ describe('split parts and removing them all (schedule-effort-allocations D-21, A
   });
 });
 
+describe('allocation action: logged time (planner-tracker D-09)', () => {
+  const log = { allocationId: ALLOCATION, loggedMinutes: 90, runningSince: null, entries: [] };
+
+  it('starts a timer, logs until now and logs a span, each answering the time log', async () => {
+    const api = fakeApi(() => json(log));
+    expect(await submit(api, { intent: 'timer-start', allocationId: ALLOCATION })).toEqual({
+      ok: true,
+      intent: 'time',
+      log,
+    });
+    expect(new URL(api.requests[0]!.url).pathname).toBe(
+      `/scheduling/allocations/${ALLOCATION}/timer/start`,
+    );
+    await submit(api, { intent: 'log-until-now', allocationId: ALLOCATION, minutes: '30' });
+    expect(await api.requests[1]!.json()).toEqual({ minutes: 30 });
+    await submit(api, {
+      intent: 'log-time',
+      allocationId: ALLOCATION,
+      startsOn: '2026-11-17',
+      startsAt: '23:00',
+      endsOn: '2026-11-18',
+      endsAt: '01:00',
+    });
+    expect(await api.requests[2]!.json()).toEqual({
+      startsAt: { date: '2026-11-17', minute: 1380 },
+      endsAt: { date: '2026-11-18', minute: 60 },
+    });
+  });
+
+  it('refuses a span it cannot read, and says the api’s reason', async () => {
+    const api = fakeApi(() =>
+      apiError(
+        'ValidationError',
+        'scheduling.invalid_time_entry',
+        'This time is already logged on other work',
+        400,
+      ),
+    );
+    expect(
+      body(await submit(api, { intent: 'log-time', allocationId: ALLOCATION, startsOn: 'x' })),
+    ).toMatchObject({ ok: false, kind: 'error' });
+    expect(api.requests).toHaveLength(0);
+    expect(
+      body(
+        await submit(api, {
+          intent: 'log-time',
+          allocationId: ALLOCATION,
+          startsOn: '2026-11-17',
+          startsAt: '10:00',
+          endsOn: '2026-11-17',
+          endsAt: '11:00',
+        }),
+      ),
+    ).toEqual({ ok: false, kind: 'error', error: 'This time is already logged on other work' });
+  });
+});
+
 describe('allocation action: gesture drop (AC-09, AC-10, AC-06, AC-17)', () => {
   const drop = {
     intent: 'gesture',

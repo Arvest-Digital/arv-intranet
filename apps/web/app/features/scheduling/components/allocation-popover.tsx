@@ -8,8 +8,11 @@ import {
   Link2OffIcon,
   MoveRightIcon,
   PencilIcon,
+  PlayIcon,
   PlusIcon,
   ScissorsIcon,
+  SquareIcon,
+  TimerIcon,
   Trash2Icon,
   TriangleAlertIcon,
   XIcon,
@@ -43,14 +46,17 @@ import {
   doneNowEstimate,
   elapsedMinutes,
   elapsedText,
+  hasFact,
   type Instant,
   isUnderNow,
+  loggedNow,
   nowStart,
 } from '../now';
 import type { AllocationDialogState } from './allocation-dialog';
 import { TypeChip } from './board-cell';
 import type { HistoryTarget } from './history-panel';
 import { useNow } from './now';
+import type { FactOperation } from './time-dialog';
 
 /**
  * What the board offers on an allocation: set by the board route (absent in tests that render the
@@ -310,6 +316,9 @@ export function AllocationPopover({
             onEstimate={(estimateMinutes, action) =>
               editing.open({ mode: 'estimate', target, estimateMinutes, action })
             }
+            onFact={(operation, action) =>
+              editing.open({ mode: 'fact', target, operation, action })
+            }
             onSwitch={(employee, at) =>
               editing.open({
                 mode: 'create',
@@ -319,6 +328,17 @@ export function AllocationPopover({
                 startsAtMinute: at.minute,
               })
             }
+          />
+        ) : null}
+        {effort ? (
+          <LoggedTime
+            effort={effort}
+            now={now}
+            mayChange={mayChange}
+            onFact={(operation, action) =>
+              editing.open({ mode: 'fact', target, operation, action })
+            }
+            onOpen={() => editing.open({ mode: 'time', target, canEdit: mayChange })}
           />
         ) : null}
         {over ? (
@@ -430,6 +450,7 @@ function NowActions({
   mayChange,
   employeeId,
   onEstimate,
+  onFact,
   onSwitch,
 }: {
   allocation: BoardAllocation;
@@ -438,6 +459,7 @@ function NowActions({
   mayChange: boolean;
   employeeId: string | undefined;
   onEstimate: (estimateMinutes: number, action: string) => void;
+  onFact: (operation: FactOperation, action: string) => void;
   onSwitch: (employeeId: string, at: Instant) => void;
 }) {
   const span = {
@@ -445,22 +467,35 @@ function NowActions({
     endsAt: { date: effort.endsOn, minute: effort.endsAtMinute },
   };
   if (!isUnderNow(span, now)) return null;
+  // Once time is logged the actions log fact and leave the plan alone (D-09); until then they
+  // change the plan (D-08).
+  const fact = hasFact(effort);
+  const running = effort.timerStartedAt !== undefined;
   const elapsed = elapsedOf(allocation, effort, now);
   const done = doneNowEstimate(elapsed);
+  const add = (minutes: number, action: string) =>
+    fact
+      ? onFact({ intent: 'log-until-now', minutes }, action)
+      : onEstimate(effort.estimateMinutes + minutes, action);
   return (
     <div data-now-actions="" className="mt-3 flex flex-col gap-2 border-t border-border pt-3">
       <p className="flex items-center gap-2 text-[13px] leading-5">
         <span aria-hidden="true" className="h-3 w-0.5 shrink-0 rounded-full bg-primary" />
         <span>
-          Now: <span className="num">{elapsedText(elapsed, effort.estimateMinutes)}</span>
+          {fact ? 'Logged' : 'Now'}:{' '}
+          <span className="num">
+            {elapsedText(fact ? loggedNow(effort, now) : elapsed, effort.estimateMinutes)}
+          </span>
         </span>
       </p>
       {mayChange ? (
         <div className="flex flex-wrap gap-1">
           <PopoverClose
             render={<Button variant="outline" size="xs" />}
-            disabled={done === effort.estimateMinutes}
-            onClick={() => onEstimate(done, 'Done now')}
+            disabled={fact ? !running : done === effort.estimateMinutes}
+            onClick={() =>
+              fact ? onFact({ intent: 'timer-stop' }, 'Done now') : onEstimate(done, 'Done now')
+            }
           >
             <CheckIcon aria-hidden="true" />
             Done now
@@ -468,14 +503,14 @@ function NowActions({
           <PopoverClose
             render={<Button variant="outline" size="xs" className="num" />}
             aria-label="Add 30 minutes"
-            onClick={() => onEstimate(effort.estimateMinutes + 30, 'Add 30 minutes')}
+            onClick={() => add(30, 'Add 30 minutes')}
           >
             +30m
           </PopoverClose>
           <PopoverClose
             render={<Button variant="outline" size="xs" className="num" />}
             aria-label="Add 1 hour"
-            onClick={() => onEstimate(effort.estimateMinutes + 60, 'Add 1 hour')}
+            onClick={() => add(60, 'Add 1 hour')}
           >
             +1h
           </PopoverClose>
@@ -490,6 +525,77 @@ function NowActions({
           ) : null}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Logged time (planner-tracker D-09): «Logged 1h 40m of 3h estimated» when any is logged, a running
+ * timer's start, and the timer and the log. The plan stays the baseline.
+ */
+function LoggedTime({
+  effort,
+  now,
+  mayChange,
+  onFact,
+  onOpen,
+}: {
+  effort: ReturnType<typeof effortOf>;
+  now: Instant | null;
+  mayChange: boolean;
+  onFact: (operation: FactOperation, action: string) => void;
+  onOpen: () => void;
+}) {
+  const running = effort.timerStartedAt;
+  const fact = hasFact(effort);
+  if (!fact && !mayChange) return null;
+  return (
+    <div data-logged-time="" className="mt-3 flex flex-col gap-2">
+      {fact ? (
+        <p className="flex items-center gap-2 text-[13px] leading-5">
+          <TimerIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+          <span>
+            Logged{' '}
+            <span className="num">
+              {elapsedText(loggedNow(effort, now), effort.estimateMinutes)}
+            </span>{' '}
+            estimated
+            {running ? (
+              <>
+                {' · timer since '}
+                <span className="num">{clockText(running.minute)}</span>
+              </>
+            ) : null}
+          </span>
+        </p>
+      ) : null}
+      <div className="flex flex-wrap gap-1">
+        {mayChange ? (
+          running ? (
+            <PopoverClose
+              render={<Button variant="outline" size="xs" />}
+              onClick={() => onFact({ intent: 'timer-stop' }, 'Stop timer')}
+            >
+              <SquareIcon aria-hidden="true" />
+              Stop timer
+            </PopoverClose>
+          ) : (
+            <PopoverClose
+              render={<Button variant="outline" size="xs" />}
+              onClick={() => onFact({ intent: 'timer-start' }, 'Start timer')}
+            >
+              <PlayIcon aria-hidden="true" />
+              Start timer
+            </PopoverClose>
+          )
+        ) : null}
+        <PopoverClose
+          render={<Button variant="ghost" size="xs" aria-haspopup="dialog" />}
+          onClick={onOpen}
+        >
+          Logged time…
+        </PopoverClose>
+      </div>
     </div>
   );
 }

@@ -6,6 +6,7 @@ import {
   ClockIcon,
   Layers2Icon,
   PlaneIcon,
+  TimerIcon,
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
@@ -203,6 +204,12 @@ export function TimelineBlockView({
       <span data-block-hours className="num relative shrink-0 @max-[5rem]:hidden">
         {hours}
       </span>
+      {source.kind === 'work' && source.bar.timerStartedAt ? (
+        <span data-mark="timer" className="relative inline-flex shrink-0">
+          <TimerIcon aria-hidden="true" className="size-3.5" />
+          <span className="sr-only">Timer running</span>
+        </span>
+      ) : null}
       {byClock ? (
         <span data-mark="by-clock" className="relative inline-flex shrink-0">
           <ClockIcon aria-hidden="true" className="size-3.5" />

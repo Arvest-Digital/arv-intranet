@@ -4,6 +4,7 @@ import type {
   AllocationSpan,
   AllocationTermsRule,
   BoardAllocation,
+  TimeLog,
 } from '@arv/contracts/scheduling';
 import { addDays, dayMonth, isIsoDate, weekdayIndex, weekdayShort } from './board';
 
@@ -207,8 +208,15 @@ export type AllocationActionResult =
       readonly changedAt: string;
       readonly current: AllocationValues;
     }
+  /** A logged time write (planner-tracker D-09): the allocation's time log after it. */
+  | { readonly ok: true; readonly intent: 'time'; readonly log: TimeLog }
   /** The project is closed (AC-11), the permission is missing (AC-12), it is gone, … */
   | { readonly ok: false; readonly kind: 'error'; readonly error: string };
+
+/** What the allocation route answers the time dialog's read (planner-tracker D-09). */
+export type TimeLogResult =
+  | { readonly ok: true; readonly log: TimeLog }
+  | { readonly ok: false; readonly text: string };
 
 /** The longest title (AC-16). */
 export const TITLE_MAX = 200;
@@ -568,6 +576,10 @@ export type WorkEffort = SpanValues & {
   readonly follows?: true;
   /** Clock minutes the queue pushed it past its anchor (planner-tracker D-04); absent = none. */
   readonly pushedMinutes?: number;
+  /** Minutes of closed logged time (planner-tracker D-09); absent = none. */
+  readonly loggedMinutes?: number;
+  /** When its running timer started (planner-tracker D-09); absent = no timer runs. */
+  readonly timerStartedAt?: { readonly date: string; readonly minute: number };
 };
 
 type WithEffort = BoardAllocation & { readonly effort: WorkEffort };

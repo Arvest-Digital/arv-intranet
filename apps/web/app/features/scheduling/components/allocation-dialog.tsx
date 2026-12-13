@@ -70,6 +70,7 @@ import {
 } from '../allocation';
 import { allocationName, dayMonth, type FilterOption, isIsoDate, TYPE_LABEL } from '../board';
 import { Avatar } from './board-grid';
+import { FactBody, type FactOperation, TimeBody } from './time-dialog';
 
 /** Where the dialog's fetcher posts (ADR-0002: edits are route actions). */
 export const ALLOCATION_ACTION = PATHS.allocations;
@@ -110,7 +111,16 @@ export type AllocationDialogState =
       readonly target: AllocationTarget;
       readonly estimateMinutes: number;
       readonly action: string;
-    };
+    }
+  /** A quick fact action (planner-tracker D-09): start / stop a timer, «+30m / +1h» ending now. */
+  | {
+      readonly mode: 'fact';
+      readonly target: AllocationTarget;
+      readonly operation: FactOperation;
+      readonly action: string;
+    }
+  /** The allocation's logged time (planner-tracker D-09); editors add and remove spans. */
+  | { readonly mode: 'time'; readonly target: AllocationTarget; readonly canEdit: boolean };
 
 const PROJECT_GROUPS = ['client', 'internal', 'bench', 'training'] as const;
 
@@ -172,6 +182,15 @@ export function AllocationDialog({
           <RemoveBody target={state.target} projects={projects} today={today} onDone={done} />
         ) : state?.mode === 'link' ? (
           <LinkBody target={state.target} follows={state.follows} onDone={done} />
+        ) : state?.mode === 'fact' ? (
+          <FactBody
+            target={state.target}
+            operation={state.operation}
+            action={state.action}
+            onDone={done}
+          />
+        ) : state?.mode === 'time' ? (
+          <TimeBody target={state.target} canEdit={state.canEdit} today={today} />
         ) : state?.mode === 'estimate' ? (
           <QuickEstimateBody
             target={state.target}
