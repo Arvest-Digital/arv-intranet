@@ -1,14 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { groupByProject } from './board';
 import {
+  clockDayScale,
   dayCellView,
   dayPosition,
+  dayShareOf,
+  gridDayScale,
   halfHours,
   hourOverflowShare,
   hourPlace,
+  minuteAtShare,
+  offHoursBackground,
   projectDayTotals,
   selectionTerms,
-  workingHoursScale,
+  USUAL_DAY_SCALE,
 } from './day-view';
 import { DAYS, dayCell, weekDayView } from './test-data';
 
@@ -80,7 +85,7 @@ describe('projectDayTotals (AC-01b; schedule-effort-allocations T19)', () => {
   });
 });
 
-// schedule-effort-allocations T17: bars at hour precision in day cells of working hours.
+// schedule-effort-allocations T17: bars at hour precision in day columns.
 
 /**
  * Mon 16 – Sun 22 Nov: Mon–Fri 8 h from 09:00, the weekend off. The api sends each day's window,
@@ -96,62 +101,60 @@ const row = (start: number | null = 540) => ({
 });
 const at = (date: string, minute: number) => ({ date, minute });
 
+// Planner-tracker D-07: every day column is 00:00–24:00 on one scale for the grid. With the window
+// 09:00–18:00 at 60 % of a column, the 15 other hours share 40 %: 09:00 lies at 0.24, 18:00 at 0.84.
+const NINE = 0.24;
+const EIGHTEEN = 0.84;
+
+describe('gridDayScale (planner-tracker D-07)', () => {
+  it('spans the earliest start and the latest window end of every row, else 09:00–18:00', () => {
+    expect(gridDayScale([row()])).toEqual({ windowStart: 540, windowEnd: 1080 });
+    // 08:00–17:00 and 10:00–19:00 rows: one grid window 08:00–19:00.
+    expect(gridDayScale([row(480), row(600)])).toEqual({ windowStart: 480, windowEnd: 1140 });
+    expect(gridDayScale([row(null)])).toEqual(USUAL_DAY_SCALE);
+    expect(gridDayScale([])).toEqual(USUAL_DAY_SCALE);
+  });
+
+  it('gives the window 60 % of a column and the other hours the rest, in proportion', () => {
+    const scale = USUAL_DAY_SCALE;
+    expect(dayShareOf(scale, 0)).toBe(0);
+    expect(dayShareOf(scale, 540)).toBeCloseTo(NINE);
+    expect(dayShareOf(scale, 840)).toBeCloseTo(NINE + 0.6 * (5 / 9));
+    expect(dayShareOf(scale, 1080)).toBeCloseTo(EIGHTEEN);
+    expect(dayShareOf(scale, 1200)).toBeCloseTo(EIGHTEEN + 0.4 * (120 / 900));
+    expect(dayShareOf(scale, 1440)).toBeCloseTo(1);
+    for (const minute of [0, 90, 540, 600, 1079, 1080, 1300, 1440]) {
+      expect(minuteAtShare(scale, dayShareOf(scale, minute))).toBeCloseTo(minute);
+    }
+  });
+
+  it('shades the hours outside the window', () => {
+    expect(offHoursBackground(USUAL_DAY_SCALE)).toContain('24.00%');
+    expect(offHoursBackground(USUAL_DAY_SCALE)).toContain('84.00%');
+  });
+});
+
 describe('dayPosition', () => {
-  it('draws a day cell as the working window: 14:00 of an 09:00–18:00 day is 5/9 in (AC-09)', () => {
-    const position = dayPosition(WEEK, row());
-    expect(position(at('2026-11-16', 540))).toBe(0);
-    expect(position(at('2026-11-17', 840))).toBe(1 + 5 / 9);
-    // The reserve hour is inside the cell: 17:00 is 8/9 in, 18:00 its right edge.
-    expect(position(at('2026-11-17', 1020))).toBe(1 + 8 / 9);
-    expect(position(at('2026-11-17', 1080))).toBe(2);
-    // Before and after the working hours: the cell's edges.
-    expect(position(at('2026-11-18', 0))).toBe(2);
-    expect(position(at('2026-11-18', 1440))).toBe(3);
+  const position = dayPosition(WEEK, USUAL_DAY_SCALE);
+
+  it('lays every day out 00:00–24:00 on the grid’s one scale (planner-tracker D-07, AC-16)', () => {
+    expect(position(at('2026-11-16', 540))).toBeCloseTo(NINE);
+    expect(position(at('2026-11-17', 1080))).toBeCloseTo(1 + EIGHTEEN);
+    // Midnight is the column edge: Monday 24:00 = Tuesday 00:00.
+    expect(position(at('2026-11-16', 1440))).toBe(1);
+    expect(position(at('2026-11-17', 0))).toBe(1);
+    // A day without working hours (Saturday) is on the same scale.
+    expect(position(at('2026-11-21', 540))).toBeCloseTo(5 + NINE);
   });
 
-  it('follows the person’s own start, and spreads a day without working hours over its cell', () => {
-    expect(dayPosition(WEEK, row(480))(at('2026-11-16', 750))).toBe(0.5);
-    // Saturday has no working hours: the whole day.
-    expect(dayPosition(WEEK, row())(at('2026-11-21', 720))).toBe(5.5);
-    // An incomplete record has no start: whole days too.
-    expect(dayPosition(WEEK, row(null))(at('2026-11-16', 720))).toBe(0.5);
+  it('places 12:00 alike in every row: the scale is the grid’s, not the person’s (AC-16)', () => {
+    const grid = gridDayScale([row(540), row(600)]);
+    const noon = dayPosition(WEEK, grid)(at('2026-11-16', 720));
+    expect(noon).toBeGreaterThan(dayShareOf(grid, 540));
+    expect(noon).toBeLessThan(dayShareOf(grid, 1140));
   });
 
-  it('widens a day cell to work booked by the clock there (overtime D-01)', () => {
-    // Mon: A 09:00–18:00 and O 18:00–21:00 by the clock; the cell spans 09:00–21:00.
-    const piece = (startMinute: number, endMinute: number) => ({
-      date: '2026-11-16',
-      startMinute,
-      endMinute,
-      needsAttention: null,
-    });
-    const bars = (byClock: boolean) => [
-      { allocations: [{ byClock, pieces: [piece(1080, 1260)] }] },
-    ];
-    const widened = { ...row(), projects: bars(true) } as unknown as Parameters<
-      typeof dayPosition
-    >[1];
-    const position = dayPosition(WEEK, widened);
-    expect(position(at('2026-11-16', 1080))).toBe(0.75);
-    expect(position(at('2026-11-16', 1260))).toBe(1);
-    // Tuesday keeps its window; ordinary bars never widen a cell.
-    expect(position(at('2026-11-17', 840))).toBe(1 + 5 / 9);
-    const plain = { ...row(), projects: bars(false) } as unknown as Parameters<
-      typeof dayPosition
-    >[1];
-    expect(dayPosition(WEEK, plain)(at('2026-11-16', 1080))).toBe(1);
-    // The pointer reads the same widened cell.
-    const scale = workingHoursScale({
-      days: WEEK,
-      weeks: 1,
-      row: widened,
-      columns: () => ({ left: 0, width: 100 }),
-    });
-    expect(scale.at(75)).toEqual({ date: '2026-11-16', minute: 1080 });
-  });
-
-  it('draws one by-clock booking over midnight across both day cells (planner-tracker D-01, AC-01)', () => {
-    // Mon 22:00 + 3h by the clock: pieces Mon 22:00–24:00 and Tue 00:00–01:00, one allocation.
+  it('draws one by-clock booking over midnight across both day columns (planner-tracker D-01)', () => {
     const piece = (date: string, startMinute: number, endMinute: number) => ({
       date,
       startMinute,
@@ -164,42 +167,19 @@ describe('dayPosition', () => {
       endsAt: at('2026-11-17', 60),
       pieces: [piece('2026-11-16', 1320, 1440), piece('2026-11-17', 0, 60)],
     };
-    const booked = { ...row(), projects: [{ allocations: [bar] }] } as unknown as Parameters<
-      typeof dayPosition
-    >[1];
-    const position = dayPosition(WEEK, booked);
-    // Monday widens to 09:00–24:00, Tuesday to 00:00–18:00: each piece fills its part of its cell.
-    expect(position(at('2026-11-16', 1320))).toBeCloseTo(13 / 15);
-    expect(position(at('2026-11-16', 1440))).toBe(1);
-    expect(position(at('2026-11-17', 0))).toBe(1);
-    expect(position(at('2026-11-17', 60))).toBeCloseTo(1 + 1 / 18);
     const place = hourPlace(position, bar);
-    expect(place?.start).toBeCloseTo(13 / 15);
-    expect((place?.start ?? 0) + (place?.span ?? 0)).toBeCloseTo(1 + 1 / 18);
-    // A gesture draws the same span the same way on a row without it (cells widened to its clock time).
-    const scale = workingHoursScale({
-      days: WEEK,
-      weeks: 1,
-      row: row(),
-      columns: () => ({ left: 0, width: 100 }),
-    });
-    const extent = scale.extent(bar);
-    expect(extent?.left).toBeCloseTo((13 / 15) * 100);
-    expect(extent?.right).toBeCloseTo(100 + 100 / 18);
+    expect(place?.start).toBeCloseTo(EIGHTEEN + 0.4 * (240 / 900));
+    expect((place?.start ?? 0) + (place?.span ?? 0)).toBeCloseTo(1 + 0.4 * (60 / 900));
   });
 
   it('clips to the window', () => {
-    const position = dayPosition(WEEK, row());
     expect(position(at('2026-11-10', 540))).toBe(0);
     expect(position(at('2026-11-30', 540))).toBe(7);
     const after = { startsAt: at('2026-11-30', 540), endsAt: at('2026-12-01', 600) };
     expect(hourPlace(position, after)).toBeNull();
-    const inside = { startsAt: at('2026-11-16', 540), endsAt: at('2026-11-17', 840) };
-    expect(hourPlace(position, inside)).toEqual({ start: 0, span: 1 + 5 / 9 });
   });
 
   it('outlines the part from the first marked piece (AC-08)', () => {
-    const position = dayPosition(WEEK, row());
     const piece = (date: string, needsAttention: boolean | null) => ({
       date,
       startMinute: 540,
@@ -211,62 +191,43 @@ describe('dayPosition', () => {
       endsAt: at('2026-11-17', 1080),
       pieces: [piece('2026-11-16', false), piece('2026-11-17', true)],
     };
-    expect(hourOverflowShare(position, bar)).toEqual({ left: 0.5 });
+    // From Tue 09:00 (1.24) on a bar from 0.24 to 1.84: 1 of 1.6.
+    expect(hourOverflowShare(position, bar)?.left).toBeCloseTo(1 / 1.6);
     const hidden = { ...bar, pieces: bar.pieces.map((p) => ({ ...p, needsAttention: null })) };
     expect(hourOverflowShare(position, hidden)).toBeNull();
   });
 });
 
-describe('workingHoursScale', () => {
+describe('clockDayScale', () => {
   // 100 px per day from x = 0.
-  const scale = workingHoursScale({
+  const scale = clockDayScale({
     days: WEEK,
     weeks: 1,
-    row: row(),
+    scale: USUAL_DAY_SCALE,
     columns: () => ({ left: 0, width: 100 }),
   });
 
-  it('steps by the hour and reads the pointer against the working hours (D-13)', () => {
+  it('steps by the hour and reads every hour of every day on the one scale (D-13, D-07)', () => {
     expect(scale.scale).toBe('day');
     expect([scale.from, scale.weeks]).toEqual(['2026-11-16', 1]);
-    // Half-way through Tuesday is 13:30 of an 09:00–18:00 day.
-    expect(scale.at(150)).toEqual(at('2026-11-17', 810));
-    // The right edge of Monday's cell reads 18:00, the window's end (AC-08).
-    expect(scale.at(99.99)).toEqual(at('2026-11-16', 1080));
-    // Saturday: the whole day.
-    expect(scale.at(550)).toEqual(at('2026-11-21', 720));
+    expect(scale.at(100 + NINE * 100)).toEqual(at('2026-11-17', 540));
+    expect(scale.at(100 + EIGHTEEN * 100)).toEqual(at('2026-11-17', 1080));
+    // The evening is reachable for every bar: Tue 20:00.
+    expect(scale.at(100 + dayShareOf(USUAL_DAY_SCALE, 1200) * 100)).toEqual(at('2026-11-17', 1200));
+    // Saturday reads on the same scale.
+    expect(scale.at(500 + NINE * 100)).toEqual(at('2026-11-21', 540));
   });
 
-  it('reads the pointer left of the window as days before it, at the usual working hours', () => {
-    // Half a column before Monday: the Sunday before, read as 09:00–18:00 → 13:30.
-    expect(scale.at(-50)).toEqual(at('2026-11-15', 810));
-    // A column and a quarter before Monday: three quarters into Saturday, 15:45.
-    expect(scale.at(-125)).toEqual(at('2026-11-14', 945));
+  it('reads the pointer left of the window as days before it', () => {
+    expect(scale.at(-100 + NINE * 100)).toEqual(at('2026-11-15', 540));
   });
 
-  it('draws a span where the grid places it', () => {
-    const span = { startsAt: at('2026-11-16', 540), endsAt: at('2026-11-17', 810) };
-    expect(scale.extent(span)).toEqual({ left: 0, right: 150 });
-  });
-
-  it('draws an aimed by-clock evening inside a day without by-clock work (overtime AC-11)', () => {
-    // O moved to Tue 19:00–22:00; Tue holds no by-clock work, so its cell widens to 09:00–22:00.
-    const evening = {
-      startsAt: at('2026-11-17', 1140),
-      endsAt: at('2026-11-17', 1320),
-      byClock: true,
-    };
-    const extent = scale.extent(evening);
-    expect(extent?.left).toBeCloseTo(100 + (10 / 13) * 100);
-    expect(extent?.right).toBeCloseTo(200);
-    // The same span as ordinary work keeps the window and collapses at its edge.
-    expect(scale.extent({ ...evening, byClock: false })).toEqual({ left: 200, right: 200 });
-  });
-
-  it('reads the pointer over the whole day for a by-clock move (overtime AC-11)', () => {
-    // Three quarters into Tuesday: 18:00 by the clock, not 15:45 of the working window.
-    expect(scale.at(175, { anyTime: true })).toEqual(at('2026-11-17', 1080));
-    expect(scale.at(175)).toEqual(at('2026-11-17', 945));
+  it('draws a span where the grid places it, by the clock or not', () => {
+    const span = { startsAt: at('2026-11-16', 540), endsAt: at('2026-11-17', 1080) };
+    const extent = scale.extent(span);
+    expect(extent?.left).toBeCloseTo(NINE * 100);
+    expect(extent?.right).toBeCloseTo(100 + EIGHTEEN * 100);
+    expect(scale.extent({ ...span, byClock: true })).toEqual(extent);
   });
 });
 

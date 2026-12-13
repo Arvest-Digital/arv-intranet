@@ -628,6 +628,8 @@ describe('the form’s end before saving (AC-01; open question 13)', () => {
       endsAtMinute: 840,
       shifted: [],
       touchesPast: false,
+      // Over working days: the api chose it by the estimate (planner-tracker D-06).
+      byClock: false,
     });
     const url = new URL(api.requests[0]!.url);
     expect(url.pathname).toBe('/scheduling/layout-preview');
@@ -849,6 +851,17 @@ describe('allocation action: gesture drop (AC-09, AC-10, AC-06, AC-17)', () => {
     expect(sent.method).toBe('PATCH');
     expect(new URL(sent.url).pathname).toBe(`/scheduling/allocations/${ALLOCATION}`);
     expect(await sent.json()).toEqual({ version: 3, startsOn: '2026-12-02', startsAtMinute: 600 });
+  });
+
+  it('saves a move outside the window by the clock when the drop says so (planner-tracker D-07, AC-15)', async () => {
+    const api = fakeApi(() => json(saved(allocationBody({ version: 4 }))));
+    await submit(api, { ...drop, startsAtMinute: '1200', byClock: 'true' });
+    expect(await api.requests[0]!.json()).toEqual({
+      version: 3,
+      startsOn: '2026-12-02',
+      startsAtMinute: 1200,
+      byClock: true,
+    });
   });
 
   it('saves a detach as the day and the new start of its part (planner-tracker D-03, AC-08)', async () => {

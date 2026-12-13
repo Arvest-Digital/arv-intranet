@@ -1,5 +1,11 @@
 import type { GestureScale } from '@arv/contracts/scheduling';
-import { HistoryIcon, LoaderCircleIcon, MoveHorizontalIcon, TriangleAlertIcon } from 'lucide-react';
+import {
+  ClockIcon,
+  HistoryIcon,
+  LoaderCircleIcon,
+  MoveHorizontalIcon,
+  TriangleAlertIcon,
+} from 'lucide-react';
 import { useRef, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -92,6 +98,12 @@ export function GesturePreview({ state }: { state: GestureState }) {
                   </ul>
                 </div>
               )}
+              {preview.mode ? (
+                <p className="flex items-start gap-2">
+                  <ClockIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                  <span>{preview.mode}</span>
+                </p>
+              ) : null}
               {preview.touchesPast ? (
                 <p className="flex items-start gap-2">
                   <HistoryIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />

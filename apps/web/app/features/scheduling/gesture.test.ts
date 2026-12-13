@@ -270,6 +270,18 @@ describe('dropFields', () => {
     });
     expect(dropFields({ ...leave, kind: 'end' }, outcome)).not.toHaveProperty('startsOn');
   });
+
+  it('turns ordinary work by the clock when the step says so, and says it (planner-tracker D-07, AC-15)', () => {
+    const evening = { ...outcome, byClock: true as const };
+    expect(dropFields(gesture(), evening)).toMatchObject({ byClock: 'true' });
+    expect(previewOf(gesture(), evening).mode).toMatch(/turns by the clock/);
+    expect(previewOf(gesture(), evening).announcement).toMatch(/turns by the clock/);
+    // Inside the window, or a bar already by the clock: nothing to turn.
+    expect(dropFields(gesture(), outcome)).not.toHaveProperty('byClock');
+    const clockBar = gesture({ origin: { ...gesture().origin, byClock: true } });
+    expect(dropFields(clockBar, evening)).not.toHaveProperty('byClock');
+    expect(previewOf(clockBar, evening).mode).toBeNull();
+  });
 });
 
 describe('previewOf', () => {

@@ -202,6 +202,7 @@ async function layoutPreview(
       endsAtMinute: answer.value.endsAt.minute,
       shifted: answer.value.shifted.map(moveValues),
       touchesPast: answer.value.touchesPast,
+      byClock: answer.value.byClock === true,
     });
   }
   if (answer.status === 401) throw await refusalResponse(answer, request);
@@ -382,7 +383,12 @@ export async function action({ request, context }: Route.ActionArgs) {
       change =
         kind === 'detach'
           ? { detachDay, startsOn, startsAtMinute: minute }
-          : { startsOn, startsAtMinute: minute };
+          : {
+              startsOn,
+              startsAtMinute: minute,
+              // Dropped outside the working window: turns by the clock (planner-tracker D-07).
+              ...(form.get('byClock') === 'true' ? { byClock: true } : {}),
+            };
     } else {
       const estimate = Number(field(form, 'estimateMinutes'));
       if (!Number.isInteger(estimate) || estimate <= 0) {

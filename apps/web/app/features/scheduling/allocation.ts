@@ -106,6 +106,8 @@ export type LayoutPreviewResult =
       readonly endsAtMinute: number;
       readonly shifted: ReadonlyArray<MoveValues>;
       readonly touchesPast: boolean;
+      /** The save would lay it out by the clock: for a create without a mode, as its estimate chose (planner-tracker D-06). */
+      readonly byClock: boolean;
     }
   /** Nothing to show. */
   | { readonly ok: false };
@@ -117,7 +119,10 @@ export const layoutPreviewHref = (
     readonly startsOn: string;
     readonly startsAtMinute: number;
     readonly estimateMinutes: number;
-    /** Overtime D-01: laid out by the clock; left out, a create previews by the clock (D-07). */
+    /**
+     * Overtime D-01: laid out by the clock; left out, a create previews by its estimate
+     * (planner-tracker D-06) and a change keeps its mode.
+     */
     readonly byClock?: boolean;
   } & (
     | { readonly employeeId: string; readonly projectId: string }
@@ -126,7 +131,11 @@ export const layoutPreviewHref = (
 ) =>
   `${base}?${new URLSearchParams({
     preview: 'layout',
-    ...Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)])),
+    ...Object.fromEntries(
+      Object.entries(query)
+        .filter(([, v]) => v !== undefined)
+        .map(([k, v]) => [k, String(v)]),
+    ),
   })}`;
 
 /** One part of a split as the Remove dialog lists it (schedule-effort-allocations D-21). */
@@ -350,9 +359,10 @@ export type WorkInput = {
   readonly title: string;
   /**
    * «Any time (outside working hours)» (overtime D-01): laid out by the clock from the start.
-   * Left out (a drop, an older form): the allocation keeps its mode.
+   * Left out or null (a drop, an older form, a create whose estimate chooses, planner-tracker
+   * D-06): a change keeps its mode, a create takes the estimate's.
    */
-  readonly byClock?: boolean;
+  readonly byClock?: boolean | null;
 };
 
 /** The work form checked as the api will check it; the body values when it passes. */
@@ -405,7 +415,7 @@ export function workTerms(
       startsAtMinute,
       estimateMinutes: estimate,
       title: title === '' ? null : title,
-      ...(input.byClock === undefined ? {} : { byClock: input.byClock }),
+      ...(input.byClock === undefined || input.byClock === null ? {} : { byClock: input.byClock }),
     },
   };
 }

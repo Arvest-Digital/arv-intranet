@@ -5,7 +5,7 @@ import { createRoutesStub, data } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PATHS } from '~/shared/paths';
 import { STATE_LABEL, type StateKind } from '../board';
-import { dayCellView } from '../day-view';
+import { dayCellView, dayShareOf, USUAL_DAY_SCALE } from '../day-view';
 import {
   ATLAS,
   DAYS,
@@ -151,17 +151,17 @@ describe('owner findings of 2026-12-04 (schedule-daily-view T35)', () => {
     expect(screen.queryByRole('rowheader', { name: 'Iryna Bondar · Leave' })).toBeNull();
   });
 
-  it('keeps day columns 72px wide at any window, so 3–4 weeks scroll sideways (S-2)', () => {
+  it('keeps day columns 160px wide at any window, so weeks scroll sideways (S-2, planner-tracker D-07)', () => {
     const data = dayViewByPerson(dayViewFixture());
     renderAt(<PeopleDayGrid data={data} today={TODAY} />);
-    expect(screen.getByRole('table').style.minWidth).toBe('calc(var(--namew) + 1008px)');
+    expect(screen.getByRole('table').style.minWidth).toBe('calc(var(--namew) + 2240px)');
     cleanup();
-    // Four weeks: 28 columns, still 72px each (they narrowed to 48px past two weeks).
+    // Four weeks: 28 columns, still 160px each.
     const days = Array.from({ length: 28 }, (_, i) =>
       new Date(Date.UTC(2026, 10, 16 + i)).toISOString().slice(0, 10),
     );
     renderAt(<PeopleDayGrid data={{ ...data, days, to: days[27] ?? '' }} today={TODAY} />);
-    expect(screen.getByRole('table').style.minWidth).toBe('calc(var(--namew) + 2016px)');
+    expect(screen.getByRole('table').style.minWidth).toBe('calc(var(--namew) + 4480px)');
   });
 });
 
@@ -204,11 +204,11 @@ describe('day view by project (AC-01b; schedule-effort-allocations T19)', () => 
     expect(totalsOf(/^Annual leave/)).toEqual(['', '', '', '', '1 away', '', '']);
     const atlasRow = document.querySelector('[data-row="Atlas CRM · Olena Kovalenko"]');
     expect(atlasRow?.querySelectorAll('[data-bar]')).toHaveLength(1);
-    // Placed as on the day view by people: Mon 09:00 to 5/9 into Tuesday's 09:00–18:00.
+    // Placed as on the day view by people, on the grid's one day scale (planner-tracker D-07).
     const bar = screen.getByTitle(
       'CRM discovery 13h estimate, Atlas CRM, Mon 16 Nov 09:00 – Tue 17 Nov 14:00',
     );
-    expect(bar.closest<HTMLElement>('[data-place]')?.dataset.place).toBe('0.000+1.556');
+    expect(bar.closest<HTMLElement>('[data-place]')?.dataset.place).toBe('0.240+1.333');
     expect(bar.closest('[data-row]')?.getAttribute('data-row')).toBe('Atlas CRM · Olena Kovalenko');
   });
 
@@ -355,23 +355,21 @@ describe('week view project rows (D-15, AC-14)', () => {
     expect(rowOf('Olena Kovalenko · Leave')?.querySelector('[data-bar="leave"]')).toBeTruthy();
   });
 
-  it('draws a bar ending at 14:00 to that hour of its day cell (a cell = the working hours)', () => {
+  it('draws a bar ending at 14:00 to that hour of its day on the one day scale (planner-tracker D-07)', () => {
     renderAt(<PeopleDayGrid data={weekDayView()} today={TODAY} />);
     const bar = screen.getByTitle(
       'CRM discovery 13h estimate, Atlas CRM, Mon 16 Nov 09:00 – Tue 17 Nov 14:00',
     );
     const place = bar.closest<HTMLElement>('[data-place]');
-    // A cell is the day's window from the api, 09:00–18:00 (working-day-lunch ADR-0001 D1): Mon
-    // 09:00 is the left edge of day 0; Tue 14:00 is 5/9 into day 1 of 7.
-    expect(place?.dataset.place).toBe('0.000+1.556');
-    expect(place?.style.left).toBe('0%');
-    expect(place?.style.width).toBe(`${((1 + 5 / 9) / 7) * 100}%`);
-    // An 8 h piece laid out before the reserve hour leaves the last ninth free: Thu 19
-    // 09:00–17:00 is 8/9 of day 3.
+    // Every day is 00:00–24:00; the grid's window, 09:00–18:00, takes 60 % of a column and the
+    // other 15 hours 40 %: Mon 09:00 lies at 0.24 of day 0, Tue 14:00 at 0.24 + 0.6 · 5/9 of day 1.
+    expect(place?.dataset.place).toBe('0.240+1.333');
+    expect(place?.style.left).toBe(`${(0.24 / 7) * 100}%`);
+    // An 8 h piece laid out before the reserve hour: Thu 19 09:00–17:00 is 0.6 · 8/9 of day 3.
     const cobalt = screen.getByTitle(
       'Cobalt billing 8h estimate, Thu 19 Nov 09:00 – Thu 19 Nov 17:00',
     );
-    expect(cobalt.closest<HTMLElement>('[data-place]')?.dataset.place).toBe('3.000+0.889');
+    expect(cobalt.closest<HTMLElement>('[data-place]')?.dataset.place).toBe('3.240+0.533');
   });
 });
 
@@ -400,7 +398,9 @@ describe.each([
     });
 
     /** The pointer at `minute` of day `day` (counted from Mon 16 Nov) of an 09:00–18:00 cell. */
-    const xAt = (day: number, minute: number) => day * 100 + ((minute - 540) / 540) * 100;
+    // The grid's one day scale (planner-tracker D-07): 09:00–18:00 takes 60 % of a column.
+    const xAt = (day: number, minute: number) =>
+      day * 100 + dayShareOf(USUAL_DAY_SCALE, minute) * 100;
     const pointer = { pointerId: 1, button: 0, isPrimary: true };
 
     const table = (

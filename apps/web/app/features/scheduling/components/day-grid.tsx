@@ -1,4 +1,9 @@
-import type { DayViewByPerson, DayViewPersonRow, LeaveBar } from '@arv/contracts/scheduling';
+import type {
+  DayCell,
+  DayViewByPerson,
+  DayViewPersonRow,
+  LeaveBar,
+} from '@arv/contracts/scheduling';
 import { ClockIcon, PlaneIcon } from 'lucide-react';
 import { createContext, type ReactNode, useContext, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -13,18 +18,22 @@ import {
   type ProjectGroupRow,
 } from '../board';
 import {
+  clockDayScale,
   type DayGridData,
+  type DayScale,
   type DayTeamGroup,
   dayCellView,
   dayName,
   dayPosition,
+  gridDayScale,
   groupDaysByTeam,
   hourOverflowShare,
   hourPlace,
+  offHoursBackground,
   projectDayTotals,
+  USUAL_DAY_SCALE,
   weekdayIndex,
   weekMark,
-  workingHoursScale,
 } from '../day-view';
 import { dayColumnsScale, type Instant, type TimeScale } from '../gesture';
 import { ProjectGroupName } from './board-by-project';
@@ -48,13 +57,20 @@ import { type OutlinePlace, StepOutlines } from './step-outlines';
 /** A day column's frame: the board's week cell, today tinted. */
 const dayClass = (date: string, today: string) => cn(weekCellClass, date === today && currentTint);
 
-/** Day columns are 72px at any window (S-2): 3–4 weeks scroll sideways rather than narrow. */
-const DAY_WIDTH = 72;
+/**
+ * Day columns are at least 160px (S-2): weeks scroll sideways rather than narrow. Since
+ * planner-tracker D-07 a column is the whole day and its working window takes 60 % of it, about
+ * 96px. A 3 h bar is then about 32px, which leaves room to grab it between the link mark (its
+ * first 12px) and the resize handle (its last 6px). Evenings and nights share the other 64px.
+ */
+const DAY_WIDTH = 160;
 
-/** The day columns as the rows' own time scales measure them (T17). */
+/** The day columns and the grid's one day scale (T17; planner-tracker D-07). */
 type DayColumns = {
   readonly days: ReadonlyArray<string>;
   readonly weeks: number;
+  /** Every day 00:00–24:00, the same for every row: the grid's window wide, the rest narrower. */
+  readonly scale: DayScale;
   /** The first day column's left edge and width, at call time (it follows scroll). */
   readonly columns: () => { readonly left: number; readonly width: number } | null;
 };
@@ -64,8 +80,9 @@ const DayColumnsContext = createContext<DayColumns | null>(null);
 /**
  * The day view's table (AC-01): a sticky name column and sticky day header, one column per day.
  * The header marks each ISO week's Monday («W47»), today and the weekend. The rows sit in the
- * shared gesture layer (schedule-effort-allocations ADR-0003) at the hour step (`day`, T17); each
- * person's bars read the pointer against that person's working hours (`workingHoursScale`).
+ * shared gesture layer (schedule-effort-allocations ADR-0003) at the hour step (`day`, T17); every
+ * day is 00:00–24:00 on the grid's one scale (`gridDayScale`, planner-tracker D-07), whose window
+ * is the widest part of a column.
  */
 export function DayTable({
   data,
@@ -77,7 +94,9 @@ export function DayTable({
   children,
 }: {
   /** The window: a day view's answer, or the own schedule's days. */
-  data: Pick<DayGridData, 'from' | 'to' | 'days'> & { readonly rows: ReadonlyArray<unknown> };
+  data: Pick<DayGridData, 'from' | 'to' | 'days'> & {
+    readonly rows: ReadonlyArray<{ readonly days: ReadonlyArray<DayCell> }>;
+  };
   /** Today's date, tinted like the board's current week. */
   today: string;
   label: string;
@@ -95,15 +114,25 @@ export function DayTable({
     () => ({
       days: data.days,
       weeks: Math.max(1, Math.ceil(data.days.length / 7)),
+      scale: gridDayScale(data.rows),
       columns: () => {
         const first = table.current?.querySelector('thead th[scope="col"]');
         const rect = first?.getBoundingClientRect();
         return rect ? { left: rect.left, width: rect.width } : null;
       },
     }),
-    [data.days],
+    [data.days, data.rows],
   );
-  const scale = useMemo(() => dayColumnsScale({ scale: 'day', ...columns }), [columns]);
+  const scale = useMemo(
+    () =>
+      dayColumnsScale({
+        scale: 'day',
+        days: columns.days,
+        weeks: columns.weeks,
+        columns: columns.columns,
+      }),
+    [columns],
+  );
   return (
     <table
       ref={table}
@@ -214,8 +243,8 @@ type RowOutlines = {
 
 /**
  * One row under a person (D-15): its header, then one cell across every day with the bars placed
- * at hour precision — each day cell is the person's working hours, so a bar ending at 14:00 on an
- * 09:00–17:00 day stops 5/8 into that day. Bars that share time (old date-range rows) stack in
+ * at hour precision — each day cell is 00:00–24:00 on the grid's one scale (planner-tracker D-07),
+ * the hours outside the window shaded. Bars that share time (old date-range rows) stack in
  * lanes under the one header; a row with no bar still shows (the leave row).
  *
  * With `dayCell` the row keeps a real cell per day (the by-project rows, T19, where days are
@@ -248,14 +277,15 @@ function DayBarRows<T>({
 }) {
   const lanes = dayLanes(placed);
   const rows = lanes.length > 0 ? lanes : [[]];
+  const offHours = { backgroundImage: offHoursBackground(useDayScale()) };
   const outlined = outlines ? <StepOutlines {...outlines} className="top-1 h-6" /> : null;
   const barsOf = (lane: ReadonlyArray<Placed<T>>) =>
     lane.map(({ item, place }) => (
       <div
         key={itemKey(item)}
         data-place={`${place.start.toFixed(3)}+${place.span.toFixed(3)}`}
-        // At least 8px: a short bar (an hour in a widened cell) stays a visible stripe, not
-        // swallowed by its padding.
+        // At least 8px: a short bar (an hour at night on the one day scale) stays a visible
+        // stripe, not swallowed by its padding.
         className="pointer-events-auto absolute top-1 h-6 min-w-2 px-0.5"
         style={{
           left: `${(place.start / days.length) * 100}%`,
@@ -296,6 +326,7 @@ function DayBarRows<T>({
                   weekMark(date, i) && i > 0 && 'border-l-foreground/30',
                   date === today && currentTint,
                 )}
+                style={offHours}
               >
                 {l === 0 ? dayCell(date) : null}
                 {i === 0 ? (
@@ -348,6 +379,7 @@ function DayBarRows<T>({
                     weekMark(date, i) && i > 0 && 'border-l-foreground/30',
                     date === today && currentTint,
                   )}
+                  style={offHours}
                 />
               ))}
             </span>
@@ -368,13 +400,15 @@ const leaveSpan = (l: LeaveBar) => ({
   endsAt: { date: l.endsOn, minute: 1440 } satisfies Instant,
 });
 
-/** The row's own time scale: the person's working hours in each cell (null outside a day table). */
-function useRowScale(row: DayViewPersonRow): TimeScale | undefined {
+/** The gesture scale of a row's bars: the grid's one day scale (null outside a day table). */
+function useRowScale(): TimeScale | undefined {
   const columns = useContext(DayColumnsContext);
-  return useMemo(
-    () => (columns ? workingHoursScale({ ...columns, row }) : undefined),
-    [columns, row],
-  );
+  return useMemo(() => (columns ? clockDayScale(columns) : undefined), [columns]);
+}
+
+/** The grid's one day scale (planner-tracker D-07); 09:00–18:00 outside a day table. */
+function useDayScale(): DayScale {
+  return useContext(DayColumnsContext)?.scale ?? USUAL_DAY_SCALE;
 }
 
 /**
@@ -394,8 +428,9 @@ export function DayPersonRows({
 }) {
   const name = row.employee.fullName;
   const { days } = data;
-  const scale = useRowScale(row);
-  const position = useMemo(() => dayPosition(days, row), [days, row]);
+  const scale = useRowScale();
+  const dayScale = useDayScale();
+  const position = useMemo(() => dayPosition(days, dayScale), [days, dayScale]);
   const leave = row.leave
     .map((l) => ({ item: l, place: hourPlace(position, leaveSpan(l)) }))
     .filter(isPlaced);
@@ -651,8 +686,9 @@ function DayProjectPersonRow({
 }) {
   const { days } = data;
   const name = row.employee.fullName;
-  const scale = useRowScale(row);
-  const position = useMemo(() => dayPosition(days, row), [days, row]);
+  const scale = useRowScale();
+  const dayScale = useDayScale();
+  const position = useMemo(() => dayPosition(days, dayScale), [days, dayScale]);
   const target = {
     key: `${group.key}:${row.employee.id}`,
     employeeId: row.employee.id,

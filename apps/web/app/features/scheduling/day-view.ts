@@ -152,18 +152,12 @@ export function dayCellView(cell: DayCell): DayCellView {
 
 // ---------- hours in day cells (schedule-effort-allocations T17; D-13, AC-09, AC-10, AC-13) ----------
 
-/**
- * What placing time in a person's day cells reads of their row; its bars, when given, widen a
- * cell to the work booked by the clock there (overtime D-01).
- */
-export type WorkingRow = Pick<DayViewPersonRow, 'workingDayStartMinute' | 'days'> & {
-  readonly projects?: DayViewPersonRow['projects'];
-};
+/** What creating from a person's day cells reads of their row (AC-13). */
+export type WorkingRow = Pick<DayViewPersonRow, 'workingDayStartMinute' | 'days'>;
 
 /**
  * A day's working window as the api sends it (`DayCell.workingHours`, working-day-lunch ADR-0001
- * D1: start + capacity + the reserve hour), or null when it has none to draw (non-working,
- * unknown, after a hidden employment end).
+ * D1: start + capacity + the reserve hour), or null when it has none.
  */
 const workingHoursOf = (cell: DayCell | undefined) => {
   const hours = cell?.workingHours;
@@ -172,65 +166,78 @@ const workingHoursOf = (cell: DayCell | undefined) => {
     : null;
 };
 
-/** Clock time booked on one day, in minutes of that day (overtime D-01). */
-type ClockTime = { readonly date: string; readonly start: number; readonly end: number };
+/**
+ * One day scale for a whole day grid (planner-tracker D-07): every day column is 00:00–24:00, the
+ * same for every row. The grid's working window (`windowStart`–`windowEnd`) takes `WINDOW_SHARE`
+ * of a column; the hours before and after it share the rest in proportion to their length, so
+ * evenings and nights stay visible and reachable. No row or gesture widens it.
+ */
+export type DayScale = { readonly windowStart: number; readonly windowEnd: number };
+
+/** The share of a day column the working window takes (planner-tracker D-07, stage 3 ruling). */
+export const WINDOW_SHARE = 0.6;
+
+/** The window when no row has one: 09:00–18:00. */
+export const USUAL_DAY_SCALE: DayScale = { windowStart: 9 * 60, windowEnd: 18 * 60 };
 
 /**
- * The clock time a by-clock span takes on each day it covers (overtime D-01, D-09: clock time,
- * past 24:00 on from 00:00 of the next day); none for ordinary work. A gesture widens the cells
- * with it, so an aimed evening or a night after it draws inside the cell.
+ * The grid's day scale (planner-tracker D-07): its window runs from the earliest working-day start
+ * to the latest window end among the rows' days (`DayCell.workingHours`), 09:00–18:00 when none
+ * has one.
  */
-const clockTimeOf = (span: Span): ClockTime[] => {
-  if (span.byClock !== true) return [];
-  const days: ClockTime[] = [];
-  for (let date = span.startsAt.date; date <= span.endsAt.date; date = addDays(date, 1)) {
-    days.push({
-      date,
-      start: date === span.startsAt.date ? span.startsAt.minute : 0,
-      end: date === span.endsAt.date ? span.endsAt.minute : 1440,
-    });
+export function gridDayScale(
+  rows: ReadonlyArray<{ readonly days: ReadonlyArray<DayCell> }>,
+): DayScale {
+  let windowStart = Number.POSITIVE_INFINITY;
+  let windowEnd = Number.NEGATIVE_INFINITY;
+  for (const row of rows) {
+    for (const cell of row.days) {
+      const hours = cell.workingHours;
+      if (!hours || hours.endMinute <= hours.startMinute) continue;
+      windowStart = Math.min(windowStart, hours.startMinute);
+      windowEnd = Math.max(windowEnd, hours.endMinute);
+    }
   }
-  return days;
-};
+  return windowStart < windowEnd ? { windowStart, windowEnd } : USUAL_DAY_SCALE;
+}
+
+/** How far into its day column `minute` (0–1440) lies on `scale`, 0–1. */
+export function dayShareOf(scale: DayScale, minute: number): number {
+  const { windowStart: ws, windowEnd: we } = scale;
+  const outside = 1440 - (we - ws);
+  // A window of the whole day: plain clock time.
+  if (outside <= 0) return minute / 1440;
+  const perOutside = (1 - WINDOW_SHARE) / outside;
+  const perWindow = WINDOW_SHARE / (we - ws);
+  const m = Math.min(1440, Math.max(0, minute));
+  if (m <= ws) return m * perOutside;
+  if (m <= we) return ws * perOutside + (m - ws) * perWindow;
+  return ws * perOutside + WINDOW_SHARE + (m - we) * perOutside;
+}
+
+/** The minute at `share` (0–1) into a day column on `scale`: the inverse of `dayShareOf`. */
+export function minuteAtShare(scale: DayScale, share: number): number {
+  const { windowStart: ws, windowEnd: we } = scale;
+  const outside = 1440 - (we - ws);
+  const x = Math.min(1, Math.max(0, share));
+  if (outside <= 0) return x * 1440;
+  const perOutside = (1 - WINDOW_SHARE) / outside;
+  const perWindow = WINDOW_SHARE / (we - ws);
+  const before = ws * perOutside;
+  if (x <= before) return x / perOutside;
+  if (x <= before + WINDOW_SHARE) return ws + (x - before) / perWindow;
+  return we + (x - before - WINDOW_SHARE) / perOutside;
+}
 
 /**
- * Each day's cell span: its working window, widened to any piece booked by the clock that day
- * (overtime D-01: an evening block 18:00–21:00 on a 09:00–18:00 day draws inside the cell instead
- * of collapsing at its edge), and to `extra` clock time (a by-clock span a gesture aims at). A day
- * without a window spreads the whole day already.
+ * The shading of the hours outside the window in a day column, as a CSS background (planner-tracker
+ * D-07: the scale shows where the working window lies).
  */
-function cellHours(
-  row: WorkingRow,
-  extra: ReadonlyArray<ClockTime> = [],
-): Map<string, { start: number; length: number } | null> {
-  const byClock = new Map<string, { start: number; end: number }>();
-  const pieces = (row.projects ?? [])
-    .flatMap((p) => p.allocations)
-    .filter((bar) => bar.byClock === true)
-    .flatMap((bar) =>
-      bar.pieces.map((piece) => ({
-        date: piece.date,
-        start: piece.startMinute,
-        end: piece.endMinute,
-      })),
-    );
-  for (const piece of [...pieces, ...extra]) {
-    const seen = byClock.get(piece.date);
-    byClock.set(piece.date, {
-      start: Math.min(seen?.start ?? piece.start, piece.start),
-      end: Math.max(seen?.end ?? piece.end, piece.end),
-    });
-  }
-  return new Map(
-    row.days.map((cell) => {
-      const hours = workingHoursOf(cell);
-      const clock = byClock.get(cell.date);
-      if (hours === null || clock === undefined) return [cell.date, hours];
-      const start = Math.min(hours.start, clock.start);
-      const end = Math.max(hours.start + hours.length, clock.end);
-      return [cell.date, { start, length: end - start }];
-    }),
-  );
+export function offHoursBackground(scale: DayScale): string {
+  const a = `${(dayShareOf(scale, scale.windowStart) * 100).toFixed(2)}%`;
+  const b = `${(dayShareOf(scale, scale.windowEnd) * 100).toFixed(2)}%`;
+  const shade = 'color-mix(in oklab, var(--muted) 70%, transparent)';
+  return `linear-gradient(to right, ${shade} ${a}, transparent ${a}, transparent ${b}, ${shade} ${b})`;
 }
 
 /**
@@ -252,78 +259,57 @@ export function dayColumnAt(
 }
 
 /**
- * Where an instant lies on a person's day columns, in days from the window's first day (0 = its
- * left edge, `days.length` = its right edge), clipped to the window. A day cell is the person's
- * working hours that day as the api sends them (`DayCell.workingHours`), so 14:00 on an
- * 09:00–18:00 day lies 5/9 into its cell. A day without working hours (weekend, holiday, an
- * incomplete record) spreads the whole day over its cell.
+ * Where an instant lies on the day columns, in days from the window's first day (0 = its left
+ * edge, `days.length` = its right edge), clipped to the window. Every day is 00:00–24:00 on the
+ * grid's one scale (planner-tracker D-07), so 12:00 lies at the same place in every row.
  */
-export function dayPosition(
-  days: ReadonlyArray<string>,
-  row: WorkingRow,
-  extra: ReadonlyArray<ClockTime> = [],
-): (at: Instant) => number {
+export function dayPosition(days: ReadonlyArray<string>, scale: DayScale): (at: Instant) => number {
   const index = new Map(days.map((date, i) => [date, i]));
-  const cells = cellHours(row, extra);
   const first = days[0] ?? '';
   const last = days[days.length - 1] ?? '';
   return (at) => {
     if (at.date < first) return 0;
     if (at.date > last) return days.length;
     const i = index.get(at.date) ?? 0;
-    const hours = cells.get(at.date) ?? null;
-    const share = hours ? (at.minute - hours.start) / hours.length : at.minute / 1440;
-    return i + Math.min(1, Math.max(0, share));
+    return i + dayShareOf(scale, at.minute);
   };
 }
 
 /**
- * The gesture layer's time scale on one person's day columns (ADR-0003, T17): the hour step
- * (`day`), and a pointer read against that person's working hours in each cell — the inverse of
- * `dayPosition`. `columns` measures the first day column at call time (it follows scroll).
- *
- * A by-clock move (overtime AC-11) reads the pointer over each day's whole 00:00–24:00, so an
- * evening is reachable on any day, not only where the row already holds by-clock work; and a
- * by-clock span is drawn on cells widened to its own clock time, so an aimed evening draws inside
- * its day's cell instead of collapsing at the edge.
+ * The gesture layer's time scale on the day columns (ADR-0003, T17): the hour step (`day`), and a
+ * pointer read on the grid's one day scale (planner-tracker D-07), the inverse of `dayPosition`.
+ * Every hour of every day is reachable, for every bar. `columns` measures the first day column at
+ * call time (it follows scroll).
  */
-export function workingHoursScale({
+export function clockDayScale({
   days,
   weeks,
-  row,
+  scale,
   columns,
 }: {
   readonly days: ReadonlyArray<string>;
   readonly weeks: number;
-  readonly row: WorkingRow;
+  readonly scale: DayScale;
   readonly columns: () => { readonly left: number; readonly width: number } | null;
 }): TimeScale {
-  const position = dayPosition(days, row);
-  const cells = cellHours(row);
+  const position = dayPosition(days, scale);
   const first = days[0] ?? '';
-  const usual = workingHoursOf(row.days.find((cell) => workingHoursOf(cell) !== null));
   return {
     scale: 'day',
     from: first,
     weeks,
-    at: (clientX, options) => {
+    at: (clientX) => {
       const c = columns();
       if (!c || c.width <= 0 || days.length === 0) return null;
-      // Left of the window it counts days before it (`dayColumnAt`); their cells are not read,
-      // so they take the window's usual working hours.
       const { date, share } = dayColumnAt(days, c, clientX);
-      const hours =
-        options?.anyTime === true ? null : date < first ? usual : (cells.get(date) ?? null);
-      const minute = hours ? hours.start + share * hours.length : share * 1440;
-      return { date, minute: Math.min(1439, Math.round(minute)) };
+      return { date, minute: Math.min(1439, Math.round(minuteAtShare(scale, share))) };
     },
     extent: (span: Span) => {
       const c = columns();
       if (!c || c.width <= 0 || days.length === 0) return null;
-      const place = span.byClock === true ? dayPosition(days, row, clockTimeOf(span)) : position;
       return {
-        left: c.left + place(span.startsAt) * c.width,
-        right: c.left + place(span.endsAt) * c.width,
+        left: c.left + position(span.startsAt) * c.width,
+        right: c.left + position(span.endsAt) * c.width,
       };
     },
   };

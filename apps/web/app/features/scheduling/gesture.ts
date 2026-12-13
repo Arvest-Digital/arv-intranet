@@ -68,10 +68,9 @@ export type TimeScale = {
   readonly weeks: number;
   /**
    * The instant under `clientX`, kept inside the window (no auto-scroll); null before layout.
-   * `anyTime`: a by-clock move (overtime AC-11) may aim at any time of day, so a view whose cells
-   * are working windows reads every day as 00:00–24:00; other views ignore it.
+   * Every hour of the day is reachable on every view (planner-tracker D-07).
    */
-  readonly at: (clientX: number, options?: { readonly anyTime?: boolean }) => Instant | null;
+  readonly at: (clientX: number) => Instant | null;
   /** Where `span` is drawn, clipped to the window; null before layout. */
   readonly extent: (span: Span) => Extent | null;
   /**
@@ -85,8 +84,9 @@ export type TimeScale = {
 /** One step of each scale, as the keyboard help and the mode announcement say it (AC-19). */
 export const STEP_NAME: Record<GestureScale, string> = {
   week: 'one working day',
-  day: 'one working hour',
-  quarter: '15 working minutes',
+  // Every hour of the day is reachable (planner-tracker D-07), evenings and nights too.
+  day: 'one hour',
+  quarter: '15 minutes',
 };
 
 /** What a gesture drags, and from where. */
@@ -440,15 +440,27 @@ export function dropFields(gesture: Gesture, outcome: GestureStepOutcome): Recor
       startsAtMinute: String(Math.round(outcome.startsAt.minute)),
     };
   }
-  // Work: a move sends the new start (the estimate is kept), an end the new estimate (D-14).
+  // Work: a move sends the new start (the estimate is kept), an end the new estimate (D-14). A
+  // move of ordinary work outside the window turns it by the clock (planner-tracker D-07).
   return gesture.kind === 'move'
     ? {
         ...base,
         startsOn: outcome.startsAt.date,
         startsAtMinute: String(Math.round(outcome.startsAt.minute)),
+        ...(turnsByClock(gesture, outcome) ? { byClock: 'true' } : {}),
       }
     : { ...base, estimateMinutes: String(outcome.estimateMinutes ?? gesture.estimateMinutes ?? 0) };
 }
+
+/**
+ * Whether letting go at `outcome` turns ordinary work by the clock (planner-tracker D-07): a move
+ * to a start outside the working window, as the table says.
+ */
+export const turnsByClock = (gesture: Gesture, outcome: GestureStepOutcome | null): boolean =>
+  !gesture.leave &&
+  gesture.kind === 'move' &&
+  gesture.origin.byClock !== true &&
+  outcome?.byClock === true;
 
 /** What the view says after a saved drop. */
 export const savedText = (gesture: Gesture, outcome: GestureStepOutcome) =>
@@ -552,6 +564,8 @@ export type Preview = {
   readonly shifted: ReadonlyArray<PreviewShift>;
   /** The drop changes time before today: it will ask to confirm (AC-06). */
   readonly touchesPast: boolean;
+  /** «Turns by the clock: starts where it is dropped.» (planner-tracker D-07), or null. */
+  readonly mode: string | null;
   /** Saved anyway, marked needs attention (D-17, AC-08). */
   readonly overflow: string | null;
   readonly refusal: string | null;
@@ -579,6 +593,7 @@ export function previewOf(gesture: Gesture, outcome: GestureStepOutcome | null):
       unchanged: true,
       shifted: [],
       touchesPast: false,
+      mode: null,
       overflow: null,
       refusal: null,
       announcement: `${dates}. Where it was, nothing changes.`,
@@ -611,9 +626,12 @@ export function previewOf(gesture: Gesture, outcome: GestureStepOutcome | null):
   const past = outcome.touchesPast
     ? 'Changes time before today: you will be asked to confirm.'
     : null;
+  const mode = turnsByClock(gesture, outcome)
+    ? 'Outside working hours: turns by the clock and starts where it is dropped.'
+    : null;
   const announcement = [
     `${dates}.`,
-    ...(refusal ? [refusal] : [estimate ? `${estimate}.` : null, moves, past, overflow]),
+    ...(refusal ? [refusal] : [estimate ? `${estimate}.` : null, mode, moves, past, overflow]),
   ]
     .filter(Boolean)
     .join(' ');
@@ -623,6 +641,7 @@ export function previewOf(gesture: Gesture, outcome: GestureStepOutcome | null):
     unchanged: false,
     shifted,
     touchesPast: outcome.touchesPast,
+    mode,
     overflow,
     refusal,
     announcement,

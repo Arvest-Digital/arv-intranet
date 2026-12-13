@@ -206,9 +206,19 @@ type FormValues = {
   estimate: string;
   /** Optional, at most 200 characters (D-18, AC-16). */
   title: string;
-  /** «Any time (outside working hours)»: laid out by the clock from the start (overtime D-01). */
-  byClock: boolean;
+  /**
+   * «Any time (outside working hours)»: laid out by the clock from the start (overtime D-01). Null
+   * until the user ticks or unticks it on a create: the mode is then the estimate's
+   * (planner-tracker D-06), as the preview answers it, and the create sends none.
+   */
+  byClock: boolean | null;
 };
+
+/**
+ * The mode the form shows before the preview answers (planner-tracker D-06): by the clock up to a
+ * usual working window, 9 h at 40 h / 5. The preview's answer, which knows the person, wins.
+ */
+const USUAL_WINDOW_MINUTES = 9 * 60;
 
 function initialValues(
   state: Extract<AllocationDialogState, { mode: 'create' | 'edit' }>,
@@ -223,8 +233,8 @@ function initialValues(
       startsAt: state.startsAtMinute == null ? '' : clockText(state.startsAtMinute),
       estimate: state.estimateMinutes == null ? '' : estimateHours(state.estimateMinutes),
       title: '',
-      // «Any time» is the default for new work, from every create path (overtime D-07).
-      byClock: true,
+      // The mode follows the estimate until the user chooses (planner-tracker D-06, AC-14).
+      byClock: null,
     };
   }
   const effort = effortOf(state.target.allocation);
@@ -296,7 +306,7 @@ function FormBody({
           startsOn: typed.terms.startsOn,
           startsAtMinute: typed.terms.startsAtMinute,
           estimateMinutes: typed.terms.estimateMinutes,
-          byClock: values.byClock,
+          byClock: values.byClock ?? undefined,
         }
       : values.employeeId && offered
         ? {
@@ -305,7 +315,7 @@ function FormBody({
             startsOn: typed.terms.startsOn,
             startsAtMinute: typed.terms.startsAtMinute,
             estimateMinutes: typed.terms.estimateMinutes,
-            byClock: values.byClock,
+            ...(values.byClock === null ? {} : { byClock: values.byClock }),
           }
         : null;
   const preview = useLayoutPreview(
@@ -313,6 +323,13 @@ function FormBody({
       ? layoutPreviewHref(ALLOCATION_ACTION, previewQuery)
       : null,
   );
+  // The mode shown: the user's choice, else the estimate's as the preview answers it (D-06).
+  const byEstimate = values.byClock === null;
+  const byClock =
+    values.byClock ??
+    (preview?.ok
+      ? preview.byClock
+      : !typed.ok || typed.terms.estimateMinutes <= USUAL_WINDOW_MINUTES);
 
   const result = fetcher.state === 'idle' ? fetcher.data : undefined;
   const failure = result && !result.ok ? result : null;
@@ -350,7 +367,8 @@ function FormBody({
       startsAt: values.startsAt,
       estimate: values.estimate,
       title: values.title,
-      byClock: String(values.byClock),
+      // Left out while the estimate chooses: the api applies the same rule (D-06).
+      ...(values.byClock === null ? {} : { byClock: String(values.byClock) }),
       projectName,
       ...(confirm ? { confirm: 'true' } : {}),
     };
@@ -667,7 +685,7 @@ function FormBody({
         messageId={`${fid('estimate')}-message`}
         errors={errors.estimate}
         hint={
-          values.byClock
+          byClock
             ? '0.25h steps · laid out by the clock from the start; past 24:00 it goes on from 00:00 of the next day'
             : '0.25h steps · laid out over the person’s working hours'
         }
@@ -686,8 +704,9 @@ function FormBody({
 
       <ByClockField
         id={`${id}-byClock`}
-        checked={values.byClock}
-        onChange={(byClock) => set({ byClock })}
+        checked={byClock}
+        byEstimate={byEstimate}
+        onChange={(checked) => set({ byClock: checked })}
       />
 
       <FieldShell
@@ -1015,10 +1034,13 @@ function EndPreview({
 function ByClockField({
   id,
   checked,
+  byEstimate,
   onChange,
 }: {
   id: string;
   checked: boolean;
+  /** Chosen by the estimate, not yet by the user (planner-tracker D-06, AC-14). */
+  byEstimate: boolean;
   onChange: (checked: boolean) => void;
 }) {
   return (
@@ -1036,9 +1058,13 @@ function ByClockField({
           Any time (outside working hours)
         </label>
         <p id={`${id}-hint`} className="text-xs text-muted-foreground">
-          {checked
-            ? 'Booked by the clock on the start day, evenings and weekends too. A day over its working window reads Overtime.'
-            : 'For evenings, weekends or a shifted day: book the hours by the clock.'}
+          {byEstimate
+            ? checked
+              ? 'Chosen by the estimate: it fits in a working day, so it is booked by the clock from the start. Untick to spread it over working days.'
+              : 'Chosen by the estimate: longer than a working day, so it is spread over working days. Tick to book it by the clock.'
+            : checked
+              ? 'Booked by the clock from the start, evenings and weekends too. A day over its working window reads Overtime.'
+              : 'Spread over working hours. For evenings, weekends or a shifted day: book the hours by the clock.'}
         </p>
       </div>
     </div>

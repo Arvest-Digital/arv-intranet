@@ -181,8 +181,9 @@ describe('AllocationDialog: create (schedule-effort-allocations D-01)', () => {
       startsAt: '10:00',
       estimate: '20',
       title: 'Login page',
-      byClock: 'true',
     });
+    // No mode was chosen: the api lays 20 h out by its estimate, over working days (D-06).
+    expect(forms[0]!.has('byClock')).toBe(false);
   });
 
   it('asks for no end date, daily interval, rate or overbooking confirmation (D-16, AC-18)', async () => {
@@ -325,7 +326,6 @@ describe('AllocationDialog: the end before saving (AC-01; open question 13)', ()
       startsOn: W48,
       startsAtMinute: '600',
       estimateMinutes: '1200',
-      byClock: 'true',
     });
     // Nothing was saved.
     expect(forms).toHaveLength(0);
@@ -391,13 +391,14 @@ describe('AllocationDialog: any time, by the clock (overtime D-01, AC-02, AC-04)
   const byClockBox = (dialog: HTMLElement) =>
     within(dialog).getByRole('checkbox', { name: /Any time \(outside working hours\)/ });
 
-  it('opens ticked by default and previews and saves the shifted day by the clock (AC-02, D-07)', async () => {
+  it('follows the estimate: a shifted day that fits is previewed and saved by the clock (planner-tracker D-06, AC-14)', async () => {
     const asked = stubPreview({
       ok: true,
       endsOn: W48,
       endsAtMinute: 1200,
       shifted: [],
       touchesPast: false,
+      byClock: true,
     });
     const { forms } = renderDialog(
       { mode: 'create', employeeId: OLENA.id, startsOn: W48, endsOn: null },
@@ -412,32 +413,69 @@ describe('AllocationDialog: any time, by the clock (overtime D-01, AC-02, AC-04)
     await user.type(within(dialog).getByLabelText('Start time'), '15:00');
     await user.type(within(dialog).getByLabelText('Estimate (hours)'), '5');
     expect(within(dialog).getByText(/laid out by the clock from the start/)).toBeTruthy();
+    expect(
+      within(dialog).getByText(/Chosen by the estimate: it fits in a working day/),
+    ).toBeTruthy();
 
     await waitFor(() =>
       expect(dialog.querySelector('[data-end-preview]')?.textContent).toContain('Mon 20:00'),
     );
+    // The estimate chooses: the preview is asked without a mode, as the create will be sent.
     expect(Object.fromEntries(asked.at(-1) ?? [])).toMatchObject({
       startsAtMinute: '900',
       estimateMinutes: '300',
-      byClock: 'true',
     });
+    expect(asked.at(-1)?.has('byClock')).toBe(false);
     await user.click(within(dialog).getByRole('button', { name: 'Create allocation' }));
     await waitFor(() => expect(forms).toHaveLength(1));
     expect(Object.fromEntries(forms[0]!)).toMatchObject({
       intent: 'create',
       startsAt: '15:00',
       estimate: '5',
-      byClock: 'true',
     });
+    expect(forms[0]!.has('byClock')).toBe(false);
   });
 
-  it('opens a selection ticked and lets a by-clock save run past 24:00 (AC-04, D-07)', async () => {
+  it('shows a longer estimate spread over working days, and keeps the user’s choice once ticked (planner-tracker D-06, AC-14)', async () => {
+    const asked = stubPreview({
+      ok: true,
+      endsOn: '2026-11-25',
+      endsAtMinute: 14 * 60,
+      shifted: [],
+      touchesPast: false,
+    });
+    const { forms } = renderDialog(
+      { mode: 'create', employeeId: OLENA.id, startsOn: W48, endsOn: null, projectId: ATLAS.id },
+      [{ ok: true, intent: 'create', allocationId: 'a-new' }],
+    );
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
+    await user.type(within(dialog).getByLabelText('Start time'), '10:00');
+    await user.type(within(dialog).getByLabelText('Estimate (hours)'), '20');
+    await waitFor(() => expect(byClockBox(dialog).getAttribute('aria-checked')).toBe('false'));
+    expect(
+      within(dialog).getByText(/Chosen by the estimate: longer than a working day/),
+    ).toBeTruthy();
+    // Ticked by the user: sent, and kept when the estimate changes.
+    await user.click(byClockBox(dialog));
+    expect(byClockBox(dialog).getAttribute('aria-checked')).toBe('true');
+    await user.clear(within(dialog).getByLabelText('Estimate (hours)'));
+    await user.type(within(dialog).getByLabelText('Estimate (hours)'), '30');
+    expect(byClockBox(dialog).getAttribute('aria-checked')).toBe('true');
+    await waitFor(() => expect(asked.at(-1)?.get('byClock')).toBe('true'));
+    await user.click(within(dialog).getByRole('button', { name: 'Create allocation' }));
+    await waitFor(() => expect(forms).toHaveLength(1));
+    expect(Object.fromEntries(forms[0]!)).toMatchObject({ intent: 'create', byClock: 'true' });
+  });
+
+  it('opens a 3 h selection ticked by its estimate and lets a by-clock save run past 24:00 (AC-04, D-06)', async () => {
     stubPreview({
       ok: true,
       endsOn: '2026-11-24',
       endsAtMinute: 600,
       shifted: [],
       touchesPast: false,
+      byClock: true,
     });
     const { forms } = renderDialog(
       {
@@ -462,7 +500,8 @@ describe('AllocationDialog: any time, by the clock (overtime D-01, AC-02, AC-04)
     const user = userEvent.setup();
     await user.click(save);
     await waitFor(() => expect(forms).toHaveLength(1));
-    expect(Object.fromEntries(forms[0]!)).toMatchObject({ intent: 'create', byClock: 'true' });
+    expect(Object.fromEntries(forms[0]!)).toMatchObject({ intent: 'create' });
+    expect(forms[0]!.has('byClock')).toBe(false);
   });
 
   it('sends byClock false once «Any time» is unticked', async () => {

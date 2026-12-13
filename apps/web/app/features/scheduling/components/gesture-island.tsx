@@ -490,19 +490,18 @@ function GestureBarIsland({
   }, [active, state?.phase, cancel]);
 
   /**
-   * The pointer read for a gesture of `kind`: a by-clock move may aim at any time of day (overtime
-   * AC-11); its grab and aim are read alike, so only their distance counts.
+   * The pointer read for a gesture: every hour of the day on the view's one scale (planner-tracker
+   * D-07); the grab and the aim are read alike, so only their distance counts.
    */
-  const pointAt = (clientX: number, kind: GestureKind) =>
-    scale.at(clientX, kind !== 'end' && target.origin.byClock === true ? { anyTime: true } : {});
+  const pointAt = (clientX: number) => scale.at(clientX);
 
   /** Where the pointer at `clientX` aims: by steps on a stepping scale, else at an instant. */
-  const aimAt = (clientX: number, kind: GestureKind): Aim | null => {
+  const aimAt = (clientX: number): Aim | null => {
     if (scale.stepAt) {
       const steps = scale.stepAt(clientX);
       return steps === null ? null : { by: 'steps', steps };
     }
-    const at = pointAt(clientX, kind);
+    const at = pointAt(clientX);
     return at ? { by: 'point', at } : null;
   };
 
@@ -563,7 +562,7 @@ function GestureBarIsland({
     // press on any piece moves the whole booking (AC-04).
     let day: DetachDay | null = null;
     if (event.altKey) {
-      const date = onEnd ? undefined : pointAt(event.clientX, 'detach')?.date;
+      const date = onEnd ? undefined : pointAt(event.clientX)?.date;
       day = detachDays.find((d) => d.date === date) ?? null;
       if (!day) return;
     }
@@ -587,13 +586,13 @@ function GestureBarIsland({
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     const p = press.current;
     if (!p || event.pointerId !== p.pointerId) return;
-    const aim = aimAt(event.clientX, p.kind);
+    const aim = aimAt(event.clientX);
     if (!aim) return;
     if (!p.started) {
       // Only the horizontal travel counts: a gesture changes time only (D-12).
       if (Math.abs(event.clientX - p.x) < DRAG_THRESHOLD) return;
       p.started = true;
-      const grab = p.kind !== 'end' && !scale.stepAt ? pointAt(p.x, p.kind) : null;
+      const grab = p.kind !== 'end' && !scale.stepAt ? pointAt(p.x) : null;
       controls.start(gestureOfKind(p.kind, grab, false, p.day), aim);
     }
     p.last = aim;
@@ -611,7 +610,7 @@ function GestureBarIsland({
       controlOf(root.current)?.click();
       return;
     }
-    const aim = aimAt(event.clientX, p.kind) ?? p.last;
+    const aim = aimAt(event.clientX) ?? p.last;
     if (aim) controls.aim(aim);
     controls.drop();
   };
