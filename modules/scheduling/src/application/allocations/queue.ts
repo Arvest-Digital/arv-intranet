@@ -23,6 +23,7 @@ import {
   AllocationHistoryRepository,
   AllocationRepository,
   type StoredEffortAllocation,
+  TimeEntryRepository,
 } from '../ports';
 import { termsOf } from './context';
 
@@ -238,6 +239,14 @@ export const storeWrites = (
 ) =>
   Effect.gen(function* () {
     if (writes.length === 0) return;
+    // A join removes the later part: its logged time moves to the part that stays first
+    // (planner-tracker D-09), as the fact outlives the plan's parts.
+    const times = yield* TimeEntryRepository;
+    for (const w of writes) {
+      if (w.after === null && w.history.joinedInto !== null) {
+        yield* times.reassign(w.allocationId, w.history.joinedInto);
+      }
+    }
     yield* (yield* AllocationRepository).applyWrites(writes, changedBy);
     yield* (yield* AllocationHistoryRepository).appendTerms(
       writes.map((w) => ({

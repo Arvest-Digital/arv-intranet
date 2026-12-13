@@ -5,15 +5,20 @@ import {
   AllocationTermsChange,
   AllocationTermsRemovalQuery,
   BoardQuery,
+  ChangeTimeEntryBody,
   DayViewQuery,
   FreeListQuery,
   GestureStepsQuery,
   ImportUpload,
   LayoutPreviewQuery,
   LeaveBooking,
+  LogTimeBody,
+  LogTimeUntilNowBody,
   MyDayViewQuery,
   MyScheduleQuery,
   MyTimelineQuery,
+  RemoveTimeEntryQuery,
+  TimeEntryIdPath,
   TimelineQuery,
 } from '@arv/contracts/scheduling';
 import { EmployeeId, ProjectId, Today } from '@arv/kernel';
@@ -38,8 +43,19 @@ import { bookLeave } from '../application/leave';
 import { getMyDayView, getMySchedule, getMyTimeline } from '../application/my-schedule';
 import { withRefs } from '../application/refs';
 import { listSplitParts } from '../application/split-parts';
+import {
+  changeTimeEntry,
+  listTimeEntries,
+  logTime,
+  logTimeUntilNow,
+  removeTimeEntry,
+  startTimer,
+  stopTimer,
+} from '../application/time-entries';
 import { getTimeline } from '../application/timeline';
 import { AllocationId, type IsoDate } from '../domain/allocation';
+import type { Instant } from '../domain/layout';
+import { TimeEntryId } from '../domain/time-entry';
 import {
   dayWindowOutOfRange,
   presentDayView,
@@ -64,6 +80,7 @@ import {
   presentRemovalResult,
   presentSaveResult,
   presentSplitParts,
+  presentTimeLog,
   projectsOfWrites,
   removalScopeFrom,
 } from './presenter';
@@ -463,7 +480,103 @@ export const schedulingRoutes = new Hono<HttpEnv>()
       ),
       201,
     );
-  });
+  })
+  // Logged time, the fact (planner-tracker D-09, stage 5): each answers the allocation's time log.
+  .get(
+    '/scheduling/allocations/:allocationId/time-entries',
+    validate('param', AllocationIdPath),
+    (c) =>
+      runEffect(
+        c,
+        listTimeEntries(AllocationId.make(c.req.valid('param').allocationId)).pipe(
+          Effect.map(presentTimeLog),
+          mapSchedulingErrors,
+        ),
+      ),
+  )
+  .post(
+    '/scheduling/allocations/:allocationId/time-entries',
+    validate('param', AllocationIdPath),
+    validate('json', LogTimeBody),
+    (c) => {
+      const { startsAt, endsAt } = c.req.valid('json');
+      return runEffect(
+        c,
+        logTime(AllocationId.make(c.req.valid('param').allocationId), {
+          start: startsAt as Instant,
+          end: endsAt as Instant,
+        }).pipe(Effect.map(presentTimeLog), mapSchedulingErrors),
+        201,
+      );
+    },
+  )
+  .post(
+    '/scheduling/allocations/:allocationId/time-entries/until-now',
+    validate('param', AllocationIdPath),
+    validate('json', LogTimeUntilNowBody),
+    (c) =>
+      runEffect(
+        c,
+        logTimeUntilNow(
+          AllocationId.make(c.req.valid('param').allocationId),
+          c.req.valid('json').minutes,
+        ).pipe(Effect.map(presentTimeLog), mapSchedulingErrors),
+        201,
+      ),
+  )
+  .post(
+    '/scheduling/allocations/:allocationId/timer/start',
+    validate('param', AllocationIdPath),
+    (c) =>
+      runEffect(
+        c,
+        startTimer(AllocationId.make(c.req.valid('param').allocationId)).pipe(
+          Effect.map(presentTimeLog),
+          mapSchedulingErrors,
+        ),
+      ),
+  )
+  .post(
+    '/scheduling/allocations/:allocationId/timer/stop',
+    validate('param', AllocationIdPath),
+    (c) =>
+      runEffect(
+        c,
+        stopTimer(AllocationId.make(c.req.valid('param').allocationId)).pipe(
+          Effect.map(presentTimeLog),
+          mapSchedulingErrors,
+        ),
+      ),
+  )
+  .patch(
+    '/scheduling/time-entries/:timeEntryId',
+    validate('param', TimeEntryIdPath),
+    validate('json', ChangeTimeEntryBody),
+    (c) => {
+      const { version, startsAt, endsAt } = c.req.valid('json');
+      return runEffect(
+        c,
+        changeTimeEntry(TimeEntryId.make(c.req.valid('param').timeEntryId), {
+          version,
+          start: startsAt as Instant,
+          end: endsAt as Instant | null,
+        }).pipe(Effect.map(presentTimeLog), mapSchedulingErrors),
+      );
+    },
+  )
+  .delete(
+    '/scheduling/time-entries/:timeEntryId',
+    validate('param', TimeEntryIdPath),
+    validate('query', RemoveTimeEntryQuery),
+    (c) =>
+      runEffect(
+        c,
+        removeTimeEntry(
+          TimeEntryId.make(c.req.valid('param').timeEntryId),
+          c.req.valid('query').version,
+        ).pipe(Effect.map(presentTimeLog), mapSchedulingErrors),
+      ),
+  );
 
 /** Route types for the scheduling client in apps/web (`hc<SchedulingRoutes>`). */
 export type SchedulingRoutes = typeof schedulingRoutes;

@@ -177,7 +177,7 @@ describe('own reads — editing context (own-schedule-editing AC-03, AC-12, AC-1
   type Read = () => Effect.Effect<
     OwnEditing,
     unknown,
-    Effect.Effect.Context<ReturnType<typeof getMySchedule>>
+    Effect.Effect.Context<ReturnType<typeof getMyDayView>>
   >;
   const reads: ReadonlyArray<readonly [string, Read]> = [
     ['my schedule', () => getMySchedule({ weeks: 2 })],

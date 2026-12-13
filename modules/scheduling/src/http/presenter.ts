@@ -29,6 +29,8 @@ import {
   MyScheduleByPerson,
   type PastChangeNeedsConfirmationEncoded,
   SchedulingErrorCodes,
+  type TimeEntryRuleViolations,
+  TimeLog as TimeLogDto,
   type ValidationIssues,
   type WindowRuleViolations,
 } from '@arv/contracts/scheduling';
@@ -56,10 +58,12 @@ import type { Page } from '../application/page';
 import type { StoredImportRun } from '../application/ports';
 import type { ChangerRef, Refs, WithRefs } from '../application/refs';
 import type { SplitParts } from '../application/split-parts';
+import type { TimeLog } from '../application/time-entries';
 import type { Segment } from '../domain/allocation';
 import { AllocationId } from '../domain/allocation';
 import type { AllocationWrite, Allocation as EffortAllocation } from '../domain/effort-allocation';
 import type {
+  AllocationHasLoggedTime,
   AllocationNotFound,
   AllocationRule,
   AllocationRulesBroken,
@@ -76,6 +80,10 @@ import type {
   NotSetUpAsResource,
   ProjectClosed,
   ProjectNotFound,
+  TimeEntryNotFound,
+  TimeEntryRulesBroken,
+  TimeEntryVersionConflict,
+  TimeOnLeave,
 } from '../domain/errors';
 import type { FreeList } from '../domain/free-list';
 import type { GestureRefusal } from '../domain/gesture-outcomes';
@@ -146,6 +154,11 @@ const allocationBarDto = (refs: Refs) => (bar: AllocationBar) => ({
   byClock: bar.byClock,
   ...(bar.follows ? { follows: true as const } : {}),
   ...((bar.pushedMinutes ?? 0) > 0 ? { pushedMinutes: bar.pushedMinutes } : {}),
+  // Planner-tracker D-09: logged time, when any.
+  ...(bar.logged !== undefined && bar.logged.loggedMinutes > 0
+    ? { loggedMinutes: bar.logged.loggedMinutes }
+    : {}),
+  ...(bar.logged?.runningSince ? { timerStartedAt: bar.logged.runningSince } : {}),
   pieces: bar.pieces.map((p) => ({
     date: p.date,
     startMinute: p.startMinute,
@@ -508,7 +521,12 @@ export type SchedulingError =
   | ImportFileInvalid
   | ImportProblemRows
   | ImportAlreadyCompleted
-  | ImportConfirmationRequired;
+  | ImportConfirmationRequired
+  | TimeEntryRulesBroken
+  | TimeEntryNotFound
+  | TimeEntryVersionConflict
+  | TimeOnLeave
+  | AllocationHasLoggedTime;
 
 const SCHEDULING_ERROR_TAGS: ReadonlySet<string> = new Set<SchedulingError['_tag']>([
   'BoardWindowOutOfRange',
@@ -525,6 +543,11 @@ const SCHEDULING_ERROR_TAGS: ReadonlySet<string> = new Set<SchedulingError['_tag
   'ImportProblemRows',
   'ImportAlreadyCompleted',
   'ImportConfirmationRequired',
+  'TimeEntryRulesBroken',
+  'TimeEntryNotFound',
+  'TimeEntryVersionConflict',
+  'TimeOnLeave',
+  'AllocationHasLoggedTime',
 ]);
 
 /** Which code a broken rule answers with, most fundamental first when several break at once. */
@@ -651,6 +674,20 @@ const allocationTermsRulesBroken = ({ rules, lastBookableDate }: AllocationTerms
   return new Invalid({ ...termsRuleAnswer(rules, lastBookableDate), details });
 };
 
+/** One sentence for the first broken time rule (planner-tracker D-09). */
+const timeEntryMessage = (rule: TimeEntryRulesBroken['rules'][number]): string => {
+  switch (rule) {
+    case 'end_not_after_start':
+      return 'The end must be after the start';
+    case 'in_the_future':
+      return 'Time cannot be logged in the future';
+    case 'overlaps_logged_time':
+      return 'This time is already logged on other work';
+    case 'not_whole_minutes':
+      return 'Time is logged in whole minutes';
+  }
+};
+
 export const isSchedulingError = (error: { readonly _tag: string }): error is SchedulingError =>
   SCHEDULING_ERROR_TAGS.has(error._tag);
 
@@ -691,6 +728,35 @@ export const toSchedulingContractError = (error: SchedulingError) => {
       return allocationRulesBroken(error);
     case 'AllocationTermsRulesBroken':
       return allocationTermsRulesBroken(error);
+    case 'TimeEntryRulesBroken': {
+      const details: TimeEntryRuleViolations = { rules: error.rules };
+      return new Invalid({
+        message: timeEntryMessage(error.rules[0]),
+        code: SchedulingErrorCodes.invalidTimeEntry,
+        details,
+      });
+    }
+    case 'TimeEntryNotFound':
+      return new NotFound({
+        resource: 'Time entry',
+        id: error.timeEntryId,
+        code: SchedulingErrorCodes.timeEntryNotFound,
+      });
+    case 'TimeEntryVersionConflict':
+      return new Conflict({
+        message: 'The logged time was changed meanwhile; open it again',
+        code: SchedulingErrorCodes.versionConflict,
+      });
+    case 'TimeOnLeave':
+      return new Invalid({
+        message: 'Leave holds no work, so no time is logged on it',
+        code: SchedulingErrorCodes.timeOnLeave,
+      });
+    case 'AllocationHasLoggedTime':
+      return new Conflict({
+        message: 'The allocation has logged time, so it stays; remove its logged time first',
+        code: SchedulingErrorCodes.hasLoggedTime,
+      });
     case 'ProjectClosed':
       return new Conflict({
         message: 'The project is closed and accepts no new, changed or removed allocations',
@@ -870,3 +936,17 @@ export const mapSchedulingErrors = <A, E extends { readonly _tag: string }, R>(
       ? toSchedulingContractError(error)
       : (error as Exclude<E, SchedulingError>),
   );
+
+/** OpenAPI `TimeLog` (planner-tracker D-09): an allocation's logged time. */
+export const presentTimeLog = (log: TimeLog) =>
+  Schema.encodeSync(TimeLogDto)({
+    allocationId: log.allocationId,
+    loggedMinutes: log.loggedMinutes,
+    runningSince: log.runningSince,
+    entries: log.entries.map(({ entry }) => ({
+      id: entry.id,
+      startsAt: entry.start,
+      endsAt: entry.end,
+      version: entry.version,
+    })),
+  });

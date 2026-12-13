@@ -7,8 +7,12 @@ import {
   removeWorkAllocation,
   splitPartsOf,
 } from '../../domain/effort-allocation';
-import { AllocationNotFound, AllocationVersionConflict } from '../../domain/errors';
-import { AllocationRepository } from '../ports';
+import {
+  AllocationHasLoggedTime,
+  AllocationNotFound,
+  AllocationVersionConflict,
+} from '../../domain/errors';
+import { AllocationRepository, TimeEntryRepository } from '../ports';
 import {
   failuresSeenBy,
   requireAllocationWriter,
@@ -129,6 +133,14 @@ export const removeAllocation = (
                   });
                 }
                 const also = seen.filter((part) => part.id !== id).map((part) => part.id);
+                // The fact outlives the plan (planner-tracker D-09): work with logged time stays.
+                const logged = yield* (yield* TimeEntryRepository).summaries([id, ...also]);
+                for (const [allocationId, summary] of logged) {
+                  return yield* new AllocationHasLoggedTime({
+                    allocationId,
+                    loggedMinutes: summary.loggedMinutes,
+                  });
+                }
                 const update = yield* removeWorkAllocation(
                   queue.work,
                   id,

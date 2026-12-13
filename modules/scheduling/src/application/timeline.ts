@@ -13,6 +13,7 @@ import { freeSpans, type TimeSpan, workingHoursOn } from '../domain/working-hour
 import { termsOf } from './allocations/context';
 import { type BoardRow, boardScope, buildRow, isLeave, visibleAllocations } from './board';
 import { type DayViewCell, dayWindow, markTimeOverlaps } from './day-view';
+import { withLoggedTime } from './logged-time';
 import type { AllocationInWindow, DateWindow } from './ports';
 import { requireBoardViewer, withOwnEmployee } from './viewer';
 
@@ -169,14 +170,16 @@ export const getTimeline = (query: TimelineQuery) =>
     const scope = yield* boardScope(viewer, window, query);
     const timeline: Timeline = {
       date: query.date,
-      rows: scope.resources.map((resource) =>
-        buildTimelineRow(
-          viewer,
-          query.date,
-          resource,
-          scope.allocationsOf(resource.employeeId),
-          scope.projects,
-          scope.holidays,
+      rows: yield* withLoggedTime(
+        scope.resources.map((resource) =>
+          buildTimelineRow(
+            viewer,
+            query.date,
+            resource,
+            scope.allocationsOf(resource.employeeId),
+            scope.projects,
+            scope.holidays,
+          ),
         ),
       ),
     };

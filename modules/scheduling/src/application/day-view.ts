@@ -22,6 +22,7 @@ import {
   buildRow,
   visibleAllocations,
 } from './board';
+import { withLoggedTime } from './logged-time';
 import type { AllocationInWindow } from './ports';
 import { requireBoardViewer, withOwnEmployee } from './viewer';
 
@@ -225,14 +226,16 @@ export const getDayView = (query: DayViewQuery = {}) =>
     const scope = yield* boardScope(viewer, window, query);
     const view: DayView = {
       ...window,
-      rows: scope.resources.map((resource) =>
-        buildDayViewRow(
-          viewer,
-          window,
-          resource,
-          scope.allocationsOf(resource.employeeId),
-          scope.projects,
-          scope.holidays,
+      rows: yield* withLoggedTime(
+        scope.resources.map((resource) =>
+          buildDayViewRow(
+            viewer,
+            window,
+            resource,
+            scope.allocationsOf(resource.employeeId),
+            scope.projects,
+            scope.holidays,
+          ),
         ),
       ),
     };

@@ -126,3 +126,33 @@ export const importRuns = scheduling.table(
   // AC-32: at most one completed import, even if two imports commit concurrently.
   () => [uniqueIndex('import_runs_one_time_unique').on(sql`(true)`)],
 );
+
+// Logged time, the fact (planner-tracker D-09): spans of clock time on the company calendar spent
+// on one work allocation, kept apart from its plan. A running timer has no end yet. The foreign key
+// has no cascade: an allocation with logged time is not removed (the fact outlives the plan), and a
+// join moves the entries to the part that stays before the other goes.
+export const timeEntries = scheduling.table(
+  'time_entries',
+  {
+    id: uuid().primaryKey().default(sql`uuidv7()`),
+    allocationId: uuid()
+      .notNull()
+      .references(() => allocations.id),
+    // The allocation's person, for the person's entries (no shared time, one running timer).
+    employeeId: uuid().notNull(),
+    startsOn: date({ mode: 'string' }).notNull(),
+    startsAtMinute: integer().notNull(),
+    // Both null while the timer runs.
+    endsOn: date({ mode: 'string' }),
+    endsAtMinute: integer(),
+    // Optimistic concurrency for edits and «last changed by», as for allocations.
+    version: integer().notNull(),
+    lastChangedBy: uuid().notNull(),
+    lastChangedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_time_entries_allocation_id').on(t.allocationId),
+    index('idx_time_entries_employee_id').on(t.employeeId),
+  ],
+);

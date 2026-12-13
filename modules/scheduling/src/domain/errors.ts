@@ -269,3 +269,54 @@ export class ImportConfirmationRequired extends Schema.TaggedError<ImportConfirm
     rows: Schema.Array(ImportPreviewRow),
   },
 ) {}
+
+// ─── Logged time (planner-tracker D-09, stage 5) ─────────────────────────────────────────────
+
+/**
+ * A time entry breaks one or more rules (end after start, not in the future, no shared time with
+ * the person's other entries, whole minutes); nothing is saved. Names match the contract's
+ * `TimeEntryRule`.
+ */
+export class TimeEntryRulesBroken extends Schema.TaggedError<TimeEntryRulesBroken>()(
+  'TimeEntryRulesBroken',
+  {
+    rules: Schema.NonEmptyArray(
+      Schema.Literal(
+        'end_not_after_start',
+        'in_the_future',
+        'overlaps_logged_time',
+        'not_whole_minutes',
+      ),
+    ),
+  },
+) {}
+
+/** No time entry with this id: it never existed or was removed meanwhile. */
+export class TimeEntryNotFound extends Schema.TaggedError<TimeEntryNotFound>()(
+  'TimeEntryNotFound',
+  { timeEntryId: Schema.String },
+) {}
+
+/** The time entry was changed since the user opened it at `expectedVersion`. */
+export class TimeEntryVersionConflict extends Schema.TaggedError<TimeEntryVersionConflict>()(
+  'TimeEntryVersionConflict',
+  {
+    timeEntryId: Schema.String,
+    expectedVersion: Schema.Number,
+    currentVersion: Schema.Number,
+  },
+) {}
+
+/** Time is logged on leave: leave holds no work (D-11), so it holds no logged time either. */
+export class TimeOnLeave extends Schema.TaggedError<TimeOnLeave>()('TimeOnLeave', {
+  allocationId: Schema.String,
+}) {}
+
+/**
+ * The allocation has logged time, so it is not removed: the fact outlives the plan
+ * (planner-tracker D-09). Its time entries are removed first.
+ */
+export class AllocationHasLoggedTime extends Schema.TaggedError<AllocationHasLoggedTime>()(
+  'AllocationHasLoggedTime',
+  { allocationId: Schema.String, loggedMinutes: Schema.Number },
+) {}

@@ -21,6 +21,7 @@ import {
   MyDayViewByPerson as MyDayView,
   MyScheduleByPerson as MySchedule,
   MyTimelineByPerson as MyTimeline,
+  TimeLog,
   TimelineByPerson as Timeline,
 } from '@arv/contracts/scheduling';
 import { ApiErrorBody } from '@arv/contracts/shared';
@@ -669,6 +670,31 @@ const MATRIX: Record<string, ReadCheck> = {
           },
           true,
         );
+      }
+    }
+  },
+
+  // planner-tracker D-09: an allocation's logged time, under `getAllocation`'s check and redaction.
+  async getTimeLog(v) {
+    for (const r of [v.own, f.other]) {
+      for (const id of [r.work, r.late, r.leave]) {
+        const res = await get(`/scheduling/allocations/${id}/time-entries`, v);
+        expectNoSickLeave(v, res.text);
+        if (!mayReadAllocation(v, r)) {
+          expectForbidden(res, 'scheduling');
+          continue;
+        }
+        if (id === r.late && !maySeeEnd(v) && !mayViewBoard(v)) {
+          expectForbidden(res, 'scheduling');
+          continue;
+        }
+        if (id === r.late && !maySeeEnd(v)) {
+          expectStatus(res, 404);
+          expect(decode(ApiErrorBody, res.text).error.code).toBe('scheduling.allocation_not_found');
+          continue;
+        }
+        expectStatus(res, 200);
+        expect(decode(TimeLog, res.text)).toMatchObject({ allocationId: id, entries: [] });
       }
     }
   },
