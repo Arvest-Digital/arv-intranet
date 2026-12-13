@@ -75,7 +75,7 @@ arv-intranet/
 ├── packages/
 │   ├── kernel/                    @arv/kernel: shared branded IDs (UserId, EmployeeId, ProjectId),
 │   │                                Actor + CurrentActor, Permission + requirePermission,
-│   │                                Today (company date over Clock), DomainEvent,
+│   │                                Today (company date and now over Clock), DomainEvent,
 │   │                                UnitOfWork + DomainEvents ports. effect only.
 │   ├── contracts/                 @arv/contracts: wire DTOs. /shared, /identity, … effect only.
 │   ├── db/                        @arv/db: Database, query, DbError, UnitOfWorkLive, /testing, /migrate. No tables.

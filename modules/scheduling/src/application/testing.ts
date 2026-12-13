@@ -132,7 +132,8 @@ export const makeSchedulingFakes = () => {
   };
   let sequence = 0;
   const nextUuid = () => `00000000-0000-7000-8000-${String(++sequence).padStart(12, '0')}`;
-  const clock = { today: TODAY };
+  // The «now» line's minute (planner-tracker D-08): noon unless a test moves it.
+  const clock = { today: TODAY, minute: 12 * 60 };
   /** Project memberships as `projectId:employeeId` (own-schedule-editing D-04). */
   const members = new Set<string>();
   /** Every person a save locked, in order (BRIEF §3 «Concurrency»). */
@@ -523,7 +524,10 @@ export const makeSchedulingFakes = () => {
     Layer.succeed(IdentityApi, identity),
     Layer.succeed(OrgApi, org),
     Layer.succeed(ProjectsApi, projects),
-    Layer.succeed(Today, { date: Effect.sync(() => clock.today) }),
+    Layer.succeed(Today, {
+      date: Effect.sync(() => clock.today),
+      now: Effect.sync(() => ({ date: clock.today, minute: clock.minute })),
+    }),
     Layer.succeed(UnitOfWork, unitOfWork),
   );
 

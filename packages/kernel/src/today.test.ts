@@ -33,6 +33,30 @@ describe('Today', () => {
   });
 });
 
+describe('Today.now (planner-tracker D-08)', () => {
+  const nowAt = (iso: string) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(iso));
+      return yield* Effect.flatMap(Today, (today) => today.now);
+    }).pipe(
+      Effect.provide(TodayLive('Europe/Kyiv')),
+      Effect.provide(TestContext.TestContext),
+      Effect.runPromise,
+    );
+
+  it('is the Kyiv date and minute', async () => {
+    expect(await nowAt('2026-11-14T22:05:00Z')).toEqual({ date: '2026-11-15', minute: 5 });
+    expect(await nowAt('2026-11-14T12:40:30Z')).toEqual({
+      date: '2026-11-14',
+      minute: 14 * 60 + 40,
+    });
+  });
+
+  it('reads midnight as 00:00, never 24:00', async () => {
+    expect(await nowAt('2026-11-14T22:00:00Z')).toEqual({ date: '2026-11-15', minute: 0 });
+  });
+});
+
 describe('calendarDateIn', () => {
   it('pads month and day', async () => {
     expect(calendarDateIn('UTC')(Date.parse('2026-01-05T12:00:00Z'))).toBe('2026-01-05');
