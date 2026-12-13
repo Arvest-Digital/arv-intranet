@@ -13,6 +13,7 @@ import {
   addDays,
   bookOrdinary,
   dayName,
+  dayShare,
   daySpanName,
   effortSeed,
   escapeRe,
@@ -211,11 +212,11 @@ async function weeksX(page: Page, barId: string, { date }: Instant) {
   return track.x + ((dayNumber(date) - dayNumber(nextMonday) + 0.5) / days) * track.width;
 }
 
-/** On the week zoom a day's column is that day's working hours, 09:00–18:00. */
+/** On the week zoom a day's column is 00:00–24:00 on the grid's one scale (planner-tracker D-07). */
 async function weekX(page: Page, _barId: string, { date, minute }: Instant) {
   const header = page.locator(`thead th[title^="${dayName(date)} ${date.slice(0, 4)}"]`);
   const box = await boxOf(header);
-  return box.x + ((minute - 9 * H) / (9 * H)) * box.width;
+  return box.x + dayShare(minute) * box.width;
 }
 
 async function timelineX(page: Page, _barId: string, { minute }: Instant) {

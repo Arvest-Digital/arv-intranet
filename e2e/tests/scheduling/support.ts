@@ -202,11 +202,26 @@ export const zoomTo = (page: Page, level: 'Days' | 'Weeks') =>
   page.getByRole('navigation', { name: 'Zoom level' }).getByRole('link', { name: level }).click();
 
 /**
- * Unticks «Any time (outside working hours)» in the allocation form: new work is booked by the
- * clock by default (overtime D-07), so a test about the working window books it as ordinary work.
+ * Books the form's work as ordinary: unticks «Any time (outside working hours)» when it is ticked.
+ * New work up to a working day is booked by the clock by its estimate (planner-tracker D-06), so a
+ * test about the working window says ordinary; a longer estimate is already ordinary.
  */
 export async function bookOrdinary(form: Locator) {
   const box = form.getByRole('checkbox', { name: /Any time \(outside working hours\)/ });
-  await box.click();
+  if (await box.isChecked()) await box.click();
   await expect(box).not.toBeChecked();
+}
+
+/**
+ * How far into its day column `minute` lies on the day view (planner-tracker D-07): every day is
+ * 00:00–24:00 on one scale, the grid's working window (09:00–18:00 for the seeded people) taking
+ * 60 % of the column and the other 15 hours 40 %.
+ */
+export function dayShare(minute: number, windowStart = 9 * 60, windowEnd = 18 * 60): number {
+  const outside = 1440 - (windowEnd - windowStart);
+  const perOutside = 0.4 / outside;
+  const perWindow = 0.6 / (windowEnd - windowStart);
+  if (minute <= windowStart) return minute * perOutside;
+  if (minute <= windowEnd) return windowStart * perOutside + (minute - windowStart) * perWindow;
+  return windowStart * perOutside + 0.6 + (minute - windowEnd) * perOutside;
 }

@@ -13,6 +13,7 @@ import {
   addDays,
   bookOrdinary,
   dayName,
+  dayShare,
   effortSeed,
   escapeRe,
   gesturePreview,
@@ -150,11 +151,11 @@ async function boxOf(locator: Locator) {
   return box;
 }
 
-/** On the day view a day's column is that day's working hours, 09:00–18:00 (ordinary rows). */
+/** On the day view a day's column is 00:00–24:00 on the grid's one scale (planner-tracker D-07). */
 async function weekX(page: Page, date: string, minute: number) {
   const header = page.locator(`thead th[title^="${dayName(date)} ${date.slice(0, 4)}"]`);
   const box = await boxOf(header);
-  return box.x + ((minute - 9 * H) / (9 * H)) * box.width;
+  return box.x + dayShare(minute) * box.width;
 }
 
 /** On the weeks board (four weeks from next Monday) a bar's cell spans the window's days. */
@@ -499,4 +500,80 @@ test('D-05: work booked right behind another follows it, with a link mark; Unlin
   await open(page, WEEK);
   await expect(workBar(page, BETA, 9, tuesday)).toBeVisible();
   await expect(page.locator('[data-mark="follows"]')).toHaveCount(0);
+});
+
+// Stage 3 (BRIEF D-06, D-07; T13): the mode of new work follows its estimate, every day on the day
+// view is 00:00–24:00 on one scale, and an ordinary bar dropped outside the window turns by-clock.
+
+test('AC-13, AC-14: a new allocation follows its estimate: 3 h by the clock, 20 h over working days', async ({
+  page,
+  baseURL,
+}) => {
+  const { token } = await seedPlan(() => []);
+  await signIn(page, baseURL, token);
+  await open(page, WEEK);
+
+  const dialog = page.getByRole('dialog', { name: 'New allocation' });
+  await clickToOpen(page.getByRole('button', { name: 'New allocation', exact: true }), dialog);
+  await dialog.getByLabel('Resource').click();
+  await page.getByRole('option', { name: new RegExp(A) }).click();
+  await dialog.getByLabel('Project').click();
+  await page.getByRole('option', { name: BETA }).click();
+  await dialog.getByLabel('Start date', { exact: true }).fill(nextMonday);
+  await dialog.getByLabel('Start time', { exact: true }).fill('10:00');
+  const box = dialog.getByRole('checkbox', { name: /Any time \(outside working hours\)/ });
+
+  await dialog.getByLabel('Estimate (hours)', { exact: true }).fill('3');
+  await expect(dialog.locator('[data-end-preview]')).toContainText('Ends Mon 13:00 (');
+  await expect(box).toBeChecked();
+  await expect(dialog).toContainText('Chosen by the estimate: it fits in a working day');
+
+  await dialog.getByLabel('Estimate (hours)', { exact: true }).fill('20');
+  // Mon 10–18, Tue 09–18, Wed 09–12 over the working window.
+  await expect(dialog.locator('[data-end-preview]')).toContainText('Ends Wed 12:00 (');
+  await expect(box).not.toBeChecked();
+  await expect(dialog).toContainText('Chosen by the estimate: longer than a working day');
+  await dialog.getByRole('button', { name: 'Create allocation' }).click();
+  await expect(page.getByRole('dialog', { name: 'Allocation created' })).toBeVisible();
+  await page.getByRole('button', { name: 'Done' }).click();
+
+  await expect(
+    workBar(page, BETA, 20, spanName(nextMonday, 10 * H, nextWednesday, 12 * H)),
+  ).toBeVisible();
+});
+
+test('AC-15, AC-16: an ordinary bar dropped at Monday 20:00 turns by the clock and sits after the window, on the one day scale', async ({
+  page,
+  baseURL,
+}) => {
+  const { token, ids } = await seedPlan((p) => [[p.alpha, effortSeed(nextMonday, 3, 10 * H)]]);
+  const [a = ''] = ids;
+  await signIn(page, baseURL, token);
+  await open(page, WEEK);
+  const bar = gestureBar(page, a);
+  await expect(bar).toBeVisible();
+  await centre(bar);
+
+  // Grab it at 11:00 (an hour into it) and aim at 21:00: its start lands on 20:00.
+  await pressAndTravel(
+    page,
+    bar,
+    await weekX(page, nextMonday, 11 * H),
+    await weekX(page, nextMonday, 21 * H),
+  );
+  const preview = gesturePreview(page);
+  await expect(preview).toContainText(spanName(nextMonday, 20 * H, nextMonday, 23 * H));
+  await expect(preview).toContainText('turns by the clock');
+  await page.mouse.up();
+  await expect(savedNotice(page)).toBeVisible();
+
+  const moved = workBar(page, ALPHA, 3, spanName(nextMonday, 20 * H, nextMonday, 23 * H), true);
+  await expect(moved).toBeVisible();
+  // On Monday's column, after the window (18:00 lies at 84 % of it), not widened.
+  const header = await boxOf(
+    page.locator(`thead th[title^="${dayName(nextMonday)} ${nextMonday.slice(0, 4)}"]`),
+  );
+  const placed = await boxOf(gestureBar(page, a));
+  expect(placed.x).toBeGreaterThanOrEqual(header.x + dayShare(20 * H) * header.width - 2);
+  expect(placed.x + placed.width).toBeLessThanOrEqual(header.x + header.width + 2);
 });

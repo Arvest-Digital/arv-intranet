@@ -22,8 +22,9 @@ import {
 
 // The gesture preview budget at target scale (schedule-daily-view QG-3, PRD §6): on a seeded
 // 100-resource × 4-week day view, the preview shows the new dates within 300 ms of each arrow-key
-// step — one working hour since the day view moved to the hour step (schedule-effort-allocations
-// T17), so the table holds about 160 positions.
+// step — one hour of the day since planner-tracker D-07 (every hour of every open day is
+// reachable, outside the window the bar turns by the clock), so the table holds about 650
+// positions.
 //
 // Method. The outcome table is read once, when the mode key is pressed (ADR-0004); the timer only
 // runs after it has loaded («Calculating where it can go…» gone), so each step is the local lookup
@@ -50,17 +51,22 @@ const at = (date: string, minute: number) =>
   `${dayName(date)} ${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 
 /**
- * The 27 h allocation's span after `steps` working hours (09:00–18:00, Monday to Friday: 8 h of
- * capacity plus the reserve hour, working-day-lunch): it starts `steps` working hours after Monday
- * 09:00 and ends 27 working hours later — at 18:00 two working days on when it starts at 09:00,
- * else at the same time three working days on.
+ * The 27 h allocation's span after `steps` hours from Monday 09:00 (planner-tracker D-07: the hour
+ * step is a clock hour). Inside the window (09:00–18:00, Monday to Friday) it stays ordinary and
+ * ends 27 working hours later, at the same time three working days on. From 18:00 it turns by the
+ * clock: 27 h from Monday 18:00 runs to Tuesday 21:00.
  */
 function spanAfter(steps: number) {
-  const startsOn = addWorkingDays(ORIGIN.startsOn, Math.floor(steps / 9));
-  const minute = 540 + (steps % 9) * 60;
-  return minute === 540
-    ? `${at(startsOn, 540)} – ${at(addWorkingDays(startsOn, 2), 1080)}`
-    : `${at(startsOn, minute)} – ${at(addWorkingDays(startsOn, 3), minute)}`;
+  const minute = 540 + steps * 60;
+  // At 09:00 it fills three whole days: Wednesday 18:00.
+  if (minute === 540) {
+    return `${at(ORIGIN.startsOn, 540)} – ${at(addWorkingDays(ORIGIN.startsOn, 2), 1080)}`;
+  }
+  if (minute < 1080) {
+    return `${at(ORIGIN.startsOn, minute)} – ${at(addWorkingDays(ORIGIN.startsOn, 3), minute)}`;
+  }
+  const end = minute + 27 * 60 - 1440;
+  return `${at(ORIGIN.startsOn, minute)} – ${at(addDays(ORIGIN.startsOn, 1), end)}`;
 }
 
 /** `date` plus `n` working days (Monday to Friday; no holidays are seeded). */
@@ -202,7 +208,7 @@ test('the preview updates within 300 ms of each arrow-key step on a 100 × 4-wee
     );
     if (!step) throw new Error(`no timing for step ${i}`);
     steps.push(step);
-    // The right answer: the allocation `i` working hours later.
+    // The right answer: the allocation `i` hours later.
     expect(step.text).toBe(spanAfter(i));
   }
   await page.keyboard.press('Escape');
