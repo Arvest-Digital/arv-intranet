@@ -23,6 +23,7 @@ import {
   savedNotice,
   signIn,
   spanName,
+  today,
 } from './support';
 
 // planner-tracker stage 1 end to end (docs/features/planner-tracker/BRIEF.md, T05): a booking over
@@ -576,4 +577,44 @@ test('AC-15, AC-16: an ordinary bar dropped at Monday 20:00 turns by the clock a
   const placed = await boxOf(gestureBar(page, a));
   expect(placed.x).toBeGreaterThanOrEqual(header.x + dayShare(20 * H) * header.width - 2);
   expect(placed.x + placed.width).toBeLessThanOrEqual(header.x + header.width + 2);
+});
+
+// Stage 4 (BRIEF D-08): the «now» line and the quick actions on the booking under it.
+
+test('D-08: the week view draws the «now» line, and «+1h» adds an hour to the booking under it', async ({
+  page,
+  baseURL,
+}) => {
+  // By the clock from yesterday 00:00 for 72 h: under «now» whatever the company time zone says.
+  const yesterday = addDays(today, -1);
+  const { token } = await seedPlan((p) => [
+    [
+      p.alpha,
+      {
+        segments: [0, 1, 2].map((d) => ({
+          startsOn: addDays(yesterday, d),
+          endsOn: addDays(yesterday, d),
+          startsAtMinute: 0,
+          endsAtMinute: 24 * H,
+        })),
+        startsOn: yesterday,
+        startsAtMinute: 0,
+        estimateMinutes: 72 * H,
+        byClock: true,
+      },
+    ],
+  ]);
+  await signIn(page, baseURL, token);
+  await open(page, `/schedule?from=${addDays(nextMonday, -14)}&weeks=4`);
+  await expect(page.locator('[data-now-line]').first()).toBeAttached();
+
+  const bar = barsOf(page, ALPHA).first();
+  await centre(bar);
+  const details = page.getByRole('dialog', { name: ALPHA });
+  await clickToOpen(bar, details);
+  await expect(details).toContainText(/Now: \d+h( \d+m)? of 72h/);
+  await details.getByRole('button', { name: 'Add 1 hour' }).click();
+  await expect(barsOf(page, ALPHA).first()).toHaveAccessibleName(
+    /^Test Project Alpha 73h estimate,/,
+  );
 });

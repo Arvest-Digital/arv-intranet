@@ -27,7 +27,7 @@ export const addDays = (date: string, days: number) =>
 const weekdayIndex = (date: string) => (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
 const mondayOf = (date: string) => addDays(date, -weekdayIndex(date));
 
-const today = iso(Date.now());
+export const today = iso(Date.now());
 export const thisMonday = mondayOf(today);
 export const nextMonday = addDays(thisMonday, 7);
 export const lastMonday = addDays(thisMonday, -7);
