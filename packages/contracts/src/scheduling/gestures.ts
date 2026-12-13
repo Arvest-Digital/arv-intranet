@@ -62,6 +62,12 @@ export const GestureStepOutcome = Schema.Struct({
   touchesPast: Schema.Boolean,
   overflow: AllocationOverflow,
   refusal: Schema.NullOr(GestureStepRefusal),
+  /**
+   * Planner-tracker D-07 (contract 0.13.0): the step saves the allocation laid out by the clock.
+   * On an ordinary bar it means the drop turns it by-clock (a start outside the working window);
+   * the drop then sends `byClock=true`. Left out = ordinary.
+   */
+  byClock: Schema.optional(Schema.Literal(true)),
 });
 export type GestureStepOutcome = typeof GestureStepOutcome.Type;
 
@@ -99,8 +105,8 @@ const LayoutPreviewTerms = {
   estimateMinutes: Schema.NumberFromString.pipe(Schema.compose(EstimateMinutes)),
   /**
    * Overtime D-01: preview the layout by the clock (`true`) or over the working window (`false`).
-   * Left out: a create previews by the clock (D-07, as the create defaults), a change keeps the
-   * allocation's mode.
+   * Left out: a create previews by the estimate (planner-tracker D-06, as the create defaults: by
+   * the clock up to the person's usual window), a change keeps the allocation's mode.
    */
   byClock: Schema.optional(Schema.transformLiterals(['true', true], ['false', false])),
 };
@@ -129,6 +135,11 @@ export const LayoutPreview = Schema.Struct({
   shifted: Schema.Array(AllocationMove),
   touchesPast: Schema.Boolean,
   overflow: AllocationOverflow,
+  /**
+   * Planner-tracker D-06 (contract 0.13.0): the save would lay it out by the clock. For a create
+   * without a mode, this is the mode its estimate chose. Left out = ordinary.
+   */
+  byClock: Schema.optional(Schema.Literal(true)),
 });
 export type LayoutPreview = typeof LayoutPreview.Type;
 export type LayoutPreviewEncoded = typeof LayoutPreview.Encoded;

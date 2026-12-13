@@ -85,11 +85,11 @@ export const AllocationTerms = strict(
     estimateMinutes: EstimateMinutes,
     title: Schema.optional(AllocationTitle),
     /**
-     * Overtime D-01, D-07: laid out by the clock — the start day is open 00:00–24:00 (not on leave)
-     * and whatever runs past 24:00 goes on over the working window of the next working days.
-     * Left out = by the clock (D-07, OpenAPI `default: true`; the api applies it, so the decoded
-     * body keeps it absent and the client type optional); `false` books ordinary work over the
-     * working window.
+     * Overtime D-01, D-09: laid out by the clock — in clock time from the start, past 24:00 on from
+     * 00:00 of the next open day (not leave). `false` books ordinary work over the working window.
+     * Left out = by the estimate (planner-tracker D-06, contract 0.13.0): by the clock when it fits
+     * the person's usual window (daily share + reserve), else ordinary. The api applies it, so the
+     * decoded body keeps it absent.
      */
     byClock: Schema.optional(Schema.Boolean),
     confirmPast: Schema.optional(Schema.Boolean),
