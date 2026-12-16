@@ -508,6 +508,7 @@ export function DayPersonRows({
               to={data.to}
               overflow={hourOverflowShare(position, bar)}
               scale={scale}
+              position={position}
             />
           )}
           outlines={{
@@ -758,6 +759,7 @@ function DayProjectPersonRow({
           to={data.to}
           overflow={hourOverflowShare(position, bar)}
           scale={scale}
+          position={position}
         />
       )}
       dayCell={dayCell}

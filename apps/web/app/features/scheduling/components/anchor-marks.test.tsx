@@ -3,17 +3,9 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { createRoutesStub } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  DAY_COBALT,
-  effortTimeline,
-  W47,
-  WEEKS_ATLAS,
-  WEEKS_COBALT,
-  weeksBoard,
-} from '../test-data';
+import { DAY_COBALT, effortTimeline, W47, WEEKS_COBALT, weeksBoard } from '../test-data';
 import { type AllocationEditing, AllocationEditingContext } from './allocation-popover';
 import { PeopleGrid } from './board-grid';
-import { stubLayout } from './gesture-test-kit';
 import { TimelineGrid } from './timeline-grid';
 
 afterEach(() => {
@@ -98,84 +90,41 @@ describe('anchor marks on the timeline (planner-tracker D-04, D-05, AC-10, AC-11
     expect(document.querySelector('[data-anchor]')).toBeNull();
   });
 
-  it('unlinks by a click on the mark, through the allocation dialog', async () => {
+  it('shows editors the mark as a sign, not a button: there is no unlinking (planner-tracker D-11, AC-32)', () => {
     const { open } = renderWith(<TimelineGrid data={timeline()} />, true);
-    const mark = screen.getByRole('button', { name: 'Follows the previous allocation. Unlink' });
-    fireEvent.pointerDown(mark, { pointerId: 1, button: 0 });
-    await userEvent.setup().click(mark);
-    expect(open).toHaveBeenCalledWith(
-      expect.objectContaining({
-        mode: 'link',
-        follows: false,
-        target: expect.objectContaining({
-          employeeName: 'Olena Kovalenko',
-          allocation: expect.objectContaining({ id: DAY_COBALT }),
-        }),
-      }),
-    );
-    // The bar's details did not open.
-    expect(screen.queryByRole('dialog')).toBeNull();
-  });
-
-  it('never starts a drag of the bar from the mark', async () => {
-    stubLayout();
-    const fetch = vi.fn(async () => Response.json({ ok: false, text: 'no' }));
-    vi.stubGlobal('fetch', fetch);
-    const { open } = renderWith(<TimelineGrid data={timeline()} />, true, true);
-    const mark = screen.getByRole('button', { name: 'Follows the previous allocation. Unlink' });
-    // The bar is draggable here: the gesture layer wraps it.
-    expect(mark.closest('[data-gesture-bar]')?.className).toContain('cursor-grab');
-    const init = { pointerId: 1, button: 0, isPrimary: true };
-    fireEvent.pointerDown(mark, { ...init, clientX: 10 });
-    fireEvent.pointerMove(mark, { ...init, clientX: 200 });
-    fireEvent.pointerUp(mark, { ...init, clientX: 200 });
-    // A press on the mark is not a press on the bar: no drag, and its details stay closed.
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(fetch).not.toHaveBeenCalled();
-    expect(screen.queryByRole('dialog')).toBeNull();
+    const mark = screen.getByRole('img', { name: 'Follows the previous allocation' });
+    expect(mark.tagName).toBe('SPAN');
+    expect(screen.queryByRole('button', { name: /Unlink/ })).toBeNull();
     fireEvent.click(mark);
-    expect(open).toHaveBeenCalledTimes(1);
-    expect(open).toHaveBeenCalledWith(expect.objectContaining({ mode: 'link', follows: false }));
-    vi.unstubAllGlobals();
+    expect(open).not.toHaveBeenCalled();
   });
 });
 
 describe('anchor marks on the weeks board and their popover actions (D-05)', () => {
   const board = () => withBar(weeksBoard(), WEEKS_COBALT, ANCHOR) as BoardByPerson;
 
-  it('marks the following, pushed bar; its details offer «Unlink»', async () => {
+  it('marks the following, pushed bar; its details say so and offer no «Unlink» (AC-32)', async () => {
     const user = userEvent.setup();
-    const { open } = renderWith(<PeopleGrid board={board()} currentMonday={W47} />, true);
+    renderWith(<PeopleGrid board={board()} currentMonday={W47} />, true);
     const bar = screen.getByRole('button', { name: /^Cobalt billing 16h estimate.*Open details$/ });
     expect(bar.getAttribute('aria-label')).toContain('follows the previous allocation');
     expect(bar.getAttribute('aria-label')).toContain('pushed 1h 30m from where it was put');
     expect(bar.querySelector('[data-mark="pushed"]')?.textContent).toBe('+1h 30m');
-    screen.getByRole('button', { name: 'Follows the previous allocation. Unlink' });
+    screen.getByRole('img', { name: 'Follows the previous allocation' });
 
     await user.click(bar);
     const details = await screen.findByRole('dialog');
     within(details).getByText(/Follows the previous allocation: it moves with it/);
     within(details).getByText(/Pushed 1h 30m from where it was put/);
-    await user.click(within(details).getByRole('button', { name: 'Unlink' }));
-    expect(open).toHaveBeenCalledWith(expect.objectContaining({ mode: 'link', follows: false }));
+    expect(within(details).queryByRole('button', { name: 'Unlink' })).toBeNull();
   });
 
-  it('offers «Follow previous» on an anchored bar', async () => {
+  it('offers no «Follow previous» on an anchored bar (AC-32)', async () => {
     const user = userEvent.setup();
-    const { open } = renderWith(<PeopleGrid board={board()} currentMonday={W47} />, true);
+    renderWith(<PeopleGrid board={board()} currentMonday={W47} />, true);
     await user.click(screen.getByRole('button', { name: /^CRM discovery 40h estimate/ }));
     const details = await screen.findByRole('dialog');
-    expect(within(details).queryByRole('button', { name: 'Unlink' })).toBeNull();
-    await user.click(within(details).getByRole('button', { name: 'Follow previous' }));
-    expect(open).toHaveBeenCalledWith(
-      expect.objectContaining({
-        mode: 'link',
-        follows: true,
-        target: expect.objectContaining({
-          allocation: expect.objectContaining({ id: WEEKS_ATLAS }),
-        }),
-      }),
-    );
+    expect(within(details).queryByRole('button', { name: 'Follow previous' })).toBeNull();
   });
 
   it('shows viewers the mark without the action', async () => {

@@ -417,13 +417,18 @@ describe.each([
       positions,
     });
     const TABLES: Record<string, GestureStepTable> = {
+      // Atlas runs Mon 09–17 and Tue 09–14: two runs (planner-tracker D-11). The tables are of the
+      // grabbed day's run: Monday for the move, Tuesday for the end.
       [`${WEEK_ATLAS}:move`]: table(WEEK_ATLAS, 'move', [
-        step(1, at('2026-11-16', 600), at('2026-11-17', 900), { estimateMinutes: 780 }),
-        step(2, at('2026-11-16', 660), at('2026-11-17', 960), { estimateMinutes: 780 }),
+        step(1, at('2026-11-16', 600), at('2026-11-16', 1080), { estimateMinutes: 480 }),
+        step(2, at('2026-11-16', 660), at('2026-11-16', 1140), {
+          estimateMinutes: 480,
+          byClock: true,
+        }),
       ]),
       [`${WEEK_ATLAS}:end`]: table(WEEK_ATLAS, 'end', [
-        step(-1, at('2026-11-16', 540), at('2026-11-17', 780), { estimateMinutes: 720 }),
-        step(1, at('2026-11-16', 540), at('2026-11-17', 900), { estimateMinutes: 840 }),
+        step(-1, at('2026-11-17', 540), at('2026-11-17', 780), { estimateMinutes: 240 }),
+        step(1, at('2026-11-17', 540), at('2026-11-17', 900), { estimateMinutes: 360 }),
       ]),
     };
 
@@ -476,7 +481,7 @@ describe.each([
       return { bar, fetchTable, sent, report };
     }
 
-    it('drags a bar by the hour: the table is read at the hour step and the drop sends the new start (AC-09)', async () => {
+    it('drags the day pressed by the hour: the table is read for its run and the drop sends its day, start and mode (AC-09, planner-tracker D-11)', async () => {
       const { bar, fetchTable, sent, report } = setup();
       // Grab it at Mon 12:00 and let go at Mon 13:00: one working hour later.
       fireEvent.pointerDown(bar, { ...pointer, clientX: xAt(0, 720) });
@@ -486,9 +491,11 @@ describe.each([
       );
       await waitFor(() =>
         expect(screen.getByRole('region', { name: 'Change preview' }).textContent).toContain(
-          'Mon 16 Nov 10:00 – Tue 17 Nov 15:00',
+          'Mon 16 Nov 10:00 – Mon 16 Nov 18:00',
         ),
       );
+      // Its other day stays: the bar does not move, the grid outlines where Monday goes.
+      expect(bar.querySelector('[style*="translateX"]')).toBeNull();
       const href = String(fetchTable.mock.calls[0]?.[0]);
       expect(Object.fromEntries(new URL(href, 'http://web.test').searchParams)).toEqual({
         gesture: 'move',
@@ -496,6 +503,7 @@ describe.each([
         allocationId: WEEK_ATLAS,
         from: '2026-11-16',
         weeks: '1',
+        date: '2026-11-16',
       });
       fireEvent.pointerUp(bar, { ...pointer, clientX: xAt(0, 780) });
       await waitFor(() =>
@@ -508,32 +516,45 @@ describe.each([
           allocationId: WEEK_ATLAS,
           version: '3',
           projectName: 'Atlas CRM',
+          detachDay: '2026-11-16',
           startsOn: '2026-11-16',
           startsAtMinute: '600',
+          byClock: 'false',
         },
       ]);
     });
 
-    it('drags the right edge an hour to change the estimate (AC-10)', async () => {
-      const { bar, sent, report } = setup();
-      const handle = bar.querySelector('[data-gesture-handle="end"]');
-      if (!handle) throw new Error('no right-edge handle');
-      // No left-edge handle (D-14).
-      expect(bar.querySelectorAll('[data-gesture-handle]')).toHaveLength(1);
+    it('drags the right edge of a day an hour to change its estimate: each run has a handle (AC-10, planner-tracker D-11)', async () => {
+      const { bar, fetchTable, sent, report } = setup();
+      // One right-edge handle per run, at its end; no left-edge handle (D-14).
+      const handles = bar.querySelectorAll<HTMLElement>('[data-gesture-handle]');
+      expect([...handles].map((h) => h.dataset.run)).toEqual(['2026-11-16', '2026-11-17']);
+      const handle = bar.querySelector('[data-gesture-handle="end"][data-run="2026-11-17"]');
+      if (!handle) throw new Error('no right-edge handle on Tuesday');
       // From Tue 14:00 to Tue 15:00.
       fireEvent.pointerDown(handle, { ...pointer, clientX: xAt(1, 840) });
       fireEvent.pointerMove(bar, { ...pointer, clientX: xAt(1, 900) });
       await waitFor(() =>
         expect(screen.getByRole('region', { name: 'Change preview' }).textContent).toContain(
-          'Estimate 13h → 14h',
+          'Estimate 5h → 6h',
         ),
       );
+      const href = String(fetchTable.mock.calls[0]?.[0]);
+      expect(new URL(href, 'http://web.test').searchParams.get('date')).toBe('2026-11-17');
       fireEvent.pointerUp(bar, { ...pointer, clientX: xAt(1, 900) });
       await waitFor(() =>
         expect(report).toHaveBeenCalledWith(expect.objectContaining({ tone: 'done' })),
       );
       expect(sent).toEqual([
-        expect.objectContaining({ kind: 'end', allocationId: WEEK_ATLAS, estimateMinutes: '840' }),
+        expect.objectContaining({
+          kind: 'end',
+          allocationId: WEEK_ATLAS,
+          detachDay: '2026-11-17',
+          startsOn: '2026-11-17',
+          startsAtMinute: '540',
+          estimateMinutes: '360',
+          byClock: 'false',
+        }),
       ]);
     });
 
@@ -574,7 +595,7 @@ describe.each([
       fireEvent.pointerMove(bar, { ...pointer, clientX: xAt(0, 780) });
       await waitFor(() =>
         expect(screen.getByRole('region', { name: 'Change preview' }).textContent).toContain(
-          'Mon 16 Nov 10:00 – Tue 17 Nov 15:00',
+          'Mon 16 Nov 10:00 – Mon 16 Nov 18:00',
         ),
       );
       fireEvent.pointerUp(bar, { ...pointer, clientX: xAt(0, 780) });

@@ -246,7 +246,7 @@ export const ALLOCATION_MESSAGE = {
     work_on_leave_project: 'Leave is booked with «Book leave».',
     end_date_on_work: 'Work has no end date — its end follows from the estimate.',
     detach_day_not_in_booking:
-      'Only a day of a booking that runs over several days can be detached.',
+      'That day is not part of this booking any more. Reload to see where it is.',
   } satisfies Partial<Record<AllocationTermsRule, string>>,
   /** The start of work outside the employment period, naming the last bookable date (AC-13). */
   startOutsideEmployment: (last: string | null) =>
@@ -366,9 +366,9 @@ export type WorkInput = {
   /** Optional; blank = none. */
   readonly title: string;
   /**
-   * «Any time (outside working hours)» (overtime D-01): laid out by the clock from the start.
-   * Left out or null (a drop, an older form, a create whose estimate chooses, planner-tracker
-   * D-06): a change keeps its mode, a create takes the estimate's.
+   * Laid out by the clock from the start (overtime D-01): sent only by «Switch to…» at a now
+   * outside the working window (planner-tracker D-10). Left out or null: a change keeps its mode,
+   * a create is ordinary.
    */
   readonly byClock?: boolean | null;
 };

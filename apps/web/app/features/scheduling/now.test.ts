@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { advance, doneNowEstimate, elapsedMinutes, elapsedText, isUnderNow, nowStart } from './now';
+import {
+  advance,
+  doneNowEstimate,
+  elapsedMinutes,
+  elapsedText,
+  isUnderNow,
+  nowStart,
+  outsideWindow,
+} from './now';
 
 const MON = '2026-11-16';
 const TUE = '2026-11-17';
@@ -44,5 +52,16 @@ describe('the booking under now (planner-tracker D-08)', () => {
     expect(nowStart(at(MON, 14 * 60 + 7))).toEqual(at(MON, 14 * 60));
     expect(nowStart(at(MON, 14 * 60 + 8))).toEqual(at(MON, 14 * 60 + 15));
     expect(nowStart(at(MON, 23 * 60 + 55))).toEqual(at(TUE, 0));
+  });
+});
+
+describe('outsideWindow (planner-tracker D-10)', () => {
+  it('is outside before the window, at or after its end, and on a day without one', () => {
+    const hours = { startMinute: 540, endMinute: 1080 };
+    expect(outsideWindow(at(MON, 600), hours)).toBe(false);
+    expect(outsideWindow(at(MON, 540), hours)).toBe(false);
+    expect(outsideWindow(at(MON, 480), hours)).toBe(true);
+    expect(outsideWindow(at(MON, 1080), hours)).toBe(true);
+    expect(outsideWindow(at(MON, 600), null)).toBe(true);
   });
 });

@@ -34,7 +34,7 @@ import {
   workPlace,
 } from '../board';
 import { dayName, dayRangeName } from '../day-view';
-import { byClockOf, dayColumnsScale, detachDaysOf } from '../gesture';
+import { byClockOf, dayColumnsScale } from '../gesture';
 import { barAllocation, leaveAllocation } from '../person-rows';
 import { clockOf } from '../timeline';
 import { AllocationPopover, NewAllocationCellButton } from './allocation-popover';
@@ -300,7 +300,6 @@ const workTarget = (bar: AllocationBar, row: BarsRow, to: string): GestureTarget
   endInWindow: lastWorkDay(bar) <= to,
   employeeId: row.employee.id,
   projectId: bar.project.id,
-  detachDays: detachDaysOf(bar),
 });
 
 /** A leave bar as the gesture layer sees it: whole days (D-11). Its end has a handle up to `to`. */
@@ -346,15 +345,10 @@ export function WorkBar({
   const overflow = overflowShare(days, bar);
   const week = mondayOf(days[place.start] ?? bar.startsAt.date);
   const allocation = barAllocation(bar);
-  const target = {
-    allocation,
-    employeeName: row.employee.fullName,
-    employmentEnd: row.employmentEnd,
-  };
   return (
     <GestureBar target={workTarget(bar, row, to)}>
-      {(keys, detach) => (
-        <WithFollowsMark bar={bar} target={target}>
+      {(keys) => (
+        <WithFollowsMark bar={bar}>
           <AllocationPopover
             allocation={allocation}
             employeeId={row.employee.id}
@@ -365,7 +359,6 @@ export function WorkBar({
             label={`${description}. Open details`}
             triggerClassName="block w-full"
             triggerProps={keys}
-            detach={detach}
           >
             <span
               data-bar="work"

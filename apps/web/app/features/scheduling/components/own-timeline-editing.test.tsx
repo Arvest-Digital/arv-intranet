@@ -97,8 +97,9 @@ const TABLES: Record<string, GestureStepTable> = {
   [`${DAY_COBALT}:move`]: quarterTable(DAY_COBALT, 'move', [
     step(1, at(TIMELINE_DAY, 795), at('2026-11-25', 675), { estimateMinutes: 360 }),
   ]),
+  // The run of the day shown, Tue 09:00–12:00 (planner-tracker D-11), an hour longer.
   [`${DAY_ATLAS}:end`]: quarterTable(DAY_ATLAS, 'end', [
-    step(4, at('2026-11-23', 540), at(TIMELINE_DAY, 780), { estimateMinutes: 720 }),
+    step(4, at(TIMELINE_DAY, 540), at(TIMELINE_DAY, 780), { estimateMinutes: 240 }),
   ]),
 };
 
@@ -231,7 +232,7 @@ describe('own timeline with canEdit (AC-01, AC-02, AC-08, AC-14)', () => {
     );
   });
 
-  it('drags the right edge to change the estimate at 15 minutes (AC-02)', async () => {
+  it('drags the right edge of the day shown to change its estimate at 15 minutes (AC-02, planner-tracker D-11)', async () => {
     const { sent } = renderPage(pageData(ownTimeline()), [
       { body: { ok: true, intent: 'change', allocationId: DAY_ATLAS } },
     ]);
@@ -242,10 +243,18 @@ describe('own timeline with canEdit (AC-01, AC-02, AC-08, AC-14)', () => {
     pointer('move', handle, xAt(12, 30));
     pointer('move', handle, xAt(13));
     const preview = await screen.findByRole('region', { name: 'Change preview' });
-    await waitFor(() => expect(preview.textContent).toContain('Estimate 11h → 12h'));
+    await waitFor(() => expect(preview.textContent).toContain('Estimate 3h → 4h'));
     pointer('up', handle, xAt(13));
     await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({ kind: 'end', allocationId: DAY_ATLAS, estimateMinutes: '720' });
+    expect(sent[0]).toMatchObject({
+      kind: 'end',
+      allocationId: DAY_ATLAS,
+      detachDay: TIMELINE_DAY,
+      startsOn: TIMELINE_DAY,
+      startsAtMinute: '540',
+      estimateMinutes: '240',
+      byClock: 'false',
+    });
   });
 
   it('asks to confirm a change that touches the past, as on the board (AC-06)', async () => {

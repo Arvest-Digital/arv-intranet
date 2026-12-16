@@ -69,11 +69,12 @@ const TABLES: Record<string, GestureStepTable> = {
   move: table('move', [
     step(1, at('2026-11-16', 600), at('2026-11-17', 900), { estimateMinutes: 780 }),
   ]),
+  // Tuesday's run (Tue 09–14) an hour longer (planner-tracker D-11).
   end: table('end', [
-    step(1, at('2026-11-16', 540), at('2026-11-17', 900), { estimateMinutes: 840 }),
+    step(1, at('2026-11-17', 540), at('2026-11-17', 900), { estimateMinutes: 360 }),
   ]),
-  // Tuesday's 5 h detached an hour later (planner-tracker D-03): Monday stays as the head.
-  detach: table('detach', [
+  // Tuesday's 5 h an hour later (planner-tracker D-11): Monday stays as the head.
+  'move:2026-11-17': table('move', [
     step(1, at('2026-11-17', 600), at('2026-11-17', 900), {
       estimateMinutes: 300,
       shifted: [
@@ -133,8 +134,10 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (href: string) => {
-      const kind = new URL(href, 'http://web.test').searchParams.get('gesture');
-      return Response.json(kind ? { ok: true, table: TABLES[kind] } : { ok: false });
+      const query = new URL(href, 'http://web.test').searchParams;
+      const kind = query.get('gesture');
+      const table = TABLES[`${kind}:${query.get('date')}`] ?? (kind ? TABLES[kind] : undefined);
+      return Response.json(table ? { ok: true, table } : { ok: false });
     }),
   );
 });
@@ -153,9 +156,9 @@ describe('own day view with canEdit (AC-01, AC-02, AC-08)', () => {
     renderPage(pageData(TODAY, ownDays()));
     const work = gestureBarOf(WEEK_ATLAS);
     expect(work).not.toBeNull();
-    expect(work?.querySelectorAll('[data-gesture-handle="end"]')).toHaveLength(1);
-    // A booking over several days: D detaches a day (planner-tracker D-03).
-    expect(workBar().getAttribute('aria-keyshortcuts')).toBe('M E D');
+    // A right-edge handle on each of its runs, Monday and Tuesday (planner-tracker D-11).
+    expect(work?.querySelectorAll('[data-gesture-handle="end"]')).toHaveLength(2);
+    expect(workBar().getAttribute('aria-keyshortcuts')).toBe('M E');
     // Leave stays as it is (AC-08): no layer, no handle, no keys.
     expect(gestureBarOf(WEEK_LEAVE)).toBeNull();
     expect(leaveBar().hasAttribute('aria-keyshortcuts')).toBe(false);
@@ -196,23 +199,28 @@ describe('own day view with canEdit (AC-01, AC-02, AC-08)', () => {
     );
   });
 
-  it('drags the right edge to change the estimate (AC-02)', async () => {
+  it('drags the right edge of a day to change its estimate (AC-02, planner-tracker D-11)', async () => {
     const { sent } = renderPage(pageData(TODAY, ownDays()), [
       { body: { ok: true, intent: 'change', allocationId: WEEK_ATLAS } },
     ]);
     const bar = gestureBarOf(WEEK_ATLAS);
-    const handle = bar?.querySelector('[data-gesture-handle="end"]');
-    if (!bar || !handle) throw new Error('no right-edge handle');
+    const handle = bar?.querySelector('[data-gesture-handle="end"][data-run="2026-11-17"]');
+    if (!bar || !handle) throw new Error('no right-edge handle on Tuesday');
     fireEvent.pointerDown(handle, { ...pointer, clientX: xAt(1, 840) });
     fireEvent.pointerMove(bar, { ...pointer, clientX: xAt(1, 900) });
     await waitFor(() =>
       expect(screen.getByRole('region', { name: 'Change preview' }).textContent).toContain(
-        'Estimate 13h → 14h',
+        'Estimate 5h → 6h',
       ),
     );
     fireEvent.pointerUp(bar, { ...pointer, clientX: xAt(1, 900) });
     await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({ kind: 'end', estimateMinutes: '840' });
+    expect(sent[0]).toMatchObject({
+      kind: 'end',
+      detachDay: '2026-11-17',
+      estimateMinutes: '360',
+      byClock: 'false',
+    });
   });
 
   it('asks to confirm a drop that touches the past, as on the board (AC-06)', async () => {
@@ -278,30 +286,30 @@ describe('own day view with canEdit (AC-01, AC-02, AC-08)', () => {
   });
 });
 
-// planner-tracker T03, T04 (D-03, AC-04, AC-08, AC-09): detach a day of a booking over several
-// days, and the step's outlines on the grid. Atlas runs Mon 16 09:00 – Tue 17 14:00.
-describe('detach a day (planner-tracker D-03, AC-08, AC-09)', () => {
+// planner-tracker D-11, T04 (AC-09, AC-27): a drag takes the day pressed, and the step's outlines
+// show on the grid. Atlas runs Mon 16 09:00 – Tue 17 14:00: two runs.
+describe('a gesture takes the day pressed (planner-tracker D-11, AC-09, AC-27)', () => {
   const previewText = () => screen.getByRole('region', { name: 'Change preview' }).textContent;
   const tableHref = () => {
     const calls = vi.mocked(fetch).mock.calls.map(([href]) => new URL(String(href), 'http://w'));
     return calls.find((url) => url.searchParams.has('gesture'));
   };
 
-  it('Alt-drags the Tuesday piece: a detach of that day, outlined on the row, dropped with its day', async () => {
+  it('drags the Tuesday piece alone: outlined on the row, dropped with its day', async () => {
     const { sent } = renderPage(pageData(TODAY, ownDays()), [
       { body: { ok: true, intent: 'change', allocationId: WEEK_ATLAS } },
     ]);
     const bar = gestureBarOf(WEEK_ATLAS);
     if (!bar) throw new Error('no gesture layer');
-    fireEvent.pointerDown(bar, { ...pointer, altKey: true, clientX: xAt(1, 600) });
+    fireEvent.pointerDown(bar, { ...pointer, clientX: xAt(1, 600) });
     fireEvent.pointerMove(bar, { ...pointer, clientX: xAt(1, 660) });
     await waitFor(() => expect(previewText()).toContain('Tue 17 Nov 10:00 – Tue 17 Nov 15:00'));
-    expect(previewText()).toContain('Detaching Tue 17 Nov of Atlas CRM');
+    expect(previewText()).toContain('Moving Tue 17 Nov of Atlas CRM');
     expect(Object.fromEntries(tableHref()?.searchParams ?? [])).toMatchObject({
-      gesture: 'detach',
+      gesture: 'move',
       date: '2026-11-17',
     });
-    // The bar stays, dimmed; the grid outlines the detached day and the head that stays (AC-09).
+    // The bar stays, dimmed; the grid outlines Tuesday's new place and the head that stays (AC-09).
     const row = document.querySelector('[data-row="Olena Kovalenko · Atlas CRM"]');
     const outlines = [...(row?.querySelectorAll('[data-step-outline]') ?? [])];
     expect(outlines.map((o) => o.textContent)).toEqual(['+1h', '']);
@@ -309,48 +317,23 @@ describe('detach a day (planner-tracker D-03, AC-08, AC-09)', () => {
     fireEvent.pointerUp(bar, { ...pointer, clientX: xAt(1, 660) });
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({
-      kind: 'detach',
+      kind: 'move',
       detachDay: '2026-11-17',
       startsOn: '2026-11-17',
       startsAtMinute: '600',
+      byClock: 'false',
     });
     await waitFor(() => expect(row?.querySelector('[data-step-outline]')).toBeNull());
   });
 
-  it('a plain drag of the Tuesday piece moves the whole booking (AC-04)', async () => {
+  it('offers no «Detach this day» in the details (AC-32)', async () => {
     renderPage(pageData(TODAY, ownDays()));
-    const bar = gestureBarOf(WEEK_ATLAS);
-    if (!bar) throw new Error('no gesture layer');
-    fireEvent.pointerDown(bar, { ...pointer, clientX: xAt(1, 600) });
-    fireEvent.pointerMove(bar, { ...pointer, clientX: xAt(1, 660) });
-    await waitFor(() => expect(previewText()).toContain('Moving Atlas CRM'));
-    expect(tableHref()?.searchParams.get('gesture')).toBe('move');
-    expect(tableHref()?.searchParams.has('date')).toBe(false);
-  });
-
-  it('«Detach a day» in the details starts a keyboard detach of that day (AC-08)', async () => {
-    const { sent } = renderPage(pageData(TODAY, ownDays()), [
-      { body: { ok: true, intent: 'change', allocationId: WEEK_ATLAS } },
-    ]);
     const user = userEvent.setup();
     workBar().focus();
     await user.keyboard('{Enter}');
     const popover = await screen.findByRole('dialog', { name: 'Atlas CRM' });
-    const days = within(popover).getByRole('group', { name: 'Detach a day' });
-    expect(
-      within(days)
-        .getAllByRole('button')
-        .map((b) => b.textContent),
-    ).toEqual(['Mon 16', 'Tue 17']);
-    await user.click(within(days).getByRole('button', { name: 'Detach Tue 17 Nov' }));
-    await waitFor(() => expect(previewText()).toContain('Detaching Tue 17 Nov of Atlas CRM'));
-    await waitFor(() => expect(previewText()).not.toContain('Calculating'));
-    await waitFor(() => expect(document.activeElement).toBe(workBar()));
-    await user.keyboard('{ArrowRight}');
-    expect(previewText()).toContain('Tue 17 Nov 10:00 – Tue 17 Nov 15:00');
-    await user.keyboard('{Enter}');
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({ kind: 'detach', detachDay: '2026-11-17' });
+    expect(within(popover).queryByRole('group', { name: 'Detach a day' })).toBeNull();
+    expect(within(popover).queryByRole('button', { name: /^Detach/ })).toBeNull();
   });
 
   it('offers no detach on a booking of one day', async () => {

@@ -5,12 +5,10 @@ import {
   ClockIcon,
   HistoryIcon,
   Link2Icon,
-  Link2OffIcon,
   MoveRightIcon,
   PencilIcon,
   PlayIcon,
   PlusIcon,
-  ScissorsIcon,
   SquareIcon,
   TimerIcon,
   Trash2Icon,
@@ -40,8 +38,7 @@ import {
 } from '../allocation';
 import { anchorOf, FOLLOWS_TEXT, pushedWords } from '../anchor';
 import { allocationName, daysOverText, hours, mondayOf, TYPE_LABEL, weekName } from '../board';
-import { dayName } from '../day-view';
-import type { DetachOffer, Notice } from '../gesture';
+import type { Notice } from '../gesture';
 import {
   doneNowEstimate,
   elapsedMinutes,
@@ -51,6 +48,8 @@ import {
   isUnderNow,
   loggedNow,
   nowStart,
+  outsideWindow,
+  type WorkingHours,
 } from '../now';
 import type { AllocationDialogState } from './allocation-dialog';
 import { TypeChip } from './board-cell';
@@ -162,7 +161,7 @@ export function AllocationPopover({
   label,
   triggerClassName,
   triggerProps,
-  detach,
+  windowOn,
   children,
 }: {
   allocation: BoardAllocation;
@@ -184,10 +183,10 @@ export function AllocationPopover({
     readonly onBlur?: (event: React.FocusEvent<HTMLElement>) => void;
   };
   /**
-   * A work bar over several days (planner-tracker D-03, AC-08): «Detach this day» for each day it
-   * offers — one day where the details belong to a day (the timeline), else each day shown.
+   * The person's working window on a day (null: none that day; undefined: not known here), for
+   * «Switch to…»: new work at a now outside it is booked by the clock (planner-tracker D-10).
    */
-  detach?: DetachOffer | undefined;
+  windowOn?: ((date: string) => WorkingHours | null | undefined) | undefined;
   /** The block the trigger shows. */
   children: React.ReactNode;
 }) {
@@ -300,9 +299,7 @@ export function AllocationPopover({
               aria-hidden="true"
               className="mt-0.5 size-4 shrink-0 text-muted-foreground"
             />
-            <span>
-              Booked by the clock: its start day runs from its start, outside working hours too.
-            </span>
+            <span>Booked by the clock: it stays where it was put, outside working hours too.</span>
           </p>
         ) : null}
         {effort ? <AnchorNotes effort={effort} /> : null}
@@ -319,15 +316,19 @@ export function AllocationPopover({
             onFact={(operation, action) =>
               editing.open({ mode: 'fact', target, operation, action })
             }
-            onSwitch={(employee, at) =>
+            onSwitch={(employee, at) => {
+              // Outside the person's working window the new work starts at now by the clock
+              // (planner-tracker D-10); a day the view cannot tell books ordinary work.
+              const hours = windowOn?.(at.date);
               editing.open({
                 mode: 'create',
                 employeeId: employee,
                 startsOn: at.date,
                 endsOn: null,
                 startsAtMinute: at.minute,
-              })
-            }
+                ...(hours !== undefined && outsideWindow(at, hours) ? { byClock: true } : {}),
+              });
+            }}
           />
         ) : null}
         {effort ? (
@@ -349,26 +350,6 @@ export function AllocationPopover({
             />
             <span>{over}</span>
           </div>
-        ) : null}
-        {mayChange && effort ? (
-          <div className="mt-3">
-            <PopoverClose
-              render={<Button variant="outline" size="sm" />}
-              onClick={() =>
-                editing.open({ mode: 'link', target, follows: effort.follows !== true })
-              }
-            >
-              {effort.follows === true ? (
-                <Link2OffIcon aria-hidden="true" />
-              ) : (
-                <Link2Icon aria-hidden="true" />
-              )}
-              {effort.follows === true ? 'Unlink' : 'Follow previous'}
-            </PopoverClose>
-          </div>
-        ) : null}
-        {mayChange && !allocation.away && detach && detach.days.length > 0 ? (
-          <DetachActions offer={detach} />
         ) : null}
         {pastWeek && mayChange ? (
           <p className="mt-3 text-xs text-muted-foreground">
@@ -631,44 +612,5 @@ function AnchorNotes({ effort }: { effort: ReturnType<typeof effortOf> }) {
         </p>
       ) : null}
     </>
-  );
-}
-
-/**
- * «Detach this day» (planner-tracker D-03, AC-08): each starts a keyboard detach of its day — the
- * arrow keys step it, Enter saves, Escape puts it back — with the focus back on the bar.
- */
-function DetachActions({ offer }: { offer: DetachOffer }) {
-  const [only] = offer.days;
-  if (offer.days.length === 1 && only) {
-    return (
-      <div className="mt-3">
-        <PopoverClose
-          render={<Button variant="outline" size="sm" />}
-          aria-label={`Detach this day, ${dayName(only.date)}`}
-          onClick={() => offer.start(only.date)}
-        >
-          <ScissorsIcon aria-hidden="true" />
-          Detach this day
-        </PopoverClose>
-      </div>
-    );
-  }
-  return (
-    <fieldset className="mt-3 flex min-w-0 flex-col gap-1.5">
-      <legend className="mb-1.5 text-xs text-muted-foreground">Detach a day</legend>
-      <div className="flex flex-wrap gap-1">
-        {offer.days.map((day) => (
-          <PopoverClose
-            key={day.date}
-            render={<Button variant="outline" size="xs" className="num" />}
-            aria-label={`Detach ${dayName(day.date)}`}
-            onClick={() => offer.start(day.date)}
-          >
-            {dayName(day.date).split(' ').slice(0, 2).join(' ')}
-          </PopoverClose>
-        ))}
-      </div>
-    </fieldset>
   );
 }

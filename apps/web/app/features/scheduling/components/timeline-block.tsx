@@ -24,7 +24,7 @@ import { firstName } from '../allocation';
 import { anchorDescription, anchorOf } from '../anchor';
 import { lastWorkDay, mondayOf, TYPE_LABEL } from '../board';
 import { dayName } from '../day-view';
-import { byClockOf, type DetachOffer, detachDaysOf, type TimeScale } from '../gesture';
+import { byClockOf, type TimeScale } from '../gesture';
 import { barAllocation, leaveAllocation } from '../person-rows';
 import {
   blockHours,
@@ -39,7 +39,12 @@ import { AllocationPopover, useAllocationEditing } from './allocation-popover';
 import { FollowsMark, PushedLabel, WithFollowsMark } from './anchor-marks';
 import { TypeChip } from './board-cell';
 import { leaveTarget } from './board-grid';
-import { GestureBar, type GestureKeyProps, type GestureTarget } from './gesture-island';
+import {
+  GestureBar,
+  type GestureKeyProps,
+  type GestureRun,
+  type GestureTarget,
+} from './gesture-island';
 
 /** A block's lane height and the gap above it, in px: lanes stack bars that share time. */
 export const LANE = 28;
@@ -55,13 +60,36 @@ export const blockName = (block: DayBlock) =>
 type BlockRow = Pick<TimelinePersonRow, 'employee' | 'employmentEnd' | 'day' | 'workingHours'>;
 
 /**
- * A work bar's part on the day as the gesture layer sees it (ADR-0003): the whole allocation, start
- * + estimate (D-01). Its right edge has a handle only when it ends this day: the outcome table of the
- * one-day window lists ends inside the day only. Ended bars drag too (owner ruling 2026-11-29).
+ * The run a block is on (planner-tracker D-11): the day's piece, and, for by-clock work glued to
+ * the days around it through midnight, the booking's start before it and its end after it — the
+ * timeline reads one day, so it takes them from the bar's span. Its right edge has a handle only
+ * when the run ends this day: the outcome table of the one-day window lists ends inside the day.
+ */
+const blockRun = (block: DayBlock, date: string): GestureRun | null => {
+  if (block.source.kind !== 'work' || block.minutes <= 0) return null;
+  const { bar } = block.source;
+  const clock = bar.byClock === true;
+  const gluedBefore = clock && block.continuesBefore && block.span.startMinute === 0;
+  const gluedAfter = clock && block.continuesAfter && block.span.endMinute === 1440;
+  const startsAt = gluedBefore ? bar.startsAt : { date, minute: block.span.startMinute };
+  const endsAt = gluedAfter ? bar.endsAt : { date, minute: block.span.endMinute };
+  return {
+    days: [date],
+    span: { startsAt, endsAt, ...byClockOf(bar) },
+    minutes: gluedBefore || gluedAfter ? bar.estimateMinutes : block.minutes,
+    endAt: gluedAfter ? null : 1,
+  };
+};
+
+/**
+ * A work bar's part on the day as the gesture layer sees it (ADR-0003): start + estimate (D-01).
+ * A gesture takes the run of this day (planner-tracker D-11), the booking's other days staying where
+ * they are. Ended bars drag too (owner ruling 2026-11-29).
  */
 const workTarget = (block: DayBlock, row: BlockRow, date: string): GestureTarget | null => {
   if (block.source.kind !== 'work') return null;
   const { bar } = block.source;
+  const run = blockRun(block, date);
   return {
     allocationId: bar.id,
     version: bar.version,
@@ -73,8 +101,7 @@ const workTarget = (block: DayBlock, row: BlockRow, date: string): GestureTarget
     endInWindow: lastWorkDay(bar) <= date,
     employeeId: row.employee.id,
     projectId: bar.project.id,
-    // Only this day's piece: the timeline shows one day (planner-tracker D-03).
-    detachDays: detachDaysOf(bar).filter((d) => d.date === date),
+    ...(run ? { runs: [run] } : {}),
   };
 };
 
@@ -297,13 +324,7 @@ export function TimelineBlockView({
               overlaps={mine}
             />
             {source.kind === 'work' && startDay && source.bar.follows === true ? (
-              <FollowsMark
-                target={{
-                  allocation: barAllocation(source.bar),
-                  employeeName: row.employee.fullName,
-                  employmentEnd: row.employmentEnd,
-                }}
-              />
+              <FollowsMark />
             ) : null}
           </Popover>
         )}
@@ -338,15 +359,9 @@ function EditableBlock({
     block.source.kind === 'work'
       ? barAllocation(block.source.bar)
       : leaveAllocation(block.source.leave);
-  const linkTarget = {
-    allocation,
-    employeeName: row.employee.fullName,
-    employmentEnd: row.employmentEnd,
-  };
-  const popover = (keys: GestureKeyProps, detach?: DetachOffer) => (
+  const popover = (keys: GestureKeyProps) => (
     <WithFollowsMark
       bar={block.source.kind === 'work' ? block.source.bar : {}}
-      target={linkTarget}
       show={block.source.kind === 'work' && block.source.bar.startsAt.date === date}
     >
       <AllocationPopover
@@ -359,7 +374,7 @@ function EditableBlock({
         label={`${label}. Open details`}
         triggerClassName="@container block w-full"
         triggerProps={keys}
-        detach={detach}
+        windowOn={(day) => (day === date ? row.workingHours : undefined)}
       >
         <span title={label} className="block w-full">
           {face}

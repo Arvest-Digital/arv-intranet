@@ -318,28 +318,14 @@ describe('allocation action: change and remove', () => {
     });
   });
 
-  it('unlinks and follows with `follows` alone at the opened version (planner-tracker D-05)', async () => {
-    const api = fakeApi(() => json(saved(allocationBody({ version: 4 }))));
-    const link = { intent: 'link', allocationId: ALLOCATION, version: '3' };
-    expect(await submit(api, { ...link, follows: 'false' })).toMatchObject({
-      ok: true,
-      intent: 'change',
-      allocationId: ALLOCATION,
-      saved: { span: SAVED_SPAN, shifted: [] },
-    });
-    await submit(api, { ...link, follows: 'true', confirm: 'true' });
-    expect(api.requests[0]!.method).toBe('PATCH');
-    expect(await api.requests[0]!.json()).toEqual({ version: 3, follows: false });
-    expect(await api.requests[1]!.json()).toEqual({
-      version: 3,
-      follows: true,
-      confirmPast: true,
-    });
-  });
-
-  it('refuses a link without `follows` without calling the api', async () => {
+  it('takes no `link` any more: there is no unlinking by hand (planner-tracker D-11)', async () => {
     const api = fakeApi(() => json({}));
-    const result = await submit(api, { intent: 'link', allocationId: ALLOCATION, version: '3' });
+    const result = await submit(api, {
+      intent: 'link',
+      allocationId: ALLOCATION,
+      version: '3',
+      follows: 'false',
+    });
     expect(status(result)).toBe(400);
     expect(api.requests).toHaveLength(0);
   });
@@ -551,30 +537,27 @@ describe('gesture outcome table (ADR-0003)', () => {
     });
   });
 
-  it('asks for a detach with its day (planner-tracker D-03)', async () => {
-    const api = fakeApi(() => json(table({ kind: 'detach' })));
-    const res = await readTable(
-      api,
-      `gesture=detach&scale=day&allocationId=${ALLOCATION}&from=2026-11-30&weeks=2&date=2026-12-01`,
-    );
-    expect(res.status).toBe(200);
-    expect(Object.fromEntries(new URL(api.requests[0]!.url).searchParams)).toEqual({
-      kind: 'detach',
-      scale: 'day',
-      from: '2026-11-30',
-      weeks: '2',
-      date: '2026-12-01',
-    });
+  it('asks for the run of the grabbed day, for a move and an end (planner-tracker D-11)', async () => {
+    const api = fakeApi(() => json(table()));
+    for (const kind of ['move', 'end']) {
+      const res = await readTable(
+        api,
+        `gesture=${kind}&scale=day&allocationId=${ALLOCATION}&from=2026-11-30&weeks=2&date=2026-12-01`,
+      );
+      expect(res.status).toBe(200);
+    }
+    expect(api.requests.map((r) => Object.fromEntries(new URL(r.url).searchParams))).toEqual([
+      { kind: 'move', scale: 'day', from: '2026-11-30', weeks: '2', date: '2026-12-01' },
+      { kind: 'end', scale: 'day', from: '2026-11-30', weeks: '2', date: '2026-12-01' },
+    ]);
   });
 
-  it('refuses a detach without its day, and sends no day with a move', async () => {
+  it('refuses a day it cannot read, and the old `detach`, without calling the api', async () => {
     const api = fakeApi(() => json(table()));
+    expect((await readTable(api, `${query}&date=tuesday`)).status).toBe(400);
     const detach = `gesture=detach&scale=day&allocationId=${ALLOCATION}&from=2026-11-30&weeks=2`;
-    expect((await readTable(api, detach)).status).toBe(400);
-    expect((await readTable(api, `${detach}&date=tuesday`)).status).toBe(400);
+    expect((await readTable(api, `${detach}&date=2026-12-01`)).status).toBe(400);
     expect(api.requests).toHaveLength(0);
-    await readTable(api, `${query}&date=2026-12-01`);
-    expect(new URL(api.requests[0]!.url).searchParams.has('date')).toBe(false);
   });
 
   it('says the permission is missing when the role lost it', async () => {
@@ -910,35 +893,53 @@ describe('allocation action: gesture drop (AC-09, AC-10, AC-06, AC-17)', () => {
     expect(await sent.json()).toEqual({ version: 3, startsOn: '2026-12-02', startsAtMinute: 600 });
   });
 
-  it('saves a move outside the window by the clock when the drop says so (planner-tracker D-07, AC-15)', async () => {
+  it('saves a move on a view with hours as the run of its day, its start and the place’s mode (planner-tracker D-11, D-12)', async () => {
     const api = fakeApi(() => json(saved(allocationBody({ version: 4 }))));
-    await submit(api, { ...drop, startsAtMinute: '1200', byClock: 'true' });
+    await submit(api, {
+      ...drop,
+      startsAtMinute: '1200',
+      detachDay: '2026-12-01',
+      byClock: 'true',
+    });
     expect(await api.requests[0]!.json()).toEqual({
       version: 3,
+      detachDay: '2026-12-01',
       startsOn: '2026-12-02',
       startsAtMinute: 1200,
       byClock: true,
     });
+    await submit(api, { ...drop, detachDay: '2026-12-01', byClock: 'false' });
+    expect(await api.requests[1]!.json()).toMatchObject({ byClock: false });
   });
 
-  it('saves a detach as the day and the new start of its part (planner-tracker D-03, AC-08)', async () => {
+  it('saves an end on a view with hours as the run’s day, its start, the estimate and the mode (D-11, D-12)', async () => {
     const api = fakeApi(() => json(saved(allocationBody({ version: 4 }))));
-    await submit(api, { ...drop, kind: 'detach', detachDay: '2026-12-01', startsOn: '2026-12-03' });
+    await submit(api, {
+      ...drop,
+      kind: 'end',
+      detachDay: '2026-12-02',
+      startsAtMinute: '540',
+      estimateMinutes: '660',
+      byClock: 'true',
+    });
     expect(await api.requests[0]!.json()).toEqual({
       version: 3,
-      detachDay: '2026-12-01',
-      startsOn: '2026-12-03',
-      startsAtMinute: 600,
+      detachDay: '2026-12-02',
+      startsOn: '2026-12-02',
+      startsAtMinute: 540,
+      estimateMinutes: 660,
+      byClock: true,
     });
   });
 
-  it('refuses a detach without its day, and on leave, without calling the api', async () => {
+  it('refuses the old `detach`, a day or a mode it cannot read, without calling the api', async () => {
     const api = fakeApi(() => json(saved(allocationBody({ version: 4 }))));
     const refused = { data: { ok: false, kind: 'invalid' }, init: { status: 400 } };
-    expect(await submit(api, { ...drop, kind: 'detach' })).toMatchObject(refused);
-    expect(
-      await submit(api, { ...drop, kind: 'detach', detachDay: '2026-12-01', leave: 'true' }),
-    ).toMatchObject(refused);
+    expect(await submit(api, { ...drop, kind: 'detach', detachDay: '2026-12-01' })).toMatchObject(
+      refused,
+    );
+    expect(await submit(api, { ...drop, detachDay: 'tuesday' })).toMatchObject(refused);
+    expect(await submit(api, { ...drop, byClock: 'maybe' })).toMatchObject(refused);
     expect(api.requests).toHaveLength(0);
   });
 

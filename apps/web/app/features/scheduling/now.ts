@@ -67,6 +67,17 @@ export function nowStart(now: Instant): Instant {
   return advance({ date: now.date, minute: 0 }, Math.round(now.minute / QUARTER) * QUARTER);
 }
 
+/** A person's working window on a day, minutes from midnight (`DayCell.workingHours`). */
+export type WorkingHours = { readonly startMinute: number; readonly endMinute: number };
+
+/**
+ * Whether new work put at `at` starts outside the person's working window that day (planner-tracker
+ * D-10): before it, at or after its end, or on a day without one (`null`). «Switch to…» then books
+ * it by the clock, so it starts at now.
+ */
+export const outsideWindow = (at: Instant, hours: WorkingHours | null): boolean =>
+  hours === null || at.minute < hours.startMinute || at.minute >= hours.endMinute;
+
 /** What a booking has logged (planner-tracker D-09): closed minutes and a running timer. */
 type Logged = {
   readonly loggedMinutes?: number | undefined;

@@ -540,44 +540,50 @@ describe('dragging on the timeline at 15 minutes (AC-09, AC-10; ADR-0003)', () =
     const { sent } = renderEditor({
       tables: {
         [`${DAY_ATLAS}:end`]: quarterTable(DAY_ATLAS, 'end', [
-          step(1, at('2026-11-23', 540), at(TIMELINE_DAY, 735), { estimateMinutes: 675 }),
-          step(2, at('2026-11-23', 540), at(TIMELINE_DAY, 750), { estimateMinutes: 690 }),
-          step(4, at('2026-11-23', 540), at(TIMELINE_DAY, 780), { estimateMinutes: 720 }),
+          // The run of the day shown, Tue 09:00–12:00 (planner-tracker D-11).
+          step(1, at(TIMELINE_DAY, 540), at(TIMELINE_DAY, 735), { estimateMinutes: 195 }),
+          step(2, at(TIMELINE_DAY, 540), at(TIMELINE_DAY, 750), { estimateMinutes: 210 }),
+          step(4, at(TIMELINE_DAY, 540), at(TIMELINE_DAY, 780), { estimateMinutes: 240 }),
         ]),
       },
     });
     const bar = barRoot(/^CRM discovery/);
     const handle = bar.querySelector('[data-gesture-handle="end"]') as HTMLElement;
     expect(handle).not.toBeNull();
-    // Only a bar that ends this day has a right edge to drag.
-    expect(barRoot(/^Cobalt billing/).querySelector('[data-gesture-handle="end"]')).toBeNull();
+    // Every run that ends this day has a right edge to drag: Cobalt's Tuesday too, though the
+    // booking goes on on Wednesday (planner-tracker D-11).
+    expect(barRoot(/^Cobalt billing/).querySelector('[data-gesture-handle="end"]')).not.toBeNull();
     pointer('down', handle, xAt(12));
     pointer('move', handle, xAt(12, 30));
     pointer('move', handle, xAt(13));
     const preview = await screen.findByRole('region', { name: 'Change preview' });
-    await waitFor(() => expect(preview.textContent).toContain('Estimate 11h → 12h'));
+    await waitFor(() => expect(preview.textContent).toContain('Estimate 3h → 4h'));
     pointer('up', handle, xAt(13));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({
       kind: 'end',
       allocationId: DAY_ATLAS,
       version: '3',
-      estimateMinutes: '720',
+      detachDay: TIMELINE_DAY,
+      startsOn: TIMELINE_DAY,
+      startsAtMinute: '540',
+      estimateMinutes: '240',
+      byClock: 'false',
     });
   });
 });
 
-// planner-tracker T03, T04 (D-03, AC-08, AC-09): CRM discovery runs Mon 23 09:00 – Tue 24 12:00;
-// the timeline shows Tuesday, so Alt detaches Tuesday's piece.
-describe('detaching the day shown, with the step outlined (planner-tracker D-03, AC-09)', () => {
+// planner-tracker D-11, T04 (AC-09, AC-27): CRM discovery runs Mon 23 09:00 – Tue 24 12:00; the
+// timeline shows Tuesday, so a drag takes Tuesday's piece and Monday stays.
+describe('dragging the day shown, with the step outlined (planner-tracker D-11, AC-09)', () => {
   beforeEach(() => {
     vi.useRealTimers();
   });
 
-  it('Alt-drags the day’s piece as a detach of that day, outlining what it pushes', async () => {
+  it('drags the day’s piece alone, outlining what it pushes', async () => {
     const { sent } = renderEditor({
       tables: {
-        [`${DAY_ATLAS}:detach`]: quarterTable(DAY_ATLAS, 'detach', [
+        [`${DAY_ATLAS}:move`]: quarterTable(DAY_ATLAS, 'move', [
           step(7, at(TIMELINE_DAY, 645), at(TIMELINE_DAY, 825), {
             estimateMinutes: 180,
             shifted: [
@@ -598,30 +604,32 @@ describe('detaching the day shown, with the step outlined (planner-tracker D-03,
     });
     const bar = barRoot(/^CRM discovery/);
     const init = { pointerId: 1, button: 0, isPrimary: true };
-    // Grabbed at 10:00 with Alt, let go at 11:45: Tuesday's 3 h then run 10:45–13:45.
-    fireEvent.pointerDown(bar, { ...init, altKey: true, clientX: xAt(10) });
+    // Grabbed at 10:00, let go at 11:45: Tuesday's 3 h then run 10:45–13:45.
+    fireEvent.pointerDown(bar, { ...init, clientX: xAt(10) });
     fireEvent.pointerMove(bar, { ...init, clientX: xAt(11, 45) });
     const preview = await screen.findByRole('region', { name: 'Change preview' });
     await waitFor(() => expect(preview.textContent).toContain('10:45'));
-    expect(preview.textContent).toContain('Detaching Tue 24 Nov of Atlas CRM');
+    expect(preview.textContent).toContain('Moving Atlas CRM');
     const calls = vi.mocked(fetch).mock.calls.map(([href]) => new URL(String(href), 'http://w'));
+    expect(calls[0]?.searchParams.get('gesture')).toBe('move');
     expect(calls[0]?.searchParams.get('date')).toBe(TIMELINE_DAY);
-    // The detached piece is outlined at its new place on its row, and Cobalt where it is pushed,
-    // 45 minutes on (AC-09).
+    // The block itself shows where the day goes; Cobalt is outlined where it is pushed, 45
+    // minutes on (AC-09).
     const outlineIn = (row: string) =>
       document.querySelector<HTMLElement>(`[data-row="${row}"] [data-step-outline="moved"]`);
-    expect(outlineIn('Olena Kovalenko · Atlas CRM')?.textContent).toBe('+1.75h');
+    expect(outlineIn('Olena Kovalenko · Atlas CRM')).toBeNull();
     const cobalt = outlineIn('Olena Kovalenko · Cobalt billing');
     expect(cobalt?.textContent).toBe('+45m');
     expect(cobalt?.style.left).toBe(`${(825 / 1440) * 100}%`);
     fireEvent.pointerUp(bar, { ...init, clientX: xAt(11, 45) });
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({
-      kind: 'detach',
+      kind: 'move',
       allocationId: DAY_ATLAS,
       detachDay: TIMELINE_DAY,
       startsOn: TIMELINE_DAY,
       startsAtMinute: '645',
+      byClock: 'false',
     });
   });
 });

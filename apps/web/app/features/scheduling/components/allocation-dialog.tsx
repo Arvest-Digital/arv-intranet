@@ -1,7 +1,6 @@
 import {
   CalendarIcon,
   CircleAlertIcon,
-  ClockIcon,
   HistoryIcon,
   InfoIcon,
   LockIcon,
@@ -15,7 +14,6 @@ import { cn } from '~/shared/lib/utils';
 import { PATHS } from '~/shared/paths';
 import { Alert } from '~/shared/ui/alert';
 import { Button } from '~/shared/ui/button';
-import { Checkbox } from '~/shared/ui/checkbox';
 import {
   Dialog,
   DialogClose,
@@ -94,17 +92,17 @@ export type AllocationDialogState =
       readonly projectId?: string | null;
       /** Opened from days selected on the day view (schedule-daily-view AC-09). */
       readonly fromSelection?: boolean;
+      /**
+       * Booked by the clock: «Switch to…» at a now outside the person's working window
+       * (planner-tracker D-10). Left out, new work is ordinary; the form offers no mode.
+       */
+      readonly byClock?: boolean;
     }
   | { readonly mode: 'edit'; readonly target: AllocationTarget }
   | { readonly mode: 'remove'; readonly target: AllocationTarget }
   /**
-   * «Unlink» (`follows: false`) or «Follow previous» (`true`) on a work allocation (planner-tracker
-   * D-05): sent as the dialog opens; it stays open only to confirm the past or show a conflict.
-   */
-  | { readonly mode: 'link'; readonly target: AllocationTarget; readonly follows: boolean }
-  /**
    * A quick action on the booking under «now» (planner-tracker D-08): «Done now» or «+30m / +1h»
-   * as a new estimate, sent as the dialog opens like «Unlink». `action` names it in the messages.
+   * as a new estimate, sent as the dialog opens. `action` names it in the messages.
    */
   | {
       readonly mode: 'estimate';
@@ -180,8 +178,6 @@ export function AllocationDialog({
       <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-[560px]">
         {state?.mode === 'remove' ? (
           <RemoveBody target={state.target} projects={projects} today={today} onDone={done} />
-        ) : state?.mode === 'link' ? (
-          <LinkBody target={state.target} follows={state.follows} onDone={done} />
         ) : state?.mode === 'fact' ? (
           <FactBody
             target={state.target}
@@ -242,19 +238,7 @@ type FormValues = {
   estimate: string;
   /** Optional, at most 200 characters (D-18, AC-16). */
   title: string;
-  /**
-   * «Any time (outside working hours)»: laid out by the clock from the start (overtime D-01). Null
-   * until the user ticks or unticks it on a create: the mode is then the estimate's
-   * (planner-tracker D-06), as the preview answers it, and the create sends none.
-   */
-  byClock: boolean | null;
 };
-
-/**
- * The mode the form shows before the preview answers (planner-tracker D-06): by the clock up to a
- * usual working window, 9 h at 40 h / 5. The preview's answer, which knows the person, wins.
- */
-const USUAL_WINDOW_MINUTES = 9 * 60;
 
 function initialValues(
   state: Extract<AllocationDialogState, { mode: 'create' | 'edit' }>,
@@ -269,8 +253,6 @@ function initialValues(
       startsAt: state.startsAtMinute == null ? '' : clockText(state.startsAtMinute),
       estimate: state.estimateMinutes == null ? '' : estimateHours(state.estimateMinutes),
       title: '',
-      // The mode follows the estimate until the user chooses (planner-tracker D-06, AC-14).
-      byClock: null,
     };
   }
   const effort = effortOf(state.target.allocation);
@@ -281,7 +263,6 @@ function initialValues(
     startsAt: clockText(effort.startsAtMinute),
     estimate: estimateHours(effort.estimateMinutes),
     title: effort.title ?? '',
-    byClock: effort.byClock === true,
   };
 }
 
@@ -311,6 +292,7 @@ function FormBody({
   const fetcher = useFetcher<AllocationActionResult>();
   const editing = state.mode === 'edit' ? state.target : null;
   const effort = editing ? effortOf(editing.allocation) : null;
+  const createByClock = state.mode === 'create' && state.byClock === true;
   const [values, setValues] = useState<FormValues>(() => initialValues(state, today, person));
   const [version, setVersion] = useState(editing?.allocation.version ?? 0);
   const [view, setView] = useState<'form' | 'confirm' | 'conflict' | 'saved'>('form');
@@ -342,7 +324,6 @@ function FormBody({
           startsOn: typed.terms.startsOn,
           startsAtMinute: typed.terms.startsAtMinute,
           estimateMinutes: typed.terms.estimateMinutes,
-          byClock: values.byClock ?? undefined,
         }
       : values.employeeId && offered
         ? {
@@ -351,7 +332,7 @@ function FormBody({
             startsOn: typed.terms.startsOn,
             startsAtMinute: typed.terms.startsAtMinute,
             estimateMinutes: typed.terms.estimateMinutes,
-            ...(values.byClock === null ? {} : { byClock: values.byClock }),
+            ...(createByClock ? { byClock: true } : {}),
           }
         : null;
   const preview = useLayoutPreview(
@@ -359,13 +340,9 @@ function FormBody({
       ? layoutPreviewHref(ALLOCATION_ACTION, previewQuery)
       : null,
   );
-  // The mode shown: the user's choice, else the estimate's as the preview answers it (D-06).
-  const byEstimate = values.byClock === null;
-  const byClock =
-    values.byClock ??
-    (preview?.ok
-      ? preview.byClock
-      : !typed.ok || typed.terms.estimateMinutes <= USUAL_WINDOW_MINUTES);
+  // The form has no mode (planner-tracker D-10): a change keeps the allocation's, a create books
+  // ordinary work unless «Switch to…» opened it at a now outside the working window.
+  const byClock = editing ? effort?.byClock === true : createByClock;
 
   const result = fetcher.state === 'idle' ? fetcher.data : undefined;
   const failure = result && !result.ok ? result : null;
@@ -403,8 +380,8 @@ function FormBody({
       startsAt: values.startsAt,
       estimate: values.estimate,
       title: values.title,
-      // Left out while the estimate chooses: the api applies the same rule (D-06).
-      ...(values.byClock === null ? {} : { byClock: String(values.byClock) }),
+      // A create is ordinary unless «Switch to…» books it by the clock (D-10); a change keeps it.
+      ...(!editing && createByClock ? { byClock: 'true' } : {}),
       projectName,
       ...(confirm ? { confirm: 'true' } : {}),
     };
@@ -738,13 +715,6 @@ function FormBody({
         />
       </FieldShell>
 
-      <ByClockField
-        id={`${id}-byClock`}
-        checked={byClock}
-        byEstimate={byEstimate}
-        onChange={(checked) => set({ byClock: checked })}
-      />
-
       <FieldShell
         label="Title (optional)"
         htmlFor={fid('title')}
@@ -1061,52 +1031,6 @@ function EndPreview({
   );
 }
 
-/**
- * «Any time (outside working hours)» (overtime D-01, D-09, BRIEF «Form»): the estimate is laid out
- * by the clock from the start, past 24:00 on from 00:00, so work may sit in the evening, the night
- * or on a weekend; a day over
- * its working window then reads Overtime (D-04).
- */
-function ByClockField({
-  id,
-  checked,
-  byEstimate,
-  onChange,
-}: {
-  id: string;
-  checked: boolean;
-  /** Chosen by the estimate, not yet by the user (planner-tracker D-06, AC-14). */
-  byEstimate: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <div className="flex items-start gap-2">
-      <Checkbox
-        id={id}
-        checked={checked}
-        onCheckedChange={(value) => onChange(value === true)}
-        aria-describedby={`${id}-hint`}
-        className="mt-0.5"
-      />
-      <div className="grid gap-0.5">
-        <label htmlFor={id} className="flex items-center gap-1.5 text-sm leading-5 font-medium">
-          <ClockIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
-          Any time (outside working hours)
-        </label>
-        <p id={`${id}-hint`} className="text-xs text-muted-foreground">
-          {byEstimate
-            ? checked
-              ? 'Chosen by the estimate: it fits in a working day, so it is booked by the clock from the start. Untick to spread it over working days.'
-              : 'Chosen by the estimate: longer than a working day, so it is spread over working days. Tick to book it by the clock.'
-            : checked
-              ? 'Booked by the clock from the start, evenings and weekends too. A day over its working window reads Overtime.'
-              : 'Spread over working hours. For evenings, weekends or a shifted day: book the hours by the clock.'}
-        </p>
-      </div>
-    </div>
-  );
-}
-
 /** The rows compared; `End` is theirs only, since the user's end is computed on save. */
 const COMPARED = [
   ['Project', (v: AllocationValues) => v.projectName, true],
@@ -1236,132 +1160,10 @@ function ConflictView({
 }
 
 /**
- * «Unlink» / «Follow previous» (planner-tracker D-05, AC-11): sent once as it opens, at the version
- * the bar showed, with the usual answers: a change before today lists what moves and is resent
- * with `confirm` (AC-06); a version conflict offers to keep the allocation or send again at the
- * current version (AC-17); anything else is said here and nothing changed.
- */
-function LinkBody({
-  target,
-  follows,
-  onDone,
-}: {
-  target: AllocationTarget;
-  follows: boolean;
-  onDone: (message: string) => void;
-}) {
-  const fetcher = useFetcher<AllocationActionResult>();
-  const [version, setVersion] = useState(target.allocation.version);
-  const name = allocationName(target.allocation);
-  const who = `${name} for ${target.employeeName}`;
-  const action = follows ? 'Follow previous' : 'Unlink';
-  const result = fetcher.state === 'idle' ? fetcher.data : undefined;
-  const failure = result && !result.ok ? result : null;
-  const submitting = fetcher.state !== 'idle';
-
-  const send = (atVersion: number, confirm = false) =>
-    fetcher.submit(
-      {
-        intent: 'link',
-        allocationId: target.allocation.id,
-        version: String(atVersion),
-        follows: String(follows),
-        projectName: name,
-        ...(confirm ? { confirm: 'true' } : {}),
-      },
-      { method: 'post', action: ALLOCATION_ACTION },
-    );
-
-  // Sent once as the dialog opens; the ref holds through a strict-mode remount of the effect.
-  const sent = useRef(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one send per opened dialog
-  useEffect(() => {
-    if (sent.current) return;
-    sent.current = true;
-    send(version);
-  }, []);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: run once per answer, not per render
-  useEffect(() => {
-    if (!result?.ok) return;
-    const moved = 'saved' in result ? (result.saved?.shifted.length ?? 0) : 0;
-    const what = follows
-      ? `${who} now follows the previous allocation.`
-      : `${who} unlinked: it stays where it starts now.`;
-    onDone(moved > 0 ? `${what} ${count(moved, 'other allocation')} moved.` : what);
-  }, [result]);
-
-  const kept = () => onDone(`${who} kept as it was.`);
-
-  if (failure?.kind === 'confirm-past') {
-    return (
-      <PastChangeView
-        personName={target.employeeName}
-        affected={failure.affected}
-        confirmLabel={action}
-        backLabel="Keep it"
-        submitting={submitting}
-        onBack={kept}
-        onConfirm={() => send(version, true)}
-      />
-    );
-  }
-
-  if (failure?.kind === 'conflict') {
-    return (
-      <ConflictView
-        personName={target.employeeName}
-        conflict={failure}
-        yours={null}
-        title="The allocation changed meanwhile"
-        useCurrentLabel="Keep it"
-        reapplyLabel={follows ? 'Follow anyway' : 'Unlink anyway'}
-        submitting={submitting}
-        onUseCurrent={kept}
-        onReapply={() => {
-          setVersion(failure.version);
-          send(failure.version);
-        }}
-      />
-    );
-  }
-
-  const error =
-    failure?.kind === 'error'
-      ? failure.error
-      : failure?.kind === 'invalid'
-        ? (failure.error ?? Object.values(failure.fieldErrors).flat()[0] ?? 'Nothing was changed.')
-        : null;
-  return (
-    <div role={error ? 'alertdialog' : 'status'} className="flex flex-col gap-4">
-      <DialogHeader>
-        <DialogTitle>{follows ? 'Follow the previous allocation' : 'Unlink'}</DialogTitle>
-        <DialogDescription>
-          {target.employeeName} · {name}
-        </DialogDescription>
-      </DialogHeader>
-      {error ? (
-        <Alert variant="destructive">
-          <CircleAlertIcon aria-hidden="true" />
-          <p>{error}</p>
-        </Alert>
-      ) : (
-        <p className="text-[13px] text-muted-foreground">{follows ? 'Linking…' : 'Unlinking…'}</p>
-      )}
-      {error ? (
-        <DialogFooter>
-          <DialogClose render={<Button variant="outline" />}>Close</DialogClose>
-        </DialogFooter>
-      ) : null}
-    </div>
-  );
-}
-
-/**
  * A quick action on the booking under «now» (planner-tracker D-08): the new estimate is sent once
- * as it opens, at the version the bar showed, as a right-edge drop is. It answers like «Unlink»: a
- * change before today lists what moves and is resent with `confirm` (AC-06); a version conflict
- * offers to keep the allocation or send again at the current version (AC-17).
+ * as it opens, at the version the bar showed, as a right-edge drop is. A change before today lists
+ * what moves and is resent with `confirm` (AC-06); a version conflict offers to keep the
+ * allocation or send again at the current version (AC-17).
  */
 function QuickEstimateBody({
   target,

@@ -47,7 +47,8 @@ const workInput = (form: FormData) => ({
   startsAt: field(form, 'startsAt'),
   estimate: field(form, 'estimate'),
   title: String(form.get('title') ?? ''),
-  // «Any time (outside working hours)» (overtime D-01); not sent, a change keeps the mode.
+  // Sent only by «Switch to…» at a now outside the working window (planner-tracker D-10); not
+  // sent, a create is ordinary and a change keeps the mode.
   ...(form.has('byClock') ? { byClock: form.get('byClock') === 'true' } : {}),
 });
 
@@ -74,9 +75,9 @@ const savedWork = ({ allocation, shifted }: AllocationSaveResult): SavedWork | u
 /**
  * Not a page. With `gesture` set it answers the gesture layer's one read at gesture start
  * (schedule-effort-allocations ADR-0003): the outcome table of `allocationId` for that kind
- * (`move`, `end`, or `detach` of the day `date`) at the view's `scale` over its window (`from`,
- * `weeks`), as JSON, or why there is none — the missing permission, the allocation gone, or the
- * api's message.
+ * (`move` or `end`; on the views with hours of the run of the grabbed day `date`, planner-tracker
+ * D-11) at the view's `scale` over its window (`from`, `weeks`), as JSON, or why there is none —
+ * the missing permission, the allocation gone, or the api's message.
  */
 export async function loader({ request, context }: Route.LoaderArgs) {
   const query = new URL(request.url).searchParams;
@@ -89,11 +90,11 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const allocationId = query.get('allocationId') ?? '';
   const from = query.get('from') ?? '';
   const weeks = Number(query.get('weeks'));
-  // A detach names its day (planner-tracker D-03).
+  // The views with hours name the grabbed day (planner-tracker D-11).
   const date = query.get('date');
   if (
     !isGestureKind(kind) ||
-    (kind === 'detach' && (date === null || !isIsoDate(date))) ||
+    (date !== null && !isIsoDate(date)) ||
     !isGestureScale(scale) ||
     !UUID.test(allocationId) ||
     !isIsoDate(from) ||
@@ -108,7 +109,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     scale,
     from,
     weeks,
-    ...(kind === 'detach' && date !== null ? { date } : {}),
+    ...(date !== null ? { date } : {}),
   });
   if (table.ok) return tableAnswer({ ok: true, table: table.value });
   if (table.status === 401) throw await refusalResponse(table, request);
@@ -328,8 +329,7 @@ export async function action({ request, context }: Route.ActionArgs) {
       employeeId,
       projectId,
       ...terms,
-      // Sent as the form says: unticked is ordinary work, since the api books by the clock when
-      // it is left out (overtime D-07).
+      // Left out the api books ordinary work (planner-tracker D-10); «Switch to…» sends `true`.
       ...(byClock === undefined ? {} : { byClock }),
       ...(title === null ? {} : { title }),
       ...(confirm ? { confirmPast: true } : {}),
@@ -424,40 +424,32 @@ export async function action({ request, context }: Route.ActionArgs) {
     return refused(result, true);
   }
 
-  if (intent === 'link') {
-    // «Unlink» / «Follow previous» (planner-tracker D-05): `follows` alone with the version, so
-    // the start, estimate and title stay; the queue then pulls a follower to the previous end.
-    const follows = field(form, 'follows');
-    if (follows !== 'true' && follows !== 'false') return invalid({}, 'Unknown link');
-    const result = await gateway.changeAllocation(allocationId, {
-      version,
-      follows: follows === 'true',
-      ...(confirm ? { confirmPast: true } : {}),
-    });
-    if (result.ok) {
-      const saved = savedWork(result.value);
-      return {
-        ok: true,
-        intent: 'change',
-        allocationId: result.value.allocation.id,
-        ...(saved ? { saved } : {}),
-      } satisfies AllocationActionResult;
-    }
-    return refused(result, true);
-  }
-
   if (intent === 'gesture') {
     // A drop (schedule-effort-allocations ADR-0003 «Drop»): the ordinary change with the version
     // the bar showed (AC-17). Work: a move sends the new start (the estimate is kept), an end the
-    // new estimate (D-14). Leave: whole days — a move both, an end the last one (D-11). A drop
-    // that touches days before today answers the past-change confirmation (AC-06), leave too.
+    // new estimate (D-14); on the views with hours both name the grabbed day's run (`detachDay`)
+    // and the mode the place gives it (planner-tracker D-11, D-12). Leave: whole days — a move
+    // both, an end the last one (D-11). A drop that touches days before today answers the
+    // past-change confirmation (AC-06), leave too.
     const kind = field(form, 'kind');
     if (!isGestureKind(kind)) return invalid({}, 'Unknown gesture');
     const startsOn = field(form, 'startsOn');
     const endsOn = field(form, 'endsOn');
+    const detachDay = field(form, 'detachDay');
+    const byClock = field(form, 'byClock');
+    if (
+      (detachDay && !isIsoDate(detachDay)) ||
+      (byClock && byClock !== 'true' && byClock !== 'false')
+    ) {
+      return invalid({}, 'Unknown day or mode');
+    }
+    // The run and the mode (planner-tracker D-11, D-12), sent by the views with hours only.
+    const run = {
+      ...(detachDay ? { detachDay } : {}),
+      ...(byClock ? { byClock: byClock === 'true' } : {}),
+    };
     let change: Omit<AllocationTermsChange, 'version' | 'confirmPast'>;
     if (form.get('leave') === 'true') {
-      if (kind === 'detach') return invalid({}, 'Leave has no day to detach');
       const fieldErrors: FieldErrors =
         kind === 'move'
           ? dateErrors(startsOn, endsOn)
@@ -466,33 +458,31 @@ export async function action({ request, context }: Route.ActionArgs) {
             : { endsOn: [ALLOCATION_MESSAGE.date] };
       if (Object.keys(fieldErrors).length > 0) return invalid(fieldErrors);
       change = kind === 'move' ? { startsOn, endsOn } : { endsOn };
-    } else if (kind === 'move' || kind === 'detach') {
-      // A detach sends its day and the new start of that day's part (planner-tracker D-03).
-      const detachDay = field(form, 'detachDay');
-      if (kind === 'detach' && !isIsoDate(detachDay)) return invalid({}, 'Unknown day to detach');
+    } else {
+      // A move sends its start; an end on the views with hours sends the run's start too.
       const minute = Number(field(form, 'startsAtMinute'));
+      const start =
+        kind === 'move' || form.has('startsOn')
+          ? {
+              ...(isIsoDate(startsOn) ? {} : { startsOn: [ALLOCATION_MESSAGE.date] }),
+              ...(Number.isInteger(minute) && minute >= 0 && minute < 1440
+                ? {}
+                : { time: [ALLOCATION_MESSAGE.startTime] }),
+            }
+          : null;
+      const estimate = Number(field(form, 'estimateMinutes'));
       const fieldErrors: FieldErrors = {
-        ...(isIsoDate(startsOn) ? {} : { startsOn: [ALLOCATION_MESSAGE.date] }),
-        ...(Number.isInteger(minute) && minute >= 0 && minute < 1440
-          ? {}
-          : { time: [ALLOCATION_MESSAGE.startTime] }),
+        ...(start ?? {}),
+        ...(kind === 'end' && !(Number.isInteger(estimate) && estimate > 0)
+          ? { estimate: [ALLOCATION_MESSAGE.estimatePositive] }
+          : {}),
       };
       if (Object.keys(fieldErrors).length > 0) return invalid(fieldErrors);
-      change =
-        kind === 'detach'
-          ? { detachDay, startsOn, startsAtMinute: minute }
-          : {
-              startsOn,
-              startsAtMinute: minute,
-              // Dropped outside the working window: turns by the clock (planner-tracker D-07).
-              ...(form.get('byClock') === 'true' ? { byClock: true } : {}),
-            };
-    } else {
-      const estimate = Number(field(form, 'estimateMinutes'));
-      if (!Number.isInteger(estimate) || estimate <= 0) {
-        return invalid({ estimate: [ALLOCATION_MESSAGE.estimatePositive] });
-      }
-      change = { estimateMinutes: estimate };
+      change = {
+        ...run,
+        ...(start === null ? {} : { startsOn, startsAtMinute: minute }),
+        ...(kind === 'end' ? { estimateMinutes: estimate } : {}),
+      };
     }
     const result = await gateway.changeAllocation(allocationId, {
       version,

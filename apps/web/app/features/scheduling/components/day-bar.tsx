@@ -2,24 +2,60 @@ import type { AllocationBar, DayViewPersonRow, LeaveBar } from '@arv/contracts/s
 import { CalendarXIcon, ClockIcon, PlaneIcon, TimerIcon } from 'lucide-react';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { hours, lastWorkDay, mondayOf } from '../board';
-import { dayRangeName } from '../day-view';
-import { byClockOf, type DetachOffer, detachDaysOf, type TimeScale } from '../gesture';
+import { dayRangeName, hourPlace } from '../day-view';
+import { byClockOf, type Instant, runsOf, type TimeScale } from '../gesture';
 import { barAllocation, leaveAllocation } from '../person-rows';
 import { AllocationPopover } from './allocation-popover';
 import { PushedLabel, WithFollowsMark } from './anchor-marks';
 import { barDescription, barName, leaveName } from './board-grid';
-import { GestureBar, type GestureKeyProps, type GestureTarget } from './gesture-island';
+import {
+  GestureBar,
+  type GestureKeyProps,
+  type GestureRun,
+  type GestureTarget,
+} from './gesture-island';
 
 // Bars on the week view (schedule-effort-allocations T17; D-13, D-15, AC-08, AC-09, AC-10, AC-16):
 // a work bar on its project row and a leave bar on the leave row, placed by the grid inside day
 // cells that are each the person's working hours. For editors the shared gesture layer drags them
 // at the hour step through the row's own time scale — ended bars too (owner ruling 2026-11-29).
+// A press takes the run of the day under the pointer, and each run has its own right-edge handle
+// (planner-tracker D-11).
 
 /** The person's row as the bars need it. */
-type BarsRow = Pick<DayViewPersonRow, 'employee' | 'employmentEnd' | 'weeks'>;
+type BarsRow = Pick<DayViewPersonRow, 'employee' | 'employmentEnd' | 'weeks' | 'days'>;
+
+/**
+ * The bar's runs (planner-tracker D-11), each with where its end lies across the bar as the grid
+ * draws it (`position`); without the grid's position only the booking's own end has a handle.
+ */
+const runsAcross = (
+  bar: AllocationBar,
+  to: string,
+  position: ((at: Instant) => number) | undefined,
+): ReadonlyArray<GestureRun> => {
+  const runs = runsOf(bar);
+  const place = position ? hourPlace(position, bar) : null;
+  return runs.map((run, i) => {
+    const shows = run.span.endsAt.date <= to;
+    const last = i === runs.length - 1;
+    const endAt =
+      !shows || (place === null && !(last && lastWorkDay(bar) <= to))
+        ? null
+        : place && position
+          ? Math.min(1, Math.max(0, (position(run.span.endsAt) - place.start) / place.span))
+          : 1;
+    return { ...run, endAt };
+  });
+};
 
 /** A work bar as the gesture layer sees it: start + estimate (D-01), its end the layout's. */
-const workTarget = (bar: AllocationBar, row: BarsRow, to: string): GestureTarget => ({
+const workTarget = (
+  bar: AllocationBar,
+  row: BarsRow,
+  to: string,
+  position: ((at: Instant) => number) | undefined,
+): GestureTarget => ({
   allocationId: bar.id,
   version: bar.version,
   leave: false,
@@ -30,8 +66,12 @@ const workTarget = (bar: AllocationBar, row: BarsRow, to: string): GestureTarget
   endInWindow: lastWorkDay(bar) <= to,
   employeeId: row.employee.id,
   projectId: bar.project.id,
-  detachDays: detachDaysOf(bar),
+  runs: runsAcross(bar, to, position),
 });
+
+/** The person's working window on `date`, as «Switch to…» needs it (planner-tracker D-10). */
+const windowOf = (row: BarsRow) => (date: string) =>
+  row.days.find((d) => d.date === date)?.workingHours;
 
 /** A leave bar as the gesture layer sees it: whole days (D-11). */
 const leaveTarget = (leave: LeaveBar, personName: string, to: string): GestureTarget => ({
@@ -60,6 +100,7 @@ export function DayWorkBar({
   to,
   overflow,
   scale,
+  position,
 }: {
   bar: AllocationBar;
   row: BarsRow;
@@ -71,6 +112,8 @@ export function DayWorkBar({
   overflow: { readonly left: number } | null;
   /** The row's time scale: the person's working hours per cell. */
   scale?: TimeScale | undefined;
+  /** Where an instant lies on the grid's day columns: places each run's end handle (D-11). */
+  position?: ((at: Instant) => number) | undefined;
 }) {
   const description = barDescription(bar);
   const personName = row.employee.fullName;
@@ -110,9 +153,8 @@ export function DayWorkBar({
   );
   // A click opens the details as on the weeks board (owner ruling 2026-12-03 on open question
   // 12): Edit, Remove and History for editors, History for viewers.
-  const target = { allocation, employeeName: personName, employmentEnd: row.employmentEnd };
-  const control = (keys: GestureKeyProps, detach?: DetachOffer) => (
-    <WithFollowsMark bar={bar} target={target}>
+  const control = (keys: GestureKeyProps) => (
+    <WithFollowsMark bar={bar}>
       <AllocationPopover
         allocation={allocation}
         employeeId={row.employee.id}
@@ -123,14 +165,14 @@ export function DayWorkBar({
         label={`${description}. Open details`}
         triggerClassName="block w-full"
         triggerProps={keys}
-        detach={detach}
+        windowOn={windowOf(row)}
       >
         {block}
       </AllocationPopover>
     </WithFollowsMark>
   );
   return (
-    <GestureBar target={workTarget(bar, row, to)} scale={scale}>
+    <GestureBar target={workTarget(bar, row, to, position)} scale={scale}>
       {control}
     </GestureBar>
   );

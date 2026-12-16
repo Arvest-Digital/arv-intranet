@@ -94,6 +94,37 @@ describe('the «now» line and quick actions (planner-tracker D-08)', () => {
     });
   });
 
+  it('books «Switch to…» by the clock when now lies outside the working window (planner-tracker D-10, AC-26)', async () => {
+    const hoursTo =
+      (workingHours: { startMinute: number; endMinute: number } | null) =>
+      (data: TimelineByPerson) =>
+        ({ ...data, rows: data.rows.map((row) => ({ ...row, workingHours })) }) as TimelineByPerson;
+    // A window that ends at 14:00: at 14:30 the new work starts there, by the clock.
+    const { open } = renderAt(14 * 60 + 30, true, hoursTo({ startMinute: 540, endMinute: 840 }));
+    await userEvent.setup().click(
+      within(await openDetails(/^Cobalt billing, 4h/)).getByRole('button', {
+        name: 'Switch to…',
+      }),
+    );
+    expect(open).toHaveBeenLastCalledWith({
+      mode: 'create',
+      employeeId: OLENA,
+      startsOn: TIMELINE_DAY,
+      endsOn: null,
+      startsAtMinute: 14 * 60 + 30,
+      byClock: true,
+    });
+    cleanup();
+    // A day without working hours: by the clock too.
+    const none = renderAt(14 * 60, true, hoursTo(null));
+    await userEvent.setup().click(
+      within(await openDetails(/^Cobalt billing, 4h/)).getByRole('button', {
+        name: 'Switch to…',
+      }),
+    );
+    expect(none.open).toHaveBeenLastCalledWith(expect.objectContaining({ byClock: true }));
+  });
+
   it('offers nothing on a booking that is not under now', async () => {
     renderAt(14 * 60);
     const details = await openDetails(/^Atlas CRM · CRM discovery|^CRM discovery/);

@@ -222,7 +222,7 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
         readonly scale: GestureScale;
         readonly from: string;
         readonly weeks: number;
-        /** `detach` only: the day detached (planner-tracker D-03). */
+        /** The views with hours: the grabbed day, whose run the table is of (planner-tracker D-11). */
         readonly date?: string;
       },
     ): Promise<ApiResult<GestureStepTable>> {

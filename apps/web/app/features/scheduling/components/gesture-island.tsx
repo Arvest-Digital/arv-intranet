@@ -15,9 +15,8 @@ import { Dialog, DialogContent } from '~/shared/ui/dialog';
 import type { AllocationActionResult } from '../allocation';
 import {
   type Aim,
+  type BarRun,
   byClockOf,
-  type DetachDay,
-  type DetachOffer,
   dropFields,
   failureText,
   GESTURE_KEYS,
@@ -32,6 +31,7 @@ import {
   IDLE,
   type Instant,
   outcomeOf,
+  runAt,
   type Span,
   savedText,
   type TimeScale,
@@ -52,7 +52,8 @@ import { GestureAnnouncer, GesturePreview, useHydrated } from './gesture-preview
 //   confirmation. Bars subscribe to their own slice of the state, so a step re-renders the dragged
 //   bar, the neighbours it shifts and the preview, never the grid's rows (300 ms per step).
 // - `GestureBar` wraps one bar: pointer and key input in, an aim out; while a step shifts it, it
-//   is drawn at its new span.
+//   is drawn at its new span. On the views with hours a press takes the run of the day under the
+//   pointer and every run has its own right-edge handle (planner-tracker D-11).
 //
 // Drop reliability (T13, ADR-0003 «Drop reliability»): the pointer is captured on the bar's root,
 // which the layer owns and never re-renders away, not on the pressed element. A short press is
@@ -243,7 +244,7 @@ function GestureIsland({ scale, children }: { scale: TimeScale; children: React.
       scale: loading.scale,
       from,
       weeks,
-      date: loading.detachDay,
+      date: loading.day,
     });
     fetch(href, { signal: abort.signal, headers: { Accept: 'application/json' } })
       .then((res) => res.json() as Promise<GestureTableResult>)
@@ -365,8 +366,9 @@ type Press = {
   readonly pointerId: number;
   readonly x: number;
   readonly kind: GestureKind;
-  /** `detach`: the day under the pointer at the press (planner-tracker D-03). */
-  readonly day: DetachDay | null;
+  /** The views with hours: the run pressed and the day of it under the pointer (D-11). */
+  readonly run: BarRun | null;
+  readonly day: string | null;
   /** Past the threshold: the gesture runs. */
   started: boolean;
   /** Where the pointer last aimed, for a drop after a lost capture. */
@@ -402,10 +404,18 @@ export type GestureTarget = {
   readonly employeeId?: string;
   readonly projectId?: string;
   /**
-   * The days a detach can take (planner-tracker D-03; `detachDaysOf`): empty or absent for a
-   * booking on one day and for leave.
+   * The views with hours (planner-tracker D-11; `runsOf`): the bar's runs in the window, each with
+   * where its end lies across the bar. A press takes the run of the day under the pointer, and each
+   * run whose end shows has its own right-edge handle. Absent on the weeks board and for leave: a
+   * gesture takes the whole booking, with one handle at its end (`endInWindow`).
    */
-  readonly detachDays?: ReadonlyArray<DetachDay>;
+  readonly runs?: ReadonlyArray<GestureRun>;
+};
+
+/** A run of a work bar as the layer draws it (planner-tracker D-11). */
+export type GestureRun = BarRun & {
+  /** Where its end lies across the bar, 0–1; null when it is outside the window (no handle). */
+  readonly endAt: number | null;
 };
 
 /**
@@ -427,8 +437,7 @@ export function GestureBar({
    * working hours, T17); its step and window must be the grid's. Defaults to the grid's scale.
    */
   scale?: TimeScale;
-  /** `detach` is offered on a work bar over several days, for its details' «Detach this day». */
-  children: (keys: GestureKeyProps, detach?: DetachOffer) => React.ReactNode;
+  children: (keys: GestureKeyProps) => React.ReactNode;
 }) {
   const controls = useGestureControls();
   const editing = useAllocationEditing();
@@ -450,7 +459,7 @@ function GestureBarIsland({
   controls: GestureControls;
   target: GestureTarget;
   rowScale?: TimeScale | undefined;
-  children: (keys: GestureKeyProps, detach?: DetachOffer) => React.ReactNode;
+  children: (keys: GestureKeyProps) => React.ReactNode;
 }) {
   const hydrated = useHydrated();
   const scale = rowScale ?? controls.scale;
@@ -505,37 +514,39 @@ function GestureBarIsland({
     return at ? { by: 'point', at } : null;
   };
 
-  const detachDays = target.leave ? [] : (target.detachDays ?? []);
+  const runs = target.leave || scale.scale === 'week' ? [] : (target.runs ?? []);
+  /** The runs whose end shows: each has a handle, and E takes the last of them. */
+  const ends = runs.filter((r) => r.endAt !== null);
+  const endInWindow = runs.length > 0 ? ends.length > 0 : target.endInWindow;
 
-  /** A gesture of `kind`; a detach takes `day`'s piece as its origin and estimate (D-03). */
+  /**
+   * A gesture of `kind`; on the views with hours it takes `run` as its origin and estimate, named by
+   * `day` (planner-tracker D-11). A run of a booking with others stays put while the grid outlines
+   * where it goes.
+   */
   const gestureOfKind = (
     kind: GestureKind,
     grab: Instant | null,
     keyboard: boolean,
-    day: DetachDay | null = null,
+    run: BarRun | null = null,
+    day: string | null = null,
   ): Gesture => ({
     allocationId: target.allocationId,
     version: target.version,
     kind,
     leave: target.leave,
-    origin: day ? day.span : target.origin,
-    estimateMinutes: day ? day.minutes : target.estimateMinutes,
+    origin: run ? run.span : target.origin,
+    estimateMinutes: run ? run.minutes : target.estimateMinutes,
     grab,
     scale: scale.scale,
     projectName: target.projectName,
     personName: target.personName,
     ...(keyboard ? { keyboard } : {}),
-    ...(day ? { detachDay: day.date } : {}),
+    ...(run ? { day: day ?? run.days[0] } : {}),
+    ...(run && runs.length > 1 ? { runOnly: true } : {}),
     ...(target.employeeId ? { employeeId: target.employeeId } : {}),
     ...(target.projectId ? { projectId: target.projectId } : {}),
   });
-
-  /** The detach of `date` with the keys, as «Detach this day» starts it (AC-08). */
-  const startDetach = (date: string) => {
-    const day = detachDays.find((d) => d.date === date);
-    if (!day || controls.store.get().phase !== 'idle') return;
-    controls.start(gestureOfKind('detach', null, true, day), { by: 'steps', steps: 0 });
-  };
 
   /** A trusted click right after a press of ours is the browser's own: the press handled it. */
   const swallowNextClick = () => {
@@ -556,20 +567,28 @@ function GestureBarIsland({
     // there is the popover's own, not a press on the bar.
     if (!insideBar(event)) return;
     if (active || controls.store.get().phase !== 'idle') return;
-    const onEnd =
-      event.target instanceof Element && event.target.closest('[data-gesture-handle="end"]');
-    // Alt (Option) at the press detaches the day under the pointer (planner-tracker D-03); a plain
-    // press on any piece moves the whole booking (AC-04).
-    let day: DetachDay | null = null;
-    if (event.altKey) {
-      const date = onEnd ? undefined : pointAt(event.clientX)?.date;
-      day = detachDays.find((d) => d.date === date) ?? null;
-      if (!day) return;
+    const handle =
+      event.target instanceof Element ? event.target.closest('[data-gesture-handle="end"]') : null;
+    // The views with hours (planner-tracker D-11): the run of the day under the pointer, or the run
+    // whose handle it is; its other days stay. The weeks board takes the whole booking (AC-04).
+    let run: BarRun | null = null;
+    let day: string | null = null;
+    if (runs.length > 0) {
+      if (handle) {
+        const named = handle.getAttribute('data-run');
+        run = runs.find((r) => r.days[0] === named) ?? ends[ends.length - 1] ?? null;
+        day = run?.days[run.days.length - 1] ?? null;
+      } else {
+        const date = pointAt(event.clientX)?.date;
+        run = date ? runAt(runs, date) : (runs[0] ?? null);
+        day = run && date && run.days.includes(date) ? date : (run?.days[0] ?? null);
+      }
     }
     press.current = {
       pointerId: event.pointerId,
       x: event.clientX,
-      kind: day ? 'detach' : onEnd ? 'end' : 'move',
+      kind: handle ? 'end' : 'move',
+      run,
       day,
       started: false,
       last: null,
@@ -593,7 +612,7 @@ function GestureBarIsland({
       if (Math.abs(event.clientX - p.x) < DRAG_THRESHOLD) return;
       p.started = true;
       const grab = p.kind !== 'end' && !scale.stepAt ? pointAt(p.x) : null;
-      controls.start(gestureOfKind(p.kind, grab, false, p.day), aim);
+      controls.start(gestureOfKind(p.kind, grab, false, p.run, p.day), aim);
     }
     p.last = aim;
     controls.aim(aim);
@@ -635,26 +654,18 @@ function GestureBarIsland({
     const current = controls.store.get();
     if (current.phase === 'idle') {
       const kind = event.shiftKey ? undefined : GESTURE_KEYS[event.key.toLowerCase()];
-      if (!kind || (kind === 'detach' && target.leave)) return;
+      if (!kind) return;
       event.preventDefault();
-      if (kind === 'end' && !target.endInWindow) {
+      if (kind === 'end' && !endInWindow) {
         controls.announce(
           `The end of ${target.projectName} is outside the days shown. Show those days to change it.`,
         );
         return;
       }
-      if (kind === 'detach') {
-        // D: the first day of the booking shown (planner-tracker D-03); «Detach this day» in the
-        // details picks another.
-        const first = detachDays[0];
-        if (!first) {
-          controls.announce(`${target.projectName} runs on one day: there is no day to detach.`);
-          return;
-        }
-        startDetach(first.date);
-        return;
-      }
-      controls.start(gestureOfKind(kind, null, true), { by: 'steps', steps: 0 });
+      // The views with hours (D-11): M takes the first run shown, E the last one whose end shows.
+      const run = kind === 'move' ? (runs[0] ?? null) : (ends[ends.length - 1] ?? null);
+      const day = run ? (kind === 'move' ? run.days[0] : run.days[run.days.length - 1]) : null;
+      controls.start(gestureOfKind(kind, null, true, run, day ?? null), { by: 'steps', steps: 0 });
       return;
     }
     if (current.gesture.allocationId !== target.allocationId || !current.gesture.keyboard) return;
@@ -692,17 +703,16 @@ function GestureBarIsland({
 
   // Where the bar shows: the aimed position while a move or an end of it runs; the shifted span
   // while a neighbour's step moves it, drawn there by the grid's outline (AC-09) while the bar
-  // stays, dimmed. A detach leaves the bar where it is, dimmed, and the grid outlines the day's
-  // new place (planner-tracker D-03).
-  // The bar keeps its mode through the gesture; a neighbour's move says its own (overtime).
-  const detaching = state !== null && state.phase !== 'idle' && state.gesture.kind === 'detach';
+  // stays, dimmed. A run of a booking with others leaves the bar where it is, dimmed, and the grid
+  // outlines the run's new place (planner-tracker D-11).
+  const partial = state !== null && state.phase !== 'idle' && state.gesture.runOnly === true;
   const shown: Span | null =
     state && state.phase !== 'idle'
-      ? detaching
+      ? partial
         ? null
         : state.phase === 'loading' || state.outcome === null
           ? target.origin
-          : { ...state.outcome, ...byClockOf(target.origin) }
+          : { ...state.outcome, ...byClockOf(state.outcome) }
       : shift?.after
         ? { ...shift.after, ...byClockOf(shift) }
         : null;
@@ -720,7 +730,7 @@ function GestureBarIsland({
       };
     }
   }
-  const dragged = state !== null && state.phase !== 'idle' && !detaching;
+  const dragged = state !== null && state.phase !== 'idle' && !partial;
   const refused = state?.phase === 'stepping' && state.outcome?.refusal != null;
   const keys: GestureKeyProps = draggable
     ? {
@@ -728,21 +738,13 @@ function GestureBarIsland({
         ...(hydrated
           ? {
               'aria-describedby': controls.describedById,
-              'aria-keyshortcuts': [
-                'M',
-                target.endInWindow ? 'E' : null,
-                detachDays.length > 0 ? 'D' : null,
-              ]
-                .filter(Boolean)
-                .join(' '),
+              'aria-keyshortcuts': endInWindow ? 'M E' : 'M',
             }
           : {}),
         onKeyDown,
         onBlur,
       }
     : {};
-  const detach: DetachOffer | undefined =
-    draggable && detachDays.length > 0 ? { days: detachDays, start: startDetach } : undefined;
 
   return (
     <div
@@ -786,12 +788,25 @@ function GestureBarIsland({
         className={cn(
           'relative',
           dragged && 'z-[2] rounded-sm shadow-md',
-          (refused || removed || shift || detaching) && 'opacity-50',
+          (refused || removed || shift || partial) && 'opacity-50',
           'transition-[transform,width] duration-100 ease-out motion-reduce:transition-none',
         )}
       >
-        {children(keys, detach)}
-        {draggable && target.endInWindow ? (
+        {children(keys)}
+        {!draggable ? null : runs.length > 0 ? (
+          // A handle at the end of every run that shows (planner-tracker D-11).
+          ends.map((run) => (
+            <span
+              key={run.days[0]}
+              aria-hidden="true"
+              data-gesture-handle="end"
+              data-run={run.days[0]}
+              title="Drag to change the end of this day"
+              className="absolute inset-y-0 z-[1] w-1.5 cursor-ew-resize touch-none rounded-r-sm hover:bg-ring/40"
+              style={{ left: `calc(${((run.endAt ?? 1) * 100).toFixed(3)}% - 0.375rem)` }}
+            />
+          ))
+        ) : target.endInWindow ? (
           <span
             aria-hidden="true"
             data-gesture-handle="end"
