@@ -87,9 +87,8 @@ export const AllocationTerms = strict(
     /**
      * Overtime D-01, D-09: laid out by the clock — in clock time from the start, past 24:00 on from
      * 00:00 of the next open day (not leave). `false` books ordinary work over the working window.
-     * Left out = by the estimate (planner-tracker D-06, contract 0.13.0): by the clock when it fits
-     * the person's usual window (daily share + reserve), else ordinary. The api applies it, so the
-     * decoded body keeps it absent.
+     * Left out = ordinary (planner-tracker D-10, contract 0.16.0); the web sends `true` only for
+     * «Switch to…» outside the working window. The decoded body keeps it absent.
      */
     byClock: Schema.optional(Schema.Boolean),
     confirmPast: Schema.optional(Schema.Boolean),
@@ -115,8 +114,11 @@ export const AllocationTermsChange = strict(
     /** Work only (overtime D-01): switch the layout mode; left out keeps it. `true` on leave is refused. */
     byClock: Schema.optional(Schema.Boolean),
     /**
-     * Work only (planner-tracker D-03): detach the allocation's piece on this day and move it to
-     * `startsOn` + `startsAtMinute` (both required with it); its other days stay where they are.
+     * Work only (planner-tracker D-03, D-11; 0.16.0): edit the run of this day alone — its piece
+     * and the pieces glued to it through midnight — put at `startsOn` + `startsAtMinute` (default:
+     * the run's start) with `estimateMinutes` (default: the run's minutes) and `byClock` (default:
+     * the allocation's mode); its other days stay where they are. A booking of one run takes the
+     * change whole. A day it has no piece on is refused (`detach_day_not_in_booking`).
      */
     detachDay: Schema.optional(IsoDate),
     /**
@@ -218,8 +220,8 @@ export type AllocationRemovalResultEncoded = typeof AllocationRemovalResult.Enco
  * `estimate_not_positive`, `title_blank` and `title_too_long` are refused by the body schemas
  * first and reach a client only from the import (T11); `work_on_leave_project`: work booked on a
  * leave-type project; `end_date_on_work`: an end date sent for work, whose end is computed;
- * `detach_day_not_in_booking` (planner-tracker D-03): `detachDay` names no day of the allocation, or
- * its only day.
+ * `detach_day_not_in_booking` (planner-tracker D-03, D-11): `detachDay` names no day of the
+ * allocation.
  */
 export const AllocationTermsRule = Schema.Literal(
   'start_off_quarter_hour',
