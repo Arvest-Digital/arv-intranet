@@ -37,6 +37,17 @@
 # question 8, ruled (a), T07). That delta is now history; this file is the contract.
 #
 # Changelog (`info.version`):
+#   0.16.0 (2026-12-16) — planner-tracker D-10–D-13 (stage 6): `AllocationTerms.byClock` and the
+#     `getLayoutPreview` query `byClock` left out now book and preview ordinary work (no longer by
+#     the estimate). On the `day` and `quarter` steps `getGestureOutcomes` takes `date` for `move`
+#     and `end` too: the gesture takes the run of the grabbed day (its piece and the pieces glued to
+#     it through midnight; left out: the first run for a move, the last for a resize), and each step's
+#     `byClock` is the mode the place gives it (by the clock outside the working window, ordinary
+#     inside); `detach` stays as an alias of `move` with `date`. `AllocationTermsChange.detachDay`
+#     goes with `estimateMinutes` and `byClock` too, takes the day's run, defaults its start to the
+#     run's start, and on a booking of one run is a plain change (no longer refused). A step whose
+#     own part joins another keeps its aimed `estimateMinutes` (was null). Schemas unchanged;
+#     behaviour of omitted fields changed.
 #   0.15.0 (2026-12-13) — planner-tracker D-09 (stage 5): logged time kept apart from the plan.
 #     Paths `getTimeLog`, `logTime`, `logTimeUntilNow`, `startTimer`, `stopTimer`, `changeTimeEntry`,
 #     `removeTimeEntry`; schemas `TimeLog`, `TimeEntry`, `TimeInstant`; `AllocationBar` gains
@@ -119,7 +130,7 @@ openapi: 3.1.0
 
 info:
   title: Resource scheduling API
-  version: 0.15.0
+  version: 0.16.0
   description: |
     Planning who works on what lives in a spreadsheet and in tracker tickets, with no combined view
     per person, so the people who plan cannot answer «who is free in the next 2 weeks?» without a
@@ -1684,7 +1695,7 @@ paths:
           schema: { type: integer }
         - in: query
           name: date
-          description: "`kind=detach` only (planner-tracker D-03): the day whose piece is detached. Without it, or for leave, the table has no positions."
+          description: "The `day` and `quarter` steps (planner-tracker D-11, 0.16.0): the day of the bar grabbed; the gesture takes its run (its piece and the pieces glued to it through midnight). Left out: the first run for a move, the last for a resize; a day it has no piece on (a stale view) takes the whole booking, so its drop meets the version check. Ignored on the `week` step. `kind=detach` on leave has no positions."
           schema: { type: string, format: date }
       responses:
         "200":
@@ -2979,7 +2990,7 @@ components:
         startsAtMinute: { $ref: "#/components/schemas/MinuteOfDay" }
         estimateMinutes: { $ref: "#/components/schemas/EstimateMinutes" }
         title: { $ref: "#/components/schemas/AllocationTitle" }
-        byClock: { type: boolean, description: "Laid out by the clock (overtime D-01, D-09): in clock time from the start, past 24:00 on from 00:00 of the next day that is not leave. `false` = ordinary work over the working window. Left out = by the estimate (planner-tracker D-06, 0.13.0): by the clock when it fits the person's usual window (daily share + reserve, 9 h at 40 h / 5), else ordinary." }
+        byClock: { type: boolean, description: "Laid out by the clock (overtime D-01, D-09): in clock time from the start, past 24:00 on from 00:00 of the next day that is not leave. `false` or left out = ordinary work over the working window (planner-tracker D-10, 0.16.0)." }
         confirmPast: { type: boolean, description: Confirms what a save touching days before today moves (AC-06) }
     AllocationChange:
       x-stage: effort-allocations
@@ -3002,7 +3013,7 @@ components:
           oneOf: [{ $ref: "#/components/schemas/AllocationTitle" }, { type: "null" }]
         byClock: { type: boolean, description: "Work only (overtime D-01): switches the layout mode, relaid out from its start; left out keeps it. `true` on leave is refused (`interval_on_leave`)." }
         follows: { type: boolean, description: "Work only (planner-tracker D-05): `true` follows the allocation before it, `false` anchors it at its current start. Sent alone." }
-        detachDay: { type: string, format: date, description: "Work only (planner-tracker D-03): detach the allocation's piece on this day and move it to `startsOn` + `startsAtMinute`; its other days stay. A day it has no piece on, or its only day, is refused (`detach_day_not_in_booking`)." }
+        detachDay: { type: string, format: date, description: "Work only (planner-tracker D-03, D-11; 0.16.0): edit the run of this day alone (its piece and the pieces glued to it through midnight), put at `startsOn` + `startsAtMinute` (default: the run's start) with `estimateMinutes` (default: the run's minutes) and `byClock` (default: the allocation's mode); its other days stay. A booking of one run takes the change whole. A day it has no piece on is refused (`detach_day_not_in_booking`)." }
         confirmPast: { type: boolean, description: Confirms what a change touching days before today moves (AC-06) }
     AllocationSaveResult:
       x-stage: effort-allocations
@@ -3637,7 +3648,7 @@ components:
     # ── Gesture outcome table (schedule-effort-allocations ADR-0003, T10; folded by T23) ──
     GestureStepKind:
       x-stage: effort-allocations
-      description: "`move` moves the start and keeps the estimate; `end` drags the right edge and changes the estimate (D-14); `detach` moves one day of a booking over several days on its own (planner-tracker D-03, with `date`)."
+      description: "`move` moves the start and keeps the estimate; `end` drags the right edge and changes the estimate (D-14). On the `day` and `quarter` steps both take the run of the grabbed day (`date`, planner-tracker D-11). `detach` (D-03) is an alias of `move` with `date` (0.16.0)."
       type: string
       enum: [move, end, detach]
     GestureScale:
@@ -3689,7 +3700,7 @@ components:
         byClock:
           type: boolean
           enum: [true]
-          description: "Planner-tracker D-07 (0.13.0): the step saves the allocation by the clock. On an ordinary bar the drop turns it by-clock (a start outside the working window) and sends `byClock: true`. Left out = ordinary."
+          description: "Planner-tracker D-07, D-12 (0.13.0, 0.16.0): the step saves the allocation (on the `day` and `quarter` steps: the grabbed day's run) by the clock; left out = ordinary. On those steps the place decides: by the clock when the run leaves the working window, ordinary inside it; the drop sends `byClock` either way. The `week` step keeps the mode."
     GestureStepTable:
       x-stage: effort-allocations (supersedes the schedule-daily-view stage 2 `GestureOutcomeTable`)
       description: "`getGestureOutcomes` answer: the table for one allocation, gesture kind, scale and window."

@@ -114,3 +114,32 @@ A booking over midnight or several days is one allocation again, parts of a spli
 
 - Log the time you actually spend, kept apart from the plan: start and stop a timer on a booking, or add a span in «Logged time…».
 - A booking shows how much of its estimate is logged. Once time is logged, «Done now» stops your timer and «+30m / +1h» log that time instead of changing the plan.
+
+---
+
+# Stage 6 — one mode at creation, day views edit a day
+
+## What changes
+
+- **No migration.** Existing by-clock bookings keep their mode until a gesture on a view with hours puts them inside the working window.
+- **Contract 0.16.0, schemas unchanged, defaults changed.**
+  - `AllocationTerms.byClock` and the preview's `byClock` left out now mean ordinary work.
+  - `getGestureOutcomes` takes `date` for `move` and `end` on the `day` and `quarter` steps: the gesture takes the grabbed day's run, and each step's `byClock` is the mode its place gives. `detach` is an alias of `move` with `date`.
+  - `detachDay` on a change goes with `estimateMinutes` and `byClock`, takes the run, and on a booking of one run is a plain change.
+- **Behaviour.**
+  - Parts of a split join only in the same mode, when they touch on the clock or the later one follows the earlier.
+  - Work that changes mode checks again whether it still follows the work before it.
+
+## Steps
+
+1. Deploy api, then web. The old web keeps working against the new api, but it books short work ordinary.
+2. Smoke check on the «Days» grid:
+   - book 20 h from Monday 09:00 and drag Tuesday's bar to 10:00: Tuesday becomes 10:00–19:00 by the clock, and Monday and Wednesday stay;
+   - drag Tuesday's end to 16:00: it rejoins Monday.
+
+## Release notes
+
+- New work is booked over working hours. The «Any time» checkbox is gone.
+- On the day views you edit the day you grab: drag a day's bar or its end, and the booking's other days stay where they are. Put it outside working hours and it keeps its place by the clock; put it back inside and it is ordinary again.
+- «Switch to…» in the evening starts the new work right now.
+- «Detach this day», «Follow previous» and «Unlink» are gone: the place you put work decides.

@@ -2,7 +2,7 @@
 status: Draft
 owner: "dmitro.b"
 reviewers: ["Tech Lead"]
-updated_at: "2026-12-12"
+updated_at: "2026-12-16"
 feature_size: "L"
 ticket: "Owner review of the allocation rules (ALLOCATION-RULES.md), 2026-12-12"
 ---
@@ -38,12 +38,12 @@ The requirement-3 scenario on the current code: A by the clock Mon 20:00–23:00
 | # | Question | Decision |
 |---|---|---|
 | D-01 | A booking that runs past midnight or onto later days: one record, or one allocation per day? | **One booking, drawn per day.** It is one allocation whose day pieces live in `allocation_segments`, as before schedule-effort-allocations D-22. Dragging any piece moves the whole booking by the same delta. Dragging back shortens or removes the part after 00:00. Remove and history act on the whole booking. **Supersedes** schedule-effort-allocations D-22 and the day rule of D-20 (2026-12-11). |
-| D-02 | When do parts join? | **When they touch**: two parts of one split (same `split_root`) with no free time between them join, measured in the later part's own time (clock time for by-clock work, working time for ordinary work). Midnight counts as touching (24:00 = 00:00), and so do a night, a weekend or leave between ordinary parts. The kept part takes the whole estimate. Stage 1 keeps the vacated-time case (S-6). Stage 2 replaces it with «follows» (D-05). |
-| D-03 | Gestures on a booking with several day pieces | Any piece grabs the whole booking. The right-edge resize sits on the booking's last piece and changes the estimate. **Detach a day** on purpose: Alt-drag of a piece, or «Detach this day» in the popover. That day becomes its own part of the split (D-06), and the pieces before and after it stay where they are. |
+| D-02 | When do parts join? | *(Amended by D-13, 2026-12-16: on the clock or by following, same mode.)* **When they touch**: two parts of one split (same `split_root`) with no free time between them join, measured in the later part's own time (clock time for by-clock work, working time for ordinary work). Midnight counts as touching (24:00 = 00:00), and so do a night, a weekend or leave between ordinary parts. The kept part takes the whole estimate. Stage 1 keeps the vacated-time case (S-6). Stage 2 replaces it with «follows» (D-05). |
+| D-03 | Gestures on a booking with several day pieces | *(Amended by D-11, 2026-12-16: on views with hours a gesture takes its day's run; the explicit detach controls are gone.)* Any piece grabs the whole booking. The right-edge resize sits on the booking's last piece and changes the estimate. **Detach a day** on purpose: Alt-drag of a piece, or «Detach this day» in the popover. That day becomes its own part of the split (D-06), and the pieces before and after it stay where they are. |
 | D-04 | Pushed work, when the push goes away (B pushed by A, A dragged back) | **It returns.** Every allocation remembers where it was put (its **anchor**). The queue may push it later, and it returns when the time frees up, never earlier than its anchor. A pushed bar shows «+Nh» and a mark at its anchor. *(stage 2)* |
 | D-05 | Work placed right after other work | **Follows it.** An allocation created or dropped exactly at another's end, and the continuation a split creates (A2 after X), follows the one before it both ways (push and pull). A link mark between the bars shows it, and a click on the mark unlinks the allocation, which then anchors at its current start. D-04 and D-05 replace the inferred contiguity rules: schedule-effort-allocations D-05's gap rule, «a manual pull never crosses a day» (D-22) and the vacated-time join (D-20 S-6). *(stage 2)* |
-| D-06 | Default layout of a new booking | **By its estimate.** An estimate up to the person's working window (capacity + reserve, 9 h at 40 h / 5) is a block by the clock. A longer one is laid out over working days. The form shows the choice with a preview and can switch it. This is a default, not a limit: a 12 h block by the clock can still be chosen. **Supersedes** overtime D-07 «Any time by default». *(stage 3)* |
-| D-07 | Any time on the time scale | Every view shows each day as 00:00–24:00 on **one scale for all rows**: the working window wide, evenings and nights narrower but visible and reachable. No per-row widening. An ordinary bar dropped outside the working window starts where it was dropped and turns by-clock, and the preview says so. **Amends** overtime «gestures never change the mode». *(stage 3)* |
+| D-06 | Default layout of a new booking | *(Superseded by D-10, 2026-12-16.)* **By its estimate.** An estimate up to the person's working window (capacity + reserve, 9 h at 40 h / 5) is a block by the clock. A longer one is laid out over working days. The form shows the choice with a preview and can switch it. This is a default, not a limit: a 12 h block by the clock can still be chosen. **Supersedes** overtime D-07 «Any time by default». *(stage 3)* |
+| D-07 | Any time on the time scale | *(Mode on a drop superseded by D-12, 2026-12-16.)* Every view shows each day as 00:00–24:00 on **one scale for all rows**: the working window wide, evenings and nights narrower but visible and reachable. No per-row widening. An ordinary bar dropped outside the working window starts where it was dropped and turns by-clock, and the preview says so. **Amends** overtime «gestures never change the mode». *(stage 3)* |
 | D-08 | What does real-time tracking start with? | **A «now» line with quick actions.** The booking under «now» shows elapsed of estimate («1h 40m of 3h») and three actions: «Done now» (end = now), «+30m / +1h», «Switch to…» (insert at now, splitting the current one, D-06). All three run existing queue operations. The company time zone is `COMPANY_TIME_ZONE` (`apps/api/src/env.ts`). *(stage 4)* |
 | D-09 | Plan and fact | **Kept apart**, after D-08. Logged time is stored separately from the plan: progress = logged / estimate, and the plan stays as the baseline. Once logged time exists, the D-08 actions log fact and leave the plan alone. Until then they change the plan. *(stage 5)* |
 
@@ -89,6 +89,26 @@ Owner rulings on open question 1 (2026-12-13), and rulings made while building s
 - **«Switch to…» with fact** opens «New allocation» as before; the running timer keeps running until it is stopped or another starts.
 - **Not in stage 5:** editing an entry in the dialog (the api takes it, `PATCH /scheduling/time-entries/:id`), and drawing fact next to the plan on the time scale.
 - **Contract 0.15.0, additive:** the time log routes and schemas, `loggedMinutes` and `timerStartedAt` on bars, and four error codes.
+
+Owner rulings of 2026-12-16 (stage 6): one mode at creation, day views edit a day.
+
+| # | Question | Decision |
+|---|---|---|
+| D-10 | The mode of new work | **Over the working windows, no choice.** The form has no «Any time» checkbox; a create, the import and the form book ordinary work. **Exception: «Switch to…»** starts the new work at now and books it by the clock when now lies outside the person's working window that day. **Supersedes** D-06 (mode by estimate). |
+| D-11 | What a gesture in a view with hours takes | **The day it is on.** On the views with hours (the «Days» grid, the «Day» timeline, my schedule), a move or a right-edge resize of a bar acts on its day's piece together with the pieces glued to it through midnight (24:00 = 00:00), the **run**. The booking's other days stay where they are and the run becomes its own part of the split (an automatic detach). A booking that is one run moves and resizes whole. The weeks board still moves the whole booking and keeps its mode. «Detach this day», Alt-drag, the key D, «Follow previous / Unlink» and the click on the link mark are removed; «follows» stays automatic. **Amends** D-01, D-03 and the D-05 controls. |
+| D-12 | The mode after a gesture in a view with hours | **The place decides.** The edited run is saved by the clock when its clock span from the drop leaves the working window of a day it is on (start or end: an evening, a night, a weekend, a holiday), and ordinary when it lies inside. A resize may go past the window end. **Supersedes** D-07 «by-clock work never turns ordinary by a gesture» and «a resize keeps the mode». |
+| D-13 | When parts of a split join | **When they touch on the clock or one follows the other**, in the same mode: the later part starts where the earlier one ends with no free clock time between (24:00 = 00:00), or it follows it (D-05: a split's continuation, parts stored by D-22). A night, a weekend or leave between parts that do not follow keeps them apart, so a day edited on its own stays apart. **Amends** D-02 (AC-06: ordinary parts over a night join only when the later one follows). |
+
+Defaults taken without asking (change them here if wrong):
+
+- **Run.** Pieces on adjacent days where one ends at 24:00 and the next starts at 00:00. Leave between two pieces ends a run.
+- **Which grabbed day.** The table of steps and the save name the grabbed day (`date`, `detachDay`). Left out, a move takes the first run and a resize the last. A day the booking no longer has a piece on (a view loaded before another save) takes the whole booking, so the drop meets the version check (AC-17).
+- **A follower that changes mode** checks again whether it still follows, in its new mode: ordinary work at the next morning that turns by the clock is anchored where it is, not pulled to the evening end of the work before it.
+- **Resize of a run.** The new estimate is the run's clock time from its start to the dropped end. Growing a run pushes the work after it; the booking's other runs stay anchored where they are.
+- **Mode on the weeks board** is kept, as before: whole booking, a working day a step.
+- **Existing by-clock bookings** keep their mode until a gesture in a view with hours puts them inside the window.
+- **The api keeps** `byClock` on a create and a change, `follows` and `detachDay` on a change, and the gesture kind `detach` (an alias of a move with `date`), so no client breaks. The web no longer sends `follows`.
+- **The «Booked by the clock» note** in the popover stays, as the only place that names the mode.
 
 ## 4. Acceptance criteria — stage 1
 
@@ -139,6 +159,19 @@ Stage 5 ([T17](./tasks/t17-logged-time-domain-and-storage.md)–[T19](./tasks/t1
 | AC-23 | D-08 with fact | On that booking under now, «Done now» stops the timer and «+30m» logs 30 min ending now; without logged time they change the estimate as in stage 4. |
 | AC-24 | plan changes | Parts of a split that join keep all their logged time. Removing work with logged time is refused until its time is removed. |
 
+Stage 6 ([T20](./tasks/t20-day-edits-domain.md)–[T23](./tasks/t23-day-edits-e2e-and-docs.md)), 40 h / 5, window 09:00–18:00:
+
+| AC | Story | Criterion |
+|---|---|---|
+| AC-25 | create ordinary | «New allocation» has no mode. 3 h at Mon 20:00 books Tue 09:00–12:00, ordinary; 20 h at Mon 09:00 books Mon 09–18, Tue 09–18, Wed 09–11. |
+| AC-26 | switch in the evening | «Switch to…» at Mon 20:10 opens «New allocation» at Mon 20:15; saved with 2 h it is Mon 20:15–22:15 by the clock. At Mon 14:00 it books ordinary work from 14:00. |
+| AC-27 | move a day | B ordinary Mon 09–18, Tue 09–18, Wed 09–11 (20 h). On the «Days» grid, drag Tuesday's bar to Tue 10:00 → a part of B Tue 10:00–19:00 by the clock (9 h). Mon 09–18 and Wed 09–11 stay where they were and nothing joins. |
+| AC-28 | resize a day | Same B: drag Tuesday's end to 20:00 → Tue 09:00–20:00 by the clock (11 h), Mon and Wed stay. Drag it to 16:00 instead → Tue 09–16 ordinary, joined with Monday (it follows it), Wed 09–11 a part of its own. |
+| AC-29 | midnight run | A by the clock Mon 22:00–24:00 + Tue 00:00–02:00. Drag the Tuesday piece 1 h later → Mon 23:00–24:00 + Tue 00:00–03:00, one allocation. Drag the Monday piece to Mon 20:00 → Mon 20:00–24:00, nothing on Tuesday. |
+| AC-30 | back inside | A by the clock Mon 20:00–23:00, dragged to Tue 10:00 on the «Days» grid → Tue 10:00–13:00, ordinary. |
+| AC-31 | weeks board | Dragging B one day later on the weeks board moves the whole booking (Tue, Wed, Thu) and keeps it ordinary. |
+| AC-32 | no controls | No «Any time», «Detach this day», «Follow previous» or «Unlink» anywhere; Alt-drag is a plain drag; the link mark is not a button. |
+
 ## 5. Stages
 
 | Stage | What | Where |
@@ -148,6 +181,7 @@ Stage 5 ([T17](./tasks/t17-logged-time-domain-and-storage.md)–[T19](./tasks/t1
 | 3 | Default mode by estimate, one 24 h day scale, start where dropped (D-06, D-07) | mostly web, application create default |
 | 4 | «Now» line and quick actions (D-08) | web, api «now» |
 | 5 | Plan and fact apart (D-09) | new table, logged-time UI |
+| 6 | One mode at creation, day views edit a day, join on the clock (D-10–D-13) | `gesture-outcomes.ts`, `reflow.ts` detach and join, create default; gesture layer, form and popover on the web. No migration. |
 
 ## 6. What this changes
 
@@ -160,6 +194,11 @@ Stage 5 ([T17](./tasks/t17-logged-time-domain-and-storage.md)–[T19](./tasks/t1
 | overtime | «Gestures never change the mode» | Amended by D-07 in stage 3 |
 | overtime | D-08 «every later day is its own allocation» | Superseded by D-01 |
 | `CONTEXT.md` | split | One booking over days, joined when parts touch |
+| planner-tracker | D-06 (mode by estimate) | Superseded by D-10: new work is ordinary; «Switch to…» outside the window is by the clock |
+| planner-tracker | D-07 «no gesture turns by-clock work ordinary», «a resize keeps the mode» | Superseded by D-12: in views with hours the place decides the mode |
+| planner-tracker | D-01, D-03 (any piece moves the whole booking; detach on purpose) | Amended by D-11: in views with hours a gesture takes its day's run; the weeks board moves the whole booking |
+| planner-tracker | D-02, AC-06 (join over a night in working time) | Amended by D-13: join on the clock or by following, same mode |
+| planner-tracker | D-05 controls («Follow previous / Unlink», click on the link mark) | Removed by D-11; following stays automatic |
 
 ## 7. Open questions
 

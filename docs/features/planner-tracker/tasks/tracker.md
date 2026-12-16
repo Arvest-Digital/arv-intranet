@@ -1,4 +1,4 @@
-# Tracker — planner-tracker (stages 1–5)
+# Tracker — planner-tracker (stages 1–6)
 
 > States: `todo` · `in_progress` · `blocked` · `review` · `done`. Sizing: S = 2 h, M = half a day, L = one day.
 
@@ -23,3 +23,7 @@
 | [T17](./t17-logged-time-domain-and-storage.md) | Logged time backend: rules, `time_entries`, use cases, routes | S5 | domain | TBD lead | L | — | review |
 | [T18](./t18-logged-time-ui.md) | Logged time on the web: timer, dialog, D-08 with fact, timer mark | S5 | ui | TBD lead | M | T17 | review |
 | [T19](./t19-logged-time-e2e-and-docs.md) | E2E for the timer and logged time; docs and release note | S5 | tests | TBD lead | S | T18 | review |
+| [T20](./t20-day-edits-domain.md) | Day edits in the domain: run detach with estimate and mode, the place decides the mode, join on the clock, ordinary by default | S6 | domain | TBD lead | L | — | review |
+| [T21](./t21-day-edits-contract-and-app.md) | Contract 0.16.0 and the application: `date` on move and resize, `detachDay` with estimate and mode, create ordinary | S6 | app | TBD lead | M | T20 | review |
+| [T22](./t22-day-edits-ui.md) | Web: no mode on the form, gestures take their day, resize on every run, controls removed, «Switch to…» outside the window | S6 | ui | TBD lead | L | T21 | review |
+| [T23](./t23-day-edits-e2e-and-docs.md) | E2E for AC-25–AC-32; docs and release note | S6 | tests | TBD lead | M | T22 | review |
