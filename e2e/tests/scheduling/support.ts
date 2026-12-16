@@ -202,14 +202,11 @@ export const zoomTo = (page: Page, level: 'Days' | 'Weeks') =>
   page.getByRole('navigation', { name: 'Zoom level' }).getByRole('link', { name: level }).click();
 
 /**
- * Books the form's work as ordinary: unticks «Any time (outside working hours)» when it is ticked.
- * New work up to a working day is booked by the clock by its estimate (planner-tracker D-06), so a
- * test about the working window says ordinary; a longer estimate is already ordinary.
+ * Books the form's work as ordinary: new work always is (planner-tracker D-10), and the form offers
+ * no mode to choose, so this checks that none is offered.
  */
 export async function bookOrdinary(form: Locator) {
-  const box = form.getByRole('checkbox', { name: /Any time \(outside working hours\)/ });
-  if (await box.isChecked()) await box.click();
-  await expect(box).not.toBeChecked();
+  await expect(form.getByRole('checkbox', { name: /Any time/ })).toHaveCount(0);
 }
 
 /**

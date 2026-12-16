@@ -44,7 +44,6 @@ import {
 
 const nextTuesday = addDays(nextMonday, 1);
 const nextWednesday = addDays(nextMonday, 2);
-const nextThursday = addDays(nextMonday, 3);
 
 const A = 'Test Resource A';
 const ALPHA = 'Test Project Alpha';
@@ -67,9 +66,9 @@ const WED = range(nextWednesday, nextWednesday);
 /** A planner's work bar on the day view, by its accessible name «Project 18h estimate, span. Open details». */
 const workBar = (page: Page, project: string, span?: string) =>
   page.getByRole('table', { name: DAY_TABLE }).getByRole('button', {
-    // The span may be followed by its anchor's words (planner-tracker D-04, D-05).
+    // The span may be followed by the clock mark and its anchor's words (planner-tracker D-04, D-05).
     name: new RegExp(
-      `^${escapeRe(project)} .*${span ? escapeRe(span) : ''}(?:, (?:follows|pushed) [^,.]+)*\\. Open details$`,
+      `^${escapeRe(project)} .*${span ? escapeRe(span) : ''}(?:, booked by the clock)?(?:, (?:follows|pushed) [^,.]+)*\\. Open details$`,
     ),
   });
 
@@ -279,7 +278,7 @@ test('a short press still opens the details, and Edit the form (T13; open questi
   await expect(page.getByRole('dialog', { name: 'Edit allocation' })).toBeVisible();
 });
 
-test('the pointer reaches starts before the window: dragged past its first day, the bar moves earlier (open questions housekeeping, 2026-12-03)', async ({
+test('the pointer reaches starts before the window: dragged past its first day, that day moves earlier (open questions housekeeping, 2026-12-03; planner-tracker D-11)', async ({
   page,
   baseURL,
 }) => {
@@ -315,7 +314,10 @@ test('the pointer reaches starts before the window: dragged past its first day, 
   const bar = workBar(page, ALPHA, range(nextFriday, laterTuesday));
   await expect(bar).toBeVisible();
 
-  // Grabbed on the window's Monday, dragged one column further left, over the names: a day earlier.
+  // Grabbed on the window's Monday, dragged one column further left, over the names: that day's run
+  // moves to the Sunday before the window, by the clock (planner-tracker D-11, D-12), as far as its
+  // bar still shows in the window: Sunday 16:00 to Monday 01:00.
+  const laterSunday = addDays(laterMonday, -1);
   const box = await bar.boundingBox();
   const header = await page
     .getByRole('table', { name: DAY_TABLE })
@@ -328,14 +330,16 @@ test('the pointer reaches starts before the window: dragged past its first day, 
   await page.mouse.down();
   await page.mouse.move(fromX - 12, y, { steps: 3 });
   await page.mouse.move(fromX - header.width, y, { steps: 8 });
-  const earlier = range(nextThursday, laterMonday);
+  const earlier = range(laterSunday, laterMonday, '16:00', '01:00');
   await expect(preview(page)).toContainText(earlier);
   await page.mouse.up();
 
   await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${earlier}.`);
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
-  // Saved as one booking (planner-tracker D-01): the bar still runs Thursday to Monday.
-  await expect(workBar(page, ALPHA, earlier)).toBeVisible();
+  // Tuesday stays where it was.
+  await expect(
+    workBar(page, ALPHA, range(laterTuesday, laterTuesday, '09:00', '18:00')),
+  ).toBeVisible();
 });
 
 test('dragging shows the allocation the queue pushes, and the drop saves it there (D-04, D-16)', async ({
@@ -482,16 +486,16 @@ test('a planner moves an allocation and changes its estimate with the keyboard o
   await expect(bar).toBeFocused();
   await expect(bar).toHaveAttribute('aria-keyshortcuts', 'M E');
 
-  // M: the mode is announced, the preview steps one working hour per arrow key (T17): 9 h from
-  // Monday 10:00 run to Tuesday 10:00.
+  // M: the mode is announced, the preview steps one hour per arrow key (T17): 9 h from Monday
+  // 10:00 leave the window, so they run by the clock to 19:00 (planner-tracker D-12).
   await page.keyboard.press('m');
   await expect(announcement(page)).toHaveText(new RegExp(`^Moving ${ALPHA}, ${escapeRe(MON)}\\.`));
   await expect(preview(page)).toContainText(`Moving ${ALPHA} · ${A}`);
   await expect(preview(page)).not.toContainText('Calculating');
   await page.keyboard.press('ArrowRight');
-  await expect(preview(page)).toContainText(range(nextMonday, nextTuesday, '10:00', '10:00'));
+  await expect(preview(page)).toContainText(range(nextMonday, nextMonday, '10:00', '19:00'));
   await page.keyboard.press('ArrowRight');
-  const twoHours = range(nextMonday, nextTuesday, '11:00', '11:00');
+  const twoHours = range(nextMonday, nextMonday, '11:00', '20:00');
   await expect(preview(page)).toContainText(twoHours);
   await expect(announcement(page)).toContainText(twoHours);
   await expectNoAxeViolations(page);
@@ -503,7 +507,8 @@ test('a planner moves an allocation and changes its estimate with the keyboard o
   await expect(bar).toBeFocused();
   await expect(savedNotice(page)).toHaveCount(0);
 
-  // E: the end one working hour later changes the estimate; back and forth, then Enter saves.
+  // E: the end an hour later changes the estimate, past the window by the clock (D-12); back and
+  // forth, then Enter saves.
   await page.keyboard.press('e');
   await expect(announcement(page)).toHaveText(
     new RegExp(`^Changing the end of ${ALPHA}, ${escapeRe(MON)}\\.`),
@@ -511,18 +516,17 @@ test('a planner moves an allocation and changes its estimate with the keyboard o
   await expect(preview(page)).not.toContainText('Calculating');
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowRight');
-  await expect(preview(page)).toContainText(range(nextMonday, nextTuesday, '09:00', '11:00'));
+  await expect(preview(page)).toContainText(range(nextMonday, nextMonday, '09:00', '20:00'));
   await expect(preview(page)).toContainText('Estimate 9h → 11h');
   await page.keyboard.press('ArrowLeft');
-  const stretched = range(nextMonday, nextTuesday, '09:00', '10:00');
+  const stretched = range(nextMonday, nextMonday, '09:00', '19:00');
   await expect(preview(page)).toContainText(stretched);
   await expect(preview(page)).toContainText('Estimate 9h → 10h');
   await expect(preview(page)).toContainText(`Changing the end of ${ALPHA} · ${A}`);
   await page.keyboard.press('Enter');
   await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${A} now runs ${stretched}.`);
 
-  // The focus comes back to the saved bar: one booking, Monday to Tuesday 10:00
-  // (planner-tracker D-01).
+  // The focus comes back to the saved bar: one booking, Monday 09:00–19:00 by the clock.
   await expect(workBar(page, ALPHA, stretched)).toBeFocused();
   await expect(workBar(page, ALPHA)).toHaveCount(1);
   await expectNoAxeViolations(page);

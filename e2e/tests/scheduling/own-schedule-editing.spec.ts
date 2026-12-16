@@ -22,6 +22,7 @@ import { clickToOpen, open } from '../identity/session';
 import {
   addDays,
   bookOrdinary,
+  dayName,
   effortSeed,
   escapeRe,
   expectNoAxeViolations,
@@ -49,7 +50,6 @@ const OTHER = 'Test Resource Other';
 const ALPHA = 'Test Project Alpha';
 const BETA = 'Test Project Beta';
 const nextTuesday = addDays(nextMonday, 1);
-const nextWednesday = addDays(nextMonday, 2);
 const nextThursday = addDays(nextMonday, 3);
 const nextFriday = addDays(nextMonday, 4);
 const MY_DAY_VIEW = `/schedule/mine?zoom=day&from=${nextMonday}`;
@@ -233,33 +233,36 @@ test('an employee creates work only on a member project, moves it with M, change
   await expect(review).toBeVisible();
   await expectNoAxeViolations(page);
 
-  // M with the arrow keys: the start moves one working hour per key, only their own queue.
+  // M with the arrow keys on the day view: the start of Monday's run moves an hour per key, only in
+  // their own queue. Monday alone moves (planner-tracker D-11), past the window by the clock (D-12).
   const api = page.getByRole('button', { name: `${API_LABEL}, ${MON_TUE}. Open details` });
   await api.focus();
   await expect(api).toBeFocused();
   await page.keyboard.press('m');
   await expect(gestureAnnouncement(page)).toHaveText(
-    new RegExp(`^Moving ${ALPHA}, ${escapeRe(MON_TUE)}\\.`),
+    new RegExp(`^Moving ${escapeRe(dayName(nextMonday))} of ${ALPHA}, `),
   );
   await expect(gesturePreview(page)).not.toContainText('Calculating');
   await page.keyboard.press('ArrowRight');
-  const moved = spanName(nextMonday, 10 * H, nextWednesday, 10 * H);
+  const moved = spanName(nextMonday, 10 * H, nextMonday, 19 * H);
   await expect(gesturePreview(page)).toContainText(moved);
   await page.keyboard.press('Enter');
   await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${ME} now runs ${moved}.`);
 
-  // E: the end one working hour later makes the estimate 19 h.
-  const movedBar = page.getByRole('button', { name: `${API_LABEL}, ${moved}. Open details` });
+  // E: the end an hour later makes Monday's estimate 10 h.
+  const movedBar = page.getByRole('button', {
+    name: new RegExp(`^${API_WORK} 9h estimate, ${ALPHA}, ${escapeRe(moved)}, booked by the clock`),
+  });
   await expect(movedBar).toBeFocused();
   await page.keyboard.press('e');
   await expect(gesturePreview(page)).not.toContainText('Calculating');
   await page.keyboard.press('ArrowRight');
-  await expect(gesturePreview(page)).toContainText('Estimate 18h → 19h');
+  await expect(gesturePreview(page)).toContainText('Estimate 9h → 10h');
   await page.keyboard.press('Enter');
-  const stretched = spanName(nextMonday, 10 * H, nextWednesday, 11 * H);
+  const stretched = spanName(nextMonday, 10 * H, nextMonday, 20 * H);
   await expect(savedNotice(page)).toHaveText(`${ALPHA} for ${ME} now runs ${stretched}.`);
   const stretchedBar = page.getByRole('button', {
-    name: `${API_WORK} 19h estimate, ${ALPHA}, ${stretched}. Open details`,
+    name: new RegExp(`^${API_WORK} 10h estimate, ${ALPHA}, ${escapeRe(stretched)}`),
   });
   await expect(stretchedBar).toBeVisible();
 

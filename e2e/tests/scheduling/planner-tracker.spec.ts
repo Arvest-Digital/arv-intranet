@@ -41,7 +41,6 @@ const H = 60;
 
 const nextTuesday = addDays(nextMonday, 1);
 const nextWednesday = addDays(nextMonday, 2);
-const nextThursday = addDays(nextMonday, 3);
 
 /** The day view: one column per day, stepping one working hour (T17). */
 const WEEK = `/schedule?from=${nextMonday}&weeks=2`;
@@ -120,9 +119,6 @@ const clockSeed = (date: string, from: number, to: number): Terms => ({
 const gestureBar = (page: Page, id: string) =>
   page.locator(`[data-gesture-bar][data-allocation-id="${id}"]`);
 
-/** The control a bar's keys act on: its details button. */
-const barControl = (page: Page, id: string) => gestureBar(page, id).getByRole('button').first();
-
 /** A work bar by its project, estimate and span, as its accessible name says them. */
 const workBar = (
   page: Page,
@@ -196,7 +192,7 @@ async function pressAndTravel(page: Page, bar: Locator, fromX: number, toX: numb
 const moves = (preview: Locator) =>
   preview.getByRole('list', { name: 'Allocations that move' }).getByRole('listitem');
 
-test('AC-01: booked by the clock, Monday 22:00 + 3h is one allocation of 3h over midnight, and nothing else moves', async ({
+test('AC-25: «New allocation» has no mode: Monday 22:00 + 3h is ordinary work on Tuesday 09:00–12:00', async ({
   page,
   baseURL,
 }) => {
@@ -213,45 +209,12 @@ test('AC-01: booked by the clock, Monday 22:00 + 3h is one allocation of 3h over
   await dialog.getByLabel('Start date', { exact: true }).fill(nextMonday);
   await dialog.getByLabel('Start time', { exact: true }).fill('22:00');
   await dialog.getByLabel('Estimate (hours)', { exact: true }).fill('3');
-  await expect(
-    dialog.getByRole('checkbox', { name: /Any time \(outside working hours\)/ }),
-  ).toBeChecked();
-  await expect(dialog.locator('[data-end-preview]')).toContainText('Ends Tue 01:00 (');
-  await expect(dialog.locator('[data-end-preview]')).toContainText('Nothing else moves.');
+  await expect(dialog.getByRole('checkbox', { name: /Any time/ })).toHaveCount(0);
+  await expect(dialog.locator('[data-end-preview]')).toContainText('Ends Tue 12:00 (');
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
-
-  // The saved dialog names one allocation of 3 h, Monday 22:00 to Tuesday 01:00, and no other.
-  const saved = page.getByRole('dialog', { name: 'Allocation created' });
-  await expect(saved).toBeVisible();
-  await expect(saved).toContainText('Mon 22:00');
-  await expect(saved).toContainText('Estimate3h');
-  await expect(saved).toContainText('Tue 01:00');
-  await expect(saved).not.toContainText('moved to make room');
-  await expect(saved.getByRole('table', { name: 'Moved allocations' })).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Allocation created' })).toBeVisible();
   await page.getByRole('button', { name: 'Done' }).click();
-
-  // One bar, Monday 22:00–24:00 and Tuesday 00:00–01:00.
-  await expect(
-    workBar(page, BETA, 3, spanName(nextMonday, 22 * H, nextTuesday, 1 * H), true),
-  ).toBeVisible();
   await expect(barsOf(page, BETA)).toHaveCount(1);
-
-  // On Monday's timeline (wide enough to click) its piece opens the booking's details: 3 h from
-  // Monday 22:00 to Tuesday 01:00; its history holds its creation only.
-  await open(page, `/schedule/timeline?date=${nextMonday}`);
-  const piece = page.getByRole('button', {
-    name: new RegExp(`^${escapeRe(BETA)}, 2h, 22:00–24:00`),
-  });
-  await expect(piece).toHaveCount(1);
-  const details = page.getByRole('dialog', { name: BETA });
-  await clickToOpen(piece, details);
-  await expect(details).toContainText('Estimate3h');
-  await expect(details).toContainText(`${dayName(nextMonday)}, 22:00`);
-  await expect(details).toContainText(`${dayName(nextTuesday)}, 01:00`);
-  await details.getByRole('button', { name: 'History' }).click();
-  await expect(
-    page.getByRole('list', { name: 'Changes, newest first' }).getByRole('listitem'),
-  ).toHaveCount(1);
 });
 
 test('AC-03, AC-10: dragged over midnight the booking runs on from 00:00 and pushes what it meets; moved back, nothing of it is left on Tuesday and what it pushed returns', async ({
@@ -325,7 +288,7 @@ test('AC-03, AC-10: dragged over midnight the booking runs on from 00:00 and pus
   await expect(gestureBar(page, b)).toBeVisible();
 });
 
-test('AC-08: Alt-drag detaches Tuesday of a three-day booking to Thursday; Monday and Wednesday stay', async ({
+test('AC-27: Tuesday of a three-day booking dragged to 10:00 keeps its 9 h there by the clock; Monday and Wednesday stay', async ({
   page,
   baseURL,
 }) => {
@@ -339,72 +302,59 @@ test('AC-08: Alt-drag detaches Tuesday of a three-day booking to Thursday; Monda
     workBar(page, ALPHA, 20, spanName(nextMonday, 9 * H, nextWednesday, 11 * H)),
   ).toBeVisible();
 
-  // Alt at the press takes the day under the pointer; the preview names it before the drop.
-  await page.keyboard.down('Alt');
+  // A plain drag of Tuesday's piece takes Tuesday alone (planner-tracker D-11).
   await pressAndTravel(
     page,
     bar,
     await weekX(page, nextTuesday, 12 * H),
-    await weekX(page, nextThursday, 12 * H),
+    await weekX(page, nextTuesday, 13 * H),
   );
-  await page.keyboard.up('Alt');
   const preview = gesturePreview(page);
-  await expect(preview).toContainText(`Detaching ${dayName(nextTuesday)} of ${ALPHA} · ${A}`);
-  await expect(preview).toContainText(spanName(nextThursday, 9 * H, nextThursday, 18 * H));
-  // The detached day is outlined at its new place while the bar stays (AC-09).
-  await expect(outlines(page).first()).toBeVisible();
+  await expect(preview).toContainText(spanName(nextTuesday, 10 * H, nextTuesday, 19 * H));
+  await expect(preview).toContainText('turns by the clock');
   await page.mouse.up();
   await expect(savedNotice(page)).toBeVisible();
 
-  await expectDetached(page);
+  await open(page, WEEK);
+  await expect(
+    workBar(page, ALPHA, 9, spanName(nextMonday, 9 * H, nextMonday, 18 * H)),
+  ).toBeVisible();
+  await expect(
+    workBar(page, ALPHA, 9, spanName(nextTuesday, 10 * H, nextTuesday, 19 * H), true),
+  ).toBeVisible();
+  await expect(
+    workBar(page, ALPHA, 2, spanName(nextWednesday, 9 * H, nextWednesday, 11 * H)),
+  ).toBeVisible();
+  await expect(barsOf(page, ALPHA)).toHaveCount(3);
 });
 
-test('AC-08: «Detach a day» in the details, then the keys, detaches Tuesday to Thursday', async ({
+test("AC-28: Tuesday's end dragged to 16:00 stays ordinary and rejoins Monday; Wednesday stays apart", async ({
   page,
   baseURL,
 }) => {
   const { token, ids } = await seedPlan((p) => [[p.alpha, effortSeed(nextMonday, 20)]]);
   const [a = ''] = ids;
   await signIn(page, baseURL, token);
-  await open(page, WEEKS);
-
-  // The bar over several days takes D too.
-  const control = barControl(page, a);
-  await expect(control).toHaveAttribute('aria-keyshortcuts', 'M E D');
-
-  // The details offer each day; Tuesday starts a keyboard detach, a working day a step.
-  const details = page.getByRole('dialog', { name: ALPHA });
-  await clickToOpen(control, details);
-  await details.getByRole('button', { name: `Detach ${dayName(nextTuesday)}` }).click();
-  await expect(details).toBeHidden();
-  const preview = gesturePreview(page);
-  await expect(preview).toContainText(`Detaching ${dayName(nextTuesday)} of ${ALPHA}`);
-  await expect(preview).not.toContainText('Calculating');
-  await expect(control).toBeFocused();
-  await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('ArrowRight');
-  await expect(preview).toContainText(dayName(nextThursday));
-  await page.keyboard.press('Enter');
+  await open(page, WEEK);
+  // Every day has its own end handle on the day view.
+  const handle = gestureBar(page, a).locator(
+    `[data-gesture-handle="end"][data-run="${nextTuesday}"]`,
+  );
+  const { x, width } = await boxOf(handle);
+  await pressAndTravel(page, handle, x + width / 2, await weekX(page, nextTuesday, 16 * H));
+  await expect(gesturePreview(page)).toContainText('Estimate 9h → 7h');
+  await page.mouse.up();
   await expect(savedNotice(page)).toBeVisible();
 
   await open(page, WEEK);
-  await expectDetached(page);
-});
-
-/** After the detach: Monday and Wednesday keep their time, the old Tuesday runs Thursday (AC-08). */
-async function expectDetached(page: Page) {
-  await open(page, WEEK);
   await expect(
-    workBar(page, ALPHA, 9, spanName(nextMonday, 9 * H, nextMonday, 18 * H)),
+    workBar(page, ALPHA, 16, spanName(nextMonday, 9 * H, nextTuesday, 16 * H)),
   ).toBeVisible();
   await expect(
     workBar(page, ALPHA, 2, spanName(nextWednesday, 9 * H, nextWednesday, 11 * H)),
   ).toBeVisible();
-  await expect(
-    workBar(page, ALPHA, 9, spanName(nextThursday, 9 * H, nextThursday, 18 * H)),
-  ).toBeVisible();
-  await expect(barsOf(page, ALPHA)).toHaveCount(3);
-}
+  await expect(barsOf(page, ALPHA)).toHaveCount(2);
+});
 
 for (const view of [
   { name: 'the day view', url: WEEK },
@@ -460,7 +410,7 @@ for (const view of [
   });
 }
 
-test('D-05: work booked right behind another follows it, with a link mark; Unlink anchors it where it starts', async ({
+test('D-05, AC-32: work booked right behind another follows it; the link mark is a sign, and no control unlinks or detaches', async ({
   page,
   baseURL,
 }) => {
@@ -483,30 +433,25 @@ test('D-05: work booked right behind another follows it, with a link mark; Unlin
   await page.getByRole('button', { name: 'Done' }).click();
 
   const tuesday = spanName(nextTuesday, 9 * H, nextTuesday, 18 * H);
-  await expect(workBar(page, BETA, 9, tuesday, false, FOLLOWS)).toBeVisible();
-  await expect(
-    workBar(page, ALPHA, 9, spanName(nextMonday, 9 * H, nextMonday, 18 * H)),
-  ).toBeVisible();
+  const beta = workBar(page, BETA, 9, tuesday, false, FOLLOWS);
+  await expect(beta).toBeVisible();
 
-  // The link mark: one, on Beta, a button for an editor.
-  const mark = page.getByRole('button', { name: 'Follows the previous allocation. Unlink' });
-  await expect(mark).toHaveCount(1);
-  await expect(mark).toBeVisible();
+  // The link mark is a sign, not a button (planner-tracker D-11).
+  await expect(page.getByRole('img', { name: 'Follows the previous allocation' })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /Unlink/ })).toHaveCount(0);
 
-  // Unlink: Beta stays where it starts and no longer follows.
-  await mark.click();
-  await expect(
-    page.getByRole('status').filter({ hasText: `${BETA} for ${A} unlinked` }),
-  ).toContainText('it stays where it starts now.');
-  await open(page, WEEK);
-  await expect(workBar(page, BETA, 9, tuesday)).toBeVisible();
-  await expect(page.locator('[data-mark="follows"]')).toHaveCount(0);
+  // The details offer no «Follow previous», «Unlink» or «Detach».
+  const details = page.getByRole('dialog', { name: BETA });
+  await clickToOpen(beta, details);
+  await expect(details.getByRole('button', { name: /Follow previous|Unlink|Detach/ })).toHaveCount(
+    0,
+  );
 });
 
-// Stage 3 (BRIEF D-06, D-07; T13): the mode of new work follows its estimate, every day on the day
-// view is 00:00–24:00 on one scale, and an ordinary bar dropped outside the window turns by-clock.
+// Stage 3 and 6 (BRIEF D-07, D-10, D-12): new work is ordinary, every day on the day view is
+// 00:00–24:00 on one scale, and a bar dropped outside the window turns by-clock.
 
-test('AC-13, AC-14: a new allocation follows its estimate: 3 h by the clock, 20 h over working days', async ({
+test('AC-25: a new allocation is laid out over working hours, however long', async ({
   page,
   baseURL,
 }) => {
@@ -522,18 +467,11 @@ test('AC-13, AC-14: a new allocation follows its estimate: 3 h by the clock, 20 
   await page.getByRole('option', { name: BETA }).click();
   await dialog.getByLabel('Start date', { exact: true }).fill(nextMonday);
   await dialog.getByLabel('Start time', { exact: true }).fill('10:00');
-  const box = dialog.getByRole('checkbox', { name: /Any time \(outside working hours\)/ });
-
   await dialog.getByLabel('Estimate (hours)', { exact: true }).fill('3');
   await expect(dialog.locator('[data-end-preview]')).toContainText('Ends Mon 13:00 (');
-  await expect(box).toBeChecked();
-  await expect(dialog).toContainText('Chosen by the estimate: it fits in a working day');
-
   await dialog.getByLabel('Estimate (hours)', { exact: true }).fill('20');
   // Mon 10–18, Tue 09–18, Wed 09–12 over the working window.
   await expect(dialog.locator('[data-end-preview]')).toContainText('Ends Wed 12:00 (');
-  await expect(box).not.toBeChecked();
-  await expect(dialog).toContainText('Chosen by the estimate: longer than a working day');
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
   await expect(page.getByRole('dialog', { name: 'Allocation created' })).toBeVisible();
   await page.getByRole('button', { name: 'Done' }).click();

@@ -15,6 +15,7 @@ import {
   bookOrdinary,
   DAY_TABLE,
   dayName,
+  dayShare,
   effortSeed,
   escapeRe,
   fullDay,
@@ -307,7 +308,9 @@ test('a right edge dragged to the window end gives 9 h on that day, on the day v
   await page.mouse.move(fromX, y);
   await page.mouse.down();
   await page.mouse.move(fromX + 8, y, { steps: 2 });
-  await page.mouse.move(header.x + (header.width * (17.8 - 9)) / 9, y, { steps: 8 });
+  // The one day scale (planner-tracker D-07): aim just before 18:00; the end steps by the clock now
+  // (D-12), so 18:00 is where it lands.
+  await page.mouse.move(header.x + dayShare(18 * 60 - 10) * header.width, y, { steps: 8 });
   const tuesdayToSix = spanName(nextTuesday, 9 * H, nextTuesday, 18 * H);
   await expect(gesturePreview(page)).toContainText(tuesdayToSix);
   await expect(gesturePreview(page)).toContainText('Estimate 4h → 9h');

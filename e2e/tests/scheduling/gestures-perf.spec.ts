@@ -57,27 +57,13 @@ const at = (date: string, minute: number) =>
  * clock: 27 h from Monday 18:00 runs to Tuesday 21:00.
  */
 function spanAfter(steps: number) {
+  // The keys take Monday's run, 9 h (planner-tracker D-11). At 09:00 it fills Monday's window;
+  // later it leaves it and runs by the clock, past 24:00 into Tuesday (D-12).
   const minute = 540 + steps * 60;
-  // At 09:00 it fills three whole days: Wednesday 18:00.
-  if (minute === 540) {
-    return `${at(ORIGIN.startsOn, 540)} – ${at(addWorkingDays(ORIGIN.startsOn, 2), 1080)}`;
-  }
-  if (minute < 1080) {
-    return `${at(ORIGIN.startsOn, minute)} – ${at(addWorkingDays(ORIGIN.startsOn, 3), minute)}`;
-  }
-  const end = minute + 27 * 60 - 1440;
-  return `${at(ORIGIN.startsOn, minute)} – ${at(addDays(ORIGIN.startsOn, 1), end)}`;
-}
-
-/** `date` plus `n` working days (Monday to Friday; no holidays are seeded). */
-function addWorkingDays(date: string, n: number) {
-  let day = date;
-  for (let left = n; left > 0; ) {
-    day = addDays(day, 1);
-    const weekday = new Date(`${day}T00:00:00Z`).getUTCDay();
-    if (weekday !== 0 && weekday !== 6) left -= 1;
-  }
-  return day;
+  const end = minute + 9 * 60;
+  return end <= 1440
+    ? `${at(ORIGIN.startsOn, minute)} – ${at(ORIGIN.startsOn, end)}`
+    : `${at(ORIGIN.startsOn, minute)} – ${at(addDays(ORIGIN.startsOn, 1), end - 1440)}`;
 }
 
 /**
@@ -160,7 +146,7 @@ test('the preview updates within 300 ms of each arrow-key step on a 100 × 4-wee
   await page.keyboard.press('m');
   // The outcome table is loaded before any timing starts.
   const preview = page.getByRole('region', { name: 'Change preview' });
-  await expect(preview).toContainText(`Moving ${TARGET_PROJECT}`);
+  await expect(preview).toContainText(new RegExp(`^Moving (.+ of )?${TARGET_PROJECT}`));
   await expect(preview).not.toContainText('Calculating');
   await expect(preview).toContainText(spanAfter(0));
 

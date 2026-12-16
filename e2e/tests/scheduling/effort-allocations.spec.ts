@@ -266,8 +266,8 @@ const HOUR_STEP = {
     moves: [[BETA, at(nextMonday, 15 * H), at(nextTuesday, 15 * H)]],
     beta: [at(nextMonday, 15 * H), at(nextTuesday, 15 * H)],
   },
-  // An hour later: Monday 10:00 to Tuesday 10:00, one booking (planner-tracker D-01).
-  keyStep: [at(nextMonday, 10 * H), at(nextTuesday, 10 * H)],
+  // An hour later it leaves the window: by the clock, Monday 10:00–19:00 (planner-tracker D-12).
+  keyStep: [at(nextMonday, 10 * H), at(nextMonday, 19 * H)],
 } satisfies Omit<View, 'name' | 'url'>;
 
 const VIEWS: ReadonlyArray<View> = [
