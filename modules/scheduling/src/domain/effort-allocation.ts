@@ -9,7 +9,7 @@ import {
   AllocationVersionConflict,
   ProjectClosed,
 } from './errors';
-import type { DayPiece, Instant } from './layout';
+import { type DayPiece, type Instant, runAround } from './layout';
 import {
   type QueuedAllocation,
   type ReflowChange,
@@ -548,8 +548,10 @@ export interface WorkChange {
   /** Switches the layout mode (overtime D-01): relaid out from its start with the new mode. */
   readonly byClock?: boolean;
   /**
-   * Detaches the piece on this day and moves it to the new start (planner-tracker D-03): the
-   * other days stay. Only with a new start; estimate, title and mode are then left as they are.
+   * Edits the run of this day alone (planner-tracker D-03, D-11): its piece and the pieces glued to
+   * it through midnight become a part of their own, put at the new start (default: the run's
+   * start) with the new estimate (default: the run's minutes) and mode; the other days stay where
+   * they are. A booking that is one run takes the change whole. The title is left as it is.
    */
   readonly detachDay?: IsoDate;
   /**
@@ -591,18 +593,41 @@ export const changeWorkAllocation = (
     }
     if (change.detachDay !== undefined) {
       const day = change.detachDay;
-      const days = new Set(current.pieces.map((p) => p.date));
-      if (!days.has(day) || days.size < 2) {
-        return yield* termsBroken(['detach_day_not_in_booking'], null);
+      const run = runAround(current.pieces, day);
+      const first = run[0];
+      if (first === undefined) return yield* termsBroken(['detach_day_not_in_booking'], null);
+      // A booking that is one run takes the change whole (D-11), below.
+      if (run.length < current.pieces.length) {
+        const to = {
+          date: change.startsOn ?? first.date,
+          minute: change.startsAtMinute ?? first.startsAtMinute,
+        };
+        const runMinutes = run.reduce((sum, p) => sum + p.endsAtMinute - p.startsAtMinute, 0);
+        const estimateMinutes = change.estimateMinutes ?? runMinutes;
+        const byClock = change.byClock ?? current.byClock;
+        if (
+          to.date === first.date &&
+          to.minute === first.startsAtMinute &&
+          estimateMinutes === runMinutes &&
+          byClock === current.byClock
+        ) {
+          return { allocation: current, writes: [], touchesPast: false };
+        }
+        const period = startPeriodRules(to.date, closeDate, ctx.calendar);
+        const rules = [
+          ...startRules(to.minute),
+          ...(change.estimateMinutes === undefined ? [] : estimateRules(estimateMinutes)),
+          ...period.rules,
+        ];
+        if (rules.length > 0) return yield* termsBroken(rules, period.lastBookableDate);
+        return runReflow(
+          queue,
+          queue,
+          { kind: 'detach', id, date: day, start: to, estimateMinutes, byClock },
+          id,
+          ctx,
+        );
       }
-      const to = {
-        date: change.startsOn ?? day,
-        minute: change.startsAtMinute ?? current.startsAtMinute,
-      };
-      const period = startPeriodRules(to.date, closeDate, ctx.calendar);
-      const rules = [...startRules(to.minute), ...period.rules];
-      if (rules.length > 0) return yield* termsBroken(rules, period.lastBookableDate);
-      return runReflow(queue, queue, { kind: 'detach', id, date: day, start: to }, id, ctx);
     }
 
     const startsOn = change.startsOn ?? current.startsOn;

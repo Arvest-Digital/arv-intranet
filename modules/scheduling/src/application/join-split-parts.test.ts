@@ -199,8 +199,11 @@ describe('previews show the join (D-20, AC-23)', () => {
       await run(getGestureOutcomes(later.id, { kind: 'move', scale: 'week', from: MON, weeks: 1 })),
     );
     const tuesday = table.positions.find((p) => p.start.date === TUE);
-    // The step keeps the aimed start (the drop sends it); the part goes, so it has no estimate.
-    expect(tuesday).toMatchObject({ start: { date: TUE, minute: 9 * H }, estimateMinutes: null });
+    // The step keeps the aimed start and estimate (the drop sends them); the part itself goes.
+    expect(tuesday).toMatchObject({
+      start: { date: TUE, minute: 9 * H },
+      estimateMinutes: later.estimateMinutes,
+    });
     expect(tuesday?.shifted.map((w) => [w.allocationId, w.history.changeKind])).toEqual([
       [a1, 'joined'],
       [x.id, 'shifted'],

@@ -128,48 +128,41 @@ describe('workGestureOutcomes — move', () => {
     expect(moved(tue)).toEqual([{ id: B.id, kind: 'shifted', startsOn: MON }]);
   });
 
-  it('day scale: one working hour per step; B closes up behind A’s old place, C is pushed', () => {
+  it('day scale: every clock hour; inside the window it stays ordinary, past it it turns by the clock (planner-tracker D-12)', () => {
     const steps = outcomes({ scale: 'day' });
-    // Mon 10:00 … Fri 16:00 in working hours, and the 7 starts of the Friday before whose bar
-    // still ends inside the window (Fri 10:00 → Mon 10:00 … Fri 16:00 → Mon 16:00). The clock
-    // hours outside the window are listed too (planner-tracker D-07), each turning A by-clock.
-    expect(inWindow(steps)).toHaveLength(5 * 8 - 1 + 7);
-    expect(inWindow(steps)[0]?.start).toEqual({ date: '2026-10-30', minute: 10 * H });
-    // One key press is one listed position, clock hours included: −n…−1, then 1…m.
+    // A is 8 h on a 09:00–17:00 window: only a 09:00 start keeps it inside, Tue … Fri.
+    expect(inWindow(steps).map((s) => s.start)).toEqual(
+      [TUE, WED, THU, FRI].map((date) => ({ date, minute: 9 * H })),
+    );
+    // One key press is one listed position: −n…−1, then 1…m.
     const earlier = steps.filter((s) => s.steps < 0).length;
     expect(steps.map((s) => s.steps)).toEqual(
       steps.map((_, i) => (i < earlier ? i - earlier : i - earlier + 1)),
     );
+    // Tue 10:00 leaves the window at 17:00: by the clock, Tue 10:00–18:00, nothing spills into
+    // Wednesday. B followed A: it takes A's old place on Monday (planner-tracker D-05).
     const tue10 = startingAt(steps, TUE, 10 * H);
-    expect(tue10.start).toEqual({ date: TUE, minute: 10 * H });
-    expect(tue10.end).toEqual({ date: WED, minute: 10 * H });
-    // B followed A: it takes A's old place on Monday (planner-tracker D-05), so A at Tue 10:00
-    // lands in free time; C, anchored after the gap, stays.
+    expect(tue10.byClock).toBe(true);
+    expect(tue10.end).toEqual({ date: TUE, minute: 18 * H });
     expect(moved(tue10)).toEqual([{ id: B.id, kind: 'shifted', startsOn: MON }]);
-    // Wed 10:00 runs into C, which is pushed an hour; B again takes A's old place.
-    const wed10 = startingAt(steps, WED, 10 * H);
-    expect(wed10.start).toEqual({ date: WED, minute: 10 * H });
-    expect(moved(wed10)).toEqual([
+    // Wed 10:00 ends Wed 18:00 by the clock and no longer reaches C on Thursday.
+    expect(moved(startingAt(steps, WED, 10 * H))).toEqual([
       { id: B.id, kind: 'shifted', startsOn: MON },
-      { id: C.id, kind: 'shifted', startsOn: THU },
     ]);
-    const c = wed10.shifted[1]?.after;
-    expect(c?.kind === 'work' && c.startsAtMinute).toBe(10 * H);
+    const tue9 = startingAt(steps, TUE, 9 * H);
+    expect(tue9.byClock).toBe(false);
+    expect(tue9.end).toEqual({ date: TUE, minute: 17 * H });
   });
 
-  it('quarter scale: 15 working minutes per step on a one-day window', () => {
+  it('quarter scale: 15 minutes per step on a one-day window, every quarter of the clock', () => {
     const steps = outcomes({ scale: 'quarter', window: { from: TUE, to: TUE } });
-    // In working time A shows on Tuesday from Mon 09:15 (ends Tue 09:15) up to Tue 16:45.
-    const working = inWindow(steps);
-    expect(working[0]?.start).toEqual({ date: MON, minute: 9 * H + 15 });
-    expect(working.at(-1)?.start).toEqual({ date: TUE, minute: 16 * H + 45 });
+    // A by the clock shows on Tuesday from a Mon 16:15 start (ends Tue 00:15) up to Tue 23:45.
+    expect(steps[0]?.start).toEqual({ date: MON, minute: 16 * H + 15 });
+    expect(steps.at(-1)?.start).toEqual({ date: TUE, minute: 23 * H + 45 });
+    expect(steps).toHaveLength(31 + 96);
     expect(steps.map((s) => s.steps)).toEqual(steps.map((_, i) => i + 1));
-    expect(working).toHaveLength(32 + 31);
-    // Outside the window (planner-tracker D-07): every quarter of Monday's evening and the night,
-    // by the clock, up to Tue 23:45.
-    const clock = steps.filter((s) => s.byClock);
-    expect(clock.every((s) => s.start.minute < 9 * H || s.start.minute >= 17 * H)).toBe(true);
-    expect(clock.at(-1)?.start).toEqual({ date: TUE, minute: 23 * H + 45 });
+    // Only Tue 09:00 keeps it inside the window, ordinary.
+    expect(inWindow(steps).map((s) => s.start)).toEqual([{ date: TUE, minute: 9 * H }]);
   });
 
   it('predicts exactly what the save does at every step', () => {
@@ -182,7 +175,7 @@ describe('workGestureOutcomes — move', () => {
           {
             startsOn: step.start.date,
             startsAtMinute: step.start.minute,
-            ...(step.byClock ? { byClock: true } : {}),
+            ...(scale === 'week' ? {} : { byClock: step.byClock }),
           },
           ctx(),
         );
@@ -263,27 +256,34 @@ describe('workGestureOutcomes — end (right-edge resize)', () => {
     expect(moved(tue)).toEqual([{ id: B.id, kind: 'shifted', startsOn: WED }]);
   });
 
-  it('day scale: an hour per step both ways; shrinking pulls the following B across the night (planner-tracker D-05)', () => {
+  it('day scale: an hour per step both ways, past the window by the clock; shrinking pulls the following B across the night (planner-tracker D-05, D-12)', () => {
     const steps = outcomes({ scale: 'day', kind: 'end' });
     const shorter = at(steps, -1);
     expect(shorter.estimateMinutes).toBe(7 * H);
     expect(shorter.end).toEqual({ date: MON, minute: 16 * H });
+    expect(shorter.byClock).toBe(false);
     // B follows A across the night: it starts where A now ends, Mon 16:00.
     expect(moved(shorter)).toEqual([{ id: B.id, kind: 'shifted', startsOn: MON }]);
-    expect(at(steps, 1).estimateMinutes).toBe(9 * H);
-    // The smallest is one hour; the largest ends Sunday's last working minute: Fri 17:00.
+    // An hour longer ends Mon 18:00, past the window: by the clock, and B stays on Tuesday.
+    const longer = at(steps, 1);
+    expect(longer.estimateMinutes).toBe(9 * H);
+    expect(longer.end).toEqual({ date: MON, minute: 18 * H });
+    expect(longer.byClock).toBe(true);
+    expect(moved(longer)).toEqual([]);
+    // The smallest is one hour; the largest ends at Sunday's 24:00, by the clock all the way.
     expect(steps[0]?.estimateMinutes).toBe(H);
-    expect(steps.at(-1)?.end).toEqual({ date: FRI, minute: 17 * H });
+    expect(steps.at(-1)?.end).toEqual({ date: '2026-11-08', minute: 24 * H });
+    expect(steps.at(-1)?.estimateMinutes).toBe(15 * H + 6 * 24 * H);
   });
 
-  it('quarter scale: 15 minutes per step', () => {
+  it('quarter scale: 15 minutes per step, up to 24:00', () => {
     const steps = outcomes({ scale: 'quarter', kind: 'end', window: { from: MON, to: MON } });
     expect(steps.map((s) => s.estimateMinutes)).toEqual(
-      Array.from({ length: 31 }, (_, i) => (i + 1) * 15),
+      Array.from({ length: 60 }, (_, i) => (i + 1) * 15).filter((m) => m !== 8 * H),
     );
   });
 
-  it('with the reserve hour, an end dragged to 18:00 gives 9 h (working-day-lunch AC-05)', () => {
+  it('with the reserve hour, an end dragged to 18:00 gives 9 h, still ordinary (working-day-lunch AC-05)', () => {
     const cal = calendar({ reserveMinutes: 60 });
     const a = work(1, MON, 8 * H, { cal });
     const steps = workGestureOutcomes({
@@ -297,7 +297,9 @@ describe('workGestureOutcomes — end (right-edge resize)', () => {
     const longer = at(steps, 1);
     expect(longer.end).toEqual({ date: MON, minute: 18 * H });
     expect(longer.estimateMinutes).toBe(9 * H);
-    expect(steps.at(-1)?.end).toEqual({ date: MON, minute: 18 * H });
+    expect(longer.byClock).toBe(false);
+    expect(at(steps, 2).byClock).toBe(true);
+    expect(steps.at(-1)?.end).toEqual({ date: MON, minute: 24 * H });
   });
 });
 
@@ -333,7 +335,7 @@ describe('workGestureOutcomes — budget (ADR-0003: ≤ 150 ms for a 4-week tabl
         });
       const steps = compute();
       expect(steps.length).toBeGreaterThan(150);
-      expect(steps.length).toBeLessThanOrEqual(kind === 'move' ? 700 : 200);
+      expect(steps.length).toBeLessThanOrEqual(700);
       // The best of five warm runs: the cost of the computation, not of a busy test machine.
       const runs = [0, 1, 2, 3, 4].map(() => {
         const started = performance.now();
@@ -358,31 +360,146 @@ describe('leavePositions', () => {
   });
 });
 
-describe('detach a day (planner-tracker D-03, AC-08)', () => {
+describe('the views with hours take the grabbed day (planner-tracker D-11, D-12)', () => {
   // M: Mon 09–17, Tue 09–17, Wed 09–13 (20 h over 09:00–17:00), nothing else.
   const M = work(10, MON, 20 * H);
-  const detach = (overrides: Partial<WorkGestureInput> = {}) =>
+  const grab = (overrides: Partial<WorkGestureInput> = {}) =>
     workGestureOutcomes({
       queue: [M],
       allocation: M,
-      kind: 'detach',
+      kind: 'move',
       scale: 'day',
       window: WEEK,
       ctx: ctx(),
-      detachDay: TUE,
+      day: TUE,
       ...overrides,
     });
-
-  it('steps the Tuesday piece alone: an hour later it pushes Wednesday and joins it on contact (D-02)', () => {
-    const step = at(detach(), 1);
-    expect(step.start).toEqual({ date: TUE, minute: 10 * H });
-    // Tue 10–17 + Wed 09–10, then Wednesday's 4 h pushed behind it and joined: Tue 10 – Wed 14.
-    expect(step.estimateMinutes).toBe(12 * H);
-    expect(step.end).toEqual({ date: WED, minute: 14 * H });
-    const ofM = step.shifted.map((w) =>
-      w.after?.kind === 'work' ? [w.history.changeKind, w.after.pieces] : [w.history.changeKind],
+  const piecesOf = (step: GestureStep) =>
+    step.shifted.map((w) =>
+      w.after?.kind === 'work'
+        ? [
+            w.history.changeKind,
+            w.after.pieces.map((p) => [p.date, p.startsAtMinute, p.endsAtMinute]),
+          ]
+        : [w.history.changeKind],
     );
-    expect(ofM).toContainEqual(['split', [{ date: MON, startsAtMinute: 540, endsAtMinute: 1020 }]]);
+
+  it('AC-27: Tuesday moved an hour later turns by the clock, 10:00–18:00; Monday and Wednesday stay', () => {
+    const step = startingAt(grab(), TUE, 10 * H);
+    expect(step.end).toEqual({ date: TUE, minute: 18 * H });
+    expect(step.estimateMinutes).toBe(8 * H);
+    expect(step.byClock).toBe(true);
+    expect(piecesOf(step)).toEqual([
+      ['split', [[MON, 9 * H, 17 * H]]],
+      ['created', [[WED, 9 * H, 13 * H]]],
+    ]);
+  });
+
+  it('AC-28: Tuesday resized to 19:00 by the clock; to 15:00 it stays ordinary and rejoins Monday', () => {
+    const steps = grab({ kind: 'end' });
+    const longer = steps.find((s) => s.end.date === TUE && s.end.minute === 19 * H);
+    expect(longer?.estimateMinutes).toBe(10 * H);
+    expect(longer?.byClock).toBe(true);
+    expect(longer && piecesOf(longer)).toEqual([
+      ['split', [[MON, 9 * H, 17 * H]]],
+      ['created', [[WED, 9 * H, 13 * H]]],
+    ]);
+    const shorter = steps.find((s) => s.end.date === TUE && s.end.minute === 15 * H);
+    expect(shorter?.estimateMinutes).toBe(6 * H);
+    expect(shorter?.byClock).toBe(false);
+    expect(shorter?.start).toEqual({ date: TUE, minute: 9 * H });
+    expect(shorter && piecesOf(shorter)).toEqual([
+      [
+        'joined',
+        [
+          [MON, 9 * H, 17 * H],
+          [TUE, 9 * H, 15 * H],
+        ],
+      ],
+      ['created', [[WED, 9 * H, 13 * H]]],
+    ]);
+  });
+
+  it('left out, a move takes the first run and a resize the last', () => {
+    const move = startingAt(grab({ day: undefined }), MON, 10 * H);
+    expect(move.byClock).toBe(true);
+    expect(piecesOf(move)).toEqual([
+      [
+        'created',
+        [
+          [TUE, 9 * H, 17 * H],
+          [WED, 9 * H, 13 * H],
+        ],
+      ],
+    ]);
+    const end = at(grab({ day: undefined, kind: 'end' }), 1);
+    expect(end.start).toEqual({ date: WED, minute: 9 * H });
+    expect(end.estimateMinutes).toBe(5 * H);
+  });
+
+  it('AC-29: a run glued through midnight moves whole, grabbed by either day', () => {
+    const N = new WorkAllocation({
+      ...work(11, MON, 4 * H, { minute: 22 * H }),
+      byClock: true,
+      pieces: layout({ date: MON, minute: 22 * H }, 4 * H, calendar(), true).pieces,
+    });
+    const byTuesday = workGestureOutcomes({
+      queue: [N],
+      allocation: N,
+      kind: 'move',
+      scale: 'day',
+      window: WEEK,
+      ctx: ctx(),
+      day: TUE,
+    });
+    const later = startingAt(byTuesday, MON, 23 * H);
+    expect(later.end).toEqual({ date: TUE, minute: 3 * H });
+    expect(later.shifted).toEqual([]);
+    const earlier = startingAt(
+      workGestureOutcomes({
+        queue: [N],
+        allocation: N,
+        kind: 'move',
+        scale: 'day',
+        window: WEEK,
+        ctx: ctx(),
+        day: MON,
+      }),
+      MON,
+      20 * H,
+    );
+    expect(earlier.end).toEqual({ date: MON, minute: 24 * H });
+    expect(earlier.byClock).toBe(true);
+  });
+
+  it('AC-30: a by-clock block put back inside the window turns ordinary', () => {
+    const E = new WorkAllocation({
+      ...work(12, MON, 3 * H, { minute: 20 * H }),
+      byClock: true,
+      pieces: [{ date: MON, startsAtMinute: 20 * H, endsAtMinute: 23 * H }],
+    });
+    const step = startingAt(
+      workGestureOutcomes({
+        queue: [E],
+        allocation: E,
+        kind: 'move',
+        scale: 'day',
+        window: WEEK,
+        ctx: ctx(),
+      }),
+      TUE,
+      10 * H,
+    );
+    expect(step.byClock).toBe(false);
+    expect(step.end).toEqual({ date: TUE, minute: 13 * H });
+  });
+
+  it('AC-31: the weeks board moves the whole booking a working day and keeps it ordinary', () => {
+    const step = at(grab({ scale: 'week' }), 1);
+    expect(step.start).toEqual({ date: TUE, minute: 9 * H });
+    expect(step.byClock).toBe(false);
+    expect(step.estimateMinutes).toBe(20 * H);
+    expect(step.shifted).toEqual([]);
   });
 
   it('change command: the detached day lands at its new start, Monday keeps its id', () => {
@@ -407,7 +524,7 @@ describe('detach a day (planner-tracker D-03, AC-08)', () => {
     ]);
   });
 
-  it('refuses a day the allocation does not hold, and a one-day allocation', () => {
+  it('refuses a day the allocation does not hold; a booking of one run takes the change whole', () => {
     const notHeld = changeWorkAllocation(
       [M],
       M.id,
@@ -416,7 +533,59 @@ describe('detach a day (planner-tracker D-03, AC-08)', () => {
       ctx(),
     );
     expect(Either.isLeft(notHeld) && notHeld.left._tag).toBe('AllocationTermsRulesBroken');
-    expect(detach({ queue: [A], allocation: A, detachDay: MON })).toEqual([]);
-    expect(detach({ detachDay: undefined })).toEqual([]);
+    const whole = Either.getOrThrow(
+      changeWorkAllocation(
+        [A],
+        A.id,
+        1,
+        { detachDay: MON, startsOn: TUE, startsAtMinute: 9 * H },
+        ctx(),
+      ),
+    );
+    expect(whole.writes.map((w) => [w.allocationId, w.after?.startsOn])).toEqual([[A.id, TUE]]);
+  });
+
+  it('a follower resized past the window turns by the clock where it is, not at the evening end before it', () => {
+    // B was put at A's end (Mon 17:00) and laid out from Tue 09:00; it follows A.
+    const followsA = new WorkAllocation({
+      ...B,
+      anchor: { date: TUE, minute: 9 * H },
+      follows: true,
+    });
+    const longer = at(
+      workGestureOutcomes({
+        queue: [A, followsA, C],
+        allocation: followsA,
+        kind: 'end',
+        scale: 'quarter',
+        window: { from: TUE, to: TUE },
+        ctx: ctx(),
+      }),
+      1,
+    );
+    expect(longer).toMatchObject({
+      start: { date: TUE, minute: 9 * H },
+      end: { date: TUE, minute: 17 * H + 15 },
+      byClock: true,
+    });
+  });
+
+  it('a day the booking has no piece on (a stale view) takes the whole booking', () => {
+    const step = startingAt(grab({ day: FRI }), TUE, 9 * H);
+    expect(step.estimateMinutes).toBe(20 * H);
+    expect(step.shifted).toEqual([]);
+  });
+
+  it('a run put back as it was writes nothing', () => {
+    const same = Either.getOrThrow(
+      changeWorkAllocation(
+        [M],
+        M.id,
+        1,
+        { detachDay: TUE, startsOn: TUE, startsAtMinute: 9 * H },
+        ctx(),
+      ),
+    );
+    expect(same.writes).toEqual([]);
   });
 });

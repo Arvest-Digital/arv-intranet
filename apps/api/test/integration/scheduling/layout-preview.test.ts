@@ -143,7 +143,7 @@ describe('GET /scheduling/layout-preview', () => {
       startsOn: WED,
       startsAtMinute: String(10 * H),
       estimateMinutes: String(20 * H),
-      // Ordinary work: a create without a mode previews by its estimate (planner-tracker D-06).
+      // Ordinary work, as a create without a mode is too (planner-tracker D-10).
       byClock: 'false',
     });
     expect(res.status, await res.clone().text()).toBe(200);

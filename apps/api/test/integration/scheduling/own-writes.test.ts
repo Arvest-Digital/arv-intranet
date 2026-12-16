@@ -162,7 +162,7 @@ const addMember = (projectId: string, employeeId: string, addedBy: string) =>
  * queue of full days is contiguous, so a removal pulls the next one back.
  */
 const terms = (s: Setup, overrides: Record<string, unknown> = {}) => ({
-  // Ordinary work: a create without a mode up to 9 h is by the clock (planner-tracker D-06).
+  // Ordinary work, as a create without a mode is too (planner-tracker D-10).
   byClock: false,
   employeeId: s.olena.id,
   projectId: s.atlas.id,

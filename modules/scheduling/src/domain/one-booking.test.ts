@@ -199,7 +199,7 @@ describe('one booking over days and midnight (D-01)', () => {
   });
 });
 
-describe('parts of one split join when they touch, across days (D-02)', () => {
+describe('parts of one split join when they touch on the clock or follow, across days (D-02, D-13)', () => {
   it('AC-05: stored parts Mon 22–24 and Tue 00–01 join on the next save, the kept one whole', () => {
     const a1 = stored('A1', at(MON, '22:00'), 2 * H, { byClock: true });
     const a2 = stored('A2', at(TUE, '00:00'), H, { byClock: true, splitRoot: 'A1' });
@@ -254,6 +254,50 @@ describe('parts of one split join when they touch, across days (D-02)', () => {
       ['A1', 'joined', 15 * H, [piece(MON, '20:00', '24:00'), piece(TUE, '00:00', '11:00')]],
     ]);
     expect(reached.joined.map((j) => j.id)).toEqual(['A2']);
+  });
+
+  it('D-13: ordinary parts over a night that do not follow stay apart; touching on the clock they join', () => {
+    const a1 = stored('A1', at(MON, '09:00'), 9 * H);
+    const anchored = stored('A2', at(TUE, '09:00'), 9 * H, {
+      splitRoot: 'A1',
+      anchor: at(TUE, '09:00'),
+      follows: false,
+    });
+    const other = stored('X', at(WED, '10:00'), H);
+    const op = { kind: 'resizeEnd', id: 'X', estimateMinutes: 2 * H } as const;
+    const apart = reflow([a1, anchored, other], op, context());
+    expect(apart.queue.map((r) => r.id)).toEqual(['A1', 'A2', 'X']);
+    expect(apart.joined).toEqual([]);
+    // The same day, end to start: they touch on the clock and join.
+    const morning = stored('A1', at(MON, '09:00'), 4 * H);
+    const afternoon = stored('A2', at(MON, '13:00'), 5 * H, {
+      splitRoot: 'A1',
+      anchor: at(MON, '13:00'),
+      follows: false,
+    });
+    const touching = reflow([morning, afternoon, other], op, context());
+    expect(rows(touching.queue).map((r) => [r.id, r.estimate, r.pieces])).toEqual([
+      ['A1', 9 * H, [piece(MON, '09:00', '18:00')]],
+      ['X', 2 * H, [piece(WED, '10:00', '12:00')]],
+    ]);
+  });
+
+  it('D-13: parts in different modes that touch stay apart', () => {
+    const day = stored('A1', at(MON, '09:00'), 9 * H);
+    const evening = stored('A2', at(MON, '18:00'), 2 * H, {
+      byClock: true,
+      splitRoot: 'A1',
+      anchor: at(MON, '18:00'),
+      follows: false,
+    });
+    const other = stored('X', at(WED, '10:00'), H);
+    const result = reflow(
+      [day, evening, other],
+      { kind: 'resizeEnd', id: 'X', estimateMinutes: 2 * H },
+      context(),
+    );
+    expect(result.queue.map((r) => r.id)).toEqual(['A1', 'A2', 'X']);
+    expect(result.joined).toEqual([]);
   });
 
   it('S-6: X moved away from between A1 and A2 on different days, they join', () => {
@@ -388,27 +432,89 @@ describe('detach a day (D-03, AC-08)', () => {
     ]);
   });
 
-  it('dropped back where it was, the day joins its booking again', () => {
+  it('dropped back where it was, the day rejoins Monday, which it follows; Wednesday, anchored, stays apart (D-13)', () => {
     const result = reflow(
       [booking()],
       { kind: 'detach', id: 'A', date: TUE, start: at(TUE, '09:00') },
       context(),
     );
-    expect(rows(result.queue).map((r) => [r.id, r.estimate, r.pieces.length])).toEqual([
-      ['A', 20 * H, 3],
+    expect(rows(result.queue).map((r) => [r.id, r.estimate, r.pieces])).toEqual([
+      ['A', 18 * H, [piece(MON, '09:00', '18:00'), piece(TUE, '09:00', '18:00')]],
+      ['new-2', 2 * H, [piece(WED, '09:00', '11:00')]],
     ]);
   });
 
-  it('by the clock over midnight: the Tuesday hour detached to Tue 10:00 pushes nothing back', () => {
-    const a = stored('A', at(MON, '22:00'), 3 * H, { byClock: true });
+  it('AC-27: Tuesday put at Tue 10:00 by the clock keeps its 9 h there; Monday and Wednesday stay, nothing joins (D-11–D-13)', () => {
     const result = reflow(
-      [a],
-      { kind: 'detach', id: 'A', date: TUE, start: at(TUE, '10:00') },
+      [booking()],
+      { kind: 'detach', id: 'A', date: TUE, start: at(TUE, '10:00'), byClock: true },
       context(),
     );
-    expect(rows(result.queue).map((r) => [r.id, r.change, r.pieces])).toEqual([
-      ['A', 'split', [piece(MON, '22:00', '24:00')]],
-      ['new-1', 'createdBySplit', [piece(TUE, '10:00', '11:00')]],
+    expect(rows(result.queue).map((r) => [r.id, r.change, r.estimate, r.pieces])).toEqual([
+      ['A', 'split', 9 * H, [piece(MON, '09:00', '18:00')]],
+      ['new-1', 'createdBySplit', 9 * H, [piece(TUE, '10:00', '19:00')]],
+      ['new-2', 'createdBySplit', 2 * H, [piece(WED, '09:00', '11:00')]],
+    ]);
+    expect(result.joined).toEqual([]);
+  });
+
+  it('AC-28: Tuesday resized to 20:00 by the clock; to 16:00 it stays ordinary and rejoins Monday (D-12, D-13)', () => {
+    const longer = reflow(
+      [booking()],
+      {
+        kind: 'detach',
+        id: 'A',
+        date: TUE,
+        start: at(TUE, '09:00'),
+        estimateMinutes: 11 * H,
+        byClock: true,
+      },
+      context(),
+    );
+    expect(rows(longer.queue).map((r) => [r.id, r.estimate, r.pieces])).toEqual([
+      ['A', 9 * H, [piece(MON, '09:00', '18:00')]],
+      ['new-1', 11 * H, [piece(TUE, '09:00', '20:00')]],
+      ['new-2', 2 * H, [piece(WED, '09:00', '11:00')]],
+    ]);
+    const shorter = reflow(
+      [booking()],
+      { kind: 'detach', id: 'A', date: TUE, start: at(TUE, '09:00'), estimateMinutes: 7 * H },
+      context(),
+    );
+    expect(rows(shorter.queue).map((r) => [r.id, r.estimate, r.pieces])).toEqual([
+      ['A', 16 * H, [piece(MON, '09:00', '18:00'), piece(TUE, '09:00', '16:00')]],
+      ['new-2', 2 * H, [piece(WED, '09:00', '11:00')]],
+    ]);
+  });
+
+  it('a run glued through midnight is one: its Tuesday hour cannot be taken from its Monday (D-11)', () => {
+    const a = stored('A', at(MON, '22:00'), 3 * H, { byClock: true });
+    expect(() =>
+      reflow([a], { kind: 'detach', id: 'A', date: TUE, start: at(TUE, '10:00') }, context()),
+    ).toThrow(RangeError);
+  });
+
+  it('a run is detached whole: the midnight run of a by-clock booking over leave', () => {
+    // By the clock 30 h from Mon 22:00 with Wednesday on leave: Mon 22–24 + Tue 00–24, then Thu
+    // 00–04. The run of Tuesday is Monday and Tuesday; Thursday stays where it is.
+    const onLeave: WorkCalendar = { ...cal, leaveDays: new Set([WED]) };
+    const ctx: ReflowContext = { ...context(), calendar: onLeave };
+    const a: QueuedAllocation = {
+      ...stored('A', at(MON, '22:00'), 30 * H, { byClock: true }),
+      pieces: [
+        piece(MON, '22:00', '24:00'),
+        piece(TUE, '00:00', '24:00'),
+        piece(THU, '00:00', '04:00'),
+      ],
+    };
+    const result = reflow(
+      [a],
+      { kind: 'detach', id: 'A', date: TUE, start: at(MON, '21:00') },
+      ctx,
+    );
+    expect(rows(result.queue).map((r) => [r.id, r.estimate, r.pieces])).toEqual([
+      ['A', 26 * H, [piece(MON, '21:00', '24:00'), piece(TUE, '00:00', '23:00')]],
+      ['new-1', 4 * H, [piece(THU, '00:00', '04:00')]],
     ]);
   });
 });

@@ -239,6 +239,49 @@ export const estimateUntil = (
   return total;
 };
 
+/**
+ * The run of `pieces` around `date` (planner-tracker D-11): the piece on that day and the pieces
+ * glued to it through midnight, each ending at 24:00 where the next starts at 00:00 of the next
+ * day. Leave between two pieces ends a run. Empty when no piece lies on `date`. `pieces` in time
+ * order, at most one per day, as a layout gives them.
+ */
+export const runAround = (pieces: ReadonlyArray<DayPiece>, date: IsoDate): DayPiece[] => {
+  const at = pieces.findIndex((p) => p.date === date);
+  if (at < 0) return [];
+  const glued = (i: number): boolean => {
+    const a = pieces[i] as DayPiece;
+    const b = pieces[i + 1] as DayPiece;
+    return (
+      a.endsAtMinute === MINUTES_PER_DAY && b.startsAtMinute === 0 && b.date === addDays(a.date, 1)
+    );
+  };
+  let from = at;
+  while (from > 0 && glued(from - 1)) from--;
+  let to = at;
+  while (to < pieces.length - 1 && glued(to)) to++;
+  return pieces.slice(from, to + 1);
+};
+
+/**
+ * Whether `estimateMinutes` put at `start` as a block by the clock leaves the working window of a
+ * day it lies on (planner-tracker D-12): its start or end outside the window, or a day without
+ * working time (a weekend, a public holiday). A block inside the window lays out the same either
+ * way, so it is saved ordinary; one that leaves it is saved by the clock. A start day that is not
+ * open by the clock (leave) lays out as ordinary work and never leaves the window.
+ */
+export const leavesWorkingWindow = (
+  start: Instant,
+  estimateMinutes: number,
+  calendar: WorkCalendar,
+): boolean =>
+  layout(start, estimateMinutes, calendar, true).pieces.some((piece) =>
+    Option.match(workingSlotOn(calendar, piece.date), {
+      onNone: () => true,
+      onSome: (slot) =>
+        piece.startsAtMinute < slot.startMinute || piece.endsAtMinute > slot.endMinute,
+    }),
+  );
+
 /** The view scales and their steps (D-13): weeks → a day, week → an hour, day → 15 minutes. */
 export type Scale = 'week' | 'day' | 'quarter';
 

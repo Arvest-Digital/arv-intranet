@@ -97,28 +97,3 @@ export const isOpenByClock = (calendar: WorkCalendar, date: IsoDate): boolean =>
     (employmentEnd === null || date <= employmentEnd)
   );
 };
-
-/**
- * The person's usual working window in whole minutes (planner-tracker D-06): their daily share of
- * the contract hours plus the reserve (9 h at 40 h / 5), whatever the day. `None` for an incomplete
- * record or a share under one whole minute.
- */
-export const usualWindowMinutes = (calendar: WorkCalendar): Option.Option<number> =>
-  isIncompleteRecord(calendar.terms)
-    ? Option.none()
-    : dailyShare(calendar.terms).pipe(
-        Option.map(wholeMinutes),
-        Option.filter((share) => share > 0),
-        Option.map((share) => share + calendar.reserveMinutes),
-      );
-
-/**
- * The layout mode of new work booked without one (planner-tracker D-06): by the clock when the
- * estimate fits the usual working window, over working days when it is longer. An incomplete
- * record books by the clock, since an ordinary layout has no working time to take there.
- */
-export const byClockByEstimate = (estimateMinutes: number, calendar: WorkCalendar): boolean =>
-  Option.match(usualWindowMinutes(calendar), {
-    onNone: () => true,
-    onSome: (window) => estimateMinutes <= window,
-  });

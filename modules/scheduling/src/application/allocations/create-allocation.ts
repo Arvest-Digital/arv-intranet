@@ -2,7 +2,6 @@ import { type EmployeeId, type ProjectId, Today } from '@arv/kernel';
 import { Effect } from 'effect';
 import type { IsoDate } from '../../domain/allocation';
 import { createWorkAllocation } from '../../domain/effort-allocation';
-import { byClockByEstimate } from '../../domain/work-calendar';
 import {
   failuresSeenBy,
   requireAllocationWriter,
@@ -79,7 +78,8 @@ export const createAllocation = (input: AllocationCreateInput) =>
             startsAtMinute: input.startsAtMinute,
             estimateMinutes: input.estimateMinutes,
             title: input.title,
-            byClock: input.byClock ?? byClockByEstimate(input.estimateMinutes, ctx.calendar),
+            // Left out: over the working windows (planner-tracker D-10).
+            byClock: input.byClock ?? false,
           },
           ctx,
         );

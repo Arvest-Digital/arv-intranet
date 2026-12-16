@@ -1,13 +1,7 @@
 import { Option } from 'effect';
 import { describe, expect, it } from 'vitest';
 import type { EmploymentTerms } from './capacity';
-import {
-  byClockByEstimate,
-  canEverWork,
-  usualWindowMinutes,
-  type WorkCalendar,
-  workingSlotOn,
-} from './work-calendar';
+import { canEverWork, type WorkCalendar, workingSlotOn } from './work-calendar';
 
 const MON = '2026-11-16';
 const TUE = '2026-11-17';
@@ -141,32 +135,5 @@ describe('canEverWork', () => {
     ],
   ])('is false for %s', (_, cal) => {
     expect(canEverWork(cal)).toBe(false);
-  });
-});
-
-describe('byClockByEstimate (planner-tracker D-06, AC-13)', () => {
-  it('the usual window is the daily share plus the reserve: 9 h at 40 h / 5', () => {
-    expect(usualWindowMinutes(calendar())).toEqual(Option.some(540));
-    expect(usualWindowMinutes(calendar({ reserveMinutes: 0 }))).toEqual(Option.some(480));
-  });
-
-  it.each([
-    ['3 h fits: by the clock', 180, true],
-    ['9 h fits exactly: by the clock', 540, true],
-    ['9¼ h is longer: over working days', 555, false],
-    ['20 h is longer: over working days', 1200, false],
-  ])('%s', (_, estimate, expected) => {
-    expect(byClockByEstimate(estimate, calendar())).toBe(expected);
-  });
-
-  it('a part-timer’s window is their own: 20 h / 5 → 5 h', () => {
-    const partTime = calendar({ terms: { ...fullTime, contractMinutes: 20 * 60 } });
-    expect(byClockByEstimate(300, partTime)).toBe(true);
-    expect(byClockByEstimate(315, partTime)).toBe(false);
-  });
-
-  it('an incomplete record books by the clock', () => {
-    const unknown = calendar({ terms: { ...fullTime, contractMinutes: null } });
-    expect(byClockByEstimate(1200, unknown)).toBe(true);
   });
 });

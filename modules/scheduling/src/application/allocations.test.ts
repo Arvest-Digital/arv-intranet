@@ -619,22 +619,22 @@ describe('by the clock (overtime D-01–D-03, D-06)', () => {
     expect(saved.shifted).toEqual([]);
   });
 
-  it('books and previews a create without a mode that fits the window by the clock (planner-tracker D-06, AC-13)', async () => {
-    // From the window's end: by the clock it runs on into the evening.
+  it('books and previews a create without a mode over the working windows, however short (planner-tracker D-10, AC-25)', async () => {
+    // From the window's end, ordinary work waits for Tuesday's window.
     const terms = { startsOn: MON, startsAtMinute: 18 * H, estimateMinutes: 2 * H };
     const preview = right(
       await run(previewLayout({ employeeId: ann, projectId: atlas, ...terms })),
     );
-    expect(preview.end).toEqual({ date: MON, minute: 20 * H });
-    expect(preview.byClock).toBe(true);
+    expect(preview.end).toEqual({ date: TUE, minute: 11 * H });
+    expect(preview.byClock).toBe(false);
     const saved = right(
       await run(createAllocation({ employeeId: ann, projectId: atlas, title: null, ...terms })),
     ).stored.allocation as WorkAllocation;
-    expect(saved.byClock).toBe(true);
-    expect(saved.pieces).toEqual([day(MON, 18 * H, 20 * H)]);
+    expect(saved.byClock).toBe(false);
+    expect(saved.pieces).toEqual([day(TUE, 9 * H, 11 * H)]);
   });
 
-  it('books and previews a create without a mode longer than the window over working days (planner-tracker D-06, AC-13)', async () => {
+  it('books and previews a create without a mode longer than the window over working days (planner-tracker D-10, AC-25)', async () => {
     const terms = { startsOn: MON, startsAtMinute: 9 * H, estimateMinutes: 2 * FULL_DAY };
     const preview = right(
       await run(previewLayout({ employeeId: ann, projectId: atlas, ...terms })),

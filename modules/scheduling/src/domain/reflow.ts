@@ -1,6 +1,13 @@
 import { Option } from 'effect';
 import { addDays, type IsoDate } from './capacity';
-import { type DayPiece, type FlaggedPiece, flagPiece, type Instant, layout } from './layout';
+import {
+  type DayPiece,
+  type FlaggedPiece,
+  flagPiece,
+  type Instant,
+  layout,
+  runAround,
+} from './layout';
 import { type WorkCalendar, withoutEmploymentEnd, workingSlotOn } from './work-calendar';
 import { freeSpans } from './working-hours';
 
@@ -34,13 +41,17 @@ import { freeSpans } from './working-hours';
  *   one's estimate laid out from its own end (filling any gap between them), keeps its start,
  *   project and title; the later one goes (`joined`). Repeated along the queue, so a double split
  *   joins transitively. Fixed blocks never join. Under a floor (`recalculate`), a part with a
- *   piece before the floor is never joined away: events never rewrite the past. Only parts that
- *   touch join (planner-tracker D-02): no free time lies between them in the later part's own
- *   time (clock or working), so 24:00 touches 00:00 of the next day and a night or weekend lies
- *   between ordinary parts. A part with free time before it stays until the earlier one grows
- *   into it; S-6 (A1 → X → A2, X moved away) joins because A2 takes X's place (`leave`).
+ *   piece before the floor is never joined away: events never rewrite the past. Only parts in the
+ *   same mode that touch on the clock or follow join (planner-tracker D-13, amending D-02): the
+ *   later part follows the earlier one, or no free clock time lies between them (24:00 touches
+ *   00:00 of the next day). A night, a weekend or leave between parts that do not follow keeps
+ *   them apart, so a day edited on its own stays apart. A part with free time before it stays
+ *   until the earlier one grows into it; S-6 (A1 → X → A2, X moved away) joins because A2 takes
+ *   X's place and follows (`leave`).
  * - **One booking** (planner-tracker D-01): an allocation keeps every day piece its layout gives
- *   it, past midnight and onto later days; only a fixed block or a split cuts it.
+ *   it, past midnight and onto later days; only a fixed block or a split cuts it. A detach
+ *   (planner-tracker D-03, D-11) takes the run of a day: its piece and the pieces glued to it
+ *   through midnight.
  * - **By the clock** (overtime BRIEF D-01–D-03, defaults; AC-05–AC-09): an allocation carries its
  *   layout mode (`byClock`), and every layout of it uses its own mode: laid out afresh from a start
  *   (insert, move, push, pull, a split's later part, an event) or grown or joined from its own end,
@@ -94,17 +105,21 @@ export type ReflowOperation =
   | { readonly kind: 'insert'; readonly allocation: NewAllocation }
   | { readonly kind: 'move'; readonly id: string; readonly start: Instant }
   /**
-   * Detaches the piece of `id` on `date` (planner-tracker D-03, AC-08) and inserts it at `start`
-   * like a move: it splits what it lands inside and pushes what follows. The pieces before `date`
-   * stay with `id`; those after it become a new part of the split where they are. When `date` is
-   * the first day, the detached piece keeps the id instead. `id` must have a piece on `date` and
-   * pieces on more than one day (the aggregate checks it).
+   * Detaches the run of `id` around `date` (its piece there and the pieces glued to it through
+   * midnight; planner-tracker D-03, D-11, AC-08, AC-27) and inserts it at `start` like a move: it
+   * splits what it lands inside and pushes what follows. `estimateMinutes` (default: the run's
+   * minutes) and `byClock` (default: `id`'s mode) are the detached part's (D-12: a resize, the
+   * place's mode). The pieces before the run stay with `id`; those after it become a new part of
+   * the split where they are. When the run is the first, the detached part keeps the id instead.
+   * `id` must have a piece on `date` and pieces outside its run (the aggregate checks it).
    */
   | {
       readonly kind: 'detach';
       readonly id: string;
       readonly date: IsoDate;
       readonly start: Instant;
+      readonly estimateMinutes?: number;
+      readonly byClock?: boolean;
     }
   | { readonly kind: 'resizeEnd'; readonly id: string; readonly estimateMinutes: number }
   /**
@@ -711,17 +726,23 @@ const detach = (
   tl: Timeline,
   entries: ReadonlyArray<Entry>,
   index: number,
-  date: IsoDate,
-  start: Instant,
+  operation: Extract<ReflowOperation, { kind: 'detach' }>,
   ctx: ReflowContext,
 ): Entry[] => {
   const x = entries[index] as Entry;
-  const day = x.pieces.filter((p) => p.date === date);
-  if (day.length === 0 || x.pieces.length < 2) {
-    throw new RangeError(`allocation ${x.id} has no other day to keep besides ${date}`);
+  const run = runAround(x.pieces, operation.date);
+  const first = run[0];
+  const last = run[run.length - 1];
+  if (first === undefined || last === undefined || run.length === x.pieces.length) {
+    throw new RangeError(
+      `allocation ${x.id} has nothing to keep besides its run on ${operation.date}`,
+    );
   }
-  const head = x.pieces.filter((p) => p.date < date);
-  const tail = x.pieces.filter((p) => p.date > date);
+  const { start } = operation;
+  const head = x.pieces.filter((p) => p.date < first.date);
+  const tail = x.pieces.filter((p) => p.date > last.date);
+  const minutes = operation.estimateMinutes ?? minutesOf(run);
+  const byClock = operation.byClock ?? x.byClock;
   const splitOf = x.splitOf ?? x.id;
   const part = (pieces: ReadonlyArray<DayPiece>): Entry => ({
     ...x,
@@ -737,20 +758,23 @@ const detach = (
     stored: null,
     joinedFrom: undefined,
   });
+  // Minutes the layout found no time for go with the last part, unless the run's estimate is set.
   const unplaced = Math.max(0, x.estimateMinutes - minutesOf(x.pieces));
   const kept: Entry[] = [];
   let detached: Entry;
   if (head.length > 0) {
     kept.push({ ...x, pieces: head, estimateMinutes: minutesOf(head), change: 'split' });
-    detached = { ...part([]), start, estimateMinutes: minutesOf(day) };
+    detached = { ...part([]), start, estimateMinutes: minutes, byClock };
   } else {
-    // The first day: the detached piece keeps the id, like a move of that day alone.
-    detached = { ...x, start, pieces: [], estimateMinutes: minutesOf(day), change: 'edited' };
+    // The first run: the detached part keeps the id, like a move of that run alone.
+    detached = { ...x, start, pieces: [], estimateMinutes: minutes, byClock, change: 'edited' };
   }
   if (tail.length > 0) {
     const t = part(tail);
     kept.push({ ...t, estimateMinutes: t.estimateMinutes + unplaced });
-  } else detached = { ...detached, estimateMinutes: detached.estimateMinutes + unplaced };
+  } else if (operation.estimateMinutes === undefined) {
+    detached = { ...detached, estimateMinutes: detached.estimateMinutes + unplaced };
+  }
   const rest = [...entries.slice(0, index), ...kept, ...entries.slice(index + 1)].sort((a, b) =>
     cmp(firstStart(a), firstStart(b)),
   );
@@ -792,10 +816,14 @@ const relayout = (
     .filter((e) => !e.fixed)
     .at(-1);
   const from = prev === undefined ? x.start : later(x.start, lastEnd(prev));
+  // Following is judged again in the new mode (planner-tracker D-05, D-12): ordinary work at the
+  // next morning that turns by the clock no longer starts at the evening end of the one before,
+  // so it is anchored where it is instead of being pulled into the night.
+  const follows = x.follows && prev !== undefined && !hasFreeTimeIn(x, tl, lastEnd(prev), from);
   // Stored from where it is laid out: a by-clock start day is the day the layout starts on, and
   // the midnight rule (D-03) reads the stored start.
   const edited = fromParts(
-    { ...x, change: 'edited' },
+    { ...x, change: 'edited', follows, anchor: follows ? x.anchor : from },
     layAround(tl, from, x.estimateMinutes, clockDayFrom(x, from)),
     'edited',
     ctx,
@@ -897,15 +925,18 @@ const joinNeighbours = (
   ctx: ReflowContext,
 ): { readonly entries: Entry[]; readonly joined: Array<{ id: string; into: string }> } => {
   /**
-   * Whether `prev` and `next` meet (planner-tracker D-02): no free time between them in `next`'s
-   * own time (clock or working), across midnight and days. Free time keeps them apart, so a part
-   * dragged away from its sibling stays where it was dropped (it is anchored there).
+   * Whether `prev` and `next` meet (planner-tracker D-13): in the same mode, `next` follows `prev`
+   * or no free clock time lies between them (24:00 touches 00:00 of the next day). Free time, a
+   * night or a weekend between parts that do not follow keeps them apart, so a part dragged away
+   * from its sibling, or a day edited on its own, stays where it was put (it is anchored there).
    */
   const meet = (prev: Entry, next: Entry): boolean => {
+    if (prev.byClock !== next.byClock) return false;
+    if (next.follows) return true;
     const end = lastEnd(prev);
     const start = firstStart(next);
     if (cmp(end, start) >= 0) return true;
-    return !hasFreeTimeIn(next, tl, end, start);
+    return !hasFreeClockTimeBetween(tl, end, start);
   };
   const out: Entry[] = [];
   const joined: Array<{ id: string; into: string }> = [];
@@ -1067,7 +1098,7 @@ export const reflow = (
       break;
     }
     case 'detach':
-      next = detach(tl, entries, index, operation.date, operation.start, ctx);
+      next = detach(tl, entries, index, operation, ctx);
       break;
     case 'link': {
       const x = entries[index] as Entry;

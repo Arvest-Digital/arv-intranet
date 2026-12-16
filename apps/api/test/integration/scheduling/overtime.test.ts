@@ -279,7 +279,7 @@ describe('POST /scheduling/allocations by the clock (overtime AC-01–AC-04)', (
     expect(saved.shifted).toEqual([]);
   });
 
-  it('books and previews a create without byClock that fits the window by the clock (planner-tracker D-06)', async () => {
+  it('books and previews a create without byClock over the working windows, however short (planner-tracker D-10, AC-25)', async () => {
     const s = await setup();
     const query = new URLSearchParams({
       employeeId: s.olena.id,
@@ -290,20 +290,22 @@ describe('POST /scheduling/allocations by the clock (overtime AC-01–AC-04)', (
     });
     const preview = await send('GET', `/scheduling/layout-preview?${query}`, s.plannerToken);
     expect(preview.status, await preview.clone().text()).toBe(200);
-    expect(await body(LayoutPreview, preview)).toMatchObject({
-      endsAt: { date: MON, minute: 20 * H },
-      byClock: true,
-    });
+    const previewed = await body(LayoutPreview, preview);
+    expect(previewed).toMatchObject({ endsAt: { date: TUE, minute: 11 * H } });
+    expect(previewed.byClock).toBeUndefined();
     const o = await created(s, {
       startsAtMinute: 15 * H,
       estimateMinutes: 5 * H,
       byClock: undefined,
     });
-    expect(o).toMatchObject({ byClock: true, pieces: [piece(MON, 15 * H, 20 * H)] });
-    expect(await byClockColumn(o.id)).toBe(true);
+    expect(o).toMatchObject({
+      byClock: false,
+      pieces: [piece(MON, 15 * H, 18 * H), piece(TUE, 9 * H, 11 * H)],
+    });
+    expect(await byClockColumn(o.id)).toBe(false);
   });
 
-  it('books a create without byClock longer than the window over working days (planner-tracker D-06, AC-13)', async () => {
+  it('books a create without byClock longer than the window over working days (planner-tracker D-10, AC-25)', async () => {
     const s = await setup();
     const query = new URLSearchParams({
       employeeId: s.olena.id,

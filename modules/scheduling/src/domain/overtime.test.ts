@@ -1044,7 +1044,7 @@ describe('overtime — gestures keep the mode (AC-11)', () => {
     ]);
   });
 
-  it('an ordinary bar moved outside the window turns by the clock (planner-tracker D-07, AC-15)', () => {
+  it('an ordinary bar moved outside the window turns by the clock (planner-tracker D-07, D-12, AC-15)', () => {
     const a = workAllocation(1, at(MON, '10:00'), 3);
     const steps = workGestureOutcomes({
       queue: [a],
@@ -1054,12 +1054,17 @@ describe('overtime — gestures keep the mode (AC-11)', () => {
       window,
       ctx: queueCtx(),
     });
-    const inside = (s: { start: Instant }) =>
+    // The place decides (D-12): ordinary only when the whole 3 h lies inside 09:00–18:00.
+    const inside = (s: { start: Instant; end: Instant }) =>
       s.start.date !== SAT &&
       s.start.date !== SUN &&
+      s.end.date === s.start.date &&
       s.start.minute >= minute('09:00') &&
-      s.start.minute < minute('18:00');
+      s.end.minute <= minute('18:00');
     for (const s of steps) expect(s.byClock).toBe(!inside(s));
+    // Mon 16:00 starts inside the window but ends past it: by the clock, 16:00–19:00.
+    const late = steps.find((s) => s.start.date === MON && s.start.minute === minute('16:00'));
+    expect(late).toMatchObject({ byClock: true, end: at(MON, '19:00') });
     // Mon 20:00: starts where it was dropped, by the clock, 20:00–23:00.
     const evening = steps.find((s) => s.start.date === MON && s.start.minute === minute('20:00'));
     expect(evening).toMatchObject({ byClock: true, end: at(MON, '23:00') });

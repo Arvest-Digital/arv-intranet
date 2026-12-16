@@ -26,9 +26,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { api, resetDb, withDb } from '../../helpers';
 
 /**
- * Planner-tracker AC-08 — detach a day of a booking over several days (D-03) through the real
- * Worker and Postgres: `PATCH /scheduling/allocations/:id` with `detachDay`, and
- * `GET .../gesture-outcomes?kind=detach&date=` for its positions. Ann works 40 h Monday to Friday
+ * Planner-tracker AC-08, AC-27 — a day of a booking over several days edited on its own (D-03,
+ * D-11, D-12) through the real Worker and Postgres: `PATCH /scheduling/allocations/:id` with
+ * `detachDay`, and `GET .../gesture-outcomes?kind=move&scale=day&date=` for its positions (`detach`
+ * is its alias). Ann works 40 h Monday to Friday
  * from 09:00 (a 09:00–18:00 window, 9 h a day); A is ordinary work Mon 09:00 + 20 h, so its pieces
  * are Mon 09–18, Tue 09–18 and Wed 09–11, all one allocation (D-01).
  */
@@ -153,14 +154,8 @@ const detailsOf = <S extends Schema.Schema.AnyNoContext>(
   error: { readonly details?: unknown },
 ): Schema.Schema.Type<S> => Schema.decodeUnknownSync(schema)(error.details);
 
-const detachTable = async (s: Setup, id: string, date: string) => {
-  const params = new URLSearchParams({
-    kind: 'detach',
-    date,
-    scale: 'week',
-    from: MON,
-    weeks: '2',
-  });
+const dayTable = async (s: Setup, id: string, date: string, kind = 'move') => {
+  const params = new URLSearchParams({ kind, date, scale: 'day', from: MON, weeks: '2' });
   const res = await send(
     'GET',
     `/scheduling/allocations/${id}/gesture-outcomes?${params}`,
@@ -258,44 +253,102 @@ describe('PATCH /scheduling/allocations/:id with detachDay (planner-tracker D-03
     expect(await history(s, rest)).toEqual([['created', a.id]]);
   });
 
-  it('refuses a one-day allocation and a day without a piece: 400 detach_day_not_in_booking, nothing saved', async () => {
+  it('refuses a day without a piece: 400 detach_day_not_in_booking, nothing saved', async () => {
+    const s = await setup();
+    const several = await created(s);
+    const res = await detach(s, several.id, 1, THU, addDays(MON, 8));
+    expect(res.status).toBe(400);
+    const error = await errorOf(res);
+    expect(error.code).toBe('scheduling.invalid_allocation');
+    expect(detailsOf(AllocationTermsRuleViolations, error).rules).toEqual([
+      'detach_day_not_in_booking',
+    ]);
+    expect(await read(s, several.id)).toMatchObject({ version: 1 });
+    expect(await annWork(s)).toHaveLength(1);
+  });
+
+  it('a one-day allocation takes the change whole (planner-tracker D-11)', async () => {
     const s = await setup();
     const one = await created(s, { startsOn: addDays(MON, 7), estimateMinutes: 4 * H });
-    const several = await created(s);
+    const res = await detach(s, one.id, 1, addDays(MON, 7), addDays(MON, 8));
+    expect(res.status, await res.clone().text()).toBe(200);
+    const saved = await body(AllocationSaveResult, res);
+    expect(saved.allocation).toMatchObject({
+      id: one.id,
+      version: 2,
+      pieces: [piece(addDays(MON, 8), 9 * H, 13 * H)],
+    });
+    expect(saved.shifted).toEqual([]);
+  });
 
-    for (const [id, date] of [
-      [one.id, addDays(MON, 7)],
-      [several.id, THU],
-    ] as const) {
-      const res = await detach(s, id, 1, date, addDays(MON, 8));
-      expect(res.status).toBe(400);
-      const error = await errorOf(res);
-      expect(error.code).toBe('scheduling.invalid_allocation');
-      expect(detailsOf(AllocationTermsRuleViolations, error).rules).toEqual([
-        'detach_day_not_in_booking',
-      ]);
-      expect(await read(s, id)).toMatchObject({ version: 1 });
-    }
-    expect(await annWork(s)).toHaveLength(2);
+  it('AC-27: Tuesday put at 10:00 by the clock keeps its 9 h there; Monday and Wednesday stay apart', async () => {
+    const s = await setup();
+    const a = await created(s);
+    const res = await send('PATCH', `/scheduling/allocations/${a.id}`, s.token, {
+      version: 1,
+      detachDay: TUE,
+      startsOn: TUE,
+      startsAtMinute: 10 * H,
+      byClock: true,
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+    const work = await annWork(s);
+    expect(work.map((w) => w.estimate_minutes)).toEqual([9 * H, 9 * H, 2 * H]);
+    const tuesday = work[1]!.id;
+    expect(await read(s, tuesday)).toMatchObject({
+      byClock: true,
+      estimateMinutes: 9 * H,
+      pieces: [piece(TUE, 10 * H, 19 * H)],
+    });
+    expect(await read(s, a.id)).toMatchObject({ pieces: [piece(MON)] });
+    expect(await read(s, work[2]!.id)).toMatchObject({ pieces: [piece(WED, 9 * H, 11 * H)] });
+  });
+
+  it('AC-28: Tuesday resized to 16:00 stays ordinary and rejoins Monday; Wednesday stays a part', async () => {
+    const s = await setup();
+    const a = await created(s);
+    const res = await send('PATCH', `/scheduling/allocations/${a.id}`, s.token, {
+      version: 1,
+      detachDay: TUE,
+      estimateMinutes: 7 * H,
+      byClock: false,
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(await read(s, a.id)).toMatchObject({
+      estimateMinutes: 16 * H,
+      pieces: [piece(MON), piece(TUE, 9 * H, 16 * H)],
+    });
+    const work = await annWork(s);
+    expect(work.map((w) => [w.estimate_minutes, w.split_root])).toEqual([
+      [16 * H, null],
+      [2 * H, a.id],
+    ]);
   });
 });
 
-describe('GET /scheduling/allocations/{id}/gesture-outcomes?kind=detach (planner-tracker D-03, AC-08)', () => {
-  it('lists positions for the detached day; each starts where the piece would go, saving nothing', async () => {
+describe('GET /scheduling/allocations/{id}/gesture-outcomes on the hour step with date (planner-tracker D-11, D-12)', () => {
+  it('lists positions for the grabbed day; each starts where the day would go, saving nothing', async () => {
     const s = await setup();
     const a = await created(s);
 
-    const table = await detachTable(s, a.id, TUE);
-    expect(table).toMatchObject({ allocationId: a.id, version: 1, kind: 'detach', scale: 'week' });
+    const table = await dayTable(s, a.id, TUE);
+    expect(table).toMatchObject({ allocationId: a.id, version: 1, kind: 'move', scale: 'day' });
     expect(table.positions.length).toBeGreaterThan(0);
+    // Tue 10:00 leaves the window at 18:00: by the clock, 10:00–19:00 (AC-27).
+    expect(
+      table.positions.find((p) => p.startsAt.date === TUE && p.startsAt.minute === 10 * H),
+    ).toMatchObject({ endsAt: { date: TUE, minute: 19 * H }, byClock: true });
+    // `detach` is an alias of the move with `date`.
+    expect((await dayTable(s, a.id, TUE, 'detach')).positions).toEqual(table.positions);
     // Thursday 09:00: the detached 9 h land there; Wednesday's piece stays a part in place.
-    const thu = table.positions.find((p) => p.startsAt.date === THU);
+    const thu = table.positions.find((p) => p.startsAt.date === THU && p.startsAt.minute === 9 * H);
     expect(thu).toMatchObject({
       startsAt: { date: THU, minute: 9 * H },
       endsAt: { date: THU, minute: 18 * H },
       estimateMinutes: 9 * H,
       refusal: null,
     });
+    expect(thu).not.toHaveProperty('byClock');
     // The position is what the drop saves.
     const res = await detach(s, a.id, 1, TUE, thu!.startsAt.date, thu!.startsAt.minute);
     expect(res.status, await res.clone().text()).toBe(200);
@@ -304,11 +357,16 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes?kind=detach (planner
     expect(detached?.after).toEqual({ startsAt: thu!.startsAt, endsAt: thu!.endsAt });
   });
 
-  it('answers no positions for a day without a piece or a one-day allocation', async () => {
+  it('a day without a piece (a stale view) and a one-day allocation take the whole booking', async () => {
     const s = await setup();
     const a = await created(s);
     const one = await created(s, { startsOn: addDays(MON, 7), estimateMinutes: 4 * H });
-    expect((await detachTable(s, a.id, THU)).positions).toEqual([]);
-    expect((await detachTable(s, one.id, addDays(MON, 7))).positions).toEqual([]);
+    const stale = (await dayTable(s, a.id, THU)).positions;
+    expect(stale.find((p) => p.startsAt.date === TUE && p.startsAt.minute === 9 * H)).toMatchObject(
+      {
+        estimateMinutes: 20 * H,
+      },
+    );
+    expect((await dayTable(s, one.id, addDays(MON, 7))).positions.length).toBeGreaterThan(0);
   });
 });

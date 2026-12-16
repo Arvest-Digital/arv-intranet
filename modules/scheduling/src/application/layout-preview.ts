@@ -10,7 +10,6 @@ import {
 import { AllocationNotFound } from '../domain/errors';
 import { endOf, type GestureStep, startOf, stepOf } from '../domain/gesture-outcomes';
 import { stepUntil } from '../domain/visibility';
-import { byClockByEstimate } from '../domain/work-calendar';
 import { loadProject } from './allocations/context';
 import { readQueue } from './allocations/queue';
 import { AllocationRepository } from './ports';
@@ -113,8 +112,8 @@ const computePreview = (writer: AllocationWriter, input: LayoutPreviewInput) =>
         startsAtMinute: input.startsAtMinute,
         estimateMinutes: input.estimateMinutes,
         title: null,
-        // A create without a mode previews by the estimate, as the create defaults (D-06).
-        byClock: input.byClock ?? byClockByEstimate(input.estimateMinutes, ctx.calendar),
+        // A create without a mode previews ordinary work, as the create defaults (D-10).
+        byClock: input.byClock ?? false,
       },
       ctx,
     );
