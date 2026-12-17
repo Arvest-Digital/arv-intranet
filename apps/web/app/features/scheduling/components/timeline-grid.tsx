@@ -741,16 +741,25 @@ export const nothingOn = (data: TimelineByPerson) =>
   data.rows.every((row) => emptyDay(timelineDay(row, data.date)));
 
 /** What each mark on the timeline means (sad §8: text and icon, never colour alone). */
+/**
+ * Marks the legend leaves out: «Booked twice», since saves no longer produce overlaps (the queue,
+ * D-04; owner ruling 2026-12-04, as on the days legend). A stray overlap in old data still carries
+ * its own text.
+ */
+const UNLISTED: ReadonlySet<TimelineMark> = new Set(['booked-twice']);
+
 export function TimelineLegend() {
   return (
     <footer className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border px-4 py-2.5 text-xs">
       <span className="text-muted-foreground">Legend</span>
-      {(Object.keys(TIMELINE_MARK_LABEL) as TimelineMark[]).map((mark) => (
-        <span key={mark} className="inline-flex items-center gap-1.5 whitespace-nowrap">
-          <MarkIcon mark={mark} />
-          <span>{TIMELINE_MARK_LABEL[mark]}</span>
-        </span>
-      ))}
+      {(Object.keys(TIMELINE_MARK_LABEL) as TimelineMark[])
+        .filter((mark) => !UNLISTED.has(mark))
+        .map((mark) => (
+          <span key={mark} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <MarkIcon mark={mark} />
+            <span>{TIMELINE_MARK_LABEL[mark]}</span>
+          </span>
+        ))}
     </footer>
   );
 }

@@ -432,9 +432,12 @@ describe('states and details', () => {
 
   it('explains every mark in the legend', () => {
     renderAt(<TimelineLegend />);
-    for (const label of Object.values(TIMELINE_MARK_LABEL)) {
+    for (const [mark, label] of Object.entries(TIMELINE_MARK_LABEL)) {
+      if (mark === 'booked-twice') continue;
       expect(screen.getByText(label)).toBeTruthy();
     }
+    // Saves no longer produce overlaps (owner ruling 2026-12-04), as on the days legend.
+    expect(screen.queryByText('Booked twice')).toBeNull();
   });
 });
 
