@@ -4,11 +4,13 @@ import type { AllocationId, IsoDate } from '../domain/allocation';
 import {
   changeWorkAllocation,
   createWorkAllocation,
+  type LayoutPiece,
   type QueueUpdate,
   type WorkAllocation,
 } from '../domain/effort-allocation';
 import { AllocationNotFound } from '../domain/errors';
 import { endOf, type GestureStep, startOf, stepOf } from '../domain/gesture-outcomes';
+import type { Instant } from '../domain/layout';
 import { stepUntil } from '../domain/visibility';
 import { loadProject } from './allocations/context';
 import { readQueue } from './allocations/queue';
@@ -42,7 +44,19 @@ export type LayoutPreviewInput = {
 export type LayoutPreview = Pick<
   GestureStep,
   'start' | 'end' | 'estimateMinutes' | 'shifted' | 'touchesPast' | 'overflow' | 'byClock'
->;
+> & {
+  /**
+   * Where its first piece starts: later than `start` when the start lies outside working time and
+   * the layout moves it (planner-tracker D-14). Null when nothing could be laid out.
+   */
+  readonly laidOutFrom: Instant | null;
+};
+
+/** Where `allocation`'s first piece starts, as laid out; null with no piece. */
+const firstPieceOf = (allocation: { readonly pieces: ReadonlyArray<LayoutPiece> } | undefined) => {
+  const first = allocation?.pieces[0];
+  return first === undefined ? null : { date: first.date, minute: first.startsAtMinute };
+};
 
 /**
  * The computed end of the allocation form before saving (schedule-effort-allocations AC-01; owner
@@ -144,6 +158,7 @@ const previewOf = (
     // into the step's own allocation, and here the joined sibling is the previewed one.
     const keptAfter = update.writes.find((w) => w.allocationId === joinedInto)?.after;
     return {
+      laidOutFrom: firstPieceOf(keptAfter?.kind === 'work' ? keptAfter : undefined),
       start: kept.start,
       end: kept.end,
       estimateMinutes:
@@ -162,7 +177,15 @@ const previewOf = (
       ? { start: { date: '' as IsoDate, minute: 0 }, end: { date: '' as IsoDate, minute: 0 } }
       : { start: startOf(current), end: endOf(current), byClock: current.byClock },
   );
+  const ownAfter = update.writes.find((w) => w.allocationId === id)?.after;
   return {
+    laidOutFrom: firstPieceOf(
+      ownAfter?.kind === 'work'
+        ? ownAfter
+        : ownAfter === undefined
+          ? (current ?? undefined)
+          : undefined,
+    ),
     start: step.start,
     end: step.end,
     estimateMinutes: step.estimateMinutes ?? current?.estimateMinutes ?? null,

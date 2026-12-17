@@ -922,6 +922,7 @@ export const presentLayoutPreview = ({ value: preview, refs }: WithRefs<LayoutPr
     touchesPast: preview.touchesPast,
     overflow: preview.overflow,
     ...(preview.byClock ? { byClock: true as const } : {}),
+    ...(preview.laidOutFrom ? { laidOutFrom: preview.laidOutFrom } : {}),
   });
 };
 

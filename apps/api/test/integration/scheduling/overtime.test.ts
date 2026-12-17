@@ -305,6 +305,28 @@ describe('POST /scheduling/allocations by the clock (overtime AC-01–AC-04)', (
     expect(await byClockColumn(o.id)).toBe(false);
   });
 
+  it('previews where work asked for outside working time starts: laid out from the next working time, or as asked by the clock (planner-tracker D-14)', async () => {
+    const s = await setup();
+    const query = new URLSearchParams({
+      employeeId: s.olena.id,
+      projectId: s.atlas.id,
+      startsOn: MON,
+      startsAtMinute: String(20 * H),
+      estimateMinutes: String(3 * H),
+    });
+    const ordinary = await send('GET', `/scheduling/layout-preview?${query}`, s.plannerToken);
+    expect(ordinary.status, await ordinary.clone().text()).toBe(200);
+    expect(await body(LayoutPreview, ordinary)).toMatchObject({
+      startsAt: { date: MON, minute: 20 * H },
+      laidOutFrom: { date: TUE, minute: 9 * H },
+    });
+    query.set('byClock', 'true');
+    const clock = await send('GET', `/scheduling/layout-preview?${query}`, s.plannerToken);
+    expect(await body(LayoutPreview, clock)).toMatchObject({
+      laidOutFrom: { date: MON, minute: 20 * H },
+    });
+  });
+
   it('books a create without byClock longer than the window over working days (planner-tracker D-10, AC-25)', async () => {
     const s = await setup();
     const query = new URLSearchParams({
