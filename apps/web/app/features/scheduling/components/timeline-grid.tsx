@@ -1,4 +1,5 @@
 import type {
+  AllocationBar,
   ProjectRef,
   TimelineByPerson,
   TimelinePersonRow,
@@ -44,7 +45,7 @@ import { nameCellClass, PersonName, rowClass, weekCellClass } from './board-grid
 import { DayCellContent } from './day-cell';
 import { useIsPhone } from './day-selection';
 import { GestureScope } from './gesture-island';
-import { NowLine, useNow } from './now';
+import { FactStrip, NowLine, useNow } from './now';
 import { StepOutlines } from './step-outlines';
 import { type BarScales, LANE, LANE_GAP, TimelineBlockView } from './timeline-block';
 
@@ -409,6 +410,7 @@ function BlockRow({
   scales,
   select,
   projectId,
+  facts,
 }: {
   label: string;
   header: React.ReactNode;
@@ -421,6 +423,8 @@ function BlockRow({
   select: ((range: TimeSpan) => void) | null;
   /** A project row: the gesture step's outlines (AC-09) go over its first lane. */
   projectId?: string;
+  /** A project row: its bars' logged time (D-09), a strip under the first lane's blocks. */
+  facts?: ReadonlyArray<AllocationBar> | undefined;
 }) {
   const lanes = blockLanes(blocks);
   const laneCount = Math.max(1, ...lanes.map((l) => l + 1));
@@ -456,6 +460,18 @@ function BlockRow({
                 const part = spanOnDay(span, date, row.workingHours);
                 return part ? placeOf(part, axis) : null;
               }}
+            />
+          ) : null}
+          {facts ? (
+            // Under the first lane's blocks (LANE_GAP + LANE = 32 px): the logged time that day.
+            <FactStrip
+              bars={facts}
+              className="top-8 h-1"
+              place={(piece) =>
+                piece.date === date
+                  ? placeOf({ startMinute: piece.startMinute, endMinute: piece.endMinute }, axis)
+                  : null
+              }
             />
           ) : null}
         </Track>
@@ -512,6 +528,7 @@ function TimelinePerson({
           scales={scales}
           select={selectIn(project.id)}
           projectId={project.id}
+          facts={row.projects.find((p) => p.project.id === project.id)?.allocations}
         />
       ))}
       {day.leave.length === 0 ? null : (

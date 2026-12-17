@@ -839,6 +839,37 @@ describe('allocation action: logged time (planner-tracker D-09)', () => {
       startsAt: { date: '2026-11-17', minute: 1380 },
       endsAt: { date: '2026-11-18', minute: 60 },
     });
+    const ENTRY = '01933b8e-0000-7000-8000-000000000900';
+    await submit(api, {
+      intent: 'time-change',
+      timeEntryId: ENTRY,
+      version: '2',
+      startsOn: '2026-11-17',
+      startsAt: '09:00',
+      endsOn: '2026-11-17',
+      endsAt: '10:30',
+    });
+    expect(api.requests[3]!.method).toBe('PATCH');
+    expect(new URL(api.requests[3]!.url).pathname).toBe(`/scheduling/time-entries/${ENTRY}`);
+    expect(await api.requests[3]!.json()).toEqual({
+      version: 2,
+      startsAt: { date: '2026-11-17', minute: 540 },
+      endsAt: { date: '2026-11-17', minute: 630 },
+    });
+    await submit(api, {
+      intent: 'time-change',
+      timeEntryId: ENTRY,
+      version: '2',
+      startsOn: '2026-11-17',
+      startsAt: '08:30',
+      endsOn: '',
+      endsAt: '',
+    });
+    expect(await api.requests[4]!.json()).toEqual({
+      version: 2,
+      startsAt: { date: '2026-11-17', minute: 510 },
+      endsAt: null,
+    });
   });
 
   it('refuses a span it cannot read, and says the api’s reason', async () => {

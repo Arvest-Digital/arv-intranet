@@ -1101,4 +1101,58 @@ describe('AllocationDialog: logged time (planner-tracker D-09)', () => {
     await waitFor(() => expect(forms).toHaveLength(2));
     expect(Object.fromEntries(forms[1]!)).toMatchObject({ intent: 'time-remove', version: '1' });
   });
+
+  it('changes a logged span in place', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ ok: true, log: log([[540, 600]]) })),
+    );
+    const { forms } = renderDialog({ mode: 'time', target: atlasForOlena(), canEdit: true }, [
+      { ok: true, intent: 'time', log: log([[540, 630]]) },
+    ]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Change / }));
+    const row = screen.getByRole('form', { name: /^Change / });
+    expect((within(row).getByLabelText('From') as HTMLInputElement).value).toBe('09:00');
+    const to = within(row).getByLabelText('To');
+    await user.clear(to);
+    await user.type(to, '10:30');
+    await user.click(within(row).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(forms).toHaveLength(1));
+    expect(Object.fromEntries(forms[0]!)).toMatchObject({
+      intent: 'time-change',
+      timeEntryId: '01933b8e-0000-7000-8000-000000000900',
+      version: '1',
+      startsOn: TODAY,
+      startsAt: '09:00',
+      endsOn: TODAY,
+      endsAt: '10:30',
+    });
+    await waitFor(() => expect(screen.queryByRole('form', { name: /^Change / })).toBeNull());
+    expect(screen.getByText('1h 30m')).toBeTruthy();
+  });
+
+  it('changes only the start of a running timer', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ ok: true, log: log([[540, null]]) })),
+    );
+    const { forms } = renderDialog({ mode: 'time', target: atlasForOlena(), canEdit: true }, [
+      { ok: true, intent: 'time', log: log([[510, null]]) },
+    ]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Change / }));
+    const row = screen.getByRole('form', { name: /^Change / });
+    expect(within(row).queryByLabelText('To')).toBeNull();
+    const from = within(row).getByLabelText('From');
+    await user.clear(from);
+    await user.type(from, '08:30');
+    await user.click(within(row).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(forms).toHaveLength(1));
+    expect(Object.fromEntries(forms[0]!)).toMatchObject({
+      intent: 'time-change',
+      startsAt: '08:30',
+      endsOn: '',
+    });
+  });
 });

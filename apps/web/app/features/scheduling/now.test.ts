@@ -4,6 +4,7 @@ import {
   doneNowEstimate,
   elapsedMinutes,
   elapsedText,
+  factPieces,
   isUnderNow,
   nowStart,
   outsideWindow,
@@ -63,5 +64,30 @@ describe('outsideWindow (planner-tracker D-10)', () => {
     expect(outsideWindow(at(MON, 480), hours)).toBe(true);
     expect(outsideWindow(at(MON, 1080), hours)).toBe(true);
     expect(outsideWindow(at(MON, 600), null)).toBe(true);
+  });
+});
+
+describe('factPieces (planner-tracker D-09)', () => {
+  const D = '2026-11-17';
+  const piece = (startMinute: number, endMinute: number) => ({ date: D, startMinute, endMinute });
+  const now = { date: D, minute: 14 * 60 };
+
+  it('draws the api pieces as they are without a timer', () => {
+    expect(factPieces({ loggedPieces: [piece(540, 600)] }, now)).toEqual([piece(540, 600)]);
+    expect(factPieces({}, now)).toEqual([]);
+  });
+
+  it('moves the running timer on to now', () => {
+    const bar = {
+      loggedPieces: [piece(540, 600), piece(780, 800)],
+      timerStartedAt: { date: D, minute: 780 },
+    };
+    expect(factPieces(bar, now)).toEqual([piece(540, 600), piece(780, 840)]);
+    expect(factPieces(bar, null)).toEqual(bar.loggedPieces);
+  });
+
+  it('draws a timer started after the api answered from its start', () => {
+    const bar = { loggedPieces: [piece(540, 600)], timerStartedAt: { date: D, minute: 820 } };
+    expect(factPieces(bar, now)).toEqual([piece(540, 600), piece(820, 840)]);
   });
 });

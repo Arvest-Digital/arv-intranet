@@ -1,5 +1,5 @@
 import type { TimeLog } from '@arv/contracts/scheduling';
-import { CircleAlertIcon, Trash2Icon } from 'lucide-react';
+import { CircleAlertIcon, PencilIcon, Trash2Icon } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useFetcher } from 'react-router';
 import { PATHS } from '~/shared/paths';
@@ -29,7 +29,7 @@ import { useNow } from './now';
 
 // Logged time, the fact (planner-tracker D-09, stage 5): kept apart from the plan. Two bodies of
 // the allocation dialog: a quick fact action sent as it opens (start / stop a timer, «+30m / +1h»
-// ending now), and the time log with its entries, where a span is added or removed.
+// ending now), and the time log with its entries, where a span is added, changed or removed.
 
 /** The quick fact actions (D-08 once time is logged, D-09). */
 export type FactOperation =
@@ -119,9 +119,74 @@ const spanText = (start: Instant, end: Instant | null) => {
 const minutesBetween = (a: Instant, b: Instant) =>
   (Date.parse(b.date) - Date.parse(a.date)) / 60_000 + b.minute - a.minute;
 
+/** A span as typed: its start date and two clock times («24:00» ends a day). */
+type SpanForm = { readonly date: string; readonly from: string; readonly to: string };
+
+/** The form's end date: an end at or before the start is the next day's (across midnight). */
+const endsOnOf = (form: SpanForm) => {
+  const [fh, fm] = form.from.split(':').map(Number);
+  const [th, tm] = form.to.split(':').map(Number);
+  if ((th ?? 0) * 60 + (tm ?? 0) > (fh ?? 0) * 60 + (fm ?? 0)) return form.date;
+  const next = new Date(`${form.date}T00:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return next.toISOString().slice(0, 10);
+};
+
+/** The date, «From» and «To» inputs of a span; a running timer has no «To». */
+function SpanFields({
+  id,
+  form,
+  onChange,
+  running = false,
+}: {
+  id: string;
+  form: SpanForm;
+  onChange: (form: SpanForm) => void;
+  running?: boolean;
+}) {
+  return (
+    <>
+      <label className="grid gap-1 text-xs text-muted-foreground" htmlFor={`${id}-date`}>
+        Date
+        <Input
+          id={`${id}-date`}
+          type="date"
+          value={form.date}
+          onChange={(e) => onChange({ ...form, date: e.target.value })}
+          className="num w-40"
+        />
+      </label>
+      <label className="grid gap-1 text-xs text-muted-foreground" htmlFor={`${id}-from`}>
+        From
+        <Input
+          id={`${id}-from`}
+          placeholder="09:00"
+          inputMode="numeric"
+          value={form.from}
+          onChange={(e) => onChange({ ...form, from: e.target.value })}
+          className="num w-20"
+        />
+      </label>
+      {running ? null : (
+        <label className="grid gap-1 text-xs text-muted-foreground" htmlFor={`${id}-to`}>
+          To
+          <Input
+            id={`${id}-to`}
+            placeholder="10:30"
+            inputMode="numeric"
+            value={form.to}
+            onChange={(e) => onChange({ ...form, to: e.target.value })}
+            className="num w-20"
+          />
+        </label>
+      )}
+    </>
+  );
+}
+
 /**
  * The allocation's logged time (D-09): «Logged 1h 40m of 3h», its entries by start (a running timer
- * last), and for editors a span to add and a remove on each entry. Every write answers the new log.
+ * last), and for editors a span to add, and a change and a remove on each entry. Every write answers the new log.
  */
 export function TimeBody({
   target,
@@ -139,7 +204,14 @@ export function TimeBody({
   const [log, setLog] = useState<TimeLog | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const fetcher = useFetcher<AllocationActionResult>();
-  const [form, setForm] = useState({ date: today, from: '', to: '' });
+  const [form, setForm] = useState<SpanForm>({ date: today, from: '', to: '' });
+  // The entry being changed in place, with its fields (the api's PATCH, a timer keeps running).
+  const [editing, setEditing] = useState<{
+    readonly id: string;
+    readonly version: number;
+    readonly running: boolean;
+    readonly form: SpanForm;
+  } | null>(null);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -160,6 +232,7 @@ export function TimeBody({
     if (result?.ok && result.intent === 'time') {
       setLog(result.log);
       setForm((f) => ({ ...f, from: '', to: '' }));
+      setEditing(null);
     }
   }, [result]);
   const error = result && !result.ok && result.kind === 'error' ? result.error : null;
@@ -177,20 +250,33 @@ export function TimeBody({
 
   const add = (event: React.FormEvent) => {
     event.preventDefault();
-    // A span that ends at or before its start is the next day's end (across midnight).
-    const [fh, fm] = form.from.split(':').map(Number);
-    const [th, tm] = form.to.split(':').map(Number);
-    const overnight = (th ?? 0) * 60 + (tm ?? 0) <= (fh ?? 0) * 60 + (fm ?? 0);
-    const next = new Date(`${form.date}T00:00:00Z`);
-    next.setUTCDate(next.getUTCDate() + 1);
     fetcher.submit(
       {
         intent: 'log-time',
         allocationId: target.allocation.id,
         startsOn: form.date,
         startsAt: form.from,
-        endsOn: overnight ? next.toISOString().slice(0, 10) : form.date,
+        endsOn: endsOnOf(form),
         endsAt: form.to,
+      },
+      { method: 'post', action: ACTION },
+    );
+  };
+
+  const change = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!editing) return;
+    const { form: span } = editing;
+    fetcher.submit(
+      {
+        intent: 'time-change',
+        timeEntryId: editing.id,
+        version: String(editing.version),
+        startsOn: span.date,
+        startsAt: span.from,
+        // An empty end keeps a running timer running.
+        endsOn: editing.running ? '' : endsOnOf(span),
+        endsAt: editing.running ? '' : span.to,
       },
       { method: 'post', action: ACTION },
     );
@@ -225,7 +311,7 @@ export function TimeBody({
                 <TableRow>
                   <TableHead>When</TableHead>
                   <TableHead className="text-right">Time</TableHead>
-                  {canEdit ? <TableHead className="w-10" /> : null}
+                  {canEdit ? <TableHead className="w-20" /> : null}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -234,6 +320,45 @@ export function TimeBody({
                   const minutes = end
                     ? Math.max(0, Math.floor(minutesBetween(entry.startsAt, end)))
                     : 0;
+                  if (editing?.id === entry.id) {
+                    return (
+                      <TableRow key={entry.id}>
+                        <TableCell colSpan={3}>
+                          <form
+                            onSubmit={change}
+                            className="flex flex-wrap items-end gap-2"
+                            aria-label={`Change ${spanText(entry.startsAt, entry.endsAt)}`}
+                          >
+                            <SpanFields
+                              id={`${id}-edit`}
+                              form={editing.form}
+                              running={editing.running}
+                              onChange={(next) => setEditing({ ...editing, form: next })}
+                            />
+                            <Button
+                              type="submit"
+                              size="sm"
+                              disabled={
+                                submitting ||
+                                !editing.form.from ||
+                                (!editing.running && !editing.form.to)
+                              }
+                            >
+                              Save
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setEditing(null)}
+                            >
+                              Cancel
+                            </Button>
+                          </form>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  }
                   return (
                     <TableRow key={entry.id}>
                       <TableCell className="num">
@@ -241,7 +366,27 @@ export function TimeBody({
                       </TableCell>
                       <TableCell className="num text-right">{durationText(minutes)}</TableCell>
                       {canEdit ? (
-                        <TableCell className="text-right">
+                        <TableCell className="whitespace-nowrap text-right">
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`Change ${spanText(entry.startsAt, entry.endsAt)}`}
+                            disabled={submitting}
+                            onClick={() =>
+                              setEditing({
+                                id: entry.id,
+                                version: entry.version,
+                                running: entry.endsAt === null,
+                                form: {
+                                  date: entry.startsAt.date,
+                                  from: clockText(entry.startsAt.minute),
+                                  to: entry.endsAt ? clockText(entry.endsAt.minute) : '',
+                                },
+                              })
+                            }
+                          >
+                            <PencilIcon aria-hidden="true" />
+                          </Button>
                           <Button
                             variant="ghost"
                             size="icon-sm"
@@ -270,38 +415,7 @@ export function TimeBody({
           )}
           {canEdit ? (
             <form onSubmit={add} className="flex flex-wrap items-end gap-2" aria-label="Log time">
-              <label className="grid gap-1 text-xs text-muted-foreground" htmlFor={`${id}-date`}>
-                Date
-                <Input
-                  id={`${id}-date`}
-                  type="date"
-                  value={form.date}
-                  onChange={(e) => setForm({ ...form, date: e.target.value })}
-                  className="num w-40"
-                />
-              </label>
-              <label className="grid gap-1 text-xs text-muted-foreground" htmlFor={`${id}-from`}>
-                From
-                <Input
-                  id={`${id}-from`}
-                  placeholder="09:00"
-                  inputMode="numeric"
-                  value={form.from}
-                  onChange={(e) => setForm({ ...form, from: e.target.value })}
-                  className="num w-20"
-                />
-              </label>
-              <label className="grid gap-1 text-xs text-muted-foreground" htmlFor={`${id}-to`}>
-                To
-                <Input
-                  id={`${id}-to`}
-                  placeholder="10:30"
-                  inputMode="numeric"
-                  value={form.to}
-                  onChange={(e) => setForm({ ...form, to: e.target.value })}
-                  className="num w-20"
-                />
-              </label>
+              <SpanFields id={id} form={form} onChange={setForm} />
               <Button type="submit" size="sm" disabled={submitting || !form.from || !form.to}>
                 Log time
               </Button>

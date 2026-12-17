@@ -100,3 +100,35 @@ export function loggedNow(logged: Logged, now: Instant | null): number {
     (Date.parse(now.date) - Date.parse(since.date)) / 60_000 + now.minute - since.minute;
   return closed + Math.max(0, Math.floor(running));
 }
+
+/**
+ * A bar's logged time to draw next to its plan (planner-tracker D-09): the api's day pieces, the
+ * running timer's last piece moved on to `now` on today (the api cut it where it answered).
+ */
+export function factPieces(
+  bar: {
+    readonly loggedPieces?: ReadonlyArray<Piece> | undefined;
+    readonly timerStartedAt?: Instant | undefined;
+  },
+  now: Instant | null,
+): ReadonlyArray<Piece> {
+  const pieces = bar.loggedPieces ?? [];
+  const since = bar.timerStartedAt;
+  if (since === undefined || now === null) return pieces;
+  const last = pieces[pieces.length - 1];
+  const running =
+    last !== undefined &&
+    cmp(since, { date: last.date, minute: last.endMinute }) < 0 &&
+    last.date === now.date &&
+    last.endMinute < now.minute;
+  if (running) return [...pieces.slice(0, -1), { ...last, endMinute: now.minute }];
+  // A timer started after the api answered, or with no piece yet: from its start up to now.
+  if (
+    (last === undefined || cmp({ date: last.date, minute: last.endMinute }, since) <= 0) &&
+    since.date === now.date &&
+    since.minute < now.minute
+  ) {
+    return [...pieces, { date: now.date, startMinute: since.minute, endMinute: now.minute }];
+  }
+  return pieces;
+}

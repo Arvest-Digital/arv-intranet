@@ -87,7 +87,7 @@ Owner rulings on open question 1 (2026-12-13), and rulings made while building s
 - **Rules.** Whole minutes; the end after the start (across midnight too); nothing in the future; one person's logged time never overlaps, a running timer counting up to now; one running timer per person, so starting one stops the other at now; a stop under a minute drops the entry.
 - **Plan changes keep the fact.** A join moves the later part's logged time to the part that stays. A split leaves it on the allocation it was logged on. Work with logged time is not removed (`scheduling.has_logged_time`): its logged time is removed first.
 - **«Switch to…» with fact** opens «New allocation» as before; the running timer keeps running until it is stopped or another starts.
-- **Not in stage 5:** editing an entry in the dialog (the api takes it, `PATCH /scheduling/time-entries/:id`), and drawing fact next to the plan on the time scale.
+- **Built after stage 5 (2026-12-17, owner picked the recommended options):** «Logged time» changes an entry in place (a running timer only its start), and the views with hours («Days», «Day», my schedule) draw the fact next to the plan: a thin strip in the project's color under the project row's bars, at the hours it was logged, a running timer up to now. Bars carry `loggedPieces` on the day views and timelines (contract 0.17.0, additive). The weeks board draws no fact.
 - **Contract 0.15.0, additive:** the time log routes and schemas, `loggedMinutes` and `timerStartedAt` on bars, and four error codes.
 
 Owner rulings of 2026-12-16 (stage 6): one mode at creation, day views edit a day.

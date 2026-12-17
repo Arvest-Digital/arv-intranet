@@ -373,6 +373,51 @@ describe('week view project rows (D-15, AC-14)', () => {
   });
 });
 
+/** The bars with `loggedPieces` (planner-tracker D-09), keeping the row's non-empty list. */
+const withLogged = <B extends object>(
+  [first, ...rest]: readonly [B, ...B[]],
+  loggedPieces: ReadonlyArray<{ date: string; startMinute: number; endMinute: number }>,
+): readonly [B, ...B[]] => [
+  { ...first, loggedPieces },
+  ...rest.map((bar) => ({ ...bar, loggedPieces })),
+];
+
+describe('logged time next to the plan (planner-tracker D-09)', () => {
+  it('draws a bar’s logged time as a strip under it, at the hours it was logged', () => {
+    const view = weekDayView();
+    const withFact = {
+      ...view,
+      rows: view.rows.map((row, r) =>
+        r > 0
+          ? row
+          : {
+              ...row,
+              projects: row.projects.map((p, i) =>
+                i > 0
+                  ? p
+                  : {
+                      ...p,
+                      allocations: withLogged(p.allocations, [
+                        { date: '2026-11-16', startMinute: 540, endMinute: 600 },
+                      ]),
+                    },
+              ),
+            },
+      ),
+    };
+    renderAt(<PeopleDayGrid data={withFact} today={TODAY} />);
+    const rowOf = (label: string) => document.querySelector(`[data-row="${label}"]`);
+    const facts = rowOf('Olena Kovalenko · Atlas CRM')?.querySelectorAll<HTMLElement>(
+      '[data-fact]',
+    );
+    expect(facts).toHaveLength(1);
+    // Mon 09:00 lies at 0.24 of day 0 on the one day scale, as the bar's start.
+    expect(facts?.[0]?.style.left).toBe(`${(0.24 / 7) * 100}%`);
+    expect(facts?.[0]?.getAttribute('aria-hidden')).toBe('true');
+    expect(rowOf('Olena Kovalenko · Cobalt billing')?.querySelector('[data-fact]')).toBeNull();
+  });
+});
+
 // The same bars and gestures on both groupings: by people (T17) and by project (T19, D-12).
 describe.each([
   ['by people', PeopleDayGrid],

@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
-import { advance, type Instant } from '../now';
+import { projectColorStyle } from '~/shared/lib/project-color';
+import { cn } from '~/shared/lib/utils';
+import { advance, factPieces, type Instant } from '../now';
 
 // The «now» line (planner-tracker D-08): the moment the api answered, moved on by this browser's
 // clock. Null on the server and before the page mounts, so the server's HTML never holds a moment
@@ -56,5 +58,54 @@ export function NowLine({ left }: { left: string }) {
       className="pointer-events-none absolute inset-y-0 z-[4] w-0.5 -translate-x-1/2 bg-primary"
       style={{ left }}
     />
+  );
+}
+
+/** A bar whose logged time is drawn (planner-tracker D-09). */
+type FactBar = {
+  readonly id: string;
+  readonly project: { readonly id: string };
+  readonly loggedPieces?: ReadonlyArray<FactPiece> | undefined;
+  readonly timerStartedAt?: Instant | undefined;
+};
+type FactPiece = {
+  readonly date: string;
+  readonly startMinute: number;
+  readonly endMinute: number;
+};
+
+/**
+ * The fact next to the plan (planner-tracker D-09): each bar's logged time as a thin strip in its
+ * project's color at the hours it was logged, a running timer growing up to now. `place` puts a
+ * day piece on the track (null when it lies outside it); `className` sets the strip's height and
+ * place under the bars. Read only: the popover and «Logged time…» tell the numbers.
+ */
+export function FactStrip({
+  bars,
+  place,
+  className,
+}: {
+  bars: ReadonlyArray<FactBar>;
+  place: (piece: FactPiece) => { readonly left: string; readonly width: string } | null;
+  className?: string;
+}) {
+  const now = useNow();
+  return (
+    <>
+      {bars.flatMap((bar) =>
+        factPieces(bar, now).map((piece) => {
+          const at = place(piece);
+          return at === null ? null : (
+            <span
+              key={`${bar.id}:${piece.date}:${piece.startMinute}`}
+              aria-hidden="true"
+              data-fact={bar.id}
+              className={cn('project-fact pointer-events-none absolute z-[3] min-w-0.5', className)}
+              style={{ ...projectColorStyle(bar.project.id), left: at.left, width: at.width }}
+            />
+          );
+        }),
+      )}
+    </>
   );
 }

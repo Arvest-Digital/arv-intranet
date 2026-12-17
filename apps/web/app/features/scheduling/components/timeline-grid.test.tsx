@@ -245,6 +245,42 @@ describe('project rows on the timeline (schedule-effort-allocations D-15, AC-14)
   });
 });
 
+/** The bars with `loggedPieces` (planner-tracker D-09), keeping the row's non-empty list. */
+const withLogged = <B extends object>(
+  [first, ...rest]: readonly [B, ...B[]],
+  loggedPieces: ReadonlyArray<{ date: string; startMinute: number; endMinute: number }>,
+): readonly [B, ...B[]] => [
+  { ...first, loggedPieces },
+  ...rest.map((bar) => ({ ...bar, loggedPieces })),
+];
+
+describe('logged time next to the plan (planner-tracker D-09)', () => {
+  it('draws the day’s logged time as a strip under the project row’s blocks', () => {
+    const view = fixture();
+    const withFact = {
+      ...view,
+      rows: view.rows.map((row) => ({
+        ...row,
+        projects: row.projects.map((p) =>
+          p.project.id !== ATLAS.id
+            ? p
+            : {
+                ...p,
+                allocations: withLogged(p.allocations, [
+                  { date: '2026-01-01', startMinute: 540, endMinute: 600 },
+                  { date: TIMELINE_DAY, startMinute: 540, endMinute: 600 },
+                ]),
+              },
+        ),
+      })),
+    };
+    renderAt(<TimelineGrid data={withFact} />);
+    // Only the piece on the day shown.
+    expect(subRow('Olena Kovalenko · Atlas CRM').querySelectorAll('[data-fact]')).toHaveLength(1);
+    expect(subRow('Olena Kovalenko · Cobalt billing').querySelector('[data-fact]')).toBeNull();
+  });
+});
+
 describe('leave and holidays on the timeline (AC-22)', () => {
   it('fills the working hours with leave and draws work over it with the overbooked mark', () => {
     renderAt(<TimelineGrid data={fixture()} />);
