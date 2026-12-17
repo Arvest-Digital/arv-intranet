@@ -63,7 +63,6 @@ import type { Segment } from '../domain/allocation';
 import { AllocationId } from '../domain/allocation';
 import type { AllocationWrite, Allocation as EffortAllocation } from '../domain/effort-allocation';
 import type {
-  AllocationHasLoggedTime,
   AllocationNotFound,
   AllocationRule,
   AllocationRulesBroken,
@@ -534,8 +533,7 @@ export type SchedulingError =
   | TimeEntryRulesBroken
   | TimeEntryNotFound
   | TimeEntryVersionConflict
-  | TimeOnLeave
-  | AllocationHasLoggedTime;
+  | TimeOnLeave;
 
 const SCHEDULING_ERROR_TAGS: ReadonlySet<string> = new Set<SchedulingError['_tag']>([
   'BoardWindowOutOfRange',
@@ -556,7 +554,6 @@ const SCHEDULING_ERROR_TAGS: ReadonlySet<string> = new Set<SchedulingError['_tag
   'TimeEntryNotFound',
   'TimeEntryVersionConflict',
   'TimeOnLeave',
-  'AllocationHasLoggedTime',
 ]);
 
 /** Which code a broken rule answers with, most fundamental first when several break at once. */
@@ -760,11 +757,6 @@ export const toSchedulingContractError = (error: SchedulingError) => {
       return new Invalid({
         message: 'Leave holds no work, so no time is logged on it',
         code: SchedulingErrorCodes.timeOnLeave,
-      });
-    case 'AllocationHasLoggedTime':
-      return new Conflict({
-        message: 'The allocation has logged time, so it stays; remove its logged time first',
-        code: SchedulingErrorCodes.hasLoggedTime,
       });
     case 'ProjectClosed':
       return new Conflict({

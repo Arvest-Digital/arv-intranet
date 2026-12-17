@@ -440,6 +440,13 @@ export const makeSchedulingFakes = () => {
           }
         }
       }),
+    deleteForAllocations: (allocationIds) =>
+      Effect.sync(() => {
+        const gone = new Set<string>(allocationIds);
+        for (const [id, s] of store.timeEntries) {
+          if (gone.has(s.entry.allocationId)) store.timeEntries.delete(id);
+        }
+      }),
   };
 
   const org: OrgApi['Type'] = {

@@ -163,12 +163,16 @@ describe('logged time (planner-tracker D-09)', () => {
     expect(right(await run(listTimeEntries(a.id))).loggedMinutes).toBe(30);
   });
 
-  it('keeps work with logged time: removing it is refused', async () => {
+  it('removes work with its logged time, a running timer too', async () => {
     const a = await booked();
+    const other = await booked(13 * H);
     right(await run(logTime(a.id, { start: at(9 * H), end: at(10 * H) })));
-    expect(left(await run(removeAllocation(a.id, a.version, true)))).toMatchObject({
-      _tag: 'AllocationHasLoggedTime',
-      loggedMinutes: 60,
-    });
+    right(await run(logTime(other.id, { start: at(10 * H), end: at(11 * H) })));
+    right(await run(startTimer(a.id)));
+    right(await run(removeAllocation(a.id, a.version, true)));
+    // Its 09:00–10:00 is free again: one person's logged time never overlaps.
+    right(await run(logTime(other.id, { start: at(9 * H), end: at(10 * H) })));
+    const log = right(await run(listTimeEntries(other.id)));
+    expect(log).toMatchObject({ loggedMinutes: 120, runningSince: null });
   });
 });

@@ -181,6 +181,14 @@ export const DrizzleTimeEntryRepositoryLive = Layer.effect(
               .where(eq(timeEntries.allocationId, from)),
           ),
         ).pipe(Effect.asVoid),
+      deleteForAllocations: (allocationIds) =>
+        allocationIds.length === 0
+          ? Effect.void
+          : run(
+              query((db) =>
+                db.delete(timeEntries).where(inArray(timeEntries.allocationId, [...allocationIds])),
+              ),
+            ).pipe(Effect.asVoid),
     };
   }),
 );

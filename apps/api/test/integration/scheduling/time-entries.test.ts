@@ -142,29 +142,23 @@ describe('logged time (planner-tracker D-09)', () => {
     expect(await body(TimeLog, stopped)).toMatchObject({ runningSince: null, entries: [] });
   });
 
-  it('keeps work with logged time: removing it answers 409 has_logged_time', async () => {
+  it('removes work with its logged time, a running timer too', async () => {
     const s = await setup();
     const a = await created(s);
     const logged = await send('POST', `/scheduling/allocations/${a.id}/time-entries`, s.token, {
       startsAt: at(10 * H),
       endsAt: at(11 * H),
     });
-    const [entry] = (await body(TimeLog, logged)).entries;
+    expect(logged.status, await logged.clone().text()).toBe(201);
+    const started = await send('POST', `/scheduling/allocations/${a.id}/timer/start`, s.token);
+    expect(started.status, await started.clone().text()).toBe(200);
     const removed = await send(
       'DELETE',
       `/scheduling/allocations/${a.id}?version=${a.version}&confirmPast=true`,
       s.token,
     );
-    expect(removed.status).toBe(409);
-    expect(await errorOf(removed)).toMatchObject({ code: 'scheduling.has_logged_time' });
-    // Its logged time removed first, it goes.
-    const gone = await send('DELETE', `/scheduling/time-entries/${entry!.id}?version=1`, s.token);
-    expect(gone.status, await gone.clone().text()).toBe(200);
-    const again = await send(
-      'DELETE',
-      `/scheduling/allocations/${a.id}?version=${a.version}&confirmPast=true`,
-      s.token,
-    );
-    expect(again.status, await again.clone().text()).toBe(200);
+    expect(removed.status, await removed.clone().text()).toBe(200);
+    const log = await send('GET', `/scheduling/allocations/${a.id}/time-entries`, s.token);
+    expect(log.status).toBe(404);
   });
 });

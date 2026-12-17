@@ -7,11 +7,7 @@ import {
   removeWorkAllocation,
   splitPartsOf,
 } from '../../domain/effort-allocation';
-import {
-  AllocationHasLoggedTime,
-  AllocationNotFound,
-  AllocationVersionConflict,
-} from '../../domain/errors';
+import { AllocationNotFound, AllocationVersionConflict } from '../../domain/errors';
 import { AllocationRepository, TimeEntryRepository } from '../ports';
 import {
   failuresSeenBy,
@@ -86,6 +82,8 @@ const sameParts = (
  * - Leave: the person's work is reflowed into the freed days from today on (D-07, D-08, D-11),
  *   `reflowed`. Removing leave that covered days before today → `PastChangeNeedsConfirmation`
  *   unless `confirmPast` (ADR-0003 «Drop», 2026-11-28).
+ * - Work: its logged time is deleted with it, a running timer too (owner, 2026-12-17; until
+ *   then removal was refused with `AllocationHasLoggedTime`, planner-tracker D-09).
  * - Scope `split` (D-21, AC-24): the other parts of its split go in the same save, each `removed`,
  *   the chain closing up behind each. The parts the remover may see, read under the lock, must be
  *   exactly the listed `parts` at their listed versions; a part added, gone or changed since →
@@ -133,14 +131,6 @@ export const removeAllocation = (
                   });
                 }
                 const also = seen.filter((part) => part.id !== id).map((part) => part.id);
-                // The fact outlives the plan (planner-tracker D-09): work with logged time stays.
-                const logged = yield* (yield* TimeEntryRepository).summaries([id, ...also]);
-                for (const [allocationId, summary] of logged) {
-                  return yield* new AllocationHasLoggedTime({
-                    allocationId,
-                    loggedMinutes: summary.loggedMinutes,
-                  });
-                }
                 const update = yield* removeWorkAllocation(
                   queue.work,
                   id,
@@ -149,6 +139,9 @@ export const removeAllocation = (
                   also,
                 );
                 yield* requirePastConfirmation(update, confirmPast);
+                // Its logged time goes with it (owner, 2026-12-17; was refused, D-09), a running
+                // timer too, before the rows it points at.
+                yield* (yield* TimeEntryRepository).deleteForAllocations([id, ...also]);
                 yield* storeWrites(queue, update.writes, actor);
                 return update.writes;
               })

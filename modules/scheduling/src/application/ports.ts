@@ -342,5 +342,9 @@ export class TimeEntryRepository extends Context.Tag('scheduling/TimeEntryReposi
     ) => Effect.Effect<void, TimeEntryVersionConflict | TimeEntryNotFound>;
     /** Moves every entry of `from` to `to`: a join keeps the fact on the part that stays (D-02). */
     readonly reassign: (from: AllocationId, to: AllocationId) => Effect.Effect<void>;
+    /** Deletes every entry of `allocationIds`, a running timer too: their work is removed. */
+    readonly deleteForAllocations: (
+      allocationIds: ReadonlyArray<AllocationId>,
+    ) => Effect.Effect<void>;
   }
 >() {}

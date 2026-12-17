@@ -311,12 +311,3 @@ export class TimeEntryVersionConflict extends Schema.TaggedError<TimeEntryVersio
 export class TimeOnLeave extends Schema.TaggedError<TimeOnLeave>()('TimeOnLeave', {
   allocationId: Schema.String,
 }) {}
-
-/**
- * The allocation has logged time, so it is not removed: the fact outlives the plan
- * (planner-tracker D-09). Its time entries are removed first.
- */
-export class AllocationHasLoggedTime extends Schema.TaggedError<AllocationHasLoggedTime>()(
-  'AllocationHasLoggedTime',
-  { allocationId: Schema.String, loggedMinutes: Schema.Number },
-) {}
