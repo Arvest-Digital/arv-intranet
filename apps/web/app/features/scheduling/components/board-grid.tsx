@@ -5,7 +5,6 @@ import type {
   BoardPersonRow,
   BoardRow,
   LeaveBar,
-  ProjectRef,
 } from '@arv/contracts/scheduling';
 import { CalendarXIcon, ChevronDownIcon, ClockIcon, PlaneIcon } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
@@ -73,6 +72,54 @@ export const groupNameClass = cn(
 export const groupCellClass =
   'h-9 border-b border-l border-b-border border-l-border/60 bg-muted/50 px-2 text-xs whitespace-nowrap text-muted-foreground';
 
+/**
+ * One person's rows as one group (the summary, then a row per project, then leave): no divider
+ * between them, one under the group, so the project rows read as the person's (Float's look).
+ */
+export const personGroupClass = '[&>tr:not(:last-child)>*]:border-b-transparent';
+
+/**
+ * A row's label under a person: the name right-aligned against the timeline, with a bar in the
+ * project's colour at its right edge (leave: the time-off grey).
+ */
+export function SubRowLabel({
+  projectId,
+  className,
+  children,
+}: {
+  /** The project whose colour the bar takes; none for the leave row. */
+  projectId: string | null;
+  /** Its padding where the row's bars sit inset (the day timeline). */
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      className={cn(
+        'flex min-h-8 min-w-0 items-stretch justify-end gap-2 py-0.5 pr-2 pl-10',
+        className,
+      )}
+    >
+      <span
+        className={cn(
+          'flex min-w-0 items-center justify-end gap-1.5 truncate text-right',
+          projectId === null && 'text-muted-foreground',
+        )}
+      >
+        {children}
+      </span>
+      <span
+        aria-hidden="true"
+        className={cn(
+          'w-1 shrink-0 rounded-full',
+          projectId === null ? 'bg-time-off' : 'project-edge',
+        )}
+        style={projectId === null ? undefined : projectColorStyle(projectId)}
+      />
+    </div>
+  );
+}
+
 /** Up to two initials: «Olena Kovalenko» → «OK». */
 export const initials = (name: string) =>
   name
@@ -123,32 +170,87 @@ export function PersonName({
   row,
   board,
   lead,
+  detail,
+  showTeam = false,
+  fold,
 }: {
   row: Pick<BoardRow, 'employee' | 'employmentEnd'>;
   board: Pick<Board, 'to'>;
   lead?: React.ReactNode;
+  /**
+   * Folds the person's project rows away: the whole name block is then the button, with a chevron
+   * at its right edge (2026-12-17, after Float). Absent: a plain name block.
+   */
+  fold?: PersonFold | null;
+  /**
+   * The team under the name: only where rows are not grouped by team (the by-project views). The
+   * people views group by team already.
+   */
+  showTeam?: boolean;
+  /** Shown after the team on its line, such as the day's working hours. */
+  detail?: React.ReactNode;
 }) {
   const end = endsWithin(row, board);
   const name = row.employee.fullName;
-  return (
-    <div className={nameInnerClass}>
-      {lead ?? <span className="w-6 shrink-0" />}
+  const content = (
+    <>
+      {lead}
       <Avatar name={name} />
-      <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-1.5">
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-center gap-1.5">
           <span className="truncate font-medium">{name}</span>
           {end ? (
             <TypeChip title={`Employment ends ${end}`}>
               Ends <span className="num">{dayMonth(end)}</span>
             </TypeChip>
           ) : null}
-        </div>
-        <div className="truncate text-xs text-muted-foreground">
-          {row.employee.team?.name ?? 'No team'}
-        </div>
-      </div>
-    </div>
+        </span>
+        {showTeam || detail ? (
+          <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+            {showTeam ? (
+              <span className="truncate">{row.employee.team?.name ?? 'No team'}</span>
+            ) : null}
+            {showTeam && detail ? <span aria-hidden="true">·</span> : null}
+            {detail}
+          </span>
+        ) : null}
+      </span>
+    </>
   );
+  if (!fold) return <div className={nameInnerClass}>{content}</div>;
+  return (
+    <button
+      type="button"
+      aria-expanded={fold.open}
+      title={fold.open ? 'Hide their projects' : 'Show their projects'}
+      onClick={fold.onToggle}
+      className={cn(
+        nameInnerClass,
+        'w-full cursor-pointer text-left outline-none transition-colors duration-150 ease-out hover:bg-accent/60 focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset',
+      )}
+    >
+      {content}
+      <ChevronDownIcon
+        aria-hidden="true"
+        className={cn(
+          'size-4 shrink-0 text-muted-foreground transition-transform duration-150 ease-out',
+          !fold.open && '-rotate-90',
+        )}
+      />
+    </button>
+  );
+}
+
+/**
+ * A person's rows fold under their name (2026-12-17, after Float): open by default; folded, only
+ * the summary row shows. `fold` goes to `PersonName`; null when they have no rows to fold.
+ */
+export type PersonFold = { readonly open: boolean; readonly onToggle: () => void };
+
+export function usePersonFold(rows: number) {
+  const [open, setOpen] = useState(true);
+  const fold: PersonFold | null = rows === 0 ? null : { open, onToggle: () => setOpen(!open) };
+  return { open, fold };
 }
 
 /**
@@ -441,17 +543,6 @@ export function LeaveBlock({
   );
 }
 
-/** A project's colour square. */
-function ProjectSwatch({ project }: { project: ProjectRef }) {
-  return (
-    <span
-      aria-hidden="true"
-      className="project-block size-3 shrink-0 rounded-[2px]"
-      style={projectColorStyle(project.id)}
-    />
-  );
-}
-
 export type Placed<T> = { readonly item: T; readonly place: DayPlace };
 
 export const isPlaced = <T,>(p: {
@@ -512,7 +603,7 @@ export function BarRows<T>({
           ) : null}
           <TableCell
             colSpan={weeks.length}
-            className="relative h-8 border-b border-b-border/40 p-0 whitespace-normal"
+            className="relative h-9 border-b border-b-border/40 p-0 whitespace-normal"
           >
             <span aria-hidden="true" className="pointer-events-none absolute inset-0 flex">
               {weeks.map((week) => (
@@ -525,12 +616,12 @@ export function BarRows<T>({
                 />
               ))}
             </span>
-            <div className="relative h-8">
+            <div className="relative h-9">
               {lane.map(({ item, place }) => (
                 <div
                   key={itemKey(item)}
                   data-place={`${place.start}+${place.span}`}
-                  className="absolute inset-y-1 px-0.5"
+                  className="absolute inset-y-0.5 px-0.5"
                   style={{
                     left: `${(place.start / days.length) * 100}%`,
                     width: `${(place.span / days.length) * 100}%`,
@@ -542,7 +633,7 @@ export function BarRows<T>({
               {l === 0 && outlines ? (
                 <StepOutlines
                   {...outlines}
-                  className="inset-y-1"
+                  className="inset-y-0.5"
                   place={(span) => {
                     const p = placeDays(days, span.startsAt.date, lastWorkDay(span));
                     return p
@@ -580,11 +671,12 @@ export function PersonRows({
   const name = row.employee.fullName;
   const days = windowDays(board.weeks);
   const leave = row.leave.map((l) => ({ item: l, place: leavePlace(days, l) })).filter(isPlaced);
+  const fold = usePersonFold(row.projects.length + (leave.length > 0 ? 1 : 0));
   return (
-    <>
+    <TableBody data-person={row.employee.id} className={personGroupClass}>
       <TableRow className={rowClass}>
         <TableHead scope="row" className={cn(nameCellClass, 'font-normal')}>
-          <PersonName row={row} board={board} />
+          <PersonName row={row} board={board} fold={fold.fold} />
         </TableHead>
         {board.weeks.map((week, i) => {
           const cell = row.cells[i];
@@ -621,49 +713,52 @@ export function PersonRows({
           );
         })}
       </TableRow>
-      {row.projects.map((projectRow) => (
-        <BarRows
-          key={projectRow.project.id}
-          label={`${name} · ${projectRow.project.name}`}
-          header={
-            <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-10">
-              <ProjectSwatch project={projectRow.project} />
-              <span className="truncate">{projectRow.project.name}</span>
-            </div>
-          }
-          placed={projectRow.allocations
-            .map((bar) => ({ item: bar, place: workPlace(days, bar) }))
-            .filter(isPlaced)}
-          weeks={board.weeks}
-          days={days}
-          currentMonday={currentMonday}
-          itemKey={(bar) => bar.id}
-          renderBar={(bar, place) => (
-            <WorkBar bar={bar} row={row} days={days} place={place} to={board.to} />
+      {fold.open ? (
+        <>
+          {row.projects.map((projectRow) => (
+            <BarRows
+              key={projectRow.project.id}
+              label={`${name} · ${projectRow.project.name}`}
+              header={
+                <SubRowLabel projectId={projectRow.project.id}>
+                  {projectRow.project.name}
+                </SubRowLabel>
+              }
+              placed={projectRow.allocations
+                .map((bar) => ({ item: bar, place: workPlace(days, bar) }))
+                .filter(isPlaced)}
+              weeks={board.weeks}
+              days={days}
+              currentMonday={currentMonday}
+              itemKey={(bar) => bar.id}
+              renderBar={(bar, place) => (
+                <WorkBar bar={bar} row={row} days={days} place={place} to={board.to} />
+              )}
+              outlines={{ employeeId: row.employee.id, projectId: projectRow.project.id }}
+            />
+          ))}
+          {leave.length === 0 ? null : (
+            <BarRows
+              label={`${name} · Leave`}
+              header={
+                <SubRowLabel projectId={null}>
+                  <PlaneIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                  Leave
+                </SubRowLabel>
+              }
+              placed={leave}
+              weeks={board.weeks}
+              days={days}
+              currentMonday={currentMonday}
+              itemKey={(l) => l.id}
+              renderBar={(l, place) => (
+                <LeaveBlock leave={l} row={row} days={days} place={place} to={board.to} />
+              )}
+            />
           )}
-          outlines={{ employeeId: row.employee.id, projectId: projectRow.project.id }}
-        />
-      ))}
-      {leave.length === 0 ? null : (
-        <BarRows
-          label={`${name} · Leave`}
-          header={
-            <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-10 text-muted-foreground">
-              <PlaneIcon aria-hidden="true" className="size-3.5 shrink-0" />
-              <span>Leave</span>
-            </div>
-          }
-          placed={leave}
-          weeks={board.weeks}
-          days={days}
-          currentMonday={currentMonday}
-          itemKey={(l) => l.id}
-          renderBar={(l, place) => (
-            <LeaveBlock leave={l} row={row} days={days} place={place} to={board.to} />
-          )}
-        />
-      )}
-    </>
+        </>
+      ) : null}
+    </TableBody>
   );
 }
 
@@ -678,30 +773,32 @@ function TeamRows({
 }) {
   const [open, setOpen] = useState(true);
   return (
-    <TableBody className="[&_tr:last-child]:border-b-0">
-      <TableRow className={rowClass}>
-        <TableHead scope="rowgroup" className={cn(groupNameClass, 'font-normal')}>
-          <div className="flex h-9 min-w-0 items-center gap-2 pr-3 pl-2">
-            <ExpandToggle
-              open={open}
-              label={`team ${group.name}`}
-              onToggle={() => setOpen(!open)}
-            />
-            <span className="truncate font-semibold">{group.name}</span>
-            <span className="shrink-0 text-muted-foreground">
-              {group.rows.length} {group.rows.length === 1 ? 'person' : 'people'}
-            </span>
-          </div>
-        </TableHead>
-        {group.totals.map((total, i) => (
-          <TableCell key={board.weeks[i]} title={total.title} className={groupCellClass}>
-            <span className="flex items-center gap-1.5">
-              <span className="num">{total.figure}</span>
-              {total.over > 0 ? <OverCount over={total.over} /> : null}
-            </span>
-          </TableCell>
-        ))}
-      </TableRow>
+    <>
+      <TableBody>
+        <TableRow className={rowClass}>
+          <TableHead scope="rowgroup" className={cn(groupNameClass, 'font-normal')}>
+            <div className="flex h-9 min-w-0 items-center gap-2 pr-3 pl-2">
+              <ExpandToggle
+                open={open}
+                label={`team ${group.name}`}
+                onToggle={() => setOpen(!open)}
+              />
+              <span className="truncate font-semibold">{group.name}</span>
+              <span className="shrink-0 text-muted-foreground">
+                {group.rows.length} {group.rows.length === 1 ? 'person' : 'people'}
+              </span>
+            </div>
+          </TableHead>
+          {group.totals.map((total, i) => (
+            <TableCell key={board.weeks[i]} title={total.title} className={groupCellClass}>
+              <span className="flex items-center gap-1.5">
+                <span className="num">{total.figure}</span>
+                {total.over > 0 ? <OverCount over={total.over} /> : null}
+              </span>
+            </TableCell>
+          ))}
+        </TableRow>
+      </TableBody>
       {open
         ? group.rows.map((row) => (
             <PersonRows
@@ -712,7 +809,7 @@ function TeamRows({
             />
           ))
         : null}
-    </TableBody>
+    </>
   );
 }
 

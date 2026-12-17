@@ -80,6 +80,11 @@ describe('timeline grid (AC-21)', () => {
       'Free 13:00–14:00',
       'Free 16:00–17:00',
     ]);
+    // No fill and no shading over the window for now (2026-12-17): the «Free» marks show it.
+    const summary = olena.querySelector('tr') as HTMLElement;
+    expect(
+      summary.querySelector('[data-track] [data-window-load], [data-track] [data-plaque]'),
+    ).toBeNull();
     expect(within(olena).getByText('6/8')).toBeTruthy();
     expect(within(olena).getByText('Partly booked')).toBeTruthy();
   });
@@ -197,8 +202,8 @@ describe('timeline grid (AC-21)', () => {
 
   it('lets the axis shrink to the space left, down to 48px an hour', () => {
     renderAt(<TimelineGrid data={fixture()} />);
-    // 24 hours: the table scrolls below 24 × 48px of axis, plus the 96px day figure.
-    expect(screen.getByRole('table').style.minWidth).toBe('calc(var(--namew) + 1248px)');
+    // 24 hours: the table scrolls below 24 × 48px of axis, plus the 146px day figure.
+    expect(screen.getByRole('table').style.minWidth).toBe('calc(var(--namew) + 1298px)');
   });
 
   it('keeps the whole day when nothing is booked', () => {
@@ -281,6 +286,19 @@ describe('logged time next to the plan (planner-tracker D-09)', () => {
   });
 });
 
+describe('folding a person’s rows on the timeline (2026-12-17)', () => {
+  it('hides the project rows under the name, keeping the summary row', async () => {
+    renderAt(<TimelineGrid data={fixture()} />);
+    const user = userEvent.setup();
+    const olena = rowOf('Olena Kovalenko');
+    expect(within(olena).getAllByRole('row')).toHaveLength(3);
+    await user.click(
+      within(olena).getByRole('button', { name: /^Olena Kovalenko/, expanded: true }),
+    );
+    expect(within(rowOf('Olena Kovalenko')).getAllByRole('row')).toHaveLength(1);
+  });
+});
+
 describe('leave and holidays on the timeline (AC-22)', () => {
   it('fills the working hours with leave and draws work over it with the overbooked mark', () => {
     renderAt(<TimelineGrid data={fixture()} />);
@@ -295,7 +313,7 @@ describe('leave and holidays on the timeline (AC-22)', () => {
     expect(marksIn(work, 'overbooked')).toHaveLength(1);
     // Work on leave is never an overlap.
     expect(marksIn(taras, 'booked-twice')).toEqual([]);
-    expect(within(taras).getByText('Away · 2h')).toBeTruthy();
+    expect(within(taras).getAllByText(/^Away · 2h/).length).toBeGreaterThan(0);
   });
 
   it('labels leave «away» for a viewer who may not see its type (AC-29)', () => {
@@ -563,6 +581,11 @@ describe('dragging on the timeline at 15 minutes (AC-09, AC-10; ADR-0003)', () =
     pointer('move', bar, xAt(14, 10));
     pointer('move', bar, xAt(14, 15));
     await screen.findByRole('region', { name: 'Change preview' });
+    // The frame and the shadow hug the 36 px face, not the 48 px button.
+    for (const lifted of bar.querySelectorAll<HTMLElement>('.shadow-md, .border-dashed')) {
+      expect([lifted.style.top, lifted.style.bottom]).toEqual(['6px', '6px']);
+    }
+    expect(bar.querySelector('.shadow-md')).not.toBeNull();
     pointer('up', bar, xAt(14, 15));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({

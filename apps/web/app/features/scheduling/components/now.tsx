@@ -100,7 +100,7 @@ export function FactStrip({
               key={`${bar.id}:${piece.date}:${piece.startMinute}`}
               aria-hidden="true"
               data-fact={bar.id}
-              className={cn('project-fact pointer-events-none absolute z-[3] min-w-0.5', className)}
+              className={cn('project-edge pointer-events-none absolute z-[3] min-w-0.5', className)}
               style={{ ...projectColorStyle(bar.project.id), left: at.left, width: at.width }}
             />
           );

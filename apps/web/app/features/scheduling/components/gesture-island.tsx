@@ -429,6 +429,7 @@ export type GestureRun = BarRun & {
 export function GestureBar({
   target,
   scale,
+  faceInset = 0,
   children,
 }: {
   target: GestureTarget;
@@ -437,6 +438,11 @@ export function GestureBar({
    * working hours, T17); its step and window must be the grid's. Defaults to the grid's scale.
    */
   scale?: TimeScale;
+  /**
+   * Px between the bar's button and its coloured face, top and bottom (the day timeline's 36 px
+   * face in a 48 px button): the drag frame, shadow and end handle follow the face. Default 0.
+   */
+  faceInset?: number;
   children: (keys: GestureKeyProps) => React.ReactNode;
 }) {
   const controls = useGestureControls();
@@ -444,7 +450,7 @@ export function GestureBar({
   // Where leave stays as it is (own-schedule-editing AC-08), a leave bar is a plain bar.
   if (!controls || (target.leave && editing?.leaveStatic)) return <>{children({})}</>;
   return (
-    <GestureBarIsland controls={controls} target={target} rowScale={scale}>
+    <GestureBarIsland controls={controls} target={target} rowScale={scale} faceInset={faceInset}>
       {children}
     </GestureBarIsland>
   );
@@ -454,14 +460,18 @@ function GestureBarIsland({
   controls,
   target,
   rowScale,
+  faceInset,
   children,
 }: {
   controls: GestureControls;
   target: GestureTarget;
   rowScale?: TimeScale | undefined;
+  faceInset: number;
   children: (keys: GestureKeyProps) => React.ReactNode;
 }) {
   const hydrated = useHydrated();
+  // Frame, shadow and handles at the face (none set where the face fills the bar).
+  const faceBox = faceInset > 0 ? { top: faceInset, bottom: faceInset } : undefined;
   const scale = rowScale ?? controls.scale;
   const draggable = target.draggable !== false;
   const state = useGestureStateOf(controls, target.allocationId);
@@ -781,18 +791,27 @@ function GestureBarIsland({
         <span
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 rounded-sm border border-dashed border-ring"
+          style={faceBox}
         />
       ) : null}
       <div
         style={style}
         className={cn(
           'relative',
-          dragged && 'z-[2] rounded-sm shadow-md',
+          dragged && 'z-[2]',
           (refused || removed || shift || partial) && 'opacity-50',
           'transition-[transform,width] duration-100 ease-out motion-reduce:transition-none',
         )}
       >
         {children(keys)}
+        {dragged ? (
+          // The lifted bar's shadow, around its face.
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 -z-[1] rounded-sm shadow-md"
+            style={faceBox}
+          />
+        ) : null}
         {!draggable ? null : runs.length > 0 ? (
           // A handle at the end of every run that shows (planner-tracker D-11).
           ends.map((run) => (
@@ -803,7 +822,10 @@ function GestureBarIsland({
               data-run={run.days[0]}
               title="Drag to change the end of this day"
               className="absolute inset-y-0 z-[1] w-1.5 cursor-ew-resize touch-none rounded-r-sm hover:bg-ring/40"
-              style={{ left: `calc(${((run.endAt ?? 1) * 100).toFixed(3)}% - 0.375rem)` }}
+              style={{
+                left: `calc(${((run.endAt ?? 1) * 100).toFixed(3)}% - 0.375rem)`,
+                ...faceBox,
+              }}
             />
           ))
         ) : target.endInWindow ? (
@@ -812,6 +834,7 @@ function GestureBarIsland({
             data-gesture-handle="end"
             title="Drag to change the end"
             className="absolute inset-y-0 right-0 z-[1] w-1.5 cursor-ew-resize touch-none rounded-r-sm hover:bg-ring/40"
+            style={faceBox}
           />
         ) : null}
       </div>

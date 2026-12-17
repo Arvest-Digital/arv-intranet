@@ -1,6 +1,5 @@
 import type {
   AllocationBar,
-  ProjectRef,
   TimelineByPerson,
   TimelinePersonRow,
   TimeSpan,
@@ -19,7 +18,6 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import { dayCellView } from '../day-view';
@@ -43,13 +41,29 @@ import {
   timeSpanText,
 } from '../timeline';
 import { cellTone } from './board-cell';
-import { nameCellClass, PersonName, rowClass, weekCellClass } from './board-grid';
+import {
+  nameCellClass,
+  type PersonFold,
+  PersonName,
+  personGroupClass,
+  rowClass,
+  SubRowLabel,
+  usePersonFold,
+  weekCellClass,
+} from './board-grid';
 import { DayCellContent } from './day-cell';
 import { useIsPhone } from './day-selection';
 import { GestureScope } from './gesture-island';
 import { FactStrip, NowLine, useNow } from './now';
 import { StepOutlines } from './step-outlines';
-import { type BarScales, LANE, LANE_GAP, TimelineBlockView } from './timeline-block';
+import {
+  type BarScales,
+  FACE,
+  FACE_INSET,
+  LANE,
+  LANE_GAP,
+  TimelineBlockView,
+} from './timeline-block';
 
 /** What the timeline marks, each with a text label and an icon, never colour alone (sad §8). */
 export type TimelineMark =
@@ -104,7 +118,7 @@ export function MarkIcon({ mark, className }: { mark: TimelineMark; className?: 
  */
 const MIN_HOUR_WIDTH = 48;
 /** The day-figure column at the row end, sticky on the right from `sm` up like the name column. */
-const FIGURE_WIDTH = 96;
+const FIGURE_WIDTH = 146;
 
 const placeOf = (span: TimeSpan, axis: TimelineAxis) => placeIn(span, axis);
 
@@ -385,7 +399,7 @@ function Track({
         <span
           aria-hidden="true"
           data-hover-cell
-          className="pointer-events-none absolute inset-y-0 bg-ring/5"
+          className="pointer-events-none absolute inset-y-0 z-[1] bg-ring/5"
           style={placeOf(hovered, axis)}
         >
           <PlusIcon className="absolute top-1 right-1 size-3.5 text-muted-foreground" />
@@ -410,17 +424,6 @@ function Track({
 
 /** The day-figure cell at the row end, opaque and sticky on the right from `sm` up. */
 const figureClass = cn(weekCellClass, 'bg-background align-top sm:sticky sm:right-0 sm:z-[5]');
-
-/** A project's colour square. */
-function ProjectSwatch({ project }: { project: ProjectRef }) {
-  return (
-    <span
-      aria-hidden="true"
-      className="project-block size-3 shrink-0 rounded-[2px]"
-      style={projectColorStyle(project.id)}
-    />
-  );
-}
 
 /**
  * One row under a person (D-15): its header and a track with its blocks, stacked in lanes where
@@ -464,7 +467,11 @@ function BlockRow({
       >
         {header}
       </TableHead>
-      <TableCell className={cn(weekCellClass, 'isolate p-0 align-top')}>
+      <TableCell
+        className={cn(weekCellClass, 'isolate p-0 align-top')}
+        // The hour lines run the cell's full height, so they meet the next row's.
+        style={gridLines(axis, false)}
+      >
         <Track axis={axis} date={date} height={laneHeight(laneCount)} select={select}>
           {blocks.map((block, i) => (
             <TimelineBlockView
@@ -482,7 +489,7 @@ function BlockRow({
             <StepOutlines
               employeeId={row.employee.id}
               projectId={projectId}
-              className="top-1 z-[6] h-7"
+              className="top-1.5 z-[6] h-9"
               place={(span) => {
                 const part = spanOnDay(span, date, row.workingHours);
                 return part ? placeOf(part, axis) : null;
@@ -490,10 +497,10 @@ function BlockRow({
             />
           ) : null}
           {facts ? (
-            // Under the first lane's blocks (LANE_GAP + LANE = 32 px): the logged time that day.
+            // Under the first lane's blocks (36 px from 6 px): the logged time that day, 42–46 px.
             <FactStrip
               bars={facts}
-              className="top-8 h-1"
+              className="top-[42px] h-1"
               place={(piece) =>
                 piece.date === date
                   ? placeOf({ startMinute: piece.startMinute, endMinute: piece.endMinute }, axis)
@@ -507,6 +514,9 @@ function BlockRow({
     </TableRow>
   );
 }
+
+/** A row label level with the first lane's blocks: 36 px, 6 px from the top (FACE, FACE_INSET). */
+const faceAligned = 'min-h-12 py-1.5';
 
 function TimelinePerson({
   row,
@@ -524,6 +534,7 @@ function TimelinePerson({
   onSelect: ((selection: TimeSelection) => void) | undefined;
 }) {
   const name = row.employee.fullName;
+  const fold = usePersonFold(day.projects.length + (day.leave.length > 0 ? 1 : 0));
   const selectIn = (projectId: string | null) =>
     onSelect
       ? (range: TimeSpan) =>
@@ -535,47 +546,57 @@ function TimelinePerson({
           })
       : null;
   return (
-    <TableBody data-person={row.employee.id} className="[&_tr:last-child]:border-b-0">
-      <TimelineSummaryRow row={row} day={day} date={date} axis={axis} select={selectIn(null)} />
-      {day.projects.map(({ project, blocks }) => (
-        <BlockRow
-          key={project.id}
-          label={`${name} · ${project.name}`}
-          header={
-            <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-10">
-              <ProjectSwatch project={project} />
-              <span className="truncate">{project.name}</span>
-            </div>
-          }
-          blocks={blocks}
-          row={row}
-          day={day}
-          date={date}
-          axis={axis}
-          scales={scales}
-          select={selectIn(project.id)}
-          projectId={project.id}
-          facts={row.projects.find((p) => p.project.id === project.id)?.allocations}
-        />
-      ))}
-      {day.leave.length === 0 ? null : (
-        <BlockRow
-          label={`${name} · Leave`}
-          header={
-            <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-10 text-muted-foreground">
-              <PlaneIcon aria-hidden="true" className="size-3.5 shrink-0" />
-              <span>Leave</span>
-            </div>
-          }
-          blocks={day.leave}
-          row={row}
-          day={day}
-          date={date}
-          axis={axis}
-          scales={scales}
-          select={null}
-        />
-      )}
+    <TableBody data-person={row.employee.id} className={personGroupClass}>
+      <TimelineSummaryRow
+        row={row}
+        day={day}
+        date={date}
+        axis={axis}
+        select={selectIn(null)}
+        fold={fold.fold}
+      />
+      {fold.open ? (
+        <>
+          {day.projects.map(({ project, blocks }) => (
+            <BlockRow
+              key={project.id}
+              label={`${name} · ${project.name}`}
+              header={
+                <SubRowLabel projectId={project.id} className={faceAligned}>
+                  {project.name}
+                </SubRowLabel>
+              }
+              blocks={blocks}
+              row={row}
+              day={day}
+              date={date}
+              axis={axis}
+              scales={scales}
+              select={selectIn(project.id)}
+              projectId={project.id}
+              facts={row.projects.find((p) => p.project.id === project.id)?.allocations}
+            />
+          ))}
+          {day.leave.length === 0 ? null : (
+            <BlockRow
+              label={`${name} · Leave`}
+              header={
+                <SubRowLabel projectId={null} className={faceAligned}>
+                  <PlaneIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                  Leave
+                </SubRowLabel>
+              }
+              blocks={day.leave}
+              row={row}
+              day={day}
+              date={date}
+              axis={axis}
+              scales={scales}
+              select={null}
+            />
+          )}
+        </>
+      ) : null}
     </TableBody>
   );
 }
@@ -590,12 +611,15 @@ function TimelineSummaryRow({
   date,
   axis,
   select,
+  fold,
 }: {
   row: TimelinePersonRow;
   day: TimelineDay;
   date: string;
   axis: TimelineAxis;
   select: ((range: TimeSpan) => void) | null;
+  /** Folds the person's project rows away. */
+  fold: PersonFold | null;
 }) {
   const view = dayCellView(row.day);
   // No working hours: a holiday, a day off, after a hidden employment end (AC-22, AC-29), or an
@@ -609,30 +633,32 @@ function TimelineSummaryRow({
   return (
     <TableRow className={rowClass}>
       <TableHead scope="row" className={cn(nameCellClass, 'align-top font-normal')}>
-        <PersonName row={row} board={{ to: date }} />
-        {row.workingHours ? (
-          <div className="-mt-1 pr-3 pb-1.5 pl-16 text-xs">
-            <span
-              data-mark="working-hours"
-              className="inline-flex items-center gap-1 whitespace-nowrap"
-            >
-              <MarkIcon mark="working-hours" className="size-3 text-muted-foreground" />
-              <span className="sr-only">Working hours</span>
-              <span className="num">{timeSpanText(row.workingHours)}</span>
-            </span>
-          </div>
-        ) : dayMark ? (
-          // No working hours that day: the day's state where they would be, not over the track.
-          <div className="-mt-1 pr-3 pb-1.5 pl-16 text-xs">
-            <span
-              data-mark={dayMark}
-              className="inline-flex items-center gap-1 whitespace-nowrap text-muted-foreground"
-            >
-              <MarkIcon mark={dayMark} className="size-3" />
-              {TIMELINE_MARK_LABEL[dayMark]}
-            </span>
-          </div>
-        ) : null}
+        <PersonName
+          row={row}
+          board={{ to: date }}
+          fold={fold}
+          detail={
+            row.workingHours ? (
+              <span
+                data-mark="working-hours"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-foreground"
+              >
+                <MarkIcon mark="working-hours" className="size-3 text-muted-foreground" />
+                <span className="sr-only">Working hours</span>
+                <span className="num">{timeSpanText(row.workingHours)}</span>
+              </span>
+            ) : dayMark ? (
+              // No working hours that day: the day's state where they would be.
+              <span
+                data-mark={dayMark}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap"
+              >
+                <MarkIcon mark={dayMark} className="size-3" />
+                {TIMELINE_MARK_LABEL[dayMark]}
+              </span>
+            ) : null
+          }
+        />
       </TableHead>
       <TableCell
         className={cn(
@@ -643,15 +669,10 @@ function TimelineSummaryRow({
           dayMark === 'incomplete-record' &&
             'bg-[repeating-linear-gradient(135deg,var(--border)_0_1px,transparent_1px_6px)]',
         )}
+        // The hour lines run the cell's full height (the hatch of an unknown capacity has its own).
+        style={dayMark === 'incomplete-record' ? undefined : gridLines(axis, false)}
       >
         <Track axis={axis} date={date} height={laneHeight(1)} select={select}>
-          {row.workingHours ? (
-            <span
-              aria-hidden="true"
-              className="absolute inset-y-0 border-x border-border bg-muted/60"
-              style={placeOf(row.workingHours, axis)}
-            />
-          ) : null}
           {row.freeTime.map((free) => {
             const time = timeSpanText(free);
             return (
@@ -660,7 +681,8 @@ function TimelineSummaryRow({
                 data-mark="free"
                 title={`Free ${time}`}
                 className="absolute z-[1] flex min-w-0 items-center gap-1 overflow-hidden rounded-sm border border-dashed border-border px-1.5 text-xs text-muted-foreground"
-                style={{ ...placeOf(free, axis), top: LANE_GAP, height: LANE }}
+                // Level with the blocks' 36 px faces.
+                style={{ ...placeOf(free, axis), top: LANE_GAP + FACE_INSET, height: FACE }}
               >
                 <MarkIcon mark="free" className="size-3" />
                 <span className="truncate">Free</span>
@@ -743,8 +765,8 @@ export const nothingOn = (data: TimelineByPerson) =>
 /** What each mark on the timeline means (sad §8: text and icon, never colour alone). */
 /**
  * Marks the legend leaves out: «Booked twice», since saves no longer produce overlaps (the queue,
- * D-04; owner ruling 2026-12-04, as on the days legend). A stray overlap in old data still carries
- * its own text.
+ * D-04; owner ruling 2026-12-04, as on the days legend; a stray overlap in old data still carries
+ * its own text).
  */
 const UNLISTED: ReadonlySet<TimelineMark> = new Set(['booked-twice']);
 

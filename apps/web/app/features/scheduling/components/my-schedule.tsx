@@ -35,7 +35,9 @@ import {
   nameCellClass,
   PersonName,
   PersonRows,
+  personGroupClass,
   rowClass,
+  SubRowLabel,
   weekCellClass,
   weekWhen,
 } from './board-grid';
@@ -213,13 +215,13 @@ function BarRows<T>({
             piece.kind === 'gap' ? (
               <TableCell
                 key={columnKey(piece.index)}
-                className={cn(gapClassName(piece.index), 'h-8 border-b-border/40')}
+                className={cn(gapClassName(piece.index), 'h-9 border-b-border/40')}
               />
             ) : (
               <TableCell
                 key={itemKey(piece.placed.item)}
                 colSpan={piece.placed.span}
-                className={cn(weekCellClass, 'h-8 border-b-border/40 px-0.5 py-1')}
+                className={cn(weekCellClass, 'h-9 border-b-border/40 px-0.5 py-0.5')}
               >
                 {renderBar(piece.placed.item)}
               </TableCell>
@@ -249,21 +251,16 @@ function Swatch({ project }: { project: ProjectRef | null }) {
 
 /** A project row's header: the project and its type. */
 function ProjectHeader({ project }: { project: ProjectRef }) {
-  return (
-    <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-2">
-      <Swatch project={project} />
-      <span className="truncate">{project.name}</span>
-    </div>
-  );
+  return <SubRowLabel projectId={project.id}>{project.name}</SubRowLabel>;
 }
 
 /** The leave row's header. */
 function LeaveHeader() {
   return (
-    <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-2 text-muted-foreground">
+    <SubRowLabel projectId={null}>
       <PlaneIcon aria-hidden="true" className="size-3.5 shrink-0" />
-      <span>Leave</span>
-    </div>
+      Leave
+    </SubRowLabel>
   );
 }
 
@@ -398,7 +395,7 @@ export function MyWeekStrip({
             })}
           </TableRow>
         </TableHeader>
-        <TableBody>
+        <TableBody className={personGroupClass}>
           <TableRow className={rowClass}>
             <TableHead scope="row" className={cn(nameCellClass, 'font-normal')}>
               <PersonName
@@ -504,16 +501,9 @@ function MyWeekBoard({
         title="Weeks"
         count={schedule.weeks.length}
       >
-        <TableBody className="[&_tr:last-child]:border-b-0">
-          {board.rows.map((row) => (
-            <PersonRows
-              key={row.employee.id}
-              row={row}
-              board={board}
-              currentMonday={currentMonday}
-            />
-          ))}
-        </TableBody>
+        {board.rows.map((row) => (
+          <PersonRows key={row.employee.id} row={row} board={board} currentMonday={currentMonday} />
+        ))}
       </BoardTable>
     </section>
   );
@@ -804,7 +794,7 @@ export function MyDayGrid({ view, today }: { view: MyDayViewByPerson; today: str
       count={days.length}
       dayHref={myTimelineHref}
     >
-      <TableBody className="[&_tr:last-child]:border-b-0">
+      <TableBody className={personGroupClass}>
         <MyDaySummaryRow row={row} view={view} today={today} />
         {row.projects.map((project) => (
           <BarRows
@@ -857,9 +847,7 @@ function MyDayBoard({ view, today }: { view: MyDayViewByPerson; today: string })
       count={view.days.length}
       dayHref={myTimelineHref}
     >
-      <TableBody className="[&_tr:last-child]:border-b-0">
-        <DayPersonRows row={view.row} data={view} today={today} />
-      </TableBody>
+      <DayPersonRows row={view.row} data={view} today={today} />
     </DayTable>
   );
 }

@@ -8,7 +8,6 @@ import type {
 import { ClockIcon, PlaneIcon } from 'lucide-react';
 import { createContext, type ReactNode, useContext, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import {
@@ -46,7 +45,10 @@ import {
   groupNameClass,
   nameCellClass,
   PersonName,
+  personGroupClass,
   rowClass,
+  SubRowLabel,
+  usePersonFold,
   weekCellClass,
 } from './board-grid';
 import { DayLeaveBar, DayWorkBar } from './day-bar';
@@ -290,13 +292,13 @@ function DayBarRows<T>({
     now !== null && days.includes(now.date) ? (
       <NowLine left={`${(dayPosition(days, dayScale)(now) / days.length) * 100}%`} />
     ) : null;
-  const outlined = outlines ? <StepOutlines {...outlines} className="top-1 h-6" /> : null;
+  const outlined = outlines ? <StepOutlines {...outlines} className="top-0.5 h-8" /> : null;
   const position = dayPosition(days, dayScale);
-  // Under the bars (top-1 h-6 ends at 28 px): the logged time, at the hours it was logged.
+  // At the bars' foot (32–36 px, over their last 2 px): the logged time, at the hours it was logged.
   const factStrip = facts ? (
     <FactStrip
       bars={facts}
-      className="top-7 h-1"
+      className="top-8 h-1"
       place={(piece) => {
         const at = hourPlace(position, {
           startsAt: { date: piece.date, minute: piece.startMinute },
@@ -318,7 +320,7 @@ function DayBarRows<T>({
         data-place={`${place.start.toFixed(3)}+${place.span.toFixed(3)}`}
         // At least 8px: a short bar (an hour at night on the one day scale) stays a visible
         // stripe, not swallowed by its padding.
-        className="pointer-events-auto absolute top-1 h-6 min-w-2 px-0.5"
+        className="pointer-events-auto absolute top-0.5 h-8 min-w-2 px-0.5"
         style={{
           left: `${(place.start / days.length) * 100}%`,
           width: `${(place.span / days.length) * 100}%`,
@@ -354,7 +356,7 @@ function DayBarRows<T>({
                   'relative border-b border-l border-b-border/40 border-l-border/60 p-0 whitespace-normal',
                   // The first lane is tall enough to leave a 24 px strip under its bars to select days
                   // in (WCAG 2.5.8 target size); the bars lie over its top.
-                  l === 0 ? 'h-14' : 'h-8',
+                  l === 0 ? 'h-15' : 'h-9',
                   weekMark(date, i) && i > 0 && 'border-l-foreground/30',
                   date === today && currentTint,
                 )}
@@ -402,7 +404,7 @@ function DayBarRows<T>({
           ) : null}
           <TableCell
             colSpan={days.length}
-            className="relative h-8 border-b border-b-border/40 p-0 whitespace-normal"
+            className="relative h-9 border-b border-b-border/40 p-0 whitespace-normal"
           >
             <span aria-hidden="true" className="pointer-events-none absolute inset-0 flex">
               {days.map((date, i) => (
@@ -417,7 +419,7 @@ function DayBarRows<T>({
                 />
               ))}
             </span>
-            <div className="relative h-8">
+            <div className="relative h-9">
               {barsOf(lane)}
               {nowLine}
               {l === 0 ? outlined : null}
@@ -478,11 +480,12 @@ export function DayPersonRows({
     working: row,
   };
   const firstDate = days.find((d) => d >= today);
+  const fold = usePersonFold(row.projects.length + (leave.length > 0 ? 1 : 0));
   return (
-    <>
+    <TableBody data-person={row.employee.id} className={personGroupClass}>
       <TableRow className={rowClass}>
         <TableHead scope="row" className={cn(nameCellClass, 'font-normal')}>
-          <PersonName row={row} board={data} />
+          <PersonName row={row} board={data} fold={fold.fold} />
         </TableHead>
         {days.map((date, i) => {
           const cell = row.days[i];
@@ -506,70 +509,69 @@ export function DayPersonRows({
           );
         })}
       </TableRow>
-      {row.projects.map((projectRow) => (
-        <DayBarRows
-          key={projectRow.project.id}
-          label={`${name} · ${projectRow.project.name}`}
-          header={
-            <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-10">
-              <span
-                aria-hidden="true"
-                className="project-block size-3 shrink-0 rounded-[2px]"
-                style={projectColorStyle(projectRow.project.id)}
-              />
-              <span className="truncate">{projectRow.project.name}</span>
-            </div>
-          }
-          placed={projectRow.allocations
-            .map((bar) => ({ item: bar, place: hourPlace(position, bar) }))
-            .filter(isPlaced)}
-          days={days}
-          today={today}
-          itemKey={(bar) => bar.id}
-          renderBar={(bar, place) => (
-            <DayWorkBar
-              bar={bar}
-              row={row}
-              from={dayAt(days, place.start)}
-              to={data.to}
-              overflow={hourOverflowShare(position, bar)}
-              scale={scale}
-              position={position}
+      {fold.open ? (
+        <>
+          {row.projects.map((projectRow) => (
+            <DayBarRows
+              key={projectRow.project.id}
+              label={`${name} · ${projectRow.project.name}`}
+              header={
+                <SubRowLabel projectId={projectRow.project.id}>
+                  {projectRow.project.name}
+                </SubRowLabel>
+              }
+              placed={projectRow.allocations
+                .map((bar) => ({ item: bar, place: hourPlace(position, bar) }))
+                .filter(isPlaced)}
+              days={days}
+              today={today}
+              itemKey={(bar) => bar.id}
+              renderBar={(bar, place) => (
+                <DayWorkBar
+                  bar={bar}
+                  row={row}
+                  from={dayAt(days, place.start)}
+                  to={data.to}
+                  overflow={hourOverflowShare(position, bar)}
+                  scale={scale}
+                  position={position}
+                />
+              )}
+              outlines={{
+                employeeId: row.employee.id,
+                projectId: projectRow.project.id,
+                place: outlinePlace(days, position),
+              }}
+              facts={projectRow.allocations}
+            />
+          ))}
+          {leave.length === 0 ? null : (
+            <DayBarRows
+              label={`${name} · Leave`}
+              header={
+                <SubRowLabel projectId={null}>
+                  <PlaneIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                  Leave
+                </SubRowLabel>
+              }
+              placed={leave}
+              days={days}
+              today={today}
+              itemKey={(l) => l.id}
+              renderBar={(l, place) => (
+                <DayLeaveBar
+                  leave={l}
+                  row={row}
+                  from={dayAt(days, place.start)}
+                  to={data.to}
+                  scale={scale}
+                />
+              )}
             />
           )}
-          outlines={{
-            employeeId: row.employee.id,
-            projectId: projectRow.project.id,
-            place: outlinePlace(days, position),
-          }}
-          facts={projectRow.allocations}
-        />
-      ))}
-      {leave.length === 0 ? null : (
-        <DayBarRows
-          label={`${name} · Leave`}
-          header={
-            <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-10 text-muted-foreground">
-              <PlaneIcon aria-hidden="true" className="size-3.5 shrink-0" />
-              <span>Leave</span>
-            </div>
-          }
-          placed={leave}
-          days={days}
-          today={today}
-          itemKey={(l) => l.id}
-          renderBar={(l, place) => (
-            <DayLeaveBar
-              leave={l}
-              row={row}
-              from={dayAt(days, place.start)}
-              to={data.to}
-              scale={scale}
-            />
-          )}
-        />
-      )}
-    </>
+        </>
+      ) : null}
+    </TableBody>
   );
 }
 
@@ -584,40 +586,42 @@ function DayTeamRows({
 }) {
   const [open, setOpen] = useState(true);
   return (
-    <TableBody className="[&_tr:last-child]:border-b-0">
-      <TableRow className={rowClass}>
-        <TableHead scope="rowgroup" className={cn(groupNameClass, 'font-normal')}>
-          <div className="flex h-9 min-w-0 items-center gap-2 pr-3 pl-2">
-            <ExpandToggle
-              open={open}
-              label={`team ${group.name}`}
-              onToggle={() => setOpen(!open)}
-            />
-            <span className="truncate font-semibold">{group.name}</span>
-            <span className="shrink-0 text-muted-foreground">
-              {group.rows.length} {group.rows.length === 1 ? 'person' : 'people'}
-            </span>
-          </div>
-        </TableHead>
-        {group.totals.map((total, i) => (
-          <TableCell
-            key={data.days[i]}
-            title={total.title}
-            className={cn(groupCellClass, 'px-1.5')}
-          >
-            <span className="flex min-w-0 flex-col">
-              <span className="num truncate">{total.figure}</span>
-              {total.over > 0 ? <OverCount over={total.over} /> : null}
-            </span>
-          </TableCell>
-        ))}
-      </TableRow>
+    <>
+      <TableBody>
+        <TableRow className={rowClass}>
+          <TableHead scope="rowgroup" className={cn(groupNameClass, 'font-normal')}>
+            <div className="flex h-9 min-w-0 items-center gap-2 pr-3 pl-2">
+              <ExpandToggle
+                open={open}
+                label={`team ${group.name}`}
+                onToggle={() => setOpen(!open)}
+              />
+              <span className="truncate font-semibold">{group.name}</span>
+              <span className="shrink-0 text-muted-foreground">
+                {group.rows.length} {group.rows.length === 1 ? 'person' : 'people'}
+              </span>
+            </div>
+          </TableHead>
+          {group.totals.map((total, i) => (
+            <TableCell
+              key={data.days[i]}
+              title={total.title}
+              className={cn(groupCellClass, 'px-1.5')}
+            >
+              <span className="flex min-w-0 flex-col">
+                <span className="num truncate">{total.figure}</span>
+                {total.over > 0 ? <OverCount over={total.over} /> : null}
+              </span>
+            </TableCell>
+          ))}
+        </TableRow>
+      </TableBody>
       {open
         ? group.rows.map((row) => (
             <DayPersonRows key={row.employee.id} row={row} data={data} today={today} />
           ))
         : null}
-    </TableBody>
+    </>
   );
 }
 
@@ -748,7 +752,7 @@ function DayProjectPersonRow({
     );
   };
   const label = `${group.name} · ${name}`;
-  const header = <PersonName row={row} board={data} />;
+  const header = <PersonName row={row} board={data} showTeam />;
   return group.leave ? (
     <DayBarRows
       label={label}

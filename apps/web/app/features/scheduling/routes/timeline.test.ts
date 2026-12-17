@@ -171,7 +171,7 @@ describe('timeline route (AC-21)', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Schedule' })).toBeTruthy();
     expect(screen.getByText('Tue 24 Nov 2026')).toBeTruthy();
     expect(screen.getByRole('columnheader', { name: /^Time of day 00:00–24:00/ })).toBeTruthy();
-    expect(screen.getByText('Booked twice', { selector: 'footer span' })).toBeTruthy();
+    expect(screen.getByText('Outside working hours', { selector: 'footer span' })).toBeTruthy();
   });
 
   it('steps one day earlier or later and back to today, keeping the filters', async () => {

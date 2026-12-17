@@ -127,7 +127,7 @@ function ProjectRows({
               <BarRows
                 key={row.employee.id}
                 label={label}
-                header={<PersonName row={row} board={board} />}
+                header={<PersonName row={row} board={board} showTeam />}
                 placed={leave
                   .map((l) => ({ item: l, place: leavePlace(days, l) }))
                   .filter(isPlaced)}
@@ -143,7 +143,7 @@ function ProjectRows({
               <BarRows
                 key={row.employee.id}
                 label={label}
-                header={<PersonName row={row} board={board} />}
+                header={<PersonName row={row} board={board} showTeam />}
                 placed={bars
                   .map((bar) => ({ item: bar, place: workPlace(days, bar) }))
                   .filter(isPlaced)}

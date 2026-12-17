@@ -46,14 +46,57 @@ export function OverCount({ over }: { over: number }) {
   );
 }
 
-/** Cell surface per state: overbooked tinted, non-working quiet, capacity unknown hatched. */
+/** Cell surface per state: non-working quiet, capacity unknown hatched (the load plaque on top). */
 export const cellTone = (kind: StateKind) =>
   cn(
-    kind === 'overbooked' && 'bg-overload/[0.07]',
     kind === 'non-working' && 'bg-muted/50',
     kind === 'incomplete-record' &&
       'bg-[repeating-linear-gradient(135deg,var(--border)_0_1px,transparent_1px_6px)]',
   );
+
+/**
+ * The load plaque (2026-12-17, after Float): a person's booked share as a solid block in the
+ * cell — neutral within capacity (lighter while partly booked), red over it, the time-off hatch on
+ * leave. Free, non-working and unknown-capacity cells get none. `surface` paints the block, `text`
+ * colours what lies on it.
+ */
+export const plaqueTone = (
+  kind: StateKind,
+): { readonly surface: string; readonly text: string } | null =>
+  kind === 'overbooked'
+    ? { surface: 'bg-overload', text: 'text-overload-foreground' }
+    : kind === 'fully-booked'
+      ? { surface: 'bg-primary', text: 'text-primary-foreground' }
+      : kind === 'partly-booked'
+        ? { surface: 'bg-primary/75', text: 'text-primary-foreground' }
+        : kind === 'away'
+          ? { surface: 'time-off-hatch bg-muted', text: 'text-foreground' }
+          : null;
+
+/** The plaque's block, inset 2 px in its cell. */
+export function PlaqueSurface({ surface }: { surface: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      data-plaque=""
+      className={cn('absolute inset-0.5 rounded-sm', surface)}
+    />
+  );
+}
+
+/** «75%» on a plaque, or the figure («4/8», «Away») where there is no share to give. */
+export const plaqueHeadline = (view: {
+  readonly percent: number | null;
+  readonly figure: string;
+}) => (view.percent === null ? view.figure : `${view.percent}%`);
+
+/** The plaque's second line: the hours under «75%», and what is over: «48/40 · Wed +4h». */
+export const plaqueDetail = (view: {
+  readonly percent: number | null;
+  readonly figure: string;
+  readonly note: string | null;
+}): string | null =>
+  [view.percent === null ? null : view.figure, view.note].filter(Boolean).join(' · ') || null;
 
 const quietText = (kind: StateKind) =>
   kind === 'free' || kind === 'non-working' || kind === 'incomplete-record';
@@ -85,46 +128,50 @@ function FillBar({ view, className }: { view: CellView; className?: string }) {
  * unknown, past end) and «away · N days». The state's text label is part of the cell's text.
  */
 export function WeekCell({ view }: { view: CellView }) {
+  const tone = plaqueTone(view.kind);
+  // On a plaque: «75%», then the hours and what is over; elsewhere the figure and the note.
+  const second = tone ? plaqueDetail(view) : view.note;
   return (
     <div
       data-state={view.kind}
       title={view.description}
       className={cn(
         'relative flex min-h-11 flex-col justify-center px-2 pt-1 pb-1.5',
-        quietText(view.kind) && 'text-muted-foreground',
+        tone ? tone.text : quietText(view.kind) && 'text-muted-foreground',
         view.kind === 'needs-attention' &&
           'outline-1 -outline-offset-4 outline-foreground outline-dashed',
       )}
     >
+      {tone ? <PlaqueSurface surface={tone.surface} /> : null}
       <span className="sr-only">{view.label}</span>
-      <span className="flex min-w-0 items-center gap-1.5">
-        <StateIcon kind={view.kind} />
+      <span className="relative flex min-w-0 items-center gap-1.5">
+        <StateIcon kind={view.kind} className={tone ? 'text-current' : undefined} />
         <span
           className={cn(
             'num text-[13px] leading-5 whitespace-nowrap',
-            view.kind === 'free' ? 'font-normal' : 'font-medium',
+            view.kind === 'free' ? 'font-normal' : 'font-semibold',
           )}
         >
-          {view.figure}
+          {tone ? plaqueHeadline(view) : view.figure}
         </span>
       </span>
-      {view.note ? (
+      {second ? (
         <span
           className={cn(
-            'truncate text-xs',
+            'num relative truncate text-xs',
             (view.kind === 'overbooked' || view.kind === 'needs-attention') && 'font-medium',
           )}
         >
-          {view.note}
+          {second}
         </span>
       ) : null}
       {view.away ? (
-        <span className="inline-flex items-center gap-1 truncate text-xs">
+        <span className="relative inline-flex items-center gap-1 truncate text-xs">
           <PlaneIcon aria-hidden="true" className="size-3 shrink-0" />
           {view.away}
         </span>
       ) : null}
-      <FillBar view={view} className="absolute inset-x-2 bottom-[3px] h-0.5" />
+      {tone ? null : <FillBar view={view} className="absolute inset-x-2 bottom-[3px] h-0.5" />}
     </div>
   );
 }

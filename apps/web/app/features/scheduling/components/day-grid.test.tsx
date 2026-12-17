@@ -382,6 +382,61 @@ const withLogged = <B extends object>(
   ...rest.map((bar) => ({ ...bar, loggedPieces })),
 ];
 
+describe('the load plaque in a person’s day cells (2026-12-17, after Float)', () => {
+  it('gives a booked day its share and hours on a plaque: neutral within capacity, red over it', () => {
+    renderAt(<PeopleDayGrid data={dayViewByPerson(dayViewFixture())} today={TODAY} />);
+    const cells = [...document.querySelectorAll<HTMLElement>('[data-state]')];
+    const over = cells.find((c) => c.dataset.state === 'overbooked');
+    expect(over?.querySelector('[data-plaque]')?.className).toContain('bg-overload');
+    expect(over?.textContent).toMatch(/\d+%/);
+    const booked = cells.find(
+      (c) => c.dataset.state === 'partly-booked' || c.dataset.state === 'fully-booked',
+    );
+    expect(booked?.querySelector('[data-plaque]')?.className).toMatch(/bg-primary/);
+    // No plaque where nothing is booked or there is no capacity.
+    for (const quiet of cells.filter((c) =>
+      ['free', 'non-working', 'incomplete-record'].includes(c.dataset.state ?? ''),
+    )) {
+      expect(quiet.querySelector('[data-plaque]')).toBeNull();
+    }
+  });
+});
+
+describe('folding a person’s rows (2026-12-17, after Float)', () => {
+  it('hides and shows the project and leave rows under the name; the summary stays', async () => {
+    renderAt(<PeopleDayGrid data={weekDayView()} today={TODAY} />);
+    const user = userEvent.setup();
+    const rowsOf = () =>
+      [...document.querySelectorAll('[data-row^="Olena Kovalenko · "]')].map((r) =>
+        r.getAttribute('data-row'),
+      );
+    expect(rowsOf()).toContain('Olena Kovalenko · Atlas CRM');
+    // The whole name block is the button.
+    const fold = screen.getByRole('button', { name: /^Olena Kovalenko/, expanded: true });
+    await user.click(fold);
+    expect(rowsOf()).toEqual([]);
+    expect(screen.getByRole('cell', { name: /^Olena Kovalenko, Mon 16 Nov:/ })).toBeTruthy();
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+    await user.click(fold);
+    expect(rowsOf()).toContain('Olena Kovalenko · Atlas CRM');
+  });
+});
+
+describe('the team under a person’s name', () => {
+  const personHeader = () =>
+    screen.getAllByRole('rowheader').find((h) => h.textContent?.startsWith('OK'));
+
+  it('is left out by people: the rows are grouped by team already', () => {
+    renderAt(<PeopleDayGrid data={weekDayView()} today={TODAY} />);
+    expect(personHeader()?.textContent).not.toContain('Delivery');
+  });
+
+  it('stays by project, where people of several teams share a project', () => {
+    renderAt(<ProjectDayGrid data={weekDayView()} today={TODAY} />);
+    expect(personHeader()?.textContent).toContain('Delivery');
+  });
+});
+
 describe('logged time next to the plan (planner-tracker D-09)', () => {
   it('draws a bar’s logged time as a strip under it, at the hours it was logged', () => {
     const view = weekDayView();

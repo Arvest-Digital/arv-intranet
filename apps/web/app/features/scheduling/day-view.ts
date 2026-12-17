@@ -11,6 +11,7 @@ import {
   isoWeek,
   NO_TEAM,
   type ProjectGroup,
+  percentOf,
   STATE_LABEL,
   type StateKind,
   weekdayIndex,
@@ -62,6 +63,8 @@ export type DayCellView = {
   readonly away: boolean;
   /** Booked share of capacity, 0–100. */
   readonly fill: number;
+  /** Booked share of capacity in whole percent, above 100 when over; null without capacity. */
+  readonly percent: number | null;
   /** Two non-leave allocations share time this day: «Booked twice» (schedule-daily-view AC-25). */
   readonly timeOverlap: boolean;
   /** The whole cell in words, for the accessible name and tooltip. */
@@ -145,6 +148,7 @@ export function dayCellView(cell: DayCell): DayCellView {
     note,
     away: cell.away,
     fill,
+    percent: percentOf(cell.allocatedMinutes, cell.capacityMinutes),
     timeOverlap: cell.timeOverlap,
     description: parts.filter(Boolean).join(' · '),
   };

@@ -342,9 +342,17 @@ export type CellView = {
   readonly away: string | null;
   /** Booked share of capacity, 0–100, for the thin bar. */
   readonly fill: number;
+  /** Booked share of capacity in whole percent, above 100 when over; null without capacity. */
+  readonly percent: number | null;
   /** The whole cell in words, for the accessible name and tooltip. */
   readonly description: string;
 };
+
+/** Booked over capacity in whole percent («75%», «200%»); null without capacity. */
+export const percentOf = (allocatedMinutes: number, capacityMinutes: number | null) =>
+  capacityMinutes && capacityMinutes > 0
+    ? Math.round((allocatedMinutes / capacityMinutes) * 100)
+    : null;
 
 /** A day's hours over, rounded up to the tenth so a sliver over never reads «+0h». */
 const hoursOverText = (minutes: number) => hours(Math.ceil(minutes / 6) * 6);
@@ -420,6 +428,7 @@ export function cellView(cell: BoardCell): CellView {
     note,
     away,
     fill,
+    percent: percentOf(cell.allocatedMinutes, cell.capacityMinutes),
     description: parts.filter(Boolean).join(' · '),
   };
 }

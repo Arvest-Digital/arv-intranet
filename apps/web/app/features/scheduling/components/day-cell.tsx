@@ -1,7 +1,7 @@
 import { Layers2Icon, PlaneIcon } from 'lucide-react';
 import { cn } from '~/shared/lib/utils';
 import type { DayCellView } from '../day-view';
-import { StateIcon } from './board-cell';
+import { PlaqueSurface, plaqueDetail, plaqueHeadline, plaqueTone, StateIcon } from './board-cell';
 
 const quiet = (view: DayCellView) =>
   view.kind === 'free' || view.kind === 'non-working' || view.kind === 'incomplete-record';
@@ -14,55 +14,58 @@ const quiet = (view: DayCellView) =>
  * Never colour alone (sad §8).
  */
 export function DayCellContent({ view }: { view: DayCellView }) {
+  const tone = plaqueTone(view.kind);
+  // On a plaque: «75%», then the hours and what is over; elsewhere the figure and the note.
+  const second = tone ? plaqueDetail(view) : view.note;
   return (
     <div
       data-state={view.kind}
       title={view.description}
       className={cn(
         'relative flex min-h-11 min-w-0 flex-col justify-center px-1.5 pt-1 pb-1.5',
-        quiet(view) && 'text-muted-foreground',
+        tone ? tone.text : quiet(view) && 'text-muted-foreground',
         view.kind === 'needs-attention' &&
           'outline-1 -outline-offset-4 outline-foreground outline-dashed',
       )}
     >
+      {tone ? <PlaqueSurface surface={tone.surface} /> : null}
       <span className="sr-only">
         {view.label}
         {view.away && view.kind !== 'away' ? ', Away' : ''}
       </span>
-      <span className="flex min-w-0 items-center gap-1">
-        <StateIcon kind={view.kind} className="size-3" />
+      <span className="relative flex min-w-0 items-center gap-1">
+        <StateIcon kind={view.kind} className={cn('size-3', tone && 'text-current')} />
         {view.away && view.kind !== 'away' ? (
           <PlaneIcon aria-hidden="true" className="size-3 shrink-0" />
         ) : null}
         <span
           className={cn(
             'num truncate text-xs leading-5',
-            view.kind === 'free' ? 'font-normal' : 'font-medium',
+            view.kind === 'free' ? 'font-normal' : 'font-semibold',
           )}
         >
-          {view.figure}
+          {tone && view.kind !== 'away' ? plaqueHeadline(view) : view.figure}
         </span>
         <BookedTwice view={view} />
       </span>
-      {view.note ? (
+      {second && !(view.kind === 'away' && second === view.figure) ? (
         <span
           className={cn(
-            'num truncate text-xs leading-4',
+            'num relative truncate text-xs leading-4',
             (view.kind === 'overbooked' || view.kind === 'needs-attention') && 'font-medium',
           )}
         >
-          {view.note}
+          {second}
         </span>
       ) : null}
-      <span
-        aria-hidden="true"
-        className="absolute inset-x-1.5 bottom-[3px] block h-0.5 overflow-hidden rounded-full bg-muted"
-      >
+      {tone ? null : (
         <span
-          className={cn('block h-full', view.kind === 'overbooked' ? 'bg-overload' : 'bg-ring')}
-          style={{ width: `${view.fill}%` }}
-        />
-      </span>
+          aria-hidden="true"
+          className="absolute inset-x-1.5 bottom-[3px] block h-0.5 overflow-hidden rounded-full bg-muted"
+        >
+          <span className="block h-full bg-ring" style={{ width: `${view.fill}%` }} />
+        </span>
+      )}
     </div>
   );
 }

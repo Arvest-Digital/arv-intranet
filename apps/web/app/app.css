@@ -259,8 +259,8 @@
     color: oklch(var(--project-fg-l) var(--project-fg-c) var(--project-hue, 250));
     border-radius: var(--radius-sm);
   }
-  /* Logged time (the fact) under a block: a solid strip in the project's edge color. */
-  .project-fact {
+  /* A solid fill in the project's edge color: logged time under a block, a project row's bar. */
+  .project-edge {
     background-color: oklch(var(--project-edge-l) var(--project-edge-c) var(--project-hue, 250));
     border-radius: 1px;
   }

@@ -47,8 +47,11 @@ import {
 } from './gesture-island';
 
 /** A block's lane height and the gap above it, in px: lanes stack bars that share time. */
-export const LANE = 28;
-export const LANE_GAP = 4;
+export const LANE = 48;
+export const LANE_GAP = 0;
+/** The coloured block inside a lane's 48 px button: 36 px, centred. */
+export const FACE = 36;
+export const FACE_INSET = (LANE - FACE) / 2;
 
 /** «CRM discovery» (its title, AC-16), the project, the leave type, or «Away» when redacted (AC-29). */
 export const blockName = (block: DayBlock) =>
@@ -188,7 +191,7 @@ export function TimelineBlockView({
   const face = (
     <span
       className={cn(
-        'relative flex h-7 w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm px-1.5 text-xs font-medium',
+        'relative flex h-9 w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm px-1.5 text-xs font-medium',
         block.away || !block.project
           ? 'border border-l-3 border-dashed border-ring bg-muted text-foreground'
           : 'project-block',
@@ -270,8 +273,8 @@ export function TimelineBlockView({
           className="pointer-events-none absolute w-px bg-foreground/60"
           style={{
             left: placeIn({ startMinute: anchor.minute, endMinute: anchor.minute }, axis).left,
-            top: LANE_GAP + lane * (LANE + LANE_GAP),
-            height: LANE,
+            top: LANE_GAP + lane * (LANE + LANE_GAP) + FACE_INSET,
+            height: FACE,
             zIndex: 2 + lane,
           }}
         />
@@ -308,7 +311,7 @@ export function TimelineBlockView({
               aria-label={`${label}. Open details`}
               title={label}
               // A size container: a short block drops its hours before it cuts the name short.
-              className="@container block size-full min-w-0 cursor-pointer rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
+              className="@container flex size-full min-w-0 cursor-pointer items-center rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
             >
               {face}
             </PopoverTrigger>
@@ -372,7 +375,7 @@ function EditableBlock({
         week={mondayOf(date)}
         cell={undefined}
         label={`${label}. Open details`}
-        triggerClassName="@container block w-full"
+        triggerClassName="@container flex h-12 w-full items-center"
         triggerProps={keys}
         windowOn={(day) => (day === date ? row.workingHours : undefined)}
       >
@@ -383,7 +386,7 @@ function EditableBlock({
     </WithFollowsMark>
   );
   return target ? (
-    <GestureBar target={target} scale={scale}>
+    <GestureBar target={target} scale={scale} faceInset={FACE_INSET}>
       {popover}
     </GestureBar>
   ) : (
