@@ -428,6 +428,22 @@ export function selectionRange(
   return { startMinute: a, endMinute: b };
 }
 
+/**
+ * A click on the track without a drag: the hour cell under the pointer, from its full hour, an
+ * hour long (cut at the axis end), as a click on a day cell selects that day.
+ */
+export function clickRange(
+  axis: Pick<TimelineAxis, 'startMinute' | 'endMinute'>,
+  minute: number,
+): TimeSpan {
+  const hour = Math.min(axis.endMinute - QUARTER, Math.max(axis.startMinute, minute));
+  const full = Math.floor(hour / 60) * 60;
+  return {
+    startMinute: Math.max(axis.startMinute, full),
+    endMinute: Math.min(axis.endMinute, full + 60),
+  };
+}
+
 // ---------- the own day as a list (AC-30, phones) ----------
 
 export type MyTimelineItem =

@@ -15,6 +15,7 @@ import {
   AXIS_OPEN_AT,
   blockHours,
   blockLanes,
+  clickRange,
   dayNav,
   myTimelineHref,
   myTimelineItems,
@@ -418,5 +419,23 @@ describe('spanOnDay (planner-tracker AC-09)', () => {
     expect(spanOnDay(night, '2026-11-23', hours)).toEqual({ startMinute: 1320, endMinute: 1440 });
     expect(spanOnDay(night, '2026-11-24', hours)).toEqual({ startMinute: 0, endMinute: 60 });
     expect(spanOnDay(span(['2026-11-23', 600], ['2026-11-24', 0]), '2026-11-24', null)).toBeNull();
+  });
+});
+
+describe('clickRange (a click on the track)', () => {
+  const axis = { startMinute: 0, endMinute: 1440 };
+  it('takes the hour under the pointer', () => {
+    expect(clickRange(axis, 13 * 60 + 20)).toEqual({ startMinute: 780, endMinute: 840 });
+    expect(clickRange(axis, 23 * 60 + 59)).toEqual({ startMinute: 1380, endMinute: 1440 });
+  });
+  it('stays on the axis', () => {
+    expect(clickRange({ startMinute: 7 * 60 + 30, endMinute: 20 * 60 }, 7 * 60 + 40)).toEqual({
+      startMinute: 450,
+      endMinute: 480,
+    });
+    expect(clickRange({ startMinute: 0, endMinute: 20 * 60 }, 20 * 60)).toEqual({
+      startMinute: 1140,
+      endMinute: 1200,
+    });
   });
 });

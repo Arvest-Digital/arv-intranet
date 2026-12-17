@@ -851,6 +851,32 @@ describe('selecting a time range on empty space (AC-12)', () => {
     );
   });
 
+  it('takes the hour cell under a click without a drag, as a day cell’s click does', () => {
+    const onSelect = vi.fn();
+    renderEditor({ onSelect });
+    const track = subRow('Olena Kovalenko · Atlas CRM').querySelector(
+      '[data-track]',
+    ) as HTMLElement;
+    pointer('down', track, xAt(13, 20));
+    pointer('up', track, xAt(13, 20));
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: ATLAS.id, startMinute: 780, endMinute: 840 }),
+    );
+  });
+
+  it('shows the hour cell a click would take, with a plus, while hovering empty space', () => {
+    renderEditor({ onSelect: vi.fn() });
+    const track = subRow('Olena Kovalenko · Atlas CRM').querySelector(
+      '[data-track]',
+    ) as HTMLElement;
+    pointer('move', track, xAt(13, 20));
+    const cell = track.querySelector<HTMLElement>('[data-hover-cell]');
+    expect(cell).not.toBeNull();
+    expect(cell?.querySelector('svg.lucide-plus')).not.toBeNull();
+    fireEvent.pointerLeave(track);
+    expect(track.querySelector('[data-hover-cell]')).toBeNull();
+  });
+
   it('keeps a project row’s project, and selects right to left too', () => {
     const onSelect = vi.fn();
     renderEditor({ onSelect });
@@ -891,6 +917,7 @@ describe('selecting a time range on empty space (AC-12)', () => {
     pointer('down', track, xAt(13));
     pointer('move', track, xAt(16));
     expect(track.querySelector('[data-selection]')).toBeNull();
+    expect(track.querySelector('[data-hover-cell]')).toBeNull();
     // Nor any dragging: viewers get no gesture layer.
     expect(screen.getByRole('table').querySelector('[data-gesture-bar]')).toBeNull();
   });

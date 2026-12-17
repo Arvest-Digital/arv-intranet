@@ -15,6 +15,7 @@ import {
   Layers2Icon,
   type LucideIcon,
   PlaneIcon,
+  PlusIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
 import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -25,6 +26,7 @@ import { dayCellView } from '../day-view';
 import {
   AXIS_OPEN_AT,
   blockLanes,
+  clickRange,
   clockOf,
   type DayBlock,
   placeIn,
@@ -304,6 +306,8 @@ function Track({
 }) {
   const press = useRef<{ readonly pointerId: number; readonly anchor: number } | null>(null);
   const [selected, setSelected] = useState<TimeSpan | null>(null);
+  // The hour cell a click would take, under the pointer while nothing is pressed.
+  const [hovered, setHovered] = useState<TimeSpan | null>(null);
   const now = useNow();
   const minuteAt = (el: Element, clientX: number) => {
     const rect = el.getBoundingClientRect();
@@ -339,7 +343,18 @@ function Track({
         },
         onPointerMove: (event: React.PointerEvent<HTMLDivElement>) => {
           const p = press.current;
-          if (!p || event.pointerId !== p.pointerId) return;
+          if (!p) {
+            const overBar =
+              event.target instanceof Element &&
+              event.target.closest('[data-block],button,a,[role="button"]');
+            const minute = overBar ? null : minuteAt(event.currentTarget, event.clientX);
+            const cell = minute === null ? null : clickRange(axis, minute);
+            setHovered((h) =>
+              h?.startMinute === cell?.startMinute && h?.endMinute === cell?.endMinute ? h : cell,
+            );
+            return;
+          }
+          if (event.pointerId !== p.pointerId) return;
           const minute = minuteAt(event.currentTarget, event.clientX) ?? p.anchor;
           setSelected(selectionRange(axis, p.anchor, minute));
         },
@@ -349,8 +364,10 @@ function Track({
           const minute = minuteAt(event.currentTarget, event.clientX) ?? p.anchor;
           const range = selectionRange(axis, p.anchor, minute);
           end();
-          if (range.endMinute > range.startMinute) select(range);
+          // A click without a drag takes the hour cell under it, as a day cell's click does.
+          select(range.endMinute > range.startMinute ? range : clickRange(axis, p.anchor));
         },
+        onPointerLeave: () => setHovered(null),
         onPointerCancel: end,
         onLostPointerCapture: () => {
           if (press.current) end();
@@ -364,6 +381,16 @@ function Track({
       style={{ height, ...gridLines(axis, false) }}
       {...handlers}
     >
+      {hovered && !selected ? (
+        <span
+          aria-hidden="true"
+          data-hover-cell
+          className="pointer-events-none absolute inset-y-0 bg-ring/5"
+          style={placeOf(hovered, axis)}
+        >
+          <PlusIcon className="absolute top-1 right-1 size-3.5 text-muted-foreground" />
+        </span>
+      ) : null}
       {children}
       {now !== null && now.date === date ? (
         <NowLine left={placeOf({ startMinute: now.minute, endMinute: now.minute }, axis).left} />
