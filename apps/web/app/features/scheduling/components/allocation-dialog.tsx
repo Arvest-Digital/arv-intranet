@@ -66,8 +66,11 @@ import {
   weekdayDate,
   workTerms,
 } from '../allocation';
+import { durationText } from '../anchor';
 import { allocationName, dayMonth, type FilterOption, isIsoDate, TYPE_LABEL } from '../board';
+import { hasFact, loggedNow } from '../now';
 import { Avatar } from './board-grid';
+import { useNow } from './now';
 import { FactBody, type FactOperation, TimeBody } from './time-dialog';
 
 /** Where the dialog's fetcher posts (ADR-0002: edits are route actions). */
@@ -1387,6 +1390,10 @@ function RemoveBody({
   const terms = allocationTerms(target.allocation, today);
   const closed = closedProject(target, projects);
   const name = allocationName(target.allocation);
+  // Its logged time goes with it (owner, 2026-12-17): say how much, a running timer too.
+  const now = useNow();
+  const effort = target.allocation.away ? null : effortOf(target.allocation);
+  const logged = effort && hasFact(effort) ? loggedNow(effort, now) : null;
 
   const result = fetcher.state === 'idle' ? fetcher.data : undefined;
   const failure = result && !result.ok ? result : null;
@@ -1534,6 +1541,19 @@ function RemoveBody({
               ? 'The allocation will be deleted, days before today included. You’ll confirm what moves.'
               : 'The allocation will be deleted.'}
         </p>
+        {logged === null ? null : logged > 0 ? (
+          <p>
+            Its logged time, <span className="num">{durationText(logged)}</span>
+            {effort?.timerStartedAt ? ' with the running timer' : ''}, will be deleted too.
+          </p>
+        ) : (
+          <p>Its running timer will be deleted too.</p>
+        )}
+        {scope === 'split' && parts ? (
+          <p className="text-xs text-muted-foreground">
+            Logged time on every part is deleted with it.
+          </p>
+        ) : null}
         <p className="text-xs text-muted-foreground">It stays in the allocation history.</p>
       </div>
       <DialogFooter>

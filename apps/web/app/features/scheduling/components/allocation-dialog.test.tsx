@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ALLOCATION_MESSAGE,
   type AllocationActionResult,
+  effortOf,
   type MoveValues,
   withEffort,
 } from '../allocation';
@@ -704,6 +705,28 @@ describe('AllocationDialog: remove', () => {
     const confirm = await screen.findByRole('alertdialog', { name: 'Remove allocation?' });
     expect(within(confirm).getByText('The allocation will be deleted.')).toBeTruthy();
     expect(within(confirm).getByText(/09:00–17:00 \(8h\/day\) from 18 Jan 2027/)).toBeTruthy();
+  });
+
+  it('says the logged time goes with it (owner, 2026-12-17)', async () => {
+    const target = atlasForOlena();
+    const logged = {
+      ...target,
+      allocation: withEffort(target.allocation, {
+        ...effortOf(target.allocation),
+        loggedMinutes: 90,
+      }),
+    };
+    renderDialog({ mode: 'remove', target: logged }, []);
+    const confirm = await screen.findByRole('alertdialog', { name: 'Remove allocation?' });
+    expect(within(confirm).getByText(/^Its logged time,/).textContent).toBe(
+      'Its logged time, 1h 30m, will be deleted too.',
+    );
+  });
+
+  it('says nothing of logged time when there is none', async () => {
+    renderDialog({ mode: 'remove', target: atlasForOlena() }, []);
+    const confirm = await screen.findByRole('alertdialog', { name: 'Remove allocation?' });
+    expect(within(confirm).queryByText(/logged time/)).toBeNull();
   });
 
   it('says the permission is missing (AC-12)', async () => {
