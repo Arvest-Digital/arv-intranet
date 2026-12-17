@@ -279,8 +279,9 @@ async function layoutPreview(
   if (answer.ok) {
     return previewAnswer({
       ok: true,
-      startsOn: answer.value.startsAt.date,
-      startsAtMinute: answer.value.startsAt.minute,
+      // Where it would start (D-14): its first piece, later than asked outside working time.
+      startsOn: (answer.value.laidOutFrom ?? answer.value.startsAt).date,
+      startsAtMinute: (answer.value.laidOutFrom ?? answer.value.startsAt).minute,
       endsOn: answer.value.endsAt.date,
       endsAtMinute: answer.value.endsAt.minute,
       shifted: answer.value.shifted.map(moveValues),

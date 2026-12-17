@@ -368,6 +368,15 @@ function FormBody({
   // ordinary work unless «Switch to…» opened it at a now outside the working window, or the user
   // chose to book it outside working time where asked.
   const createsByClock = placeByClock ?? createByClock;
+  // A create saved before its previews answered waits for them, so the question outside working
+  // time is never skipped (owner, 2026-12-17).
+  const previewPending =
+    !editing &&
+    !createByClock &&
+    placeByClock === null &&
+    previewQuery !== null &&
+    (preview === null || (moved !== null && herePreview === null));
+  const [waiting, setWaiting] = useState(false);
   const byClock = editing ? effort?.byClock === true : createsByClock;
 
   const result = fetcher.state === 'idle' ? fetcher.data : undefined;
@@ -443,6 +452,10 @@ function FormBody({
       return;
     }
     setChecked(null);
+    if (previewPending) {
+      setWaiting(true);
+      return;
+    }
     // Outside working time: ask where it goes first (owner, 2026-12-17).
     if (moved && here && placeByClock === null) {
       setView('place');
@@ -450,6 +463,14 @@ function FormBody({
     }
     send(false);
   };
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: save once the previews answer
+  useEffect(() => {
+    if (waiting && !previewPending) {
+      setWaiting(false);
+      submit();
+    }
+  }, [waiting, previewPending]);
 
   if (view === 'saved' && result?.ok && 'saved' in result && result.saved) {
     return (
@@ -827,8 +848,8 @@ function FormBody({
           </div>
         ) : null}
         <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
-        <Button type="submit" disabled={submitting || closed !== null}>
-          {submitting ? 'Saving…' : editing ? 'Save changes' : 'Create allocation'}
+        <Button type="submit" disabled={submitting || waiting || closed !== null}>
+          {submitting || waiting ? 'Saving…' : editing ? 'Save changes' : 'Create allocation'}
         </Button>
       </DialogFooter>
     </form>

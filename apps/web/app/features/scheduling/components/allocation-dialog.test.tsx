@@ -486,6 +486,21 @@ describe('AllocationDialog: no mode on the form (planner-tracker D-10, AC-25, AC
       });
     });
 
+    it('asks even when saved before the previews answer', async () => {
+      stubBoth();
+      const { forms } = renderDialog(
+        { mode: 'create', employeeId: OLENA.id, startsOn: W48, endsOn: null, projectId: ATLAS.id },
+        [{ ok: true, intent: 'create', allocationId: 'a-new' }],
+      );
+      const user = userEvent.setup();
+      const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
+      await user.type(within(dialog).getByLabelText('Start time'), '20:00');
+      await user.type(within(dialog).getByLabelText('Estimate (hours)'), '3');
+      await user.click(within(dialog).getByRole('button', { name: 'Create allocation' }));
+      expect(await screen.findByRole('alertdialog', { name: 'Outside working time' })).toBeTruthy();
+      expect(forms).toHaveLength(0);
+    });
+
     it('or moves it to the next working time as ordinary work', async () => {
       stubBoth();
       const { forms } = renderDialog(

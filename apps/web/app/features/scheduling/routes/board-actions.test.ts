@@ -599,6 +599,21 @@ describe('the form’s end before saving (AC-01; open question 13)', () => {
   };
   const terms = 'startsOn=2026-11-23&startsAtMinute=600&estimateMinutes=1200';
 
+  it('answers where it would start: its first piece, later than asked outside working time (D-14)', async () => {
+    const api = fakeApi(() =>
+      json({
+        ...preview,
+        startsAt: { date: '2026-11-23', minute: 1200 },
+        laidOutFrom: { date: '2026-11-24', minute: 540 },
+      }),
+    );
+    const res = await readTable(
+      api,
+      `preview=layout&employeeId=${EMPLOYEE}&projectId=${ATLAS.id}&${terms}`,
+    );
+    expect(await res.json()).toMatchObject({ startsOn: '2026-11-24', startsAtMinute: 540 });
+  });
+
   it('asks the api for a new allocation and answers its computed end', async () => {
     const api = fakeApi(() => json(preview));
     const res = await readTable(
