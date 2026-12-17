@@ -602,6 +602,12 @@ export const AllocationBar = Schema.Struct({
   loggedMinutes: Schema.optional(Minutes),
   /** Planner-tracker D-09: when its running timer started. Absent = no timer runs on it. */
   timerStartedAt: Schema.optional(AllocationInstant),
+  /**
+   * Planner-tracker D-09 (contract 0.17.0): its logged time on the days shown, cut at midnight, a
+   * running timer up to now, by start; drawn next to the plan on views with hours. Absent = none
+   * logged on those days, or an older api.
+   */
+  loggedPieces: Schema.optional(Schema.Array(LayoutPiece)),
   pieces: Schema.Array(BarPiece),
   minutesPerWeek: Schema.Array(WeekMinutes),
   needsAttention: Schema.NullOr(Schema.Boolean),
