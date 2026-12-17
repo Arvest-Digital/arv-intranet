@@ -607,6 +607,8 @@ describe('the form’s end before saving (AC-01; open question 13)', () => {
     );
     expect(await res.json()).toEqual({
       ok: true,
+      startsOn: '2026-11-23',
+      startsAtMinute: 600,
       endsOn: '2026-11-25',
       endsAtMinute: 840,
       shifted: [],

@@ -298,13 +298,16 @@ function FormBody({
   const createByClock = state.mode === 'create' && state.byClock === true;
   const [values, setValues] = useState<FormValues>(() => initialValues(state, today, person));
   const [version, setVersion] = useState(editing?.allocation.version ?? 0);
-  const [view, setView] = useState<'form' | 'confirm' | 'conflict' | 'saved'>('form');
+  const [view, setView] = useState<'form' | 'place' | 'confirm' | 'conflict' | 'saved'>('form');
+  // A create outside working time, booked where asked by the clock or moved (owner, 2026-12-17).
+  const [placeByClock, setPlaceByClock] = useState<boolean | null>(null);
   const [checked, setChecked] = useState<FieldErrors | null>(null);
   const id = useId();
 
   const set = (patch: Partial<FormValues>) => {
     setValues((v) => ({ ...v, ...patch }));
     setChecked(null);
+    setPlaceByClock(null);
   };
 
   // Open work projects; one closing before the start date is not offered (own-schedule-editing
@@ -343,9 +346,29 @@ function FormBody({
       ? layoutPreviewHref(ALLOCATION_ACTION, previewQuery)
       : null,
   );
+  // Outside working time (owner, 2026-12-17): an ordinary create the layout would start later
+  // than asked — a weekend, a holiday, an evening. Saving then asks: book it where asked, by the
+  // clock, or move it to the next working time. Asked only when the clock booking does start
+  // there (not on leave, which the clock skips too).
+  const asked = typed.ok ? typed.terms : null;
+  const startsAsAsked = (p: LayoutPreviewResult | null) =>
+    p?.ok === true &&
+    asked !== null &&
+    p.startsOn === asked.startsOn &&
+    p.startsAtMinute === asked.startsAtMinute;
+  const moved =
+    !editing && !createByClock && preview?.ok && !startsAsAsked(preview) ? preview : null;
+  const herePreview = useLayoutPreview(
+    moved && previewQuery
+      ? layoutPreviewHref(ALLOCATION_ACTION, { ...previewQuery, byClock: true })
+      : null,
+  );
+  const here = startsAsAsked(herePreview) && herePreview?.ok ? herePreview : null;
   // The form has no mode (planner-tracker D-10): a change keeps the allocation's, a create books
-  // ordinary work unless «Switch to…» opened it at a now outside the working window.
-  const byClock = editing ? effort?.byClock === true : createByClock;
+  // ordinary work unless «Switch to…» opened it at a now outside the working window, or the user
+  // chose to book it outside working time where asked.
+  const createsByClock = placeByClock ?? createByClock;
+  const byClock = editing ? effort?.byClock === true : createsByClock;
 
   const result = fetcher.state === 'idle' ? fetcher.data : undefined;
   const failure = result && !result.ok ? result : null;
@@ -377,14 +400,15 @@ function FormBody({
     else setView('form');
   }, [result]);
 
-  const send = (confirm: boolean, atVersion = version) => {
+  const send = (confirm: boolean, atVersion = version, clock = createsByClock) => {
     const common = {
       startsOn: values.startsOn,
       startsAt: values.startsAt,
       estimate: values.estimate,
       title: values.title,
-      // A create is ordinary unless «Switch to…» books it by the clock (D-10); a change keeps it.
-      ...(!editing && createByClock ? { byClock: 'true' } : {}),
+      // A create is ordinary unless «Switch to…» or the choice outside working time books it by
+      // the clock (D-10); a change keeps it.
+      ...(!editing && clock ? { byClock: 'true' } : {}),
       projectName,
       ...(confirm ? { confirm: 'true' } : {}),
     };
@@ -419,6 +443,11 @@ function FormBody({
       return;
     }
     setChecked(null);
+    // Outside working time: ask where it goes first (owner, 2026-12-17).
+    if (moved && here && placeByClock === null) {
+      setView('place');
+      return;
+    }
     send(false);
   };
 
@@ -431,6 +460,23 @@ function FormBody({
         projectName={projectName}
         saved={result.saved}
         onDone={() => onDone(doneMessage())}
+      />
+    );
+  }
+
+  if (view === 'place' && moved && here && asked) {
+    return (
+      <OutsideWorkingTimeView
+        personName={personName}
+        asked={asked}
+        here={here}
+        moved={moved}
+        submitting={submitting}
+        onBack={() => setView('form')}
+        onChoose={(clock) => {
+          setPlaceByClock(clock);
+          send(false, version, clock);
+        }}
       />
     );
   }
@@ -735,6 +781,16 @@ function FormBody({
       </FieldShell>
 
       <EndPreview preview={preview} current={effort} />
+      {moved && here ? (
+        <p data-outside-preview="" className="text-[13px] text-muted-foreground">
+          Outside {personName}’s working time: on save, book it at{' '}
+          <span className="num">
+            {instantText(asked?.startsOn ?? '', asked?.startsAtMinute ?? 0)}
+          </span>{' '}
+          or move it to{' '}
+          <span className="num">{instantText(moved.startsOn, moved.startsAtMinute)}</span>.
+        </p>
+      ) : null}
 
       {editing ? (
         <p className="text-xs text-muted-foreground">
@@ -905,6 +961,74 @@ export function PastChangeView({
  * 14:00», and every other allocation the person's queue moved. The board behind has already
  * reloaded.
  */
+/**
+ * A create outside working time (owner, 2026-12-17): where asked, by the clock (weekend, holiday
+ * or evening work), or moved to the next working time as ordinary work. Each says where it ends.
+ */
+function OutsideWorkingTimeView({
+  personName,
+  asked,
+  here,
+  moved,
+  submitting,
+  onBack,
+  onChoose,
+}: {
+  personName: string;
+  asked: { readonly startsOn: string; readonly startsAtMinute: number };
+  here: Extract<LayoutPreviewResult, { ok: true }>;
+  moved: Extract<LayoutPreviewResult, { ok: true }>;
+  submitting: boolean;
+  onBack: () => void;
+  onChoose: (byClock: boolean) => void;
+}) {
+  const at = (date: string, minute: number) => `${weekdayDate(date)}, ${clockText(minute)}`;
+  return (
+    <div role="alertdialog" aria-label="Outside working time" className="flex flex-col gap-4">
+      <DialogHeader>
+        <DialogTitle>Outside working time</DialogTitle>
+        <DialogDescription>
+          {at(asked.startsOn, asked.startsAtMinute)} is outside {personName}’s working time.
+        </DialogDescription>
+      </DialogHeader>
+      <div className="flex flex-col gap-2">
+        <Button
+          variant="outline"
+          className="h-auto justify-start py-2 text-left"
+          disabled={submitting}
+          onClick={() => onChoose(true)}
+        >
+          <span className="flex flex-col items-start gap-0.5">
+            <span>Book at {at(asked.startsOn, asked.startsAtMinute)}</span>
+            <span className="text-xs font-normal text-muted-foreground">
+              By the clock, ends <span className="num">{at(here.endsOn, here.endsAtMinute)}</span>
+            </span>
+          </span>
+        </Button>
+        <Button
+          variant="outline"
+          className="h-auto justify-start py-2 text-left"
+          disabled={submitting}
+          onClick={() => onChoose(false)}
+        >
+          <span className="flex flex-col items-start gap-0.5">
+            <span>Move to {at(moved.startsOn, moved.startsAtMinute)}</span>
+            <span className="text-xs font-normal text-muted-foreground">
+              In working hours, ends{' '}
+              <span className="num">{at(moved.endsOn, moved.endsAtMinute)}</span>
+            </span>
+          </span>
+        </Button>
+      </div>
+      <DialogFooter>
+        <Button variant="ghost" disabled={submitting} onClick={onBack}>
+          Back
+        </Button>
+      </DialogFooter>
+    </div>
+  );
+}
+
 function SavedView({
   title,
   personName,

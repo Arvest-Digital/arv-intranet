@@ -423,6 +423,82 @@ describe('AllocationDialog: no mode on the form (planner-tracker D-10, AC-25, AC
     expect(forms[0]!.has('byClock')).toBe(false);
   });
 
+  describe('outside working time (owner, 2026-12-17)', () => {
+    // Mon 23 Nov 20:00 + 3h: ordinary work would start Tue 09:00; by the clock it starts as asked.
+    const stubBoth = () =>
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (href: string) => {
+          const clock = new URL(href, 'http://web.test').searchParams.get('byClock') === 'true';
+          return Response.json(
+            clock
+              ? {
+                  ok: true,
+                  startsOn: W48,
+                  startsAtMinute: 20 * 60,
+                  endsOn: W48,
+                  endsAtMinute: 23 * 60,
+                  shifted: [],
+                  touchesPast: false,
+                  byClock: true,
+                }
+              : {
+                  ok: true,
+                  startsOn: '2026-11-24',
+                  startsAtMinute: 9 * 60,
+                  endsOn: '2026-11-24',
+                  endsAtMinute: 12 * 60,
+                  shifted: [],
+                  touchesPast: false,
+                },
+          );
+        }),
+      );
+
+    const fillEvening = async () => {
+      const user = userEvent.setup();
+      const dialog = await screen.findByRole('dialog', { name: 'New allocation' });
+      await user.type(within(dialog).getByLabelText('Start time'), '20:00');
+      await user.type(within(dialog).getByLabelText('Estimate (hours)'), '3');
+      await waitFor(() => expect(dialog.querySelector('[data-outside-preview]')).not.toBeNull());
+      await user.click(within(dialog).getByRole('button', { name: 'Create allocation' }));
+      return {
+        user,
+        choice: await screen.findByRole('alertdialog', { name: 'Outside working time' }),
+      };
+    };
+
+    it('asks on save, and books it where asked by the clock', async () => {
+      stubBoth();
+      const { forms } = renderDialog(
+        { mode: 'create', employeeId: OLENA.id, startsOn: W48, endsOn: null, projectId: ATLAS.id },
+        [{ ok: true, intent: 'create', allocationId: 'a-new' }],
+      );
+      const { user, choice } = await fillEvening();
+      expect(forms).toHaveLength(0);
+      expect(within(choice).getByText(/is outside Olena Kovalenko’s working time/)).toBeTruthy();
+      await user.click(within(choice).getByRole('button', { name: /^Book at Mon 23 Nov, 20:00/ }));
+      await waitFor(() => expect(forms).toHaveLength(1));
+      expect(Object.fromEntries(forms[0]!)).toMatchObject({
+        intent: 'create',
+        startsAt: '20:00',
+        byClock: 'true',
+      });
+    });
+
+    it('or moves it to the next working time as ordinary work', async () => {
+      stubBoth();
+      const { forms } = renderDialog(
+        { mode: 'create', employeeId: OLENA.id, startsOn: W48, endsOn: null, projectId: ATLAS.id },
+        [{ ok: true, intent: 'create', allocationId: 'a-new' }],
+      );
+      const { user, choice } = await fillEvening();
+      await user.click(within(choice).getByRole('button', { name: /^Move to Tue 24 Nov, 09:00/ }));
+      await waitFor(() => expect(forms).toHaveLength(1));
+      expect(forms[0]!.has('byClock')).toBe(false);
+    });
+  });
+
   it('books «Switch to…» outside the working window by the clock, previewed and sent so (AC-26)', async () => {
     const asked = stubPreview({
       ok: true,

@@ -279,6 +279,8 @@ async function layoutPreview(
   if (answer.ok) {
     return previewAnswer({
       ok: true,
+      startsOn: answer.value.startsAt.date,
+      startsAtMinute: answer.value.startsAt.minute,
       endsOn: answer.value.endsAt.date,
       endsAtMinute: answer.value.endsAt.minute,
       shifted: answer.value.shifted.map(moveValues),

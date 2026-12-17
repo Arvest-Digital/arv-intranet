@@ -103,6 +103,9 @@ export type AllocationValues = {
 export type LayoutPreviewResult =
   | {
       readonly ok: true;
+      /** Where the save would start it: later than asked when the start lies outside working time. */
+      readonly startsOn: string;
+      readonly startsAtMinute: number;
       readonly endsOn: string;
       readonly endsAtMinute: number;
       readonly shifted: ReadonlyArray<MoveValues>;
