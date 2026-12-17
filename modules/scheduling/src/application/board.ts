@@ -16,7 +16,7 @@ import {
 import { BoardWindowOutOfRange } from '../domain/errors';
 import { type DayOver, overbookedDays, overbookedWeeks } from '../domain/overbooking';
 import type { Ticks } from '../domain/ticks';
-import type { LoggedSummary } from '../domain/time-entry';
+import type { LoggedPiece, LoggedSummary } from '../domain/time-entry';
 import {
   canFilterByLeaveProjects,
   employmentEndView,
@@ -159,6 +159,8 @@ export interface AllocationBar {
   readonly pushedMinutes?: number;
   /** Its logged time (planner-tracker D-09), when any: `withLoggedTime` sets it. */
   readonly logged?: LoggedSummary;
+  /** Its logged time cut into day pieces on the days shown (D-09): `withLoggedTime` sets it. */
+  readonly loggedPieces?: ReadonlyArray<LoggedPiece>;
   /** The laid-out days in the window, in date order. */
   readonly pieces: ReadonlyArray<BarPiece>;
   readonly allocatedPerWeek: ReadonlyArray<WeekTicks>;

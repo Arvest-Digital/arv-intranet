@@ -181,6 +181,7 @@ export const getTimeline = (query: TimelineQuery) =>
             scope.holidays,
           ),
         ),
+        window,
       ),
     };
     return timeline;

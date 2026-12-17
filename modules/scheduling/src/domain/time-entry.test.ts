@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   before,
   entryMinutes,
+  loggedPieces,
   spanRules,
   startTimer,
   stopAt,
@@ -66,8 +67,33 @@ describe('logged time (planner-tracker D-09)', () => {
       entry([MON, 23 * 60], [TUE, 30]),
       entry([TUE, 13 * 60], null),
     ];
-    expect(summaryOf(entries)).toEqual({ loggedMinutes: 190, runningSince: at(TUE, 13 * 60) });
+    expect(summaryOf(entries)).toMatchObject({
+      loggedMinutes: 190,
+      runningSince: at(TUE, 13 * 60),
+    });
     expect(entryMinutes(entries[2]!, NOW)).toBe(60);
+  });
+
+  it('cuts the fact into day pieces in the window, a running timer up to now', () => {
+    const { spans } = summaryOf([
+      entry([TUE, 13 * 60], null),
+      entry([MON, 600], [MON, 700]),
+      entry([MON, 23 * 60], [TUE, 30]),
+    ]);
+    expect(loggedPieces(spans, NOW, MON, TUE)).toEqual([
+      { date: MON, startMinute: 600, endMinute: 700 },
+      { date: MON, startMinute: 1380, endMinute: 1440 },
+      { date: TUE, startMinute: 0, endMinute: 30 },
+      { date: TUE, startMinute: 780, endMinute: 840 },
+    ]);
+    // Only the days of the window; a span ending at 00:00 leaves no empty piece.
+    expect(loggedPieces(spans, NOW, TUE, TUE)).toEqual([
+      { date: TUE, startMinute: 0, endMinute: 30 },
+      { date: TUE, startMinute: 780, endMinute: 840 },
+    ]);
+    expect(loggedPieces([{ start: at(MON, 1380), end: at(TUE, 0) }], NOW, MON, TUE)).toEqual([
+      { date: MON, startMinute: 1380, endMinute: 1440 },
+    ]);
   });
 
   it('steps back across midnight', () => {

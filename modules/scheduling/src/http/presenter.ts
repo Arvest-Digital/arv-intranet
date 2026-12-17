@@ -159,6 +159,15 @@ const allocationBarDto = (refs: Refs) => (bar: AllocationBar) => ({
     ? { loggedMinutes: bar.logged.loggedMinutes }
     : {}),
   ...(bar.logged?.runningSince ? { timerStartedAt: bar.logged.runningSince } : {}),
+  ...(bar.loggedPieces !== undefined && bar.loggedPieces.length > 0
+    ? {
+        loggedPieces: bar.loggedPieces.map((p) => ({
+          date: p.date,
+          startMinute: p.startMinute,
+          endMinute: p.endMinute,
+        })),
+      }
+    : {}),
   pieces: bar.pieces.map((p) => ({
     date: p.date,
     startMinute: p.startMinute,

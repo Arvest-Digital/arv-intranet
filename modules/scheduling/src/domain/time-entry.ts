@@ -106,10 +106,14 @@ export function startTimer(
   return { stop: running === null ? null : stopAt(running, now), start: now };
 }
 
-/** An allocation's logged time: the minutes of its closed entries, and its running timer's start. */
+/**
+ * An allocation's logged time: the minutes of its closed entries, its running timer's start, and
+ * its spans by start (a running one without an end) for drawing the fact on the scale.
+ */
 export interface LoggedSummary {
   readonly loggedMinutes: number;
   readonly runningSince: Instant | null;
+  readonly spans: ReadonlyArray<{ readonly start: Instant; readonly end: Instant | null }>;
 }
 
 export const summaryOf = (entries: ReadonlyArray<TimeEntry>): LoggedSummary => ({
@@ -118,7 +122,50 @@ export const summaryOf = (entries: ReadonlyArray<TimeEntry>): LoggedSummary => (
     0,
   ),
   runningSince: runningOf(entries)?.start ?? null,
+  spans: [...entries]
+    .sort((a, b) => cmp(a.start, b.start))
+    .map((e) => ({ start: e.start, end: e.end })),
 });
+
+/** A day's piece of logged time: minutes from midnight, `endMinute` up to 1440. */
+export interface LoggedPiece {
+  readonly date: IsoDate;
+  readonly startMinute: number;
+  readonly endMinute: number;
+}
+
+const nextDate = (date: IsoDate): IsoDate => {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10) as IsoDate;
+};
+
+/**
+ * The fact drawn next to the plan (planner-tracker D-09): `spans` cut at midnight into day pieces
+ * on the days `from`–`to`, a running span up to `now`, in start order. Empty pieces are left out.
+ */
+export function loggedPieces(
+  spans: LoggedSummary['spans'],
+  now: Instant,
+  from: IsoDate,
+  to: IsoDate,
+): ReadonlyArray<LoggedPiece> {
+  const pieces: LoggedPiece[] = [];
+  for (const span of spans) {
+    const end = span.end ?? now;
+    let date = span.start.date;
+    let startMinute = span.start.minute;
+    while (date <= end.date && date <= to) {
+      const endMinute = date === end.date ? end.minute : 1440;
+      if (date >= from && endMinute > startMinute) {
+        pieces.push({ date, startMinute, endMinute });
+      }
+      date = nextDate(date);
+      startMinute = 0;
+    }
+  }
+  return pieces;
+}
 
 /** `at` minus `minutes` of clock time, across midnight back onto earlier days. */
 export function before(at: Instant, minutes: number): Instant {

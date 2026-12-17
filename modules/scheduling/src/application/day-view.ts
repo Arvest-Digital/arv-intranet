@@ -237,6 +237,7 @@ export const getDayView = (query: DayViewQuery = {}) =>
             scope.holidays,
           ),
         ),
+        window,
       ),
     };
     return view;
