@@ -192,7 +192,7 @@ async function pressAndTravel(page: Page, bar: Locator, fromX: number, toX: numb
 const moves = (preview: Locator) =>
   preview.getByRole('list', { name: 'Allocations that move' }).getByRole('listitem');
 
-test('AC-25: «New allocation» has no mode: Monday 22:00 + 3h is ordinary work on Tuesday 09:00–12:00', async ({
+test('AC-25: «New allocation» has no mode: Monday 22:00 + 3h asks, and moved is ordinary work on Tuesday 09:00–12:00', async ({
   page,
   baseURL,
 }) => {
@@ -211,7 +211,12 @@ test('AC-25: «New allocation» has no mode: Monday 22:00 + 3h is ordinary work 
   await dialog.getByLabel('Estimate (hours)', { exact: true }).fill('3');
   await expect(dialog.getByRole('checkbox', { name: /Any time/ })).toHaveCount(0);
   await expect(dialog.locator('[data-end-preview]')).toContainText('Ends Tue 12:00 (');
+  // Outside working time (owner, 2026-12-17): saving asks where it goes.
+  await expect(dialog.locator('[data-outside-preview]')).toBeVisible();
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
+  const choice = page.getByRole('alertdialog', { name: 'Outside working time' });
+  await expect(choice.getByRole('button', { name: /^Book at .*22:00/ })).toBeVisible();
+  await choice.getByRole('button', { name: /^Move to .*09:00/ }).click();
   await expect(page.getByRole('dialog', { name: 'Allocation created' })).toBeVisible();
   await page.getByRole('button', { name: 'Done' }).click();
   await expect(barsOf(page, BETA)).toHaveCount(1);
