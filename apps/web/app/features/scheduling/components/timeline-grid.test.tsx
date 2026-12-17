@@ -312,6 +312,10 @@ describe('leave and holidays on the timeline (AC-22)', () => {
       'Non-working all day',
     ]);
     expect(marksIn(olena, 'working-hours')).toEqual([]);
+    // Where the working hours would be, under the name, not over the track (owner, 2026-12-17).
+    const [mark] = marksIn(olena, 'non-working');
+    expect(mark?.closest('th')).not.toBeNull();
+    expect(mark?.closest('[data-track]')).toBeNull();
     expect(within(olena).queryAllByRole('button')).toEqual([]);
     expect(within(olena).getByText('—')).toBeTruthy();
   });

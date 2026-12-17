@@ -594,6 +594,17 @@ function TimelineSummaryRow({
               <span className="num">{timeSpanText(row.workingHours)}</span>
             </span>
           </div>
+        ) : dayMark ? (
+          // No working hours that day: the day's state where they would be, not over the track.
+          <div className="-mt-1 pr-3 pb-1.5 pl-16 text-xs">
+            <span
+              data-mark={dayMark}
+              className="inline-flex items-center gap-1 whitespace-nowrap text-muted-foreground"
+            >
+              <MarkIcon mark={dayMark} className="size-3" />
+              {TIMELINE_MARK_LABEL[dayMark]}
+            </span>
+          </div>
         ) : null}
       </TableHead>
       <TableCell
@@ -613,16 +624,6 @@ function TimelineSummaryRow({
               className="absolute inset-y-0 border-x border-border bg-muted/60"
               style={placeOf(row.workingHours, axis)}
             />
-          ) : null}
-          {dayMark ? (
-            <span
-              data-mark={dayMark}
-              className="sticky left-0 z-[1] inline-flex items-center gap-1.5 px-2 text-xs whitespace-nowrap text-muted-foreground"
-              style={{ height: LANE, marginTop: LANE_GAP }}
-            >
-              <MarkIcon mark={dayMark} />
-              {TIMELINE_MARK_LABEL[dayMark]}
-            </span>
           ) : null}
           {row.freeTime.map((free) => {
             const time = timeSpanText(free);
