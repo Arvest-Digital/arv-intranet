@@ -37,6 +37,9 @@
 # question 8, ruled (a), T07). That delta is now history; this file is the contract.
 #
 # Changelog (`info.version`):
+#   0.18.0 (2026-12-17) — owner ruling: `removeAllocation` deletes the work's logged time with it, a
+#     running timer too, and no longer answers 409 `scheduling.has_logged_time`; the code stays in
+#     the list, deprecated. No schema change.
 #   0.17.0 (2026-12-17) — planner-tracker D-09, fact on the scale: `AllocationBar` gains optional
 #     `loggedPieces` (`LayoutPiece[]`) on the day views and timelines: its logged time on the days
 #     shown, cut at midnight, a running timer up to now. Additive.
@@ -133,7 +136,7 @@ openapi: 3.1.0
 
 info:
   title: Resource scheduling API
-  version: 0.17.0
+  version: 0.18.0
   description: |
     Planning who works on what lives in a spreadsheet and in tracker tickets, with no combined view
     per person, so the people who plan cannot answer «who is free in the next 2 weeks?» without a
@@ -2213,7 +2216,7 @@ components:
             - scheduling.invalid_time_entry
             - scheduling.time_entry_not_found
             - scheduling.time_on_leave
-            - scheduling.has_logged_time
+            - scheduling.has_logged_time # deprecated in 0.18.0: no longer answered
         message:
           type: string
           description: Human-readable, safe to show; never contains personal data the viewer may not see

@@ -48,6 +48,7 @@ export const SchedulingErrorCodes = {
   invalidTimeEntry: 'scheduling.invalid_time_entry',
   timeEntryNotFound: 'scheduling.time_entry_not_found',
   timeOnLeave: 'scheduling.time_on_leave',
+  /** Deprecated (2026-12-17): removing work now deletes its logged time; no longer answered. */
   hasLoggedTime: 'scheduling.has_logged_time',
 } as const satisfies Record<string, SchedulingErrorCode>;
 
