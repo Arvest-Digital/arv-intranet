@@ -144,6 +144,12 @@ export const LayoutPreview = Schema.Struct({
   overflow: AllocationOverflow,
   /** Planner-tracker D-06, D-10 (contract 0.13.0): the save would lay it out by the clock. Left out = ordinary. */
   byClock: Schema.optional(Schema.Literal(true)),
+  /**
+   * Planner-tracker D-14 (contract 0.19.0): where its first piece starts — later than `startsAt`
+   * when the start lies outside working time and the layout moves it. Absent = nothing laid out,
+   * or an older api.
+   */
+  laidOutFrom: Schema.optional(AllocationInstant),
 });
 export type LayoutPreview = typeof LayoutPreview.Type;
 export type LayoutPreviewEncoded = typeof LayoutPreview.Encoded;

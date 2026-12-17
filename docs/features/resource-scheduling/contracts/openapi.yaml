@@ -37,6 +37,9 @@
 # question 8, ruled (a), T07). That delta is now history; this file is the contract.
 #
 # Changelog (`info.version`):
+#   0.19.0 (2026-12-17) — planner-tracker D-14: `LayoutPreview` gains optional `laidOutFrom`
+#     (`AllocationInstant`): where its first piece starts, so the form can ask about a create
+#     outside working time. Additive.
 #   0.18.0 (2026-12-17) — owner ruling: `removeAllocation` deletes the work's logged time with it, a
 #     running timer too, and no longer answers 409 `scheduling.has_logged_time`; the code stays in
 #     the list, deprecated. No schema change.
@@ -136,7 +139,7 @@ openapi: 3.1.0
 
 info:
   title: Resource scheduling API
-  version: 0.18.0
+  version: 0.19.0
   description: |
     Planning who works on what lives in a spreadsheet and in tracker tickets, with no combined view
     per person, so the people who plan cannot answer «who is free in the next 2 weeks?» without a
@@ -3746,6 +3749,7 @@ components:
           type: boolean
           enum: [true]
           description: "Planner-tracker D-06 (0.13.0): the save would lay it out by the clock; for a create without a mode, the mode its estimate chose. Left out = ordinary."
+        laidOutFrom: { $ref: "#/components/schemas/AllocationInstant", description: "Planner-tracker D-14 (0.19.0): where its first piece starts, later than `startsAt` when the start lies outside working time and the layout moves it. Absent = nothing laid out." }
     FreeListEntry:
       type: object
       required: [employee, freeMinutesTotal, freeMinutesPerWeek]
