@@ -258,11 +258,6 @@ export interface Board extends BoardWindow {
   readonly rows: ReadonlyArray<BoardRow>;
 }
 
-/** Employed on some day of the window; an unknown start counts (AC-06). */
-const overlaps = (resource: ResourceTerms, window: DateWindow): boolean =>
-  (resource.employmentStart === null || resource.employmentStart <= window.to) &&
-  (resource.employmentEnd === null || resource.employmentEnd >= window.from);
-
 /**
  * The allocation as the viewer may see it: segments after a hidden employment end are dropped and
  * the one spanning it is cut at it, and so is a work allocation's whole layout (AC-22). `None` when
@@ -525,9 +520,10 @@ export const buildRow = (
  * - A window of more than 12 weeks, or starting more than 12 months back or ending more than 52
  *   weeks ahead → `BoardWindowOutOfRange`.
  * - One row per resource whose employment period overlaps the window (incomplete records
- *   included and marked, AC-06), narrowed to a team and / or to resources with an allocation to
- *   a project in the window (AC-02). A leave project the viewer may not filter by, or an unknown
- *   project, narrows to nothing (AC-29).
+ *   included and marked, AC-06), narrowed to a team (AC-02). A project filter narrows each row's
+ *   project rows to that project and keeps every resource and their whole figures (planner-tracker
+ *   D-15, amending AC-02). A leave project the viewer may not filter by, or an unknown project,
+ *   narrows to nothing (AC-29).
  * - A week is overbooked when its hours exceed its capacity plus the reserve of its days, or it
  *   has an overbooked day, and its cell names those days (schedule-daily-view AC-07,
  *   working-day-lunch ADR-0001 C2).
@@ -544,16 +540,18 @@ export const getBoard = (query: BoardQuery = {}) =>
     const scope = yield* boardScope(viewer, window, query);
     const board: Board = {
       ...window,
-      rows: scope.resources.map((resource) =>
-        buildRow(
-          viewer,
-          window,
-          resource,
-          scope.allocationsOf(resource.employeeId),
-          scope.projects,
-          scope.holidays,
-        ),
-      ),
+      rows: scope.resources
+        .map((resource) =>
+          buildRow(
+            viewer,
+            window,
+            resource,
+            scope.allocationsOf(resource.employeeId),
+            scope.projects,
+            scope.holidays,
+          ),
+        )
+        .map((row) => onlyProject(row, scope.projectId)),
     };
     return board;
   });
@@ -565,7 +563,23 @@ export interface BoardScope {
   readonly allocationsOf: (employeeId: EmployeeId) => ReadonlyArray<AllocationInWindow>;
   readonly projects: ReadonlyMap<ProjectId, ProjectInfo>;
   readonly holidays: Holidays;
+  /** The project filter: each row keeps only this project's rows (planner-tracker D-15). */
+  readonly projectId?: ProjectId;
 }
+
+/**
+ * A person's rows narrowed to the filtered project (planner-tracker D-15): its project row only,
+ * and leave only when the project is that leave. The figures stay over all the person's work, so
+ * a filtered view still says who is busy. No filter: the rows as they are.
+ */
+export const onlyProject = <R extends PersonRows>(row: R, projectId: ProjectId | undefined): R =>
+  projectId === undefined
+    ? row
+    : {
+        ...row,
+        projects: row.projects.filter((p) => p.project.id === projectId),
+        leave: row.leave.filter((l) => l.project?.id === projectId),
+      };
 
 const EMPTY_SCOPE: BoardScope = {
   resources: [],
@@ -576,9 +590,10 @@ const EMPTY_SCOPE: BoardScope = {
 
 /**
  * The rows of the board and the day view (AC-02, AC-06, AC-22, AC-29): every resource whose
- * employment period overlaps `window`, narrowed to a team and / or to resources with an
- * allocation the viewer may see to a project in the window. A leave project the viewer may not
- * filter by, or an unknown project, narrows to nothing.
+ * employment period overlaps `window`, narrowed to a team. A project filter keeps every resource
+ * (planner-tracker D-15): the scope carries the project, and the views narrow each row's project
+ * rows to it (`onlyProject`). A leave project the viewer may not filter by, or an unknown project,
+ * narrows to nothing.
  */
 export const boardScope = (
   viewer: Viewer,
@@ -590,38 +605,18 @@ export const boardScope = (
     const projectsApi = yield* ProjectsApi;
     const allocations = yield* AllocationRepository;
 
-    let resources: ReadonlyArray<ResourceTerms>;
-    let holidayList: ReadonlyArray<{ readonly holidayDate: IsoDate }>;
     if (filters.projectId !== undefined) {
-      const projectId = filters.projectId;
-      const project = yield* projectsApi.get(projectId);
+      const project = yield* projectsApi.get(filters.projectId);
       if (
         Option.isNone(project) ||
         (project.value.type === 'leave' && !canFilterByLeaveProjects(viewer))
       ) {
         return EMPTY_SCOPE;
       }
-      const onProject = yield* allocations.listInWindow(window, { projectId });
-      const ids = [...new Set(onProject.map((a) => a.employeeId))];
-      if (ids.length === 0) return EMPTY_SCOPE;
-      const terms = yield* org.employmentTerms(ids, window);
-      // AC-22: an allocation the viewer may not see does not put its resource on the board.
-      resources = terms.resources.filter((resource) => {
-        const until = employmentEndView(viewer, resource.employmentEnd).allocationsUntil;
-        return (
-          overlaps(resource, window) &&
-          (filters.teamId === undefined || resource.teamId === filters.teamId) &&
-          onProject.some(
-            (a) => a.employeeId === resource.employeeId && Option.isSome(visiblePart(a, until)),
-          )
-        );
-      });
-      holidayList = terms.holidays;
-    } else {
-      const employed = yield* org.employedIn(window, filters.teamId);
-      resources = employed.resources;
-      holidayList = employed.holidays;
     }
+    const employed = yield* org.employedIn(window, filters.teamId);
+    const resources = employed.resources;
+    const holidayList = employed.holidays;
     if (resources.length === 0) return EMPTY_SCOPE;
 
     const inWindow = yield* allocations.listInWindow(window, {
@@ -635,6 +630,7 @@ export const boardScope = (
       allocationsOf: (employeeId) => inWindow.filter((a) => a.employeeId === employeeId),
       projects: new Map(projectList.map((p) => [p.id, p])),
       holidays: new Set(holidayList.map((h) => h.holidayDate)),
+      ...(filters.projectId === undefined ? {} : { projectId: filters.projectId }),
     };
     return scope;
   });

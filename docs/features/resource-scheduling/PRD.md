@@ -114,6 +114,8 @@ Traceability:
 **When** the user narrows the board to one team or one project
 **Then** only resources in that team, or with an allocation to that project in the shown weeks, remain on the board, with the same weekly figures
 
+> **Amended by** [planner-tracker](../planner-tracker/BRIEF.md) D-15 (2026-12-18): a project filter keeps every resource and shows under each only that project's row; the figures stay over all their work. The team filter still narrows the resources.
+
 ### AC-02b (US-01) — happy path
 **Given** a user with the view-whole-board permission is on the schedule board
 **When** the user switches the board from grouping by resource to grouping by project

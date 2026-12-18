@@ -276,8 +276,13 @@ describe('getDayView — cells and allocations (AC-01)', () => {
 
     const byTeam = right(await run(getDayView({ teamId: team.id })));
     expect(byTeam.rows.map((r) => r.fullName)).toEqual(['In team']);
+    // A project filter keeps everyone and narrows their project rows (planner-tracker D-15).
     const byProject = right(await run(getDayView({ projectId: client.id })));
-    expect(byProject.rows.map((r) => r.fullName)).toEqual(['Out of team']);
+    expect(byProject.rows.map((r) => r.fullName)).toEqual(['In team', 'Out of team']);
+    expect(
+      byProject.rows.find((r) => r.fullName === 'Out of team')?.projects.map((p) => p.project.id),
+    ).toEqual([client.id]);
+    expect(byProject.rows.find((r) => r.fullName === 'In team')?.projects).toEqual([]);
   });
 });
 

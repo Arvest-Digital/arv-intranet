@@ -11,7 +11,14 @@ import { employmentEndView, type Viewer } from '../domain/visibility';
 import { isLeaveDayOf } from '../domain/weekly-figures';
 import { freeSpans, type TimeSpan, workingHoursOn } from '../domain/working-hours';
 import { termsOf } from './allocations/context';
-import { type BoardRow, boardScope, buildRow, isLeave, visibleAllocations } from './board';
+import {
+  type BoardRow,
+  boardScope,
+  buildRow,
+  isLeave,
+  onlyProject,
+  visibleAllocations,
+} from './board';
 import { type DayViewCell, dayWindow, markTimeOverlaps } from './day-view';
 import { withLoggedTime } from './logged-time';
 import type { AllocationInWindow, DateWindow } from './ports';
@@ -171,16 +178,18 @@ export const getTimeline = (query: TimelineQuery) =>
     const timeline: Timeline = {
       date: query.date,
       rows: yield* withLoggedTime(
-        scope.resources.map((resource) =>
-          buildTimelineRow(
-            viewer,
-            query.date,
-            resource,
-            scope.allocationsOf(resource.employeeId),
-            scope.projects,
-            scope.holidays,
-          ),
-        ),
+        scope.resources
+          .map((resource) =>
+            buildTimelineRow(
+              viewer,
+              query.date,
+              resource,
+              scope.allocationsOf(resource.employeeId),
+              scope.projects,
+              scope.holidays,
+            ),
+          )
+          .map((row) => onlyProject(row, scope.projectId)),
         window,
       ),
     };

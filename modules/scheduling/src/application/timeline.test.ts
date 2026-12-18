@@ -188,11 +188,13 @@ describe('getTimeline — one day at its times (AC-21)', () => {
 
     const byTeam = right(await run(getTimeline({ date: NEXT_TUESDAY, teamId: team.id })));
     expect(byTeam.rows.map((r) => r.fullName)).toEqual(['In team']);
+    // A project filter keeps everyone and narrows their project rows (planner-tracker D-15).
     const byProject = right(await run(getTimeline({ date: NEXT_TUESDAY, projectId: client.id })));
-    expect(byProject.rows.map((r) => r.fullName)).toEqual(['Out of team']);
-    // On another day the project books nobody.
-    const dayAfter = right(await run(getTimeline({ date: NEXT_WEDNESDAY, projectId: client.id })));
-    expect(dayAfter.rows).toEqual([]);
+    expect(byProject.rows.map((r) => r.fullName)).toEqual(['In team', 'Out of team']);
+    const projectsOf = (rows: typeof byProject.rows, name: string) =>
+      rows.find((r) => r.fullName === name)?.projects.map((p) => p.project.id);
+    expect(projectsOf(byProject.rows, 'Out of team')).toEqual([client.id]);
+    expect(projectsOf(byProject.rows, 'In team')).toEqual([]);
   });
 });
 

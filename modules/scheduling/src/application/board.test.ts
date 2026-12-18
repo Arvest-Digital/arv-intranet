@@ -266,7 +266,7 @@ describe('getBoard — filters (AC-02)', () => {
     expect(board.rows.map((r) => r.fullName)).toEqual(['Ada']);
   });
 
-  it('narrows to resources with an allocation to the project in the window, with all their figures', async () => {
+  it('keeps every resource on a project filter, each with only that project’s row and all their figures (planner-tracker D-15)', async () => {
     const author = fakes.user([EDIT_ALLOCATIONS]);
     const authorId = author._tag === 'User' ? author.id : (undefined as never);
     const ada = fakes.seedResource({ fullName: 'Ada' });
@@ -301,12 +301,17 @@ describe('getBoard — filters (AC-02)', () => {
     );
 
     const board = right(await run(getBoard({ projectId: client.id })));
-    expect(board.rows.map((r) => r.fullName)).toEqual(['Ada']);
+    // Nobody is hidden: the filter narrows the rows under each person, not the people.
+    expect(board.rows.map((r) => r.fullName)).toEqual(['Ada', 'Bea', 'Cy']);
     const adaRow = rowOf(board, 'Ada');
+    // The figures stay over all the person's work: 10h on the client and 10h on the other.
     expect(cell(adaRow, '2026-10-26').allocated).toBe(hours(20));
-    // Both projects, each on its own row (D-15).
-    expect(adaRow.projects.map((r) => r.project.id).sort()).toEqual([client.id, other.id].sort());
+    expect(adaRow.projects.map((r) => r.project.id)).toEqual([client.id]);
     expect(adaRow.leave).toEqual([]);
+    // Bea works on the other project only: her figures, no project row.
+    const beaRow = rowOf(board, 'Bea');
+    expect(cell(beaRow, '2026-10-26').allocated).toBe(hours(10));
+    expect(beaRow.projects).toEqual([]);
   });
 });
 
@@ -400,13 +405,14 @@ describe('getBoard — employment end (AC-21, AC-22)', () => {
     expect(only?.pieces.every((p) => p.needsAttention === null)).toBe(true);
     expect(only?.allocatedPerWeek.map((w) => w.allocated)).toEqual([hours(40), hours(24), 0]);
 
-    // Nor does an allocation after the end put the resource on a project-filtered board.
+    // On a project-filtered board the allocation after the end stays hidden too: no row for it.
     const filtered = right(await run(getBoard({ weeks: 3, projectId: late.id })));
-    expect(filtered.rows).toEqual([]);
+    expect(filtered.rows.map((r) => r.fullName)).toEqual(['Leaver']);
+    expect(rowOf(filtered, 'Leaver').projects).toEqual([]);
     const forEditor = right(
       await run(getBoard({ weeks: 3, projectId: late.id }), fakes.user([EDIT_ALLOCATIONS])),
     );
-    expect(forEditor.rows.map((r) => r.fullName)).toEqual(['Leaver']);
+    expect(rowOf(forEditor, 'Leaver').projects.map((r) => r.project.id)).toEqual([late.id]);
   });
 });
 

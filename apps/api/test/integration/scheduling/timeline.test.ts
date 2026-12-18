@@ -345,13 +345,23 @@ describe('GET /scheduling/timeline (AC-21, AC-22, AC-25, AC-29)', () => {
     ]);
   });
 
-  it('keeps the project filter (AC-21)', async () => {
+  it('keeps everyone on a project filter, each with only that project’s rows (planner-tracker D-15)', async () => {
     const s = await setup();
     const timeline = await body(
       Timeline,
       await call(`/scheduling/timeline?date=${NEXT_TUESDAY()}&projectId=${s.beacon.id}`, s.token),
     );
-    expect(timeline.rows.map((r) => r.employee.id)).toEqual([s.ann.id, s.cleo.id]);
+    expect(timeline.rows.map((r) => r.employee.id)).toEqual([s.ann.id, s.bob.id, s.cleo.id]);
+    const rowsOf = (id: string) => {
+      const row = timeline.rows.find((r) => r.employee.id === id)!;
+      return [row.projects.map((p) => p.project.name), row.leave.length];
+    };
+    expect(rowsOf(s.ann.id)).toEqual([['Beacon'], 0]);
+    // Bob works on Atlas and is on leave: no rows under him, his figures still count both.
+    expect(rowsOf(s.bob.id)).toEqual([[], 0]);
+    expect(rowsOf(s.cleo.id)).toEqual([['Beacon'], 0]);
+    const ann = timeline.rows.find((r) => r.employee.id === s.ann.id)!;
+    expect(ann.day.allocatedMinutes).toBe(240 + 120);
   });
 
   it.each([

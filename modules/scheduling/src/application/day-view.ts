@@ -20,6 +20,7 @@ import {
   boardScope,
   boardWindow,
   buildRow,
+  onlyProject,
   visibleAllocations,
 } from './board';
 import { withLoggedTime } from './logged-time';
@@ -227,16 +228,18 @@ export const getDayView = (query: DayViewQuery = {}) =>
     const view: DayView = {
       ...window,
       rows: yield* withLoggedTime(
-        scope.resources.map((resource) =>
-          buildDayViewRow(
-            viewer,
-            window,
-            resource,
-            scope.allocationsOf(resource.employeeId),
-            scope.projects,
-            scope.holidays,
-          ),
-        ),
+        scope.resources
+          .map((resource) =>
+            buildDayViewRow(
+              viewer,
+              window,
+              resource,
+              scope.allocationsOf(resource.employeeId),
+              scope.projects,
+              scope.holidays,
+            ),
+          )
+          .map((row) => onlyProject(row, scope.projectId)),
         window,
       ),
     };
