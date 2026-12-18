@@ -236,7 +236,7 @@ function CursorLine() {
  * cell's shadow spilling over the next (the «waves»), down the 1px border under each row too.
  */
 const nameShadow = cn(
-  "after:pointer-events-none after:absolute after:top-0 after:-bottom-px after:left-[calc(100%+1px)] after:hidden after:w-2 after:bg-linear-to-r after:from-black/10 after:to-transparent after:content-['']",
+  "after:pointer-events-none after:absolute after:top-0 after:-bottom-px after:left-[calc(100%+1px)] after:hidden after:w-2 after:bg-linear-to-r after:from-(--sticky-shadow) after:to-transparent after:content-['']",
   'group-data-[scrolled]/timeline:after:block',
 );
 

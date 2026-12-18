@@ -216,6 +216,9 @@
 
   --timeline-row: 44px;
   --timeline-row-compact: 32px;
+
+  /* The shadow a sticky column casts over the rows scrolled under it: denser on the dark page. */
+  --sticky-shadow: oklch(0 0 0 / 10%);
 }
 
 .dark {
@@ -231,6 +234,8 @@
   --project-edge-c: 0.14;
   --project-fg-l: 0.9;
   --project-fg-c: 0.06;
+
+  --sticky-shadow: oklch(0 0 0 / 60%);
 }
 
 /* Numbers (hours, %, dates): <span className="num">7.5h</span> */
