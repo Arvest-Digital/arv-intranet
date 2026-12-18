@@ -179,6 +179,48 @@ function OpenAtWorkingDayScript({ axis }: { axis: TimelineAxis }) {
   return <script dangerouslySetInnerHTML={{ __html: script }} />;
 }
 
+/**
+ * The time cursor (owner, 2026-12-18): a line down the whole table at the pointer, as on a chart,
+ * and its time on the axis. It moves with the mouse without a render: the table carries the place
+ * in `--cursor-x` and shows the line while it has `data-cursor`; every track and the axis draw it
+ * from those. Not for touch, and not over the sticky name column.
+ */
+function useTimeCursor(
+  table: React.RefObject<HTMLTableElement | null>,
+  label: React.RefObject<HTMLSpanElement | null>,
+  axis: TimelineAxis,
+) {
+  const hide = () => table.current?.removeAttribute('data-cursor');
+  const onPointerMove = (event: React.PointerEvent<HTMLTableElement>) => {
+    const el = table.current;
+    if (!el || event.pointerType === 'touch') return;
+    const track = el.querySelector('thead th[data-axis]')?.getBoundingClientRect();
+    const names = el.querySelector('thead th')?.getBoundingClientRect();
+    if (!track || track.width <= 0) return hide();
+    const share = (event.clientX - track.left) / track.width;
+    if (share < 0 || share > 1 || (names && names.width > 0 && event.clientX < names.right)) {
+      return hide();
+    }
+    el.style.setProperty('--cursor-x', `${share * 100}%`);
+    el.setAttribute('data-cursor', '');
+    const minute = Math.round(axis.startMinute + share * (axis.endMinute - axis.startMinute));
+    if (label.current) label.current.textContent = clockOf(minute);
+  };
+  return { onPointerMove, onPointerLeave: hide };
+}
+
+/** The cursor's line in a track or on the axis: shown while the table has `data-cursor`. */
+function CursorLine() {
+  return (
+    <span
+      aria-hidden="true"
+      data-cursor-line
+      className="pointer-events-none absolute top-0 -bottom-px z-[7] hidden w-0 border-l border-dashed border-foreground/50 group-data-[cursor]/timeline:block"
+      style={{ left: 'var(--cursor-x)' }}
+    />
+  );
+}
+
 /** A track's height for `lanes` lanes of blocks. */
 const laneHeight = (lanes: number) => LANE_GAP + Math.max(1, lanes) * (LANE + LANE_GAP);
 
@@ -233,13 +275,16 @@ export function TimelineGrid({
   const select = phone ? undefined : onSelect;
   const trackWidth = ((axis.endMinute - axis.startMinute) / 60) * MIN_HOUR_WIDTH;
   const range = `${clockOf(axis.startMinute)}–${clockOf(axis.endMinute)}`;
+  const cursorLabel = useRef<HTMLSpanElement>(null);
+  const cursor = useTimeCursor(table, cursorLabel, axis);
   return (
     <>
       <table
         ref={table}
         aria-label={label ?? `Timeline for ${timelineDayName(date)}, one row per person`}
-        className="w-full table-fixed border-separate border-spacing-0 text-sm"
+        className="group/timeline w-full table-fixed border-separate border-spacing-0 text-sm"
         style={{ minWidth: `calc(var(--namew) + ${trackWidth}px)` }}
+        {...cursor}
       >
         <colgroup>
           <col style={{ width: 'var(--namew)' }} />
@@ -269,6 +314,13 @@ export function TimelineGrid({
                     {clockOf(minute)}
                   </span>
                 ))}
+                <CursorLine />
+                <span
+                  ref={cursorLabel}
+                  data-cursor-label
+                  className="num pointer-events-none absolute -bottom-px z-[8] hidden -translate-x-1/2 rounded-sm bg-primary px-1.5 py-0.5 text-primary-foreground group-data-[cursor]/timeline:block"
+                  style={{ left: 'var(--cursor-x)' }}
+                />
               </div>
             </TableHead>
           </TableRow>
@@ -410,8 +462,13 @@ function Track({
         </span>
       ) : null}
       {children}
+      <CursorLine />
       {now !== null && now.date === date ? (
-        <NowLine left={placeOf({ startMinute: now.minute, endMinute: now.minute }, axis).left} />
+        <NowLine
+          left={placeOf({ startMinute: now.minute, endMinute: now.minute }, axis).left}
+          // Over the 1px border under the row too, so the line runs unbroken down the table.
+          className="-bottom-px"
+        />
       ) : null}
       {selected && selected.endMinute > selected.startMinute ? (
         <span

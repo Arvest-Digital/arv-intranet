@@ -996,6 +996,27 @@ describe('selecting a time range on empty space (AC-12)', () => {
     expect(track.querySelector('[data-hover-cell]')).toBeNull();
   });
 
+  it('draws a time cursor down the whole table at the mouse, with its time on the axis', () => {
+    renderEditor({ onSelect: vi.fn() });
+    const table = screen.getByRole('table');
+    fireEvent.pointerMove(table, { clientX: xAt(13, 30), pointerType: 'mouse' });
+    expect(table.hasAttribute('data-cursor')).toBe(true);
+    expect(Number.parseFloat(table.style.getPropertyValue('--cursor-x'))).toBeCloseTo(
+      (13.5 / 24) * 100,
+      1,
+    );
+    expect(table.querySelector('[data-cursor-label]')?.textContent).toBe('13:30');
+    // A line in the axis and in every track, the summary rows' too.
+    expect(table.querySelectorAll('[data-cursor-line]').length).toBe(
+      table.querySelectorAll('[data-track]').length + 1,
+    );
+    fireEvent.pointerLeave(table);
+    expect(table.hasAttribute('data-cursor')).toBe(false);
+    // Not for touch.
+    fireEvent.pointerMove(table, { clientX: xAt(13, 30), pointerType: 'touch' });
+    expect(table.hasAttribute('data-cursor')).toBe(false);
+  });
+
   it('shows no hover on an hour cell a booking touches (owner, 2026-12-18)', () => {
     renderEditor({ onSelect: vi.fn() });
     const track = subRow('Olena Kovalenko · Atlas CRM').querySelector(

@@ -50,12 +50,15 @@ export const useNow = () => useContext(NowContext);
  * The «now» line at `left` (a CSS length within a track that spans the time shown): a thin
  * `bg-primary` rule over the row (apps/web «Timeline»: today is a thin primary line).
  */
-export function NowLine({ left }: { left: string }) {
+export function NowLine({ left, className }: { left: string; className?: string }) {
   return (
     <span
       aria-hidden="true"
       data-now-line=""
-      className="pointer-events-none absolute inset-y-0 z-[4] w-0.5 -translate-x-1/2 bg-primary"
+      className={cn(
+        'pointer-events-none absolute top-0 bottom-0 z-[4] w-0.5 -translate-x-1/2 bg-primary',
+        className,
+      )}
       style={{ left }}
     />
   );
