@@ -77,16 +77,20 @@ describe('timeline grid (AC-21)', () => {
     expect(cobalt).toBeTruthy();
 
     expect(marksIn(olena, 'free').map((m) => m.textContent)).toEqual([
+      'Free 1h 13:00–14:00',
+      'Free 1h 16:00–17:00',
+    ]);
+    expect(marksIn(olena, 'free').map((m) => m.title)).toEqual([
       'Free 13:00–14:00',
       'Free 16:00–17:00',
     ]);
-    // No fill and no shading over the window for now (2026-12-17): the «Free» marks show it.
+    // The day rail (owner ruling 2026-12-18): the window, the work on it, no fill over the window.
     const summary = olena.querySelector('tr') as HTMLElement;
-    expect(
-      summary.querySelector('[data-track] [data-window-load], [data-track] [data-plaque]'),
-    ).toBeNull();
-    expect(within(olena).getByText('6/8')).toBeTruthy();
-    expect(within(olena).getByText('Partly booked')).toBeTruthy();
+    expect(summary.querySelector('[data-track] [data-rail-window]')).not.toBeNull();
+    expect(summary.querySelectorAll('[data-track] [data-rail="in"]')).toHaveLength(2);
+    expect(summary.querySelector('[data-track] [data-window-load]')).toBeNull();
+    const figure = summary.querySelector('[data-day-figure]') as HTMLElement;
+    expect(figure.textContent).toBe('Partly booked75%6/8');
   });
 
   it('places each block on the axis, which always covers 00:00–24:00 (AC-21 as amended, S-3)', () => {
@@ -189,21 +193,60 @@ describe('timeline grid (AC-21)', () => {
     scroller.remove();
   });
 
-  it('keeps the day figure in view: sticky on the right from `sm` up, opaque', () => {
+  it('puts the day figure after the window, sticky in view, with no figure column', () => {
     renderAt(<TimelineGrid data={fixture()} />);
-    const header = screen.getByRole('columnheader', { name: 'Day' });
-    expect(header.className).toMatch(/\bsm:right-0\b/);
-    const figure = rowOf('Olena Kovalenko').querySelector('td[data-day-figure]') as HTMLElement;
-    expect(figure.className).toMatch(/\bsm:sticky\b/);
-    expect(figure.className).toMatch(/\bsm:right-0\b/);
-    expect(figure.className).toContain('bg-background');
-    expect(within(figure).getByText('6/8')).toBeTruthy();
+    expect(screen.queryByRole('columnheader', { name: 'Day' })).toBeNull();
+    const cell = screen.getByRole('cell', {
+      name: 'Olena Kovalenko, Tue 24 Nov 2026: Partly booked · 6h of 8h',
+    });
+    const figure = cell.querySelector('[data-day-figure]') as HTMLElement;
+    expect(figure.className).toMatch(/\bsticky\b/);
+    expect(figure.className).toMatch(/\bright-1\b/);
+    // Late in the day there may be no room after the work: the space before the figure gives way,
+    // the figure does not, so it stops at the row's right edge instead of leaving the table.
+    expect(figure.className).toMatch(/\bshrink-0\b/);
+    expect((figure.previousElementSibling as HTMLElement).className).toMatch(/\bshrink\b/);
+    expect((figure.parentElement as HTMLElement).className).toMatch(/\binset-x-0\b/);
+    // After the 17:00 window end, 8px on.
+    expect((figure.previousElementSibling as HTMLElement).style.flexBasis).toMatch(
+      /^calc\(70\.83\d*% \+ 8px\)$/,
+    );
+    // Sofia works 17:00–19:00 by the clock: the figure goes after it.
+    const sofia = rowOf('Sofia Lys').querySelector('[data-day-figure]') as HTMLElement;
+    expect((sofia.previousElementSibling as HTMLElement).style.flexBasis).toMatch(
+      /^calc\(79\.16\d*% \+ 8px\)$/,
+    );
+    expect(rowOf('Sofia Lys').querySelector('[data-rail-run="out"]')?.textContent).toBe(
+      '2h outside hours',
+    );
+    // Taras works on a leave day: all of it over, on a hatched rail.
+    const taras = rowOf('Taras Melnyk');
+    expect(taras.querySelector('[data-rail-window]')?.className).toContain('time-off-hatch');
+    expect(taras.querySelectorAll('[data-rail="over"]')).toHaveLength(1);
+  });
+
+  it('colours the rail by project when the reader picks it in the legend, and keeps the pick', async () => {
+    window.localStorage.removeItem('arv.schedule.rail-colour');
+    renderAt(
+      <>
+        <TimelineGrid data={fixture()} />
+        <TimelineLegend />
+      </>,
+    );
+    const part = () => rowOf('Olena Kovalenko').querySelector('[data-rail="in"]') as HTMLElement;
+    expect(part().className).toContain('text-chart-3');
+    await userEvent.click(screen.getByRole('button', { name: 'Projects' }));
+    expect(part().className).not.toContain('text-chart-3');
+    expect(part().style.getPropertyValue('--project-hue')).not.toBe('');
+    expect(window.localStorage.getItem('arv.schedule.rail-colour')).toBe('project');
+    await userEvent.click(screen.getByRole('button', { name: 'Neutral' }));
+    expect(part().className).toContain('text-chart-3');
   });
 
   it('lets the axis shrink to the space left, down to 48px an hour', () => {
     renderAt(<TimelineGrid data={fixture()} />);
-    // 24 hours: the table scrolls below 24 × 48px of axis, plus the 146px day figure.
-    expect(screen.getByRole('table').style.minWidth).toBe('calc(var(--namew) + 1298px)');
+    // 24 hours: the table scrolls below 24 × 48px of axis; the day figure rides on the rail.
+    expect(screen.getByRole('table').style.minWidth).toBe('calc(var(--namew) + 1152px)');
   });
 
   it('keeps the whole day when nothing is booked', () => {
@@ -335,7 +378,8 @@ describe('leave and holidays on the timeline (AC-22)', () => {
     expect(mark?.closest('th')).not.toBeNull();
     expect(mark?.closest('[data-track]')).toBeNull();
     expect(within(olena).queryAllByRole('button')).toEqual([]);
-    expect(within(olena).getByText('—')).toBeTruthy();
+    // Nothing booked and no window: no rail and no figure, the state under the name says it.
+    expect(olena.querySelector('[data-rail-window], [data-day-figure]')).toBeNull();
   });
 });
 

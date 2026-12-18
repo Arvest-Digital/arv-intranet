@@ -20,6 +20,7 @@ import {
 import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '~/shared/lib/utils';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
+import { dayRail } from '../day-rail';
 import { dayCellView } from '../day-view';
 import {
   AXIS_OPEN_AT,
@@ -40,7 +41,6 @@ import {
   timelineScale,
   timeSpanText,
 } from '../timeline';
-import { cellTone } from './board-cell';
 import {
   nameCellClass,
   type PersonFold,
@@ -51,19 +51,12 @@ import {
   usePersonFold,
   weekCellClass,
 } from './board-grid';
-import { DayCellContent } from './day-cell';
+import { DayRailFigure, DayRailMarks, RailColourSwitch } from './day-rail';
 import { useIsPhone } from './day-selection';
 import { GestureScope } from './gesture-island';
 import { FactStrip, NowLine, useNow } from './now';
 import { StepOutlines } from './step-outlines';
-import {
-  type BarScales,
-  FACE,
-  FACE_INSET,
-  LANE,
-  LANE_GAP,
-  TimelineBlockView,
-} from './timeline-block';
+import { type BarScales, LANE, LANE_GAP, TimelineBlockView } from './timeline-block';
 
 /** What the timeline marks, each with a text label and an icon, never colour alone (sad §8). */
 export type TimelineMark =
@@ -117,8 +110,6 @@ export function MarkIcon({ mark, className }: { mark: TimelineMark; className?: 
  * this width needs 1152px of axis, so below that the table scrolls sideways (opened at 08:00).
  */
 const MIN_HOUR_WIDTH = 48;
-/** The day-figure column at the row end, sticky on the right from `sm` up like the name column. */
-const FIGURE_WIDTH = 146;
 
 const placeOf = (span: TimeSpan, axis: TimelineAxis) => placeIn(span, axis);
 
@@ -182,8 +173,8 @@ const laneHeight = (lanes: number) => LANE_GAP + Math.max(1, lanes) * (LANE + LA
 /**
  * The one-day timeline (AC-21; schedule-effort-allocations D-15, AC-14): a sticky name column and a
  * time axis of the whole day, 00:00–24:00, its scroller opened at 08:00 (AC-21 as amended, S-3).
- * Per person: the summary row (working hours in the name column and as a quiet band, free time,
- * overlaps, the day's figure «6/8» at the row end), one row per project with its bars at their
+ * Per person: the summary row (working hours in the name column; the day rail with the work, free
+ * time and the day's figure «75% 6/8» after the window), one row per project with its bars at their
  * times, then the leave row when the person has leave that day (S-4). For editors (the board's
  * editing context) the rows sit in the shared gesture layer at 15 minutes (ADR-0003): a press on a
  * bar drags it, or its right edge. With `onSelect`, a press and drag on empty space in a person's
@@ -236,12 +227,11 @@ export function TimelineGrid({
         ref={table}
         aria-label={label ?? `Timeline for ${timelineDayName(date)}, one row per person`}
         className="w-full table-fixed border-separate border-spacing-0 text-sm"
-        style={{ minWidth: `calc(var(--namew) + ${trackWidth + FIGURE_WIDTH}px)` }}
+        style={{ minWidth: `calc(var(--namew) + ${trackWidth}px)` }}
       >
         <colgroup>
           <col style={{ width: 'var(--namew)' }} />
           <col />
-          <col style={{ width: FIGURE_WIDTH }} />
         </colgroup>
         <TableHeader className="[&_tr]:border-b-0">
           <TableRow className={rowClass}>
@@ -268,13 +258,6 @@ export function TimelineGrid({
                   </span>
                 ))}
               </div>
-            </TableHead>
-            <TableHead
-              scope="col"
-              data-day-figure
-              className="sticky top-0 z-10 h-10 border-b border-l border-border bg-background px-1.5 text-xs font-normal text-muted-foreground sm:right-0 sm:z-20"
-            >
-              Day
             </TableHead>
           </TableRow>
         </TableHeader>
@@ -422,9 +405,6 @@ function Track({
   );
 }
 
-/** The day-figure cell at the row end, opaque and sticky on the right from `sm` up. */
-const figureClass = cn(weekCellClass, 'bg-background align-top sm:sticky sm:right-0 sm:z-[5]');
-
 /**
  * One row under a person (D-15): its header and a track with its blocks, stacked in lanes where
  * they share time (old date-range rows).
@@ -510,7 +490,6 @@ function BlockRow({
           ) : null}
         </Track>
       </TableCell>
-      <TableCell aria-hidden="true" className={figureClass} />
     </TableRow>
   );
 }
@@ -602,8 +581,10 @@ function TimelinePerson({
 }
 
 /**
- * A person's summary row: name and working hours, the working hours as a quiet band, free time,
- * the day's state when there are no working hours, overlaps, and the day's figure at the row end.
+ * A person's summary row: name and working hours, the day rail (the working window, the work on it
+ * by the clock, free time, where the capacity runs out; owner ruling 2026-12-18, variant A), the
+ * day's state when there are no working hours, overlaps, and the day's figure after the window.
+ * The figure replaces the day-figure column at the row end.
  */
 function TimelineSummaryRow({
   row,
@@ -622,6 +603,10 @@ function TimelineSummaryRow({
   fold: PersonFold | null;
 }) {
   const view = dayCellView(row.day);
+  const rail = dayRail(row, day, date);
+  // The figure after the window or the last work; a day with neither (a holiday, nothing booked)
+  // shows its state under the name only.
+  const figureAt = rail.endMinute;
   // No working hours: a holiday, a day off, after a hidden employment end (AC-22, AC-29), or an
   // incomplete record whose capacity is unknown.
   const dayMark: TimelineMark | null =
@@ -661,10 +646,11 @@ function TimelineSummaryRow({
         />
       </TableHead>
       <TableCell
+        aria-label={`${row.employee.fullName}, ${timelineDayName(date)}: ${view.description}`}
         className={cn(
           weekCellClass,
-          // Its own stacking context: marks never rise over the sticky name and day columns.
-          'isolate p-0 align-top',
+          // Its own stacking context: marks never rise over the sticky name column.
+          'relative isolate p-0 align-top',
           dayMark === 'non-working' && 'bg-muted/50',
           dayMark === 'incomplete-record' &&
             'bg-[repeating-linear-gradient(135deg,var(--border)_0_1px,transparent_1px_6px)]',
@@ -673,23 +659,7 @@ function TimelineSummaryRow({
         style={dayMark === 'incomplete-record' ? undefined : gridLines(axis, false)}
       >
         <Track axis={axis} date={date} height={laneHeight(1)} select={select}>
-          {row.freeTime.map((free) => {
-            const time = timeSpanText(free);
-            return (
-              <span
-                key={free.startMinute}
-                data-mark="free"
-                title={`Free ${time}`}
-                className="absolute z-[1] flex min-w-0 items-center gap-1 overflow-hidden rounded-sm border border-dashed border-border px-1.5 text-xs text-muted-foreground"
-                // Level with the blocks' 36 px faces.
-                style={{ ...placeOf(free, axis), top: LANE_GAP + FACE_INSET, height: FACE }}
-              >
-                <MarkIcon mark="free" className="size-3" />
-                <span className="truncate">Free</span>
-                <span className="sr-only"> {time}</span>
-              </span>
-            );
-          })}
+          <DayRailMarks rail={rail} free={row.freeTime} place={(span) => placeOf(span, axis)} />
           {day.overlaps.map((overlap) => (
             <span
               key={`${overlap.startMinute}-${overlap.allocations[0].allocationId}-${overlap.allocations[1].allocationId}`}
@@ -738,17 +708,12 @@ function TimelineSummaryRow({
             })}
           </div>
         ) : null}
-      </TableCell>
-      <TableCell
-        aria-label={`${row.employee.fullName}, ${timelineDayName(date)}: ${view.description}`}
-        data-day-figure
-        // Opaque, with its state's tone on a layer beneath the figure.
-        className={figureClass}
-      >
-        <span aria-hidden="true" className={cn('absolute inset-0', cellTone(view.kind))} />
-        <div className="relative">
-          <DayCellContent view={view} />
-        </div>
+        {figureAt === null ? null : (
+          <DayRailFigure
+            view={view}
+            left={placeOf({ startMinute: figureAt, endMinute: figureAt }, axis).left}
+          />
+        )}
       </TableCell>
     </TableRow>
   );
@@ -774,6 +739,19 @@ export function TimelineLegend() {
   return (
     <footer className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border px-4 py-2.5 text-xs">
       <span className="text-muted-foreground">Legend</span>
+      {/* The summary row's rail (owner ruling 2026-12-18, variant A). */}
+      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+        <span aria-hidden="true" className="h-2 w-6 rounded-[2px] bg-chart-3" />
+        Booked
+      </span>
+      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+        <span aria-hidden="true" className="h-2 w-6 rounded-[2px] bg-overload" />
+        Over the window
+      </span>
+      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+        <span aria-hidden="true" className="h-3.5 w-0.5 rounded-full bg-foreground" />
+        Capacity used up
+      </span>
       {(Object.keys(TIMELINE_MARK_LABEL) as TimelineMark[])
         .filter((mark) => !UNLISTED.has(mark))
         .map((mark) => (
@@ -782,6 +760,10 @@ export function TimelineLegend() {
             <span>{TIMELINE_MARK_LABEL[mark]}</span>
           </span>
         ))}
+      <span className="ml-auto inline-flex items-center gap-2 whitespace-nowrap">
+        <span className="text-muted-foreground">Rail</span>
+        <RailColourSwitch />
+      </span>
     </footer>
   );
 }
