@@ -243,10 +243,10 @@ describe('timeline grid (AC-21)', () => {
     expect(part().className).toContain('text-chart-3');
   });
 
-  it('lets the axis shrink to the space left, down to 48px an hour', () => {
+  it('lets the axis shrink to the space left, down to 80px an hour', () => {
     renderAt(<TimelineGrid data={fixture()} />);
-    // 24 hours: the table scrolls below 24 × 48px of axis; the day figure rides on the rail.
-    expect(screen.getByRole('table').style.minWidth).toBe('calc(var(--namew) + 1152px)');
+    // 24 hours: the table scrolls below 24 × 80px of axis; the day figure rides on the rail.
+    expect(screen.getByRole('table').style.minWidth).toBe('calc(var(--namew) + 1920px)');
   });
 
   it('keeps the whole day when nothing is booked', () => {
@@ -890,10 +890,12 @@ describe('timeline fixes before release (open questions 4–6, 2026-12-03)', () 
 });
 
 describe('selecting a time range on empty space (AC-12)', () => {
-  it('hands on 13:00–16:30 selected on a person’s summary row, on the 15-minute grid', () => {
+  it('hands on 13:00–16:30 selected on a project row, on the 15-minute grid', () => {
     const onSelect = vi.fn();
     renderEditor({ onSelect });
-    const track = rowOf('Olena Kovalenko').querySelector('[data-track]') as HTMLElement;
+    const track = subRow('Olena Kovalenko · Atlas CRM').querySelector(
+      '[data-track]',
+    ) as HTMLElement;
     pointer('down', track, xAt(13, 2));
     pointer('move', track, xAt(15));
     expect(track.querySelector('[data-selection]')?.textContent).toBe('13:00–15:00');
@@ -901,7 +903,7 @@ describe('selecting a time range on empty space (AC-12)', () => {
     pointer('up', track, xAt(16, 28));
     expect(onSelect).toHaveBeenCalledWith({
       employeeId: '01933b8e-0000-7000-8000-000000000301',
-      projectId: null,
+      projectId: ATLAS.id,
       date: TIMELINE_DAY,
       startMinute: 780,
       endMinute: 990,
@@ -912,13 +914,56 @@ describe('selecting a time range on empty space (AC-12)', () => {
   it('hands on a range reaching into the evening as any other (the form ticks «Any time», D-07)', () => {
     const onSelect = vi.fn();
     renderEditor({ onSelect });
-    const track = rowOf('Olena Kovalenko').querySelector('[data-track]') as HTMLElement;
+    const track = subRow('Olena Kovalenko · Atlas CRM').querySelector(
+      '[data-track]',
+    ) as HTMLElement;
     pointer('down', track, xAt(18));
     pointer('move', track, xAt(21));
     pointer('up', track, xAt(21));
     expect(onSelect).toHaveBeenCalledWith(
       expect.objectContaining({ startMinute: 1080, endMinute: 1260 }),
     );
+  });
+
+  it('takes no click or selection on the summary row: it is the day’s status (owner, 2026-12-18)', () => {
+    const onSelect = vi.fn();
+    renderEditor({ onSelect });
+    const track = rowOf('Olena Kovalenko').querySelector('[data-track]') as HTMLElement;
+    expect(track.className).not.toContain('cursor-cell');
+    pointer('move', track, xAt(13, 20));
+    expect(track.querySelector('[data-hover-cell]')).toBeNull();
+    pointer('down', track, xAt(13));
+    pointer('up', track, xAt(13));
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('gives every person an empty row to book in, after the project rows, for editors only', () => {
+    const onSelect = vi.fn();
+    renderEditor({ onSelect });
+    const olena = rowOf('Olena Kovalenko');
+    expect(within(olena).getAllByRole('rowheader').at(-1)?.getAttribute('aria-label')).toBe(
+      'Olena Kovalenko · New allocation',
+    );
+    const timeline = effortTimeline();
+    const bare = {
+      ...timeline,
+      rows: timeline.rows.map((row) => ({ ...row, projects: [] })),
+    } as unknown as TimelineByPerson;
+    cleanup();
+    renderEditor({ timeline: bare, onSelect });
+    const track = subRow('Olena Kovalenko · New allocation').querySelector(
+      '[data-track]',
+    ) as HTMLElement;
+    pointer('down', track, xAt(9));
+    pointer('up', track, xAt(9));
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: null, startMinute: 540, endMinute: 600 }),
+    );
+    cleanup();
+    renderEditor({ timeline: bare, canEdit: false });
+    expect(
+      screen.queryByRole('rowheader', { name: 'Olena Kovalenko · New allocation' }),
+    ).toBeNull();
   });
 
   it('takes the hour cell under a click without a drag, as a day cell’s click does', () => {
@@ -943,7 +988,31 @@ describe('selecting a time range on empty space (AC-12)', () => {
     const cell = track.querySelector<HTMLElement>('[data-hover-cell]');
     expect(cell).not.toBeNull();
     expect(cell?.querySelector('svg.lucide-plus')).not.toBeNull();
+    // As tall as a booking's face, 6px in, with its corners.
+    expect(cell?.style.top).toBe('6px');
+    expect(cell?.style.height).toBe('36px');
+    expect(cell?.className).toContain('rounded-sm');
     fireEvent.pointerLeave(track);
+    expect(track.querySelector('[data-hover-cell]')).toBeNull();
+  });
+
+  it('shows no hover on an hour cell a booking touches (owner, 2026-12-18)', () => {
+    renderEditor({ onSelect: vi.fn() });
+    const track = subRow('Olena Kovalenko · Atlas CRM').querySelector(
+      '[data-track]',
+    ) as HTMLElement;
+    const atlas = track.querySelector('[data-block]') as HTMLElement;
+    const [start, end] = [
+      Number.parseFloat(atlas.style.left),
+      Number.parseFloat(atlas.style.width),
+    ];
+    // The hour just before the booking is free: hovered.
+    const free = Math.floor((start / 100) * 24) - 1;
+    pointer('move', track, xAt(free, 20));
+    expect(track.querySelector('[data-hover-cell]')).not.toBeNull();
+    // The booking's last hour, where it may end inside the cell: no hover.
+    const last = Math.ceil(((start + end) / 100) * 24) - 1;
+    pointer('move', track, xAt(last, 50));
     expect(track.querySelector('[data-hover-cell]')).toBeNull();
   });
 

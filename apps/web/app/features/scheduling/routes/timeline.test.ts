@@ -298,9 +298,10 @@ function stubTracks() {
 const xAt = (hour: number, minute = 0) => (hour * 60 + minute) * (100 / 60);
 
 /** The track of a person's summary row. */
-const summaryTrack = (name: string) =>
+/** A row's track under a person, by its label «Sofia Lys · Atlas CRM». */
+const rowTrack = (label: string) =>
   screen
-    .getByRole('rowheader', { name: new RegExp(`^${name}(?! ·)`) })
+    .getByRole('rowheader', { name: label })
     .closest('tr')
     ?.querySelector('[data-track]') as HTMLElement;
 
@@ -317,7 +318,8 @@ describe('creating an allocation from a selected time range (AC-12)', () => {
     setToday('2026-11-18');
     stubTracks();
     await renderAs(EDITOR, `?date=${TIMELINE_DAY}`);
-    selectOn(summaryTrack('Sofia Lys'), xAt(13), xAt(16, 30));
+    // On a project row: the summary row is the day's status only (owner, 2026-12-18).
+    selectOn(rowTrack('Sofia Lys · Atlas CRM'), xAt(13), xAt(16, 30));
     const form = await screen.findByRole('dialog', { name: 'New allocation' });
     expect(within(form).getByText('Filled from your selection')).toBeTruthy();
     expect(within(form).getByLabelText('Resource').textContent).toContain('Sofia Lys');
@@ -332,7 +334,7 @@ describe('creating an allocation from a selected time range (AC-12)', () => {
     stubTracks();
     await renderAs(VIEWER, `?date=${TIMELINE_DAY}`);
     expect(screen.queryByRole('button', { name: 'New allocation' })).toBeNull();
-    selectOn(summaryTrack('Sofia Lys'), xAt(13), xAt(16, 30));
+    selectOn(rowTrack('Sofia Lys · Atlas CRM'), xAt(13), xAt(16, 30));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.querySelector('[data-selection]')).toBeNull();
   });

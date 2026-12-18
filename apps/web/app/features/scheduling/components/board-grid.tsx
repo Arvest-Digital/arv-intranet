@@ -84,11 +84,14 @@ export const personGroupClass = '[&>tr:not(:last-child)>*]:border-b-transparent'
  */
 export function SubRowLabel({
   projectId,
+  bar = true,
   className,
   children,
 }: {
   /** The project whose colour the bar takes; none for the leave row. */
   projectId: string | null;
+  /** Without the bar, its space kept: a row of no project and no leave (the day timeline). */
+  bar?: boolean;
   /** Its padding where the row's bars sit inset (the day timeline). */
   className?: string;
   children: React.ReactNode;
@@ -112,9 +115,9 @@ export function SubRowLabel({
         aria-hidden="true"
         className={cn(
           'w-1 shrink-0 rounded-full',
-          projectId === null ? 'bg-time-off' : 'project-edge',
+          bar && (projectId === null ? 'bg-time-off' : 'project-edge'),
         )}
-        style={projectId === null ? undefined : projectColorStyle(projectId)}
+        style={bar && projectId !== null ? projectColorStyle(projectId) : undefined}
       />
     </div>
   );

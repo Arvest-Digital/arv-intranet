@@ -246,11 +246,10 @@ test('selecting 09:00–18:00 on the timeline offers 9 h, which lays out as exac
     personRow(timeline, new RegExp(`^${A}`)).locator('[data-mark="working-hours"]'),
   ).toContainText('09:00–18:00');
 
-  // Press at 09:00 in A's row and let go just before 18:00 (the selection snaps to the quarter).
+  // Press at 09:00 in A's empty «New allocation» row (the summary row is status only, owner
+  // 2026-12-18) and let go just before 18:00 (the selection snaps to the quarter).
   const axis = await timelineAxis(page);
-  const track = personRow(timeline, new RegExp(`^${A}`))
-    .locator('[data-track]')
-    .first();
+  const track = personRow(timeline, `${A} · New allocation`).locator('[data-track]').first();
   const trackBox = await track.boundingBox();
   if (!trackBox) throw new Error('no track');
   const y = trackBox.y + trackBox.height / 2;

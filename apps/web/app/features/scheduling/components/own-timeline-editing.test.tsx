@@ -299,11 +299,13 @@ describe('own timeline with canEdit (AC-01, AC-02, AC-08, AC-14)', () => {
 });
 
 describe('own timeline selection (AC-03)', () => {
-  it('opens «New allocation» from a range on the summary row, person fixed, estimate from it', async () => {
+  it('opens «New allocation» from a range on a project row, person fixed, estimate from it', async () => {
     const { sent } = renderPage(pageData(ownTimeline()), [
       { body: { ok: true, intent: 'create', allocationId: DAY_ATLAS } },
     ]);
-    const track = summaryTrack();
+    // Not on the summary row: it is the day's status only (owner, 2026-12-18).
+    expect(summaryTrack().className).not.toContain('cursor-cell');
+    const track = projectTrack('Olena Kovalenko · Cobalt billing');
     expect(track.className).toContain('cursor-cell');
     pointer('down', track, xAt(13, 2));
     pointer('move', track, xAt(16, 28));

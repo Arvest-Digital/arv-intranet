@@ -56,7 +56,14 @@ import { useIsPhone } from './day-selection';
 import { GestureScope } from './gesture-island';
 import { FactStrip, NowLine, useNow } from './now';
 import { StepOutlines } from './step-outlines';
-import { type BarScales, LANE, LANE_GAP, TimelineBlockView } from './timeline-block';
+import {
+  type BarScales,
+  FACE,
+  FACE_INSET,
+  LANE,
+  LANE_GAP,
+  TimelineBlockView,
+} from './timeline-block';
 
 /** What the timeline marks, each with a text label and an icon, never colour alone (sad §8). */
 export type TimelineMark =
@@ -105,24 +112,29 @@ export function MarkIcon({ mark, className }: { mark: TimelineMark; className?: 
 }
 
 /**
- * The narrowest an hour gets, in px: 15-minute steps stay 12px, on the 4px grid, and «08:00» still
- * fits. The axis takes whatever width is left beside the name and day columns; the whole day at
- * this width needs 1152px of axis, so below that the table scrolls sideways (opened at 08:00).
+ * The narrowest an hour gets, in px: 80, so 15-minute steps are 20px and half hours 40px, on the
+ * 4px grid, and a day of many short bookings still reads by the minute (owner, 2026-12-18). The
+ * axis takes whatever width is left beside the name column; the whole day at this width needs
+ * 1920px of axis, so below that the table scrolls sideways (opened at 08:00).
  */
-const MIN_HOUR_WIDTH = 48;
+const MIN_HOUR_WIDTH = 80;
 
 const placeOf = (span: TimeSpan, axis: TimelineAxis) => placeIn(span, axis);
 
-/** Hour lines across a track; quarter-hour ticks too on the axis. */
-const gridLines = (axis: TimelineAxis, quarters: boolean): React.CSSProperties => {
+/**
+ * Hour lines across a track. On the axis, ticks too: the half hour 10px, each quarter 5px, from the
+ * bottom edge (owner, 2026-12-18).
+ */
+const gridLines = (axis: TimelineAxis, ticks: boolean): React.CSSProperties => {
   const hourCount = (axis.endMinute - axis.startMinute) / 60;
   const hour = `linear-gradient(to right, var(--border) 1px, transparent 1px)`;
+  const half = `linear-gradient(to right, var(--border) 1px, transparent 1px)`;
   const quarter = `linear-gradient(to right, color-mix(in oklch, var(--border) 60%, transparent) 1px, transparent 1px)`;
-  return quarters
+  return ticks
     ? {
-        backgroundImage: `${hour}, ${quarter}`,
-        backgroundSize: `${100 / hourCount}% 100%, ${100 / (hourCount * 4)}% 6px`,
-        backgroundPosition: 'left top, left bottom',
+        backgroundImage: `${hour}, ${half}, ${quarter}`,
+        backgroundSize: `${100 / hourCount}% 100%, ${100 / (hourCount * 2)}% 10px, ${100 / (hourCount * 4)}% 5px`,
+        backgroundPosition: 'left top, left bottom, left bottom',
         backgroundRepeat: 'repeat-x',
       }
     : { backgroundImage: hour, backgroundSize: `${100 / hourCount}% 100%` };
@@ -178,8 +190,8 @@ const laneHeight = (lanes: number) => LANE_GAP + Math.max(1, lanes) * (LANE + LA
  * times, then the leave row when the person has leave that day (S-4). For editors (the board's
  * editing context) the rows sit in the shared gesture layer at 15 minutes (ADR-0003): a press on a
  * bar drags it, or its right edge. With `onSelect`, a press and drag on empty space in a person's
- * summary or project row selects a time range on the 15-minute grid (AC-12); viewers and phones get
- * none. The own timeline (AC-30) draws its one row under its own `label`: read only, or with
+ * project row, or in the empty «New allocation» row under them, selects a time range on the
+ * 15-minute grid (AC-12); the summary row is status only (owner, 2026-12-18). Viewers and phones get none. The own timeline (AC-30) draws its one row under its own `label`: read only, or with
  * `canEdit` in the own schedule's editing context and selection (own-schedule-editing AC-01).
  */
 export function TimelineGrid({
@@ -290,6 +302,7 @@ function Track({
   date,
   height,
   select,
+  busy = [],
   className,
   children,
 }: {
@@ -298,6 +311,8 @@ function Track({
   date: string;
   height: number;
   select: ((range: TimeSpan) => void) | null;
+  /** The row's bookings: an hour cell any of them touches shows no hover (owner, 2026-12-18). */
+  busy?: ReadonlyArray<TimeSpan>;
   className?: string;
   children: React.ReactNode;
 }) {
@@ -345,7 +360,12 @@ function Track({
               event.target instanceof Element &&
               event.target.closest('[data-block],button,a,[role="button"]');
             const minute = overBar ? null : minuteAt(event.currentTarget, event.clientX);
-            const cell = minute === null ? null : clickRange(axis, minute);
+            const range = minute === null ? null : clickRange(axis, minute);
+            const cell =
+              range &&
+              busy.some((b) => b.startMinute < range.endMinute && b.endMinute > range.startMinute)
+                ? null
+                : range;
             setHovered((h) =>
               h?.startMinute === cell?.startMinute && h?.endMinute === cell?.endMinute ? h : cell,
             );
@@ -382,10 +402,11 @@ function Track({
         <span
           aria-hidden="true"
           data-hover-cell
-          className="pointer-events-none absolute inset-y-0 z-[1] bg-ring/5"
-          style={placeOf(hovered, axis)}
+          // The size and corners of a booking's face, so the cell reads as the bar a click makes.
+          className="pointer-events-none absolute z-[1] rounded-sm bg-ring/10"
+          style={{ ...placeOf(hovered, axis), top: FACE_INSET, height: FACE }}
         >
-          <PlusIcon className="absolute top-1 right-1 size-3.5 text-muted-foreground" />
+          <PlusIcon className="absolute top-1/2 right-1.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
         </span>
       ) : null}
       {children}
@@ -452,7 +473,13 @@ function BlockRow({
         // The hour lines run the cell's full height, so they meet the next row's.
         style={gridLines(axis, false)}
       >
-        <Track axis={axis} date={date} height={laneHeight(laneCount)} select={select}>
+        <Track
+          axis={axis}
+          date={date}
+          height={laneHeight(laneCount)}
+          select={select}
+          busy={blocks.map((block) => block.span)}
+        >
           {blocks.map((block, i) => (
             <TimelineBlockView
               key={block.allocationId}
@@ -513,7 +540,13 @@ function TimelinePerson({
   onSelect: ((selection: TimeSelection) => void) | undefined;
 }) {
   const name = row.employee.fullName;
-  const fold = usePersonFold(day.projects.length + (day.leave.length > 0 ? 1 : 0));
+  // The summary row is the day's status only (owner, 2026-12-18): a click or a selection books in
+  // a project row, or in the empty «New allocation» row under them, there for every person, its
+  // project picked in the form; only for editors, who can book.
+  const emptyRow = onSelect !== undefined;
+  const fold = usePersonFold(
+    day.projects.length + (emptyRow ? 1 : 0) + (day.leave.length > 0 ? 1 : 0),
+  );
   const selectIn = (projectId: string | null) =>
     onSelect
       ? (range: TimeSpan) =>
@@ -526,14 +559,7 @@ function TimelinePerson({
       : null;
   return (
     <TableBody data-person={row.employee.id} className={personGroupClass}>
-      <TimelineSummaryRow
-        row={row}
-        day={day}
-        date={date}
-        axis={axis}
-        select={selectIn(null)}
-        fold={fold.fold}
-      />
+      <TimelineSummaryRow row={row} day={day} date={date} axis={axis} fold={fold.fold} />
       {fold.open ? (
         <>
           {day.projects.map(({ project, blocks }) => (
@@ -556,6 +582,24 @@ function TimelinePerson({
               facts={row.projects.find((p) => p.project.id === project.id)?.allocations}
             />
           ))}
+          {emptyRow ? (
+            <BlockRow
+              label={`${name} · New allocation`}
+              header={
+                <SubRowLabel projectId={null} bar={false} className={faceAligned}>
+                  <PlusIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                  New allocation
+                </SubRowLabel>
+              }
+              blocks={[]}
+              row={row}
+              day={day}
+              date={date}
+              axis={axis}
+              scales={scales}
+              select={selectIn(null)}
+            />
+          ) : null}
           {day.leave.length === 0 ? null : (
             <BlockRow
               label={`${name} · Leave`}
@@ -591,14 +635,12 @@ function TimelineSummaryRow({
   day,
   date,
   axis,
-  select,
   fold,
 }: {
   row: TimelinePersonRow;
   day: TimelineDay;
   date: string;
   axis: TimelineAxis;
-  select: ((range: TimeSpan) => void) | null;
   /** Folds the person's project rows away. */
   fold: PersonFold | null;
 }) {
@@ -658,7 +700,8 @@ function TimelineSummaryRow({
         // The hour lines run the cell's full height (the hatch of an unknown capacity has its own).
         style={dayMark === 'incomplete-record' ? undefined : gridLines(axis, false)}
       >
-        <Track axis={axis} date={date} height={laneHeight(1)} select={select}>
+        {/* The day's status only: nothing to click or select here (owner, 2026-12-18). */}
+        <Track axis={axis} date={date} height={laneHeight(1)} select={null}>
           <DayRailMarks rail={rail} free={row.freeTime} place={(span) => placeOf(span, axis)} />
           {day.overlaps.map((overlap) => (
             <span
