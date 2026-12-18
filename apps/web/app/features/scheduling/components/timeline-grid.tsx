@@ -17,7 +17,15 @@ import {
   PlusIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { cn } from '~/shared/lib/utils';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import { dayRail } from '../day-rail';
@@ -221,6 +229,30 @@ function CursorLine() {
   );
 }
 
+/**
+ * The sticky name column's shadow on its right edge (owner, 2026-12-18): only while the axis is
+ * scrolled under it, so it reads as a layer above the rows, not as a border. A fading strip past
+ * each cell's border, not a box shadow: strips of stacked cells meet without the blur of one
+ * cell's shadow spilling over the next (the «waves»), down the 1px border under each row too.
+ */
+const nameShadow = cn(
+  "after:pointer-events-none after:absolute after:top-0 after:-bottom-px after:left-[calc(100%+1px)] after:hidden after:w-2 after:bg-linear-to-r after:from-black/10 after:to-transparent after:content-['']",
+  'group-data-[scrolled]/timeline:after:block',
+);
+
+/** Marks the table `data-scrolled` while its scroller (the table's parent) is scrolled sideways. */
+function useScrolledMark(table: React.RefObject<HTMLTableElement | null>) {
+  useEffect(() => {
+    const el = table.current;
+    const scroller = el?.parentElement;
+    if (!el || !scroller) return;
+    const mark = () => el.toggleAttribute('data-scrolled', scroller.scrollLeft > 0);
+    mark();
+    scroller.addEventListener('scroll', mark, { passive: true });
+    return () => scroller.removeEventListener('scroll', mark);
+  }, [table]);
+}
+
 /** A track's height for `lanes` lanes of blocks. */
 const laneHeight = (lanes: number) => LANE_GAP + Math.max(1, lanes) * (LANE + LANE_GAP);
 
@@ -277,6 +309,7 @@ export function TimelineGrid({
   const range = `${clockOf(axis.startMinute)}–${clockOf(axis.endMinute)}`;
   const cursorLabel = useRef<HTMLSpanElement>(null);
   const cursor = useTimeCursor(table, cursorLabel, axis);
+  useScrolledMark(table);
   return (
     <>
       <table
@@ -292,7 +325,12 @@ export function TimelineGrid({
         </colgroup>
         <TableHeader className="[&_tr]:border-b-0">
           <TableRow className={rowClass}>
-            <TableHead className="sticky top-0 left-0 z-20 h-10 border-r border-b border-border bg-background px-3 text-xs font-normal text-muted-foreground">
+            <TableHead
+              className={cn(
+                'sticky top-0 left-0 z-20 h-10 border-r border-b border-border bg-background px-3 text-xs font-normal text-muted-foreground',
+                nameShadow,
+              )}
+            >
               <span className="flex items-center justify-between">
                 <span>People</span>
                 <span className="num">{data.rows.length}</span>
@@ -521,7 +559,7 @@ function BlockRow({
       <TableHead
         scope="row"
         aria-label={label}
-        className={cn(nameCellClass, 'align-top font-normal')}
+        className={cn(nameCellClass, nameShadow, 'align-top font-normal')}
       >
         {header}
       </TableHead>
@@ -716,7 +754,7 @@ function TimelineSummaryRow({
         : 'non-working';
   return (
     <TableRow className={rowClass}>
-      <TableHead scope="row" className={cn(nameCellClass, 'align-top font-normal')}>
+      <TableHead scope="row" className={cn(nameCellClass, nameShadow, 'align-top font-normal')}>
         <PersonName
           row={row}
           board={{ to: date }}

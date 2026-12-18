@@ -1017,6 +1017,32 @@ describe('selecting a time range on empty space (AC-12)', () => {
     expect(table.hasAttribute('data-cursor')).toBe(false);
   });
 
+  it('shades the name column’s right edge only while the axis is scrolled under it', () => {
+    const scroller = document.createElement('div');
+    document.body.appendChild(scroller);
+    let left = 0;
+    Object.defineProperty(scroller, 'scrollLeft', {
+      get: () => left,
+      set: (v: number) => {
+        left = v;
+      },
+    });
+    const Stub = createRoutesStub([
+      { path: '/schedule/timeline', Component: () => <TimelineGrid data={fixture()} /> },
+    ]);
+    render(<Stub initialEntries={['/schedule/timeline']} />, { container: scroller });
+    const table = screen.getByRole('table');
+    left = 0;
+    fireEvent.scroll(scroller);
+    expect(table.hasAttribute('data-scrolled')).toBe(false);
+    left = 480;
+    fireEvent.scroll(scroller);
+    expect(table.hasAttribute('data-scrolled')).toBe(true);
+    const name = screen.getByRole('rowheader', { name: /^Olena Kovalenko(?! ·)/ });
+    expect(name.className).toContain('group-data-[scrolled]/timeline:after:block');
+    scroller.remove();
+  });
+
   it('shows no hover on an hour cell a booking touches (owner, 2026-12-18)', () => {
     renderEditor({ onSelect: vi.fn() });
     const track = subRow('Olena Kovalenko · Atlas CRM').querySelector(
