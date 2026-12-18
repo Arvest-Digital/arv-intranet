@@ -875,33 +875,39 @@ const UNLISTED: ReadonlySet<TimelineMark> = new Set(['booked-twice']);
 
 export function TimelineLegend() {
   return (
-    <footer className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border px-4 py-2.5 text-xs">
-      <span className="text-muted-foreground">Legend</span>
-      {/* The summary row's rail (owner ruling 2026-12-18, variant A). */}
-      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-        <span aria-hidden="true" className="h-2 w-6 rounded-[2px] bg-chart-3" />
-        Booked
-      </span>
-      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-        <span aria-hidden="true" className="h-2 w-6 rounded-[2px] bg-overload" />
-        Over the window
-      </span>
-      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-        <span aria-hidden="true" className="h-3.5 w-0.5 rounded-full bg-foreground" />
-        Capacity used up
-      </span>
-      {(Object.keys(TIMELINE_MARK_LABEL) as TimelineMark[])
-        .filter((mark) => !UNLISTED.has(mark))
-        .map((mark) => (
-          <span key={mark} className="inline-flex items-center gap-1.5 whitespace-nowrap">
-            <MarkIcon mark={mark} />
-            <span>{TIMELINE_MARK_LABEL[mark]}</span>
-          </span>
-        ))}
-      <span className="ml-auto inline-flex items-center gap-2 whitespace-nowrap">
+    // Two parts: the legend wraps in its own space; the rail's switch keeps its place on the right.
+    <footer className="flex items-start gap-5 border-t border-border px-4 py-2.5 text-xs">
+      <div
+        data-legend
+        className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-2 self-center"
+      >
+        <span className="text-muted-foreground">Legend</span>
+        {/* The summary row's rail (owner ruling 2026-12-18, variant A). */}
+        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+          <span aria-hidden="true" className="h-2 w-6 rounded-[2px] bg-chart-3" />
+          Booked
+        </span>
+        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+          <span aria-hidden="true" className="h-2 w-6 rounded-[2px] bg-overload" />
+          Over the window
+        </span>
+        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+          <span aria-hidden="true" className="h-3.5 w-0.5 rounded-full bg-foreground" />
+          Capacity used up
+        </span>
+        {(Object.keys(TIMELINE_MARK_LABEL) as TimelineMark[])
+          .filter((mark) => !UNLISTED.has(mark))
+          .map((mark) => (
+            <span key={mark} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <MarkIcon mark={mark} />
+              <span>{TIMELINE_MARK_LABEL[mark]}</span>
+            </span>
+          ))}
+      </div>
+      <div data-rail-switch className="flex shrink-0 items-center gap-2 whitespace-nowrap">
         <span className="text-muted-foreground">Rail</span>
         <RailColourSwitch />
-      </span>
+      </div>
     </footer>
   );
 }
