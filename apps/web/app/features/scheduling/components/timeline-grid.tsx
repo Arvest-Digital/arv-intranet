@@ -6,7 +6,9 @@ import type {
 } from '@arv/contracts/scheduling';
 import {
   BanIcon,
+  ChevronsDownUpIcon,
   ChevronsRightIcon,
+  ChevronsUpDownIcon,
   CircleIcon,
   CircleQuestionMarkIcon,
   ClockFadingIcon,
@@ -27,6 +29,7 @@ import {
   useState,
 } from 'react';
 import { cn } from '~/shared/lib/utils';
+import { Button } from '~/shared/ui/button';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import { dayRail } from '../day-rail';
 import { dayCellView } from '../day-view';
@@ -56,7 +59,6 @@ import {
   personGroupClass,
   rowClass,
   SubRowLabel,
-  usePersonFold,
   weekCellClass,
 } from './board-grid';
 import { DayRailFigure, DayRailMarks, RailColourSwitch } from './day-rail';
@@ -309,6 +311,20 @@ export function TimelineGrid({
   const range = `${clockOf(axis.startMinute)}–${clockOf(axis.endMinute)}`;
   const cursorLabel = useRef<HTMLSpanElement>(null);
   const cursor = useTimeCursor(table, cursorLabel, axis);
+  // Who is folded (owner, 2026-12-18): kept here so «Collapse all» folds every person at once; each
+  // name block still folds its own person.
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
+  const foldable = days
+    .filter(({ day }) => personRowCount(day, select !== undefined) > 0)
+    .map(({ row }) => row.employee.id);
+  const anyOpen = foldable.some((id) => !folded.has(id));
+  const toggleOne = (id: string) =>
+    setFolded((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   useScrolledMark(table);
   return (
     <>
@@ -331,9 +347,28 @@ export function TimelineGrid({
                 nameShadow,
               )}
             >
-              <span className="flex items-center justify-between">
-                <span>People</span>
-                <span className="num">{data.rows.length}</span>
+              <span className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5">
+                  People
+                  <span className="num text-foreground">{data.rows.length}</span>
+                </span>
+                {foldable.length > 0 ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    data-fold-all
+                    aria-label={anyOpen ? 'Collapse all' : 'Expand all'}
+                    title={anyOpen ? 'Collapse all' : 'Expand all'}
+                    onClick={() => setFolded(anyOpen ? new Set(foldable) : new Set())}
+                  >
+                    {anyOpen ? (
+                      <ChevronsDownUpIcon aria-hidden="true" />
+                    ) : (
+                      <ChevronsUpDownIcon aria-hidden="true" />
+                    )}
+                  </Button>
+                ) : null}
               </span>
             </TableHead>
             <TableHead
@@ -373,6 +408,8 @@ export function TimelineGrid({
               axis={axis}
               scales={scalesOf.get(row.employee.id)}
               onSelect={select}
+              open={!folded.has(row.employee.id)}
+              onToggle={() => toggleOne(row.employee.id)}
             />
           ))}
         </GestureScope>
@@ -619,6 +656,10 @@ function BlockRow({
 /** A row label level with the first lane's blocks: 36 px, 6 px from the top (FACE, FACE_INSET). */
 const faceAligned = 'min-h-12 py-1.5';
 
+/** The rows under a person's summary: one per project, the empty «New allocation» row, leave. */
+const personRowCount = (day: TimelineDay, canBook: boolean) =>
+  day.projects.length + (canBook ? 1 : 0) + (day.leave.length > 0 ? 1 : 0);
+
 function TimelinePerson({
   row,
   day,
@@ -626,6 +667,8 @@ function TimelinePerson({
   axis,
   scales,
   onSelect,
+  open,
+  onToggle,
 }: {
   row: TimelinePersonRow;
   day: TimelineDay;
@@ -633,15 +676,16 @@ function TimelinePerson({
   axis: TimelineAxis;
   scales: BarScales | undefined;
   onSelect: ((selection: TimeSelection) => void) | undefined;
+  /** The person's rows are shown (the grid keeps who is folded, for «Collapse all»). */
+  open: boolean;
+  onToggle: () => void;
 }) {
   const name = row.employee.fullName;
   // The summary row is the day's status only (owner, 2026-12-18): a click or a selection books in
   // a project row, or in the empty «New allocation» row under them, there for every person, its
   // project picked in the form; only for editors, who can book.
   const emptyRow = onSelect !== undefined;
-  const fold = usePersonFold(
-    day.projects.length + (emptyRow ? 1 : 0) + (day.leave.length > 0 ? 1 : 0),
-  );
+  const fold: PersonFold | null = personRowCount(day, emptyRow) === 0 ? null : { open, onToggle };
   const selectIn = (projectId: string | null) =>
     onSelect
       ? (range: TimeSpan) =>
@@ -654,8 +698,8 @@ function TimelinePerson({
       : null;
   return (
     <TableBody data-person={row.employee.id} className={personGroupClass}>
-      <TimelineSummaryRow row={row} day={day} date={date} axis={axis} fold={fold.fold} />
-      {fold.open ? (
+      <TimelineSummaryRow row={row} day={day} date={date} axis={axis} fold={fold} />
+      {fold === null || fold.open ? (
         <>
           {day.projects.map(({ project, blocks }) => (
             <BlockRow

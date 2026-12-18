@@ -340,6 +340,30 @@ describe('folding a person’s rows on the timeline (2026-12-17)', () => {
     );
     expect(within(rowOf('Olena Kovalenko')).getAllByRole('row')).toHaveLength(1);
   });
+
+  it('folds and unfolds everyone from the People header, the count beside its label', async () => {
+    renderAt(<TimelineGrid data={fixture()} />);
+    const user = userEvent.setup();
+    const header = screen.getByRole('columnheader', { name: /^People/ });
+    expect(header.textContent).toBe('People4');
+    const rows = () =>
+      ['Olena Kovalenko', 'Sofia Lys'].map((n) => within(rowOf(n)).getAllByRole('row').length);
+    expect(rows()).toEqual([3, 2]);
+    await user.click(within(header).getByRole('button', { name: 'Collapse all' }));
+    expect(rows()).toEqual([1, 1]);
+    // One person unfolded: the button still folds everyone.
+    await user.click(
+      within(rowOf('Olena Kovalenko')).getByRole('button', {
+        name: /^Olena Kovalenko/,
+        expanded: false,
+      }),
+    );
+    expect(rows()).toEqual([3, 1]);
+    await user.click(within(header).getByRole('button', { name: 'Collapse all' }));
+    expect(rows()).toEqual([1, 1]);
+    await user.click(within(header).getByRole('button', { name: 'Expand all' }));
+    expect(rows()).toEqual([3, 2]);
+  });
 });
 
 describe('leave and holidays on the timeline (AC-22)', () => {
