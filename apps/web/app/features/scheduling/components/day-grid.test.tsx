@@ -394,9 +394,13 @@ describe('the load plaque in a person’s day cells (2026-12-17, after Float)', 
       (c) => c.dataset.state === 'partly-booked' || c.dataset.state === 'fully-booked',
     );
     expect(booked?.querySelector('[data-plaque]')?.className).toMatch(/bg-primary/);
-    // No plaque where nothing is booked or there is no capacity.
+    // A free day is a quiet plaque, «0%» over its hours (owner, 2026-12-19), as on the weeks.
+    const free = cells.find((c) => c.dataset.state === 'free');
+    expect(free?.querySelector('[data-plaque]')?.className).toContain('bg-muted/50');
+    expect(free?.textContent).toMatch(/0%0\/\d+/);
+    // No plaque where there is no capacity.
     for (const quiet of cells.filter((c) =>
-      ['free', 'non-working', 'incomplete-record'].includes(c.dataset.state ?? ''),
+      ['non-working', 'incomplete-record'].includes(c.dataset.state ?? ''),
     )) {
       expect(quiet.querySelector('[data-plaque]')).toBeNull();
     }

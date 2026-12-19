@@ -1,7 +1,13 @@
 import { Layers2Icon, PlaneIcon } from 'lucide-react';
 import { cn } from '~/shared/lib/utils';
 import type { DayCellView } from '../day-view';
-import { PlaqueSurface, plaqueDetail, plaqueHeadline, plaqueTone, StateIcon } from './board-cell';
+import {
+  cellPlaqueTone,
+  PlaqueSurface,
+  plaqueDetail,
+  plaqueHeadline,
+  StateIcon,
+} from './board-cell';
 
 const quiet = (view: DayCellView) =>
   view.kind === 'free' || view.kind === 'non-working' || view.kind === 'incomplete-record';
@@ -14,7 +20,7 @@ const quiet = (view: DayCellView) =>
  * Never colour alone (sad §8).
  */
 export function DayCellContent({ view }: { view: DayCellView }) {
-  const tone = plaqueTone(view.kind);
+  const tone = cellPlaqueTone(view.kind);
   // On a plaque: «75%», then the hours and what is over; elsewhere the figure and the note.
   const second = tone ? plaqueDetail(view) : view.note;
   return (
