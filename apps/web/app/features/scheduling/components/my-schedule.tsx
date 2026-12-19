@@ -318,13 +318,17 @@ function LeaveBlock({ leave }: { leave: LeaveBar }) {
 export function MyWeekStrip({
   schedule,
   currentMonday,
+  today,
 }: {
   schedule: MyScheduleByPerson;
   currentMonday: string;
+  /** Today, highlighted among the week's days. */
+  today?: string | undefined;
 }) {
   const table = useRef<HTMLTableElement>(null);
   useStickyShadows(table);
-  if (schedule.canEdit) return <MyWeekBoard schedule={schedule} currentMonday={currentMonday} />;
+  if (schedule.canEdit)
+    return <MyWeekBoard schedule={schedule} currentMonday={currentMonday} today={today} />;
   const { weeks } = schedule;
   const weekOf = (date: string) => weeks.indexOf(mondayOf(date));
   const gapClass = (i: number) => {
@@ -375,12 +379,18 @@ export function MyWeekStrip({
                   className={cn(
                     'h-14 overflow-hidden border-b border-border bg-background px-2 text-xs leading-4 font-normal',
                     i > 0 && 'border-l',
-                    when === 'current' && cn(currentTint, 'shadow-[inset_0_2px_0_var(--primary)]'),
+                    when === 'current' && currentTint,
                   )}
                 >
                   <span className="flex flex-col">
+                    {/* The current week's number highlighted, no «This week» label (owner, 2026-12-19). */}
                     <span
-                      className={cn('num font-medium', when === 'past' && 'text-muted-foreground')}
+                      aria-current={when === 'current' ? 'date' : undefined}
+                      className={cn(
+                        'num w-max rounded-sm font-medium',
+                        when === 'past' && 'text-muted-foreground',
+                        when === 'current' && 'bg-primary px-1 text-primary-foreground',
+                      )}
                     >
                       W{isoWeek(week)}
                     </span>
@@ -389,11 +399,6 @@ export function MyWeekStrip({
                       <span className="inline-flex items-center gap-1 text-muted-foreground">
                         <LockIcon aria-hidden="true" className="size-3" />
                         Past
-                      </span>
-                    ) : when === 'current' ? (
-                      <span className="inline-flex items-center gap-1">
-                        <ClockIcon aria-hidden="true" className="size-3" />
-                        This week
                       </span>
                     ) : null}
                   </span>
@@ -477,9 +482,11 @@ export function MyWeekStrip({
 function MyWeekBoard({
   schedule,
   currentMonday,
+  today,
 }: {
   schedule: MyScheduleByPerson;
   currentMonday: string;
+  today?: string | undefined;
 }) {
   const board: BoardByPerson = {
     from: schedule.from,
@@ -506,6 +513,7 @@ function MyWeekBoard({
       <BoardTable
         board={board}
         currentMonday={currentMonday}
+        today={today}
         label="My schedule, one column per week"
         title="Weeks"
         count={schedule.weeks.length}

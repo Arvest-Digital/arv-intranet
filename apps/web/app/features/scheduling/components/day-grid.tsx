@@ -5,7 +5,7 @@ import type {
   DayViewPersonRow,
   LeaveBar,
 } from '@arv/contracts/scheduling';
-import { ClockIcon, PlaneIcon } from 'lucide-react';
+import { PlaneIcon } from 'lucide-react';
 import { createContext, type ReactNode, useContext, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { cn } from '~/shared/lib/utils';
@@ -87,6 +87,17 @@ type DayColumns = {
 };
 
 const DayColumnsContext = createContext<DayColumns | null>(null);
+
+/**
+ * A day's date in the header: today's highlighted (owner, 2026-12-19, after the first design: no
+ * «Today» label), a weekend's quiet.
+ */
+const dateClass = (date: string, today: string, weekend: boolean) =>
+  date === today
+    ? 'bg-primary px-1 font-medium text-primary-foreground'
+    : weekend
+      ? 'text-muted-foreground'
+      : 'font-medium';
 
 /**
  * The day view's table (AC-01): a sticky name column and sticky day header, one column per day.
@@ -191,7 +202,7 @@ export function DayTable({
                   'sticky top-0 z-10 h-14 border-b border-l border-border bg-background px-1.5 text-xs leading-4 font-normal',
                   stickyHeadShadow,
                   mark && 'border-l-foreground/30',
-                  date === today && cn(currentTint, 'shadow-[inset_0_2px_0_var(--primary)]'),
+                  date === today && currentTint,
                 )}
               >
                 <span className="flex min-w-0 flex-col overflow-hidden">
@@ -200,24 +211,22 @@ export function DayTable({
                     <Link
                       to={dayHref(date)}
                       aria-label={`${dayName(date)}, open the timeline`}
+                      aria-current={date === today ? 'date' : undefined}
                       className={cn(
                         'num w-max rounded-sm underline-offset-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/30',
-                        weekend ? 'text-muted-foreground' : 'font-medium',
+                        dateClass(date, today, weekend),
                       )}
                     >
                       {dayName(date).split(' ').slice(0, 2).join(' ')}
                     </Link>
                   ) : (
-                    <span className={cn('num', weekend ? 'text-muted-foreground' : 'font-medium')}>
+                    <span
+                      aria-current={date === today ? 'date' : undefined}
+                      className={cn('num w-max rounded-sm', dateClass(date, today, weekend))}
+                    >
                       {dayName(date).split(' ').slice(0, 2).join(' ')}
                     </span>
                   )}
-                  {date === today ? (
-                    <span className="inline-flex items-center gap-1">
-                      <ClockIcon aria-hidden="true" className="size-3" />
-                      Today
-                    </span>
-                  ) : null}
                 </span>
               </TableHead>
             );

@@ -131,7 +131,14 @@ function FillBar({ view, className }: { view: CellView; className?: string }) {
  * whole of it is the cell's title.
  */
 export function WeekCell({ view }: { view: CellView }) {
-  const tone = plaqueTone(view.kind);
+  // A free week is a plaque too, a quiet one (owner, 2026-12-19): «0%» over «0/40», the same block
+  // as a booked or overbooked week, so the empty weeks of a row don't stand out.
+  const tone =
+    plaqueTone(view.kind) ??
+    (view.kind === 'free'
+      ? // Half of --muted at most, so the muted text on it keeps 4.5:1.
+        { surface: 'bg-muted/50', text: 'text-muted-foreground' }
+      : null);
   // On a plaque: «75%», then the hours and what is over; elsewhere the figure and the note.
   const second = tone ? plaqueDetail(view) : view.note;
   return (

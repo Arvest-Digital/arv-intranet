@@ -13,6 +13,7 @@ import { cn } from '~/shared/lib/utils';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import { anchorDescription } from '../anchor';
 import {
+  addDays,
   cellView,
   type DayPlace,
   dayLanes,
@@ -27,6 +28,8 @@ import {
   overflowShare,
   placeDays,
   type TeamGroup,
+  weekdayIndex,
+  weekdayShort,
   weekName,
   weekRange,
   windowDays,
@@ -58,6 +61,78 @@ export const weekWhen = (week: string, currentMonday: string) =>
  * The current week's column tint: light enough that muted text on it keeps 4.5:1 (QS-7).
  */
 export const currentTint = 'bg-[color-mix(in_oklch,var(--foreground)_1.5%,var(--background))]';
+
+/**
+ * A week column's least width (owner, 2026-12-19, after the first design): seven days of 36px, the
+ * same at 4 and at 12 weeks, so a longer window scrolls sideways as the days do.
+ */
+export const WEEK_WIDTH = 7 * 36;
+
+/**
+ * The days inside a week column (owner, 2026-12-19, after the first design): a faint line at each
+ * day and the weekend shaded, under the bars and the week's plaques.
+ */
+export const weekDaysBackground: React.CSSProperties = {
+  backgroundImage:
+    'linear-gradient(to right, color-mix(in oklch, var(--border) 60%, transparent) 1px, transparent 1px), linear-gradient(to right, transparent calc(500% / 7), color-mix(in oklch, var(--muted) 70%, transparent) calc(500% / 7))',
+  backgroundSize: 'calc(100% / 7) 100%, 100% 100%',
+};
+
+/**
+ * A week's header (owner, 2026-12-19, after the first design): «W47 16 Nov», then its seven days
+ * under it, today's date highlighted (no «This week» label).
+ */
+function WeekHead({
+  week,
+  one,
+  past,
+  today,
+}: {
+  week: string;
+  one: boolean;
+  past: boolean;
+  today: string | undefined;
+}) {
+  return (
+    <span className="flex min-w-0 flex-col">
+      <span className="flex min-w-0 items-baseline gap-1.5 overflow-hidden px-2 pt-1.5 whitespace-nowrap">
+        <span className={cn('num font-medium', past && 'text-muted-foreground')}>
+          W{isoWeek(week)}
+        </span>
+        <span className="truncate text-muted-foreground">
+          {one ? weekRange(week) : dayMonth(week)}
+          {past ? ' · Past' : ''}
+        </span>
+      </span>
+      <span className="grid grid-cols-7 pt-1 pb-1">
+        {Array.from({ length: 7 }, (_, i) => {
+          const date = addDays(week, i);
+          const isToday = date === today;
+          return (
+            <span
+              key={date}
+              data-day={date}
+              aria-current={isToday ? 'date' : undefined}
+              className="flex min-w-0 flex-col items-center leading-4"
+            >
+              <span className="text-muted-foreground">{weekdayShort(date).slice(0, 2)}</span>
+              <span
+                className={cn(
+                  'num rounded-sm px-1',
+                  isToday
+                    ? 'bg-primary font-medium text-primary-foreground'
+                    : (past || weekdayIndex(date) >= 5) && 'text-muted-foreground',
+                )}
+              >
+                {Number(date.slice(8))}
+              </span>
+            </span>
+          );
+        })}
+      </span>
+    </span>
+  );
+}
 
 /** A row without the list table's hover and divider (the board draws borders per cell). */
 export const rowClass = 'border-b-0 hover:bg-transparent has-aria-expanded:bg-transparent';
@@ -294,6 +369,7 @@ export function usePersonFold(key: string, rows: number) {
 export function BoardTable({
   board,
   currentMonday,
+  today,
   label,
   title,
   count,
@@ -301,6 +377,8 @@ export function BoardTable({
 }: {
   board: Pick<Board, 'weeks'>;
   currentMonday: string;
+  /** Today, highlighted among the week's days in the header. */
+  today?: string | undefined;
   label: string;
   title: string;
   count: number;
@@ -333,7 +411,7 @@ export function BoardTable({
       style={{
         minWidth: one
           ? 'calc(var(--namew) + 640px)'
-          : `calc(var(--namew) + ${board.weeks.length * 80}px)`,
+          : `calc(var(--namew) + ${board.weeks.length * WEEK_WIDTH}px)`,
       }}
     >
       <colgroup>
@@ -346,7 +424,7 @@ export function BoardTable({
         <TableRow className={rowClass}>
           <TableHead
             className={cn(
-              'sticky top-0 left-0 z-20 h-14 border-r border-b border-border bg-background px-3 text-xs font-normal text-muted-foreground',
+              'sticky top-0 left-0 z-20 h-16 border-r border-b border-border bg-background px-3 text-xs font-normal text-muted-foreground',
               stickyColumnShadow,
               stickyHeadShadow,
             )}
@@ -367,29 +445,12 @@ export function BoardTable({
                 scope="col"
                 title={`${weekName(week)} · ${weekRange(week)}${when === 'past' ? ' · Past week, changes ask to confirm' : ''}`}
                 className={cn(
-                  'sticky top-0 z-10 h-14 border-b border-l border-border bg-background px-2 text-xs leading-4 font-normal',
+                  'sticky top-0 z-10 h-16 border-b border-l border-border bg-background p-0 text-xs leading-4 font-normal',
                   stickyHeadShadow,
-                  when === 'current' && cn(currentTint, 'shadow-[inset_0_2px_0_var(--primary)]'),
+                  when === 'current' && currentTint,
                 )}
               >
-                <span className="flex min-w-0 flex-col overflow-hidden">
-                  <span
-                    className={cn('num font-medium', when === 'past' && 'text-muted-foreground')}
-                  >
-                    W{isoWeek(week)}
-                  </span>
-                  <span className="text-muted-foreground">
-                    {one ? weekRange(week) : dayMonth(week)}
-                  </span>
-                  {when === 'past' ? (
-                    <span className="text-muted-foreground">Past</span>
-                  ) : when === 'current' ? (
-                    <span className="inline-flex items-center gap-1">
-                      <ClockIcon aria-hidden="true" className="size-3" />
-                      This week
-                    </span>
-                  ) : null}
-                </span>
+                <WeekHead week={week} one={one} past={when === 'past'} today={today} />
               </TableHead>
             );
           })}
@@ -662,6 +723,7 @@ export function BarRows<T>({
                     'h-full flex-1 border-l border-l-border/60',
                     weekWhen(week, currentMonday) === 'current' && currentTint,
                   )}
+                  style={weekDaysBackground}
                 />
               ))}
             </span>
@@ -737,6 +799,7 @@ export function PersonRows({
             <TableCell
               key={week}
               aria-label={`${name}, ${weekName(week)}: ${view.description}`}
+              style={weekDaysBackground}
               className={cn(
                 weekCellClass,
                 when === 'current' && currentTint,
@@ -872,14 +935,17 @@ function TeamRows({
 export function PeopleGrid({
   board,
   currentMonday,
+  today,
 }: {
   board: BoardByPerson;
   currentMonday: string;
+  today?: string | undefined;
 }) {
   return (
     <BoardTable
       board={board}
       currentMonday={currentMonday}
+      today={today}
       label="Team schedule, one column per week"
       title="People"
       count={board.rows.length}

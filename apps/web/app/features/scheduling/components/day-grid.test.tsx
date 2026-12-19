@@ -825,3 +825,15 @@ describe('a team’s and a project’s whole block folds it, as a person’s doe
     expect(rows()).toBeLessThan(before);
   });
 });
+
+describe('today in the days’ header (owner, 2026-12-19)', () => {
+  it('highlights today’s date instead of a «Today» label', () => {
+    renderAt(<PeopleDayGrid data={weekDayView()} today={TODAY} />);
+    const head = screen
+      .getAllByRole('columnheader')
+      .find((h) => h.title.includes('Today')) as HTMLElement;
+    expect(head.textContent).not.toContain('Today');
+    const date = head.querySelector('[aria-current="date"]') as HTMLElement;
+    expect(date.className).toContain('bg-primary');
+  });
+});

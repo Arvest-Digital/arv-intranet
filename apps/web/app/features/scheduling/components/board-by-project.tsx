@@ -181,11 +181,13 @@ function ProjectRows({
 export function ProjectGrid({
   board,
   currentMonday,
+  today,
   membership,
   empty = null,
 }: {
   board: BoardByPerson;
   currentMonday: string;
+  today?: string | undefined;
   membership?: Omit<Membership, 'from'>;
   empty?: ReactNode;
 }) {
@@ -198,6 +200,7 @@ export function ProjectGrid({
     <BoardTable
       board={board}
       currentMonday={currentMonday}
+      today={today}
       label="Schedule by project, one column per week"
       title="Projects"
       count={groups.length}

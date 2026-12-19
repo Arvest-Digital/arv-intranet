@@ -396,7 +396,7 @@ export default function MyScheduleRoute({ loaderData }: Route.ComponentProps) {
             <NewOwnAllocationButton className="ml-auto max-sm:hidden" />
           </div>
           <div className="flex flex-col gap-2 max-sm:hidden">
-            <MyWeekStrip schedule={schedule} currentMonday={currentMonday} />
+            <MyWeekStrip schedule={schedule} currentMonday={currentMonday} today={today} />
             <div className="overflow-hidden rounded-lg border border-border [&>footer]:border-t-0">
               <BoardLegend showAttention={false} />
             </div>

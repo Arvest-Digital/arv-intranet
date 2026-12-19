@@ -878,3 +878,49 @@ describe('the weeks board reads at any width (owner, 2026-12-19)', () => {
     expect(name.className).toContain('@max-[2.5rem]:hidden');
   });
 });
+
+describe('the weeks board after the first design (owner, 2026-12-19)', () => {
+  it('shows each week’s seven days under it, today’s date highlighted, no «This week»', () => {
+    renderAt(
+      <PeopleGrid
+        board={boardByPerson(everyStateBoard())}
+        currentMonday={W47}
+        today="2026-11-18"
+      />,
+    );
+    const [first] = screen
+      .getAllByRole('columnheader')
+      .filter((h) => h.getAttribute('scope') === 'col');
+    const days = [...(first as HTMLElement).querySelectorAll('[data-day]')];
+    expect(days.map((d) => d.textContent)).toEqual([
+      'Mo16',
+      'Tu17',
+      'We18',
+      'Th19',
+      'Fr20',
+      'Sa21',
+      'Su22',
+    ]);
+    const today = document.querySelector('[aria-current="date"]') as HTMLElement;
+    expect(today.getAttribute('data-day')).toBe('2026-11-18');
+    expect(screen.queryByText('This week')).toBeNull();
+  });
+
+  it('keeps a week 252px wide at least at any window, so more weeks scroll', () => {
+    renderAt(<PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />);
+    const table = screen.getByRole('table');
+    const weeks = screen
+      .getAllByRole('columnheader')
+      .filter((h) => h.getAttribute('scope') === 'col');
+    expect(table.style.minWidth).toBe(`calc(var(--namew) + ${weeks.length * 252}px)`);
+  });
+});
+
+describe('a free week on the weeks board (owner, 2026-12-19)', () => {
+  it('is a quiet plaque like a booked week’s: «0%» over its hours, no fill bar', () => {
+    renderAt(<PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />);
+    const free = document.querySelector('tbody[data-person] [data-state="free"]') as HTMLElement;
+    expect(free.querySelector('[data-plaque]')?.className).toContain('bg-muted/50');
+    expect(free.textContent).toMatch(/0%0\/\d+/);
+  });
+});

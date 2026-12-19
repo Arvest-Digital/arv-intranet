@@ -442,11 +442,12 @@ function BoardScreen({
                 <ProjectGrid
                   board={loaderData.board}
                   currentMonday={currentMonday}
+                  today={today}
                   membership={membership}
                   empty={noGroup}
                 />
               ) : (
-                <PeopleGrid board={loaderData.board} currentMonday={currentMonday} />
+                <PeopleGrid board={loaderData.board} currentMonday={currentMonday} today={today} />
               )}
               {!filtered && rows.every((r) => r.projects.length === 0 && r.leave.length === 0) ? (
                 <EmptyWindow weeks={shown.weeks.length} />
