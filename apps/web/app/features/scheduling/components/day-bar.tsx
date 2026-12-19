@@ -7,6 +7,7 @@ import { byClockOf, type Instant, runsOf, type TimeScale } from '../gesture';
 import { barAllocation, leaveAllocation } from '../person-rows';
 import { AllocationPopover } from './allocation-popover';
 import { PushedLabel, WithFollowsMark } from './anchor-marks';
+import { FACE_INSET } from './bar-size';
 import { barDescription, barName, leaveName } from './board-grid';
 import {
   GestureBar,
@@ -123,7 +124,7 @@ export function DayWorkBar({
     <span
       data-bar="work"
       title={description}
-      className="project-block relative flex h-6 w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm px-1.5 text-xs font-medium"
+      className="project-block relative flex h-9 w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm px-1.5 text-xs font-medium"
       style={projectColorStyle(bar.project.id)}
     >
       {overflow ? (
@@ -163,7 +164,7 @@ export function DayWorkBar({
         week={week}
         cell={row.weeks.find((w) => w.weekStart === week)}
         label={`${description}. Open details`}
-        triggerClassName="block w-full"
+        triggerClassName="flex h-12 w-full items-center"
         triggerProps={keys}
         windowOn={windowOf(row)}
       >
@@ -172,7 +173,7 @@ export function DayWorkBar({
     </WithFollowsMark>
   );
   return (
-    <GestureBar target={workTarget(bar, row, to, position)} scale={scale}>
+    <GestureBar target={workTarget(bar, row, to, position)} scale={scale} faceInset={FACE_INSET}>
       {control}
     </GestureBar>
   );
@@ -196,7 +197,11 @@ export function DayLeaveBar({
   const description = `${name}, ${dayRangeName(leave.startsOn, leave.endsOn)}`;
   const week = mondayOf(from);
   return (
-    <GestureBar target={leaveTarget(leave, row.employee.fullName, to)} scale={scale}>
+    <GestureBar
+      target={leaveTarget(leave, row.employee.fullName, to)}
+      scale={scale}
+      faceInset={FACE_INSET}
+    >
       {(keys) => (
         <AllocationPopover
           allocation={leaveAllocation(leave)}
@@ -205,13 +210,13 @@ export function DayLeaveBar({
           week={week}
           cell={row.weeks.find((w) => w.weekStart === week)}
           label={`${description}. Open details`}
-          triggerClassName="block w-full"
+          triggerClassName="flex h-12 w-full items-center"
           triggerProps={keys}
         >
           <span
             data-bar="leave"
             title={description}
-            className="flex h-6 w-full min-w-0 items-center gap-1.5 rounded-sm border border-l-3 border-dashed border-ring bg-muted/50 px-1.5 text-xs font-medium text-foreground"
+            className="flex h-9 w-full min-w-0 items-center gap-1.5 rounded-sm border border-l-3 border-dashed border-ring bg-muted/50 px-1.5 text-xs font-medium text-foreground"
           >
             <PlaneIcon aria-hidden="true" className="size-3 shrink-0" />
             <span className="truncate">{name}</span>

@@ -1,5 +1,5 @@
 import type { BoardByPerson, BoardPersonRow } from '@arv/contracts/scheduling';
-import { type ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
 import { TableBody, TableCell, TableHead, TableRow } from '~/shared/ui/table';
@@ -18,7 +18,7 @@ import { TypeChip } from './board-cell';
 import {
   BarRows,
   BoardTable,
-  ExpandToggle,
+  GroupFold,
   groupCellClass,
   groupNameClass,
   isPlaced,
@@ -27,6 +27,7 @@ import {
   rowClass,
   WorkBar,
 } from './board-grid';
+import { useFold } from './fold-all';
 
 export function Swatch({ group }: { group: Pick<ProjectGroup, 'key' | 'leave'> }) {
   return group.leave ? (
@@ -49,7 +50,8 @@ export function Swatch({ group }: { group: Pick<ProjectGroup, 'key' | 'leave'> }
  * by people. A leave group's rows hold whole-day leave bars, «Away» when redacted (AC-21, AC-29).
  */
 /**
- * A project group's name cell (by project, weeks and days): the toggle, the swatch and the name
+ * A project group's name cell (by project, weeks, days and the day timeline): the whole block folds
+ * the group (owner, 2026-12-19), the swatch and the name
  * on the column's width, its type and head count beneath (T28: on one line a long name was cut to
  * «Test Pr…» at 1280 and 1920 px). The full name is its title.
  */
@@ -65,8 +67,12 @@ export function ProjectGroupName({
   onToggle: () => void;
 }) {
   return (
-    <div className="flex min-w-0 items-start gap-2 py-1.5 pr-3 pl-2">
-      <ExpandToggle open={open} label={`${group.name} people`} onToggle={onToggle} />
+    <GroupFold
+      open={open}
+      what={`${group.name} people`}
+      onToggle={onToggle}
+      className="items-start py-1.5 pr-3 pl-2"
+    >
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-center gap-2">
           <Swatch group={group} />
@@ -81,7 +87,7 @@ export function ProjectGroupName({
           </span>
         </span>
       </span>
-    </div>
+    </GroupFold>
   );
 }
 
@@ -94,14 +100,14 @@ function ProjectRows({
   board: BoardByPerson;
   currentMonday: string;
 }) {
-  const [open, setOpen] = useState(true);
+  const { open, onToggle } = useFold(`project:${group.key}`, group.rows.length > 0);
   const days = windowDays(board.weeks);
   const totals = projectWeekTotals(group, board.weeks);
   return (
     <TableBody className="[&_tr:last-child]:border-b-0">
       <TableRow className={rowClass}>
         <TableHead scope="rowgroup" className={cn(groupNameClass, 'font-normal')}>
-          <ProjectGroupName group={group} open={open} onToggle={() => setOpen(!open)} />
+          <ProjectGroupName group={group} open={open} onToggle={onToggle} />
         </TableHead>
         {totals.map((total, i) => {
           const week = board.weeks[i] ?? '';

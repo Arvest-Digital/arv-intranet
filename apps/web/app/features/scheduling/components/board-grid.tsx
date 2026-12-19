@@ -38,7 +38,9 @@ import { barAllocation, leaveAllocation } from '../person-rows';
 import { clockOf } from '../timeline';
 import { AllocationPopover, NewAllocationCellButton } from './allocation-popover';
 import { PushedLabel, WithFollowsMark } from './anchor-marks';
+import { FACE_INSET } from './bar-size';
 import { cellTone, OverCount, TypeChip, WeekCell, WeekDetailCell } from './board-cell';
+import { FoldAllButton, FoldAllProvider, useFold, useFoldAll } from './fold-all';
 import { GestureBar, GestureScope, type GestureTarget } from './gesture-island';
 import { StepOutlines } from './step-outlines';
 import {
@@ -107,7 +109,7 @@ export function SubRowLabel({
   return (
     <div
       className={cn(
-        'flex min-h-8 min-w-0 items-stretch justify-end gap-2 py-0.5 pr-2 pl-10',
+        'flex min-h-12 min-w-0 items-stretch justify-end gap-2 py-1.5 pr-2 pl-10',
         className,
       )}
     >
@@ -151,27 +153,45 @@ export function Avatar({ name }: { name: string }) {
   );
 }
 
-export function ExpandToggle({
+/**
+ * A group's header block that folds the group (a team's people, a project's people): the whole
+ * block is the button, as a person's name block is (owner, 2026-12-19), the chevron at its left.
+ */
+export function GroupFold({
   open,
-  label,
+  what,
   onToggle,
+  className,
+  children,
 }: {
   open: boolean;
-  label: string;
+  /** What folds, for the title: «team Delivery», «Atlas CRM people». */
+  what: string;
   onToggle: () => void;
+  /** The block's own layout: its height and padding. */
+  className?: string;
+  children: React.ReactNode;
 }) {
   return (
     <button
       type="button"
       aria-expanded={open}
-      aria-label={`${open ? 'Hide' : 'Show'} ${label}`}
+      title={`${open ? 'Hide' : 'Show'} ${what}`}
       onClick={onToggle}
-      className="grid size-6 shrink-0 place-items-center rounded-sm text-muted-foreground outline-none transition-colors duration-150 ease-out hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/30"
+      className={cn(
+        'flex w-full min-w-0 cursor-pointer gap-2 text-left outline-none transition-colors duration-150 ease-out hover:bg-accent/60 focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset',
+        className,
+      )}
     >
-      <ChevronDownIcon
+      <span
         aria-hidden="true"
-        className={cn('size-4 transition-transform duration-150 ease-out', !open && '-rotate-90')}
-      />
+        className="grid size-6 shrink-0 place-items-center text-muted-foreground"
+      >
+        <ChevronDownIcon
+          className={cn('size-4 transition-transform duration-150 ease-out', !open && '-rotate-90')}
+        />
+      </span>
+      {children}
     </button>
   );
 }
@@ -258,9 +278,9 @@ export function PersonName({
  */
 export type PersonFold = { readonly open: boolean; readonly onToggle: () => void };
 
-export function usePersonFold(rows: number) {
-  const [open, setOpen] = useState(true);
-  const fold: PersonFold | null = rows === 0 ? null : { open, onToggle: () => setOpen(!open) };
+export function usePersonFold(key: string, rows: number) {
+  const { open, onToggle } = useFold(key, rows > 0);
+  const fold: PersonFold | null = rows === 0 ? null : { open, onToggle };
   return { open, fold };
 }
 
@@ -289,6 +309,8 @@ export function BoardTable({
   const one = board.weeks.length === 1;
   const table = useRef<HTMLTableElement>(null);
   useStickyShadows(table);
+  // Who is folded: the header's «Collapse all» folds every person, or every project by project.
+  const folds = useFoldAll();
   const scale = useMemo(
     () =>
       dayColumnsScale({
@@ -329,9 +351,12 @@ export function BoardTable({
               stickyHeadShadow,
             )}
           >
-            <span className="flex items-center justify-between">
-              <span>{title}</span>
-              <span className="num">{count}</span>
+            <span className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5">
+                {title}
+                <span className="num text-foreground">{count}</span>
+              </span>
+              <FoldAllButton control={folds.control} />
             </span>
           </TableHead>
           {board.weeks.map((week) => {
@@ -370,7 +395,9 @@ export function BoardTable({
           })}
         </TableRow>
       </TableHeader>
-      <GestureScope scale={scale}>{children}</GestureScope>
+      <FoldAllProvider value={folds.value}>
+        <GestureScope scale={scale}>{children}</GestureScope>
+      </FoldAllProvider>
     </table>
   );
 }
@@ -467,7 +494,7 @@ export function WorkBar({
   const week = mondayOf(days[place.start] ?? bar.startsAt.date);
   const allocation = barAllocation(bar);
   return (
-    <GestureBar target={workTarget(bar, row, to)}>
+    <GestureBar target={workTarget(bar, row, to)} faceInset={FACE_INSET}>
       {(keys) => (
         <WithFollowsMark bar={bar}>
           <AllocationPopover
@@ -478,13 +505,13 @@ export function WorkBar({
             week={week}
             cell={row.cells.find((c) => c.weekStart === week)}
             label={`${description}. Open details`}
-            triggerClassName="block w-full"
+            triggerClassName="flex h-12 w-full items-center"
             triggerProps={keys}
           >
             <span
               data-bar="work"
               title={description}
-              className="project-block relative flex h-6 w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm px-1.5 text-xs font-medium"
+              className="project-block relative flex h-9 w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm px-1.5 text-xs font-medium"
               style={projectColorStyle(bar.project.id)}
             >
               {overflow ? (
@@ -536,7 +563,7 @@ export function LeaveBlock({
   const description = `${name}, ${dayRangeName(leave.startsOn, leave.endsOn)}`;
   const week = mondayOf(days[place.start] ?? leave.startsOn);
   return (
-    <GestureBar target={leaveTarget(leave, row, to)}>
+    <GestureBar target={leaveTarget(leave, row, to)} faceInset={FACE_INSET}>
       {(keys) => (
         <AllocationPopover
           allocation={leaveAllocation(leave)}
@@ -545,13 +572,13 @@ export function LeaveBlock({
           week={week}
           cell={row.cells.find((c) => c.weekStart === week)}
           label={`${description}. Open details`}
-          triggerClassName="block w-full"
+          triggerClassName="flex h-12 w-full items-center"
           triggerProps={keys}
         >
           <span
             data-bar="leave"
             title={description}
-            className="flex h-6 w-full min-w-0 items-center gap-1.5 rounded-sm border border-l-3 border-dashed border-ring bg-muted/50 px-1.5 text-xs font-medium text-foreground"
+            className="flex h-9 w-full min-w-0 items-center gap-1.5 rounded-sm border border-l-3 border-dashed border-ring bg-muted/50 px-1.5 text-xs font-medium text-foreground"
           >
             <PlaneIcon aria-hidden="true" className="size-3 shrink-0" />
             <span className="truncate">{name}</span>
@@ -622,7 +649,7 @@ export function BarRows<T>({
           ) : null}
           <TableCell
             colSpan={weeks.length}
-            className="relative h-9 border-b border-b-border/40 p-0 whitespace-normal"
+            className="relative h-12 border-b border-b-border/40 p-0 whitespace-normal"
           >
             <span aria-hidden="true" className="pointer-events-none absolute inset-0 flex">
               {weeks.map((week) => (
@@ -635,12 +662,12 @@ export function BarRows<T>({
                 />
               ))}
             </span>
-            <div className="relative h-9">
+            <div className="relative h-12">
               {lane.map(({ item, place }) => (
                 <div
                   key={itemKey(item)}
                   data-place={`${place.start}+${place.span}`}
-                  className="absolute inset-y-0.5 px-0.5"
+                  className="absolute inset-y-0 px-0.5"
                   style={{
                     left: `${(place.start / days.length) * 100}%`,
                     width: `${(place.span / days.length) * 100}%`,
@@ -652,7 +679,7 @@ export function BarRows<T>({
               {l === 0 && outlines ? (
                 <StepOutlines
                   {...outlines}
-                  className="inset-y-0.5"
+                  className="top-1.5 h-9"
                   place={(span) => {
                     const p = placeDays(days, span.startsAt.date, lastWorkDay(span));
                     return p
@@ -690,7 +717,7 @@ export function PersonRows({
   const name = row.employee.fullName;
   const days = windowDays(board.weeks);
   const leave = row.leave.map((l) => ({ item: l, place: leavePlace(days, l) })).filter(isPlaced);
-  const fold = usePersonFold(row.projects.length + (leave.length > 0 ? 1 : 0));
+  const fold = usePersonFold(row.employee.id, row.projects.length + (leave.length > 0 ? 1 : 0));
   return (
     <TableBody data-person={row.employee.id} className={personGroupClass}>
       <TableRow className={rowClass}>
@@ -796,17 +823,17 @@ function TeamRows({
       <TableBody>
         <TableRow className={rowClass}>
           <TableHead scope="rowgroup" className={cn(groupNameClass, 'font-normal')}>
-            <div className="flex h-9 min-w-0 items-center gap-2 pr-3 pl-2">
-              <ExpandToggle
-                open={open}
-                label={`team ${group.name}`}
-                onToggle={() => setOpen(!open)}
-              />
+            <GroupFold
+              open={open}
+              what={`team ${group.name}`}
+              onToggle={() => setOpen(!open)}
+              className="h-9 items-center pr-3 pl-2"
+            >
               <span className="truncate font-semibold">{group.name}</span>
               <span className="shrink-0 text-muted-foreground">
                 {group.rows.length} {group.rows.length === 1 ? 'person' : 'people'}
               </span>
-            </div>
+            </GroupFold>
           </TableHead>
           {group.totals.map((total, i) => (
             <TableCell key={board.weeks[i]} title={total.title} className={groupCellClass}>

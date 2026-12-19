@@ -218,13 +218,13 @@ function BarRows<T>({
             piece.kind === 'gap' ? (
               <TableCell
                 key={columnKey(piece.index)}
-                className={cn(gapClassName(piece.index), 'h-9 border-b-border/40')}
+                className={cn(gapClassName(piece.index), 'h-12 border-b-border/40')}
               />
             ) : (
               <TableCell
                 key={itemKey(piece.placed.item)}
                 colSpan={piece.placed.span}
-                className={cn(weekCellClass, 'h-9 border-b-border/40 px-0.5 py-0.5')}
+                className={cn(weekCellClass, 'h-12 border-b-border/40 px-0.5 py-1.5')}
               >
                 {renderBar(piece.placed.item)}
               </TableCell>
@@ -279,7 +279,7 @@ function WorkBar({ bar }: { bar: AllocationBar }) {
       role="img"
       aria-label={description}
       title={description}
-      className="project-block flex h-6 w-full min-w-0 items-center gap-1.5 rounded-sm px-1.5 text-xs font-medium"
+      className="project-block flex h-9 w-full min-w-0 items-center gap-1.5 rounded-sm px-1.5 text-xs font-medium"
       style={projectColorStyle(bar.project.id)}
     >
       {bar.byClock === true ? (
@@ -300,7 +300,7 @@ function LeaveBlock({ leave }: { leave: LeaveBar }) {
       role="img"
       aria-label={description}
       title={description}
-      className="flex h-6 w-full min-w-0 items-center gap-1.5 rounded-sm border border-l-3 border-dashed border-ring bg-muted/50 px-1.5 text-xs font-medium text-foreground"
+      className="flex h-9 w-full min-w-0 items-center gap-1.5 rounded-sm border border-l-3 border-dashed border-ring bg-muted/50 px-1.5 text-xs font-medium text-foreground"
     >
       <PlaneIcon aria-hidden="true" className="size-3 shrink-0" />
       <span className="truncate">{leaveName(leave)}</span>

@@ -40,7 +40,7 @@ import { ProjectGroupName } from './board-by-project';
 import { cellTone, OverCount } from './board-cell';
 import {
   currentTint,
-  ExpandToggle,
+  GroupFold,
   groupCellClass,
   groupNameClass,
   nameCellClass,
@@ -54,6 +54,7 @@ import {
 import { DayLeaveBar, DayWorkBar } from './day-bar';
 import { DayCellContent } from './day-cell';
 import { DaySelectCell, DaySelectionScope } from './day-selection';
+import { FoldAllButton, FoldAllProvider, useFold, useFoldAll } from './fold-all';
 import { GestureScope } from './gesture-island';
 import { FactStrip, NowLine, useNow } from './now';
 import { type OutlinePlace, StepOutlines } from './step-outlines';
@@ -118,6 +119,8 @@ export function DayTable({
 }) {
   const table = useRef<HTMLTableElement>(null);
   useStickyShadows(table);
+  // Who is folded: the header's «Collapse all» folds every person, or every project by project.
+  const folds = useFoldAll();
   // The day headers measure the columns at the moment of each pointer move, so scrolling is
   // followed. The grid's own scale (whole days per cell) is the step and window of the outcome
   // table; bars draw and aim through their row's scale.
@@ -168,9 +171,12 @@ export function DayTable({
               stickyHeadShadow,
             )}
           >
-            <span className="flex items-center justify-between">
-              <span>{title}</span>
-              <span className="num">{count}</span>
+            <span className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5">
+                {title}
+                <span className="num text-foreground">{count}</span>
+              </span>
+              <FoldAllButton control={folds.control} />
             </span>
           </TableHead>
           {data.days.map((date, i) => {
@@ -220,7 +226,9 @@ export function DayTable({
       </TableHeader>
       <DayColumnsContext.Provider value={columns}>
         <DaySelectionScope>
-          <GestureScope scale={scale}>{children}</GestureScope>
+          <FoldAllProvider value={folds.value}>
+            <GestureScope scale={scale}>{children}</GestureScope>
+          </FoldAllProvider>
         </DaySelectionScope>
       </DayColumnsContext.Provider>
     </table>
@@ -304,15 +312,19 @@ function DayBarRows<T>({
   const now = useNow();
   const nowLine =
     now !== null && days.includes(now.date) ? (
-      <NowLine left={`${(dayPosition(days, dayScale)(now) / days.length) * 100}%`} />
+      <NowLine
+        left={`${(dayPosition(days, dayScale)(now) / days.length) * 100}%`}
+        // Over the 1px border under the row too, so the line runs unbroken down the table.
+        className="-bottom-px"
+      />
     ) : null;
-  const outlined = outlines ? <StepOutlines {...outlines} className="top-0.5 h-8" /> : null;
+  const outlined = outlines ? <StepOutlines {...outlines} className="top-1.5 h-9" /> : null;
   const position = dayPosition(days, dayScale);
-  // At the bars' foot (32–36 px, over their last 2 px): the logged time, at the hours it was logged.
+  // Under the bars' face (36 px from 6 px), 42–46 px: the logged time, at the hours it was logged.
   const factStrip = facts ? (
     <FactStrip
       bars={facts}
-      className="top-8 h-1"
+      className="top-[42px] h-1"
       place={(piece) => {
         const at = hourPlace(position, {
           startsAt: { date: piece.date, minute: piece.startMinute },
@@ -334,7 +346,7 @@ function DayBarRows<T>({
         data-place={`${place.start.toFixed(3)}+${place.span.toFixed(3)}`}
         // At least 8px: a short bar (an hour at night on the one day scale) stays a visible
         // stripe, not swallowed by its padding.
-        className="pointer-events-auto absolute top-0.5 h-8 min-w-2 px-0.5"
+        className="pointer-events-auto absolute top-0 h-12 min-w-2 px-0.5"
         style={{
           left: `${(place.start / days.length) * 100}%`,
           width: `${(place.span / days.length) * 100}%`,
@@ -370,7 +382,7 @@ function DayBarRows<T>({
                   'relative border-b border-l border-b-border/40 border-l-border/60 p-0 whitespace-normal',
                   // The first lane is tall enough to leave a 24 px strip under its bars to select days
                   // in (WCAG 2.5.8 target size); the bars lie over its top.
-                  l === 0 ? 'h-15' : 'h-9',
+                  l === 0 ? 'h-18' : 'h-12',
                   weekMark(date, i) && i > 0 && 'border-l-foreground/30',
                   date === today && currentTint,
                 )}
@@ -418,7 +430,7 @@ function DayBarRows<T>({
           ) : null}
           <TableCell
             colSpan={days.length}
-            className="relative h-9 border-b border-b-border/40 p-0 whitespace-normal"
+            className="relative h-12 border-b border-b-border/40 p-0 whitespace-normal"
           >
             <span aria-hidden="true" className="pointer-events-none absolute inset-0 flex">
               {days.map((date, i) => (
@@ -433,7 +445,7 @@ function DayBarRows<T>({
                 />
               ))}
             </span>
-            <div className="relative h-9">
+            <div className="relative h-12">
               {barsOf(lane)}
               {nowLine}
               {l === 0 ? outlined : null}
@@ -444,6 +456,21 @@ function DayBarRows<T>({
       ))}
     </>
   );
+}
+
+/**
+ * The «now» line in today's cell of a row with a cell per day (a person's summary, a team's or a
+ * project's header): where the bar rows draw it, so it runs unbroken down the table (as on the
+ * day timeline, owner 2026-12-18), over the border under the row too. Nothing on other days.
+ */
+function NowInDay({ days, date }: { days: ReadonlyArray<string>; date: string }) {
+  const now = useNow();
+  const dayScale = useDayScale();
+  if (now === null || now.date !== date) return null;
+  const index = days.indexOf(date);
+  if (index < 0) return null;
+  const share = dayPosition(days, dayScale)(now) - index;
+  return <NowLine left={`${share * 100}%`} className="-bottom-px" />;
 }
 
 /** A leave bar's whole days as a span: midnight to midnight (D-11). */
@@ -494,7 +521,7 @@ export function DayPersonRows({
     working: row,
   };
   const firstDate = days.find((d) => d >= today);
-  const fold = usePersonFold(row.projects.length + (leave.length > 0 ? 1 : 0));
+  const fold = usePersonFold(row.employee.id, row.projects.length + (leave.length > 0 ? 1 : 0));
   return (
     <TableBody data-person={row.employee.id} className={personGroupClass}>
       <TableRow className={rowClass}>
@@ -503,7 +530,12 @@ export function DayPersonRows({
         </TableHead>
         {days.map((date, i) => {
           const cell = row.days[i];
-          if (!cell) return <TableCell key={date} className={dayClass(date, today)} />;
+          if (!cell)
+            return (
+              <TableCell key={date} className={dayClass(date, today)}>
+                <NowInDay days={days} date={date} />
+              </TableCell>
+            );
           const view = dayCellView(cell);
           return (
             <TableCell
@@ -512,6 +544,7 @@ export function DayPersonRows({
               className={cn(dayClass(date, today), cellTone(view.kind))}
             >
               <DayCellContent view={view} />
+              <NowInDay days={days} date={date} />
               <DaySelectCell
                 target={target}
                 date={date}
@@ -604,28 +637,29 @@ function DayTeamRows({
       <TableBody>
         <TableRow className={rowClass}>
           <TableHead scope="rowgroup" className={cn(groupNameClass, 'font-normal')}>
-            <div className="flex h-9 min-w-0 items-center gap-2 pr-3 pl-2">
-              <ExpandToggle
-                open={open}
-                label={`team ${group.name}`}
-                onToggle={() => setOpen(!open)}
-              />
+            <GroupFold
+              open={open}
+              what={`team ${group.name}`}
+              onToggle={() => setOpen(!open)}
+              className="h-9 items-center pr-3 pl-2"
+            >
               <span className="truncate font-semibold">{group.name}</span>
               <span className="shrink-0 text-muted-foreground">
                 {group.rows.length} {group.rows.length === 1 ? 'person' : 'people'}
               </span>
-            </div>
+            </GroupFold>
           </TableHead>
           {group.totals.map((total, i) => (
             <TableCell
               key={data.days[i]}
               title={total.title}
-              className={cn(groupCellClass, 'px-1.5')}
+              className={cn(groupCellClass, 'relative px-1.5')}
             >
               <span className="flex min-w-0 flex-col">
                 <span className="num truncate">{total.figure}</span>
                 {total.over > 0 ? <OverCount over={total.over} /> : null}
               </span>
+              <NowInDay days={data.days} date={data.days[i] ?? ''} />
             </TableCell>
           ))}
         </TableRow>
@@ -680,13 +714,13 @@ function DayProjectRows({
   data: DayViewByPerson;
   today: string;
 }) {
-  const [open, setOpen] = useState(true);
+  const { open, onToggle } = useFold(`project:${group.key}`, group.rows.length > 0);
   const totals = projectDayTotals(group, data.days);
   return (
     <TableBody className="[&_tr:last-child]:border-b-0">
       <TableRow className={rowClass}>
         <TableHead scope="rowgroup" className={cn(groupNameClass, 'font-normal')}>
-          <ProjectGroupName group={group} open={open} onToggle={() => setOpen(!open)} />
+          <ProjectGroupName group={group} open={open} onToggle={onToggle} />
         </TableHead>
         {totals.map((total, i) => {
           const date = data.days[i] ?? '';
@@ -699,9 +733,10 @@ function DayProjectRows({
                   ? `${group.name}, ${dayName(date)}: ${total || 'nobody away'} (not counted as work hours)`
                   : `${group.name}, ${dayName(date)}: ${total ? `${total}h` : '0h'} booked`
               }
-              className={cn(groupCellClass, 'num px-1.5')}
+              className={cn(groupCellClass, 'num relative px-1.5')}
             >
               {total}
+              <NowInDay days={data.days} date={date} />
             </TableCell>
           );
         })}

@@ -37,6 +37,7 @@ import {
 } from '../timeline';
 import { AllocationPopover, useAllocationEditing } from './allocation-popover';
 import { FollowsMark, PushedLabel, WithFollowsMark } from './anchor-marks';
+import { FACE, FACE_INSET, LANE, LANE_GAP } from './bar-size';
 import { TypeChip } from './board-cell';
 import { leaveTarget } from './board-grid';
 import {
@@ -46,12 +47,7 @@ import {
   type GestureTarget,
 } from './gesture-island';
 
-/** A block's lane height and the gap above it, in px: lanes stack bars that share time. */
-export const LANE = 48;
-export const LANE_GAP = 0;
-/** The coloured block inside a lane's 48 px button: 36 px, centred. */
-export const FACE = 36;
-export const FACE_INSET = (LANE - FACE) / 2;
+export { FACE, FACE_INSET, LANE, LANE_GAP } from './bar-size';
 
 /** «CRM discovery» (its title, AC-16), the project, the leave type, or «Away» when redacted (AC-29). */
 export const blockName = (block: DayBlock) =>

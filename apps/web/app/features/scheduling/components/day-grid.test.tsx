@@ -20,6 +20,7 @@ import { BoardLegend } from './board-legend';
 import { DayCellContent } from './day-cell';
 import { PeopleDayGrid, ProjectDayGrid } from './day-grid';
 import { at, step, stubLayout } from './gesture-test-kit';
+import { NowProvider } from './now';
 
 afterEach(cleanup);
 
@@ -710,3 +711,106 @@ describe.each([
     });
   },
 );
+
+// ---------- what the day timeline had first (owner, 2026-12-19) ----------
+
+describe('folding everyone from the header (owner, 2026-12-19)', () => {
+  const rows = () => document.querySelectorAll('[data-row]').length;
+
+  it('folds every person and unfolds them again, the count beside the label', async () => {
+    renderAt(<PeopleDayGrid data={weekDayView()} today={TODAY} />);
+    const user = userEvent.setup();
+    const header = screen.getByRole('columnheader', { name: /^People/ });
+    expect(header.textContent).toMatch(/^People\d+$/);
+    const open = rows();
+    expect(open).toBeGreaterThan(0);
+    await user.click(within(header).getByRole('button', { name: 'Collapse all' }));
+    expect(rows()).toBe(0);
+    // One person unfolded: the button still folds everyone.
+    await user.click(screen.getByRole('button', { name: /^Olena Kovalenko/, expanded: false }));
+    expect(rows()).toBeGreaterThan(0);
+    await user.click(within(header).getByRole('button', { name: 'Collapse all' }));
+    expect(rows()).toBe(0);
+    await user.click(within(header).getByRole('button', { name: 'Expand all' }));
+    expect(rows()).toBe(open);
+  });
+
+  it('folds every project by project', async () => {
+    renderAt(<ProjectDayGrid data={weekDayView()} today={TODAY} />);
+    const user = userEvent.setup();
+    const header = screen.getByRole('columnheader', { name: /^Projects/ });
+    expect(rows()).toBeGreaterThan(0);
+    await user.click(within(header).getByRole('button', { name: 'Collapse all' }));
+    expect(rows()).toBe(0);
+    expect(screen.getAllByRole('button', { expanded: false }).length).toBeGreaterThan(1);
+  });
+});
+
+describe('the «now» line down the days (owner, 2026-12-19)', () => {
+  it('runs through every row on today: summaries, team totals and bar rows, over their borders', () => {
+    renderAt(
+      <NowProvider serverNow={{ date: '2026-11-17', minute: 12 * 60 }}>
+        <PeopleDayGrid data={weekDayView()} today="2026-11-17" />
+      </NowProvider>,
+    );
+    const lines = [...document.querySelectorAll<HTMLElement>('[data-now-line]')];
+    const summary = screen.getByRole('cell', { name: /^Olena Kovalenko, Tue 17 Nov:/ });
+    expect(summary.querySelector('[data-now-line]')).not.toBeNull();
+    const team = screen
+      .getAllByRole('rowheader')
+      .find((h) => h.getAttribute('scope') === 'rowgroup')
+      ?.closest('tr') as HTMLElement;
+    expect(team.querySelectorAll('[data-now-line]')).toHaveLength(1);
+    expect(
+      document.querySelector('[data-row="Olena Kovalenko · Atlas CRM"] [data-now-line]'),
+    ).not.toBeNull();
+    for (const line of lines) expect(line.className).toContain('-bottom-px');
+    // Only on today: no other day's cell has one.
+    const monday = screen.getByRole('cell', { name: /^Olena Kovalenko, Mon 16 Nov:/ });
+    expect(monday.querySelector('[data-now-line]')).toBeNull();
+  });
+});
+
+describe('bars as tall as on the day timeline (owner, 2026-12-19)', () => {
+  it('draws a 36px face in a 48px lane, the row label level with it', () => {
+    renderAt(<PeopleDayGrid data={weekDayView()} today={TODAY} />);
+    const row = document.querySelector('[data-row="Olena Kovalenko · Atlas CRM"]') as HTMLElement;
+    const face = row.querySelector('[data-bar="work"]') as HTMLElement;
+    expect(face.className.split(' ')).toContain('h-9');
+    expect((face.closest('[data-place]') as HTMLElement).className.split(' ')).toContain('h-12');
+    const label = within(row).getByRole('rowheader').firstElementChild as HTMLElement;
+    expect(label.className.split(' ')).toEqual(expect.arrayContaining(['min-h-12', 'py-1.5']));
+  });
+});
+
+describe('a team’s and a project’s whole block folds it, as a person’s does (owner, 2026-12-19)', () => {
+  const groupHeader = () =>
+    screen
+      .getAllByRole('rowheader')
+      .find((h) => h.getAttribute('scope') === 'rowgroup') as HTMLElement;
+  const rows = () => document.querySelectorAll('[data-row]').length;
+
+  it('folds a team from a click on its name', async () => {
+    renderAt(<PeopleDayGrid data={weekDayView()} today={TODAY} />);
+    const user = userEvent.setup();
+    const header = groupHeader();
+    const block = within(header).getByRole('button', { expanded: true });
+    expect(block.textContent).toMatch(/people|person/);
+    expect(block.getAttribute('title')).toMatch(/^Hide team /);
+    expect(rows()).toBeGreaterThan(0);
+    await user.click(within(block).getByText(/people|person/));
+    expect(block.getAttribute('aria-expanded')).toBe('false');
+    expect(block.getAttribute('title')).toMatch(/^Show team /);
+    expect(screen.queryByRole('cell', { name: /^Olena Kovalenko, Mon 16 Nov:/ })).toBeNull();
+  });
+
+  it('folds a project from a click on its name', async () => {
+    renderAt(<ProjectDayGrid data={weekDayView()} today={TODAY} />);
+    const user = userEvent.setup();
+    const block = within(groupHeader()).getByRole('button', { expanded: true });
+    const before = rows();
+    await user.click(within(block).getByText('Atlas CRM'));
+    expect(block.getAttribute('aria-expanded')).toBe('false');
+    expect(rows()).toBeLessThan(before);
+  });
+});

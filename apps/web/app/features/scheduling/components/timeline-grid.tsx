@@ -6,9 +6,7 @@ import type {
 } from '@arv/contracts/scheduling';
 import {
   BanIcon,
-  ChevronsDownUpIcon,
   ChevronsRightIcon,
-  ChevronsUpDownIcon,
   CircleIcon,
   CircleQuestionMarkIcon,
   ClockFadingIcon,
@@ -22,7 +20,6 @@ import {
 import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
-import { Button } from '~/shared/ui/button';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import { groupByProject, type Membership, type ProjectGroup, type ProjectGroupRow } from '../board';
 import { dayRail } from '../day-rail';
@@ -60,6 +57,7 @@ import {
 } from './board-grid';
 import { DayRailFigure, DayRailMarks, RailColourSwitch } from './day-rail';
 import { useIsPhone } from './day-selection';
+import { FoldAllButton } from './fold-all';
 import { GestureScope } from './gesture-island';
 import { FactStrip, NowLine, useNow } from './now';
 import { StepOutlines } from './step-outlines';
@@ -344,23 +342,7 @@ function TimelineTable({
                   {title}
                   <span className="num text-foreground">{count}</span>
                 </span>
-                {foldAll ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    data-fold-all
-                    aria-label={foldAll.anyOpen ? 'Collapse all' : 'Expand all'}
-                    title={foldAll.anyOpen ? 'Collapse all' : 'Expand all'}
-                    onClick={foldAll.onToggle}
-                  >
-                    {foldAll.anyOpen ? (
-                      <ChevronsDownUpIcon aria-hidden="true" />
-                    ) : (
-                      <ChevronsUpDownIcon aria-hidden="true" />
-                    )}
-                  </Button>
-                ) : null}
+                <FoldAllButton control={foldAll} />
               </span>
             </TableHead>
             <TableHead

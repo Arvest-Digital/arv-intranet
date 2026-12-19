@@ -811,3 +811,48 @@ describe.each([
     expect(sent[1]).toMatchObject({ startsOn: '2026-11-17', confirm: 'true' });
   });
 });
+
+describe('the weeks board as the day timeline (owner, 2026-12-19)', () => {
+  it('folds every person from the People header and unfolds them again', async () => {
+    renderAt(<PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />);
+    const user = userEvent.setup();
+    const rows = () => document.querySelectorAll('[data-row]').length;
+    const open = rows();
+    expect(open).toBeGreaterThan(0);
+    const header = screen.getByRole('columnheader', { name: /^People/ });
+    await user.click(within(header).getByRole('button', { name: 'Collapse all' }));
+    expect(rows()).toBe(0);
+    await user.click(within(header).getByRole('button', { name: 'Expand all' }));
+    expect(rows()).toBe(open);
+  });
+
+  it('folds every project by project', async () => {
+    renderAt(<ProjectGrid board={weeksBoard()} currentMonday={W47} />);
+    const user = userEvent.setup();
+    const header = screen.getByRole('columnheader', { name: /^Projects/ });
+    await user.click(within(header).getByRole('button', { name: 'Collapse all' }));
+    expect(document.querySelectorAll('[data-row]')).toHaveLength(0);
+  });
+
+  it('draws a 36px face in a 48px lane', () => {
+    renderAt(<PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />);
+    const face = document.querySelector('[data-bar="work"]') as HTMLElement;
+    expect(face.className.split(' ')).toContain('h-9');
+    expect(face.closest('td')?.className.split(' ')).toContain('h-12');
+  });
+});
+
+describe('a team’s whole block folds it on the weeks board (owner, 2026-12-19)', () => {
+  it('folds a team from a click on its name', async () => {
+    renderAt(<PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />);
+    const user = userEvent.setup();
+    const header = screen
+      .getAllByRole('rowheader')
+      .find((h) => h.getAttribute('scope') === 'rowgroup') as HTMLElement;
+    const block = within(header).getByRole('button', { expanded: true });
+    const before = document.querySelectorAll('tbody[data-person]').length;
+    await user.click(within(block).getByText(/people|person/));
+    expect(block.getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelectorAll('tbody[data-person]').length).toBeLessThan(before);
+  });
+});
