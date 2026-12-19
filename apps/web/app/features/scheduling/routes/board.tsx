@@ -359,9 +359,10 @@ function BoardScreen({
   return (
     <AllocationEditingContext.Provider value={editing}>
       <NowProvider serverNow={loaderData.kind === 'day' ? loaderData.view.now : undefined}>
-        <main className="flex flex-col gap-4">
+        {/* The page fits the window: the grid takes the height left and scrolls inside it. */}
+        <main className="flex max-h-[calc(100dvh-var(--page-chrome))] min-h-0 flex-col gap-4">
           <h1 className="text-2xl font-semibold">Schedule</h1>
-          <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:[--namew:168px]">
+          <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:[--namew:168px]">
             <BoardToolbar
               params={params}
               from={shown.from}
@@ -419,7 +420,9 @@ function BoardScreen({
               column and header instead of hiding under them (WCAG 2.4.11; AC-20 keyboard-only). */}
             <ScrollArea
               orientation="both"
-              viewportClassName="max-h-[calc(100dvh-16rem)] min-h-64 scroll-pt-14 scroll-pl-[var(--namew)] overscroll-none"
+              className="flex flex-col"
+              // Its content's height, shrinking to what the page leaves; never under 256px.
+              viewportClassName="h-auto min-h-64 shrink scroll-pt-14 scroll-pl-[var(--namew)] overscroll-none"
             >
               {empty && filtered ? (
                 noResults

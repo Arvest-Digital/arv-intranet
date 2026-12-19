@@ -208,7 +208,8 @@ function TimelineScreen({
   return (
     <AllocationEditingContext.Provider value={editing}>
       <NowProvider serverNow={timeline.now}>
-        <main className="flex flex-col gap-4">
+        {/* The page fits the window: the timeline takes the height left and scrolls inside it. */}
+        <main className="flex max-h-[calc(100dvh-var(--page-chrome))] min-h-0 flex-col gap-4">
           <h1 className="text-2xl font-semibold">Schedule</h1>
           <TimelineBody
             loaderData={loaderData}
@@ -284,7 +285,7 @@ function TimelineBody({
     />
   );
   return (
-    <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:[--namew:168px]">
+    <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:[--namew:168px]">
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
         <Segmented
           label="Group schedule"
@@ -356,7 +357,9 @@ function TimelineBody({
       {/* On a phone the axis scrolls sideways under the sticky name column. */}
       <ScrollArea
         orientation="both"
-        viewportClassName="max-h-[calc(100dvh-16rem)] min-h-64 overscroll-none"
+        className="flex flex-col"
+        // Its content's height, shrinking to what the page leaves; never under 256px.
+        viewportClassName="h-auto min-h-64 shrink overscroll-none"
       >
         {timeline.rows.length === 0 && filtered ? (
           noResults

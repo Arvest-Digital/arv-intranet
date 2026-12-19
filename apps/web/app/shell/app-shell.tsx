@@ -22,7 +22,10 @@ export function AppShell({
 }) {
   const [sidebar, setSidebar] = useSidebar();
   return (
-    <div className="flex min-h-dvh">
+    // `--page-chrome`: the height the shell takes around a page, the top bar and the content's top
+    // and bottom padding (3 + 2 + 3rem; on a phone 3 + 1.5 + 2.5rem). A page that fits the window,
+    // as the schedule does, is `100dvh` less this.
+    <div className="flex min-h-dvh [--page-chrome:8rem] max-sm:[--page-chrome:7rem]">
       {section ? (
         <AppSidebar me={me} section={section} state={sidebar} onStateChange={setSidebar} />
       ) : null}
