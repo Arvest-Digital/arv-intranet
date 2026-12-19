@@ -193,9 +193,16 @@ export const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\
 export const gesturePreview = (page: Page) => page.getByRole('region', { name: 'Change preview' });
 /** The live region that reads each step's result (AC-19). */
 export const gestureAnnouncement = (page: Page) => page.getByTestId('gesture-announcement');
+/**
+ * A toast at the bottom right with `text` (owner, 2026-12-19): how a change ended, saved or
+ * refused. Base UI hides the card from assistive tech until it is focused and announces it through
+ * its own region, so it is found by its slot, not by a role.
+ */
+export const toastWith = (page: Page, text: string | RegExp) =>
+  page.locator('[data-slot="toast"]:not([data-ending-style])').filter({ hasText: text });
+
 /** «Alpha for A now runs …»: what a view says after a saved drop. */
-export const savedNotice = (page: Page) =>
-  page.getByRole('status').filter({ hasText: ' now runs ' });
+export const savedNotice = (page: Page) => toastWith(page, ' now runs ');
 
 /** Switches the board or the own schedule between «Days» and «Weeks». */
 export const zoomTo = (page: Page, level: 'Days' | 'Weeks') =>

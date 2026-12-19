@@ -30,6 +30,7 @@ import {
   resetWithSignedInUser,
   signIn,
   thisMonday,
+  toastWith,
   VIEW_WHOLE_BOARD,
   weekCell,
   weekName,
@@ -310,7 +311,7 @@ test('a planner books selected days over booked time: no overbooking question, t
     'Test Project Alpha',
   );
   await page.getByRole('button', { name: 'Done' }).click();
-  await expect(page.getByRole('status').filter({ hasText: `Allocated ${a}` })).toHaveText(
+  await expect(toastWith(page, `Allocated ${a}`)).toHaveText(
     `Allocated ${a} to Test Project Beta.`,
   );
   await expect(dialog).toBeHidden();
@@ -391,7 +392,7 @@ test('a planner selects days to open the allocation form filled in, and saves it
   // days end Thursday 15:00.
   await expect(page.getByRole('dialog', { name: 'Allocation created' })).toBeVisible();
   await page.getByRole('button', { name: 'Done' }).click();
-  await expect(page.getByRole('status').filter({ hasText: `Allocated ${c}` })).toHaveText(
+  await expect(toastWith(page, `Allocated ${c}`)).toHaveText(
     `Allocated ${c} to Test Project Beta.`,
   );
   await expect(

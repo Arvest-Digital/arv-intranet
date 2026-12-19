@@ -21,6 +21,7 @@ import {
   resetWithSignedInUser,
   signIn,
   thisMonday,
+  toastWith,
   weekCell,
 } from './support';
 
@@ -114,9 +115,9 @@ test('a planner books 16 h for someone booked 30 h that week: no overbooking que
     'Test Project Alpha',
   );
   await page.getByRole('button', { name: 'Done' }).click();
-  await expect(
-    page.getByRole('status').filter({ hasText: 'Allocated Test Resource A' }),
-  ).toHaveText('Allocated Test Resource A to Test Project Beta.');
+  await expect(toastWith(page, 'Allocated Test Resource A')).toHaveText(
+    'Allocated Test Resource A to Test Project Beta.',
+  );
   await expect(dialog).toBeHidden();
 
   // 46 h laid out over working time: next week's five 9 h days full (45/40, within its window, so

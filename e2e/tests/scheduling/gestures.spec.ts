@@ -27,6 +27,7 @@ import {
   PLANNER_PERMISSIONS,
   resetWithSignedInUser,
   signIn,
+  toastWith,
 } from './support';
 
 // The shared gesture layer end to end on the day view (schedule-effort-allocations T15, ADR-0003):
@@ -74,7 +75,7 @@ const workBar = (page: Page, project: string, span?: string) =>
 
 const preview = (page: Page) => page.getByRole('region', { name: 'Change preview' });
 const announcement = (page: Page) => page.getByTestId('gesture-announcement');
-const savedNotice = (page: Page) => page.getByRole('status').filter({ hasText: ' now runs ' });
+const savedNotice = (page: Page) => toastWith(page, ' now runs ');
 
 /** The horizontal centre of a day's column, from its header («Wed 9 Dec 2026…»). */
 async function columnX(page: Page, date: string) {
@@ -409,7 +410,7 @@ test('two planners drop the same allocation: the first is kept, the second is re
 
     // The second lets go: refused, told who changed it, and the board reloads to the first change.
     await other.mouse.up();
-    await expect(other.getByRole('alert').filter({ hasText: 'meanwhile' })).toHaveText(
+    await expect(toastWith(other, 'meanwhile')).toHaveText(
       'Test Planner changed this allocation meanwhile. It is shown where they left it.',
     );
     await expect(savedNotice(other)).toHaveCount(0);
@@ -457,7 +458,7 @@ test('a planner starts a gesture on a board loaded before someone else saved: re
     await expect(preview(other)).not.toContainText('Calculating');
     await other.keyboard.press('ArrowRight');
     await other.keyboard.press('Enter');
-    await expect(other.getByRole('alert').filter({ hasText: 'meanwhile' })).toHaveText(
+    await expect(toastWith(other, 'meanwhile')).toHaveText(
       'Test Planner changed this allocation meanwhile. It is shown where they left it.',
     );
     await expect(savedNotice(other)).toHaveCount(0);

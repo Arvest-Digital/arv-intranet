@@ -27,6 +27,7 @@ import {
   savedNotice,
   signIn,
   spanName,
+  toastWith,
 } from './support';
 
 // schedule-effort-allocations end to end (T22): an allocation is a start plus an estimate laid out
@@ -554,9 +555,7 @@ test('a planner books Monday 10:00 + 20 h and sees it end Wednesday 12:00, with 
   await expect(saved).toContainText('Discovery workshop');
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
   await page.getByRole('button', { name: 'Done' }).click();
-  await expect(page.getByRole('status').filter({ hasText: `Allocated ${A}` })).toHaveText(
-    `Allocated ${A} to ${BETA}.`,
-  );
+  await expect(toastWith(page, `Allocated ${A}`)).toHaveText(`Allocated ${A} to ${BETA}.`);
 
   // One booking over its days (planner-tracker D-01): the bar on A's Beta row carries the title
   // (AC-16) and the span; its details say the same.
