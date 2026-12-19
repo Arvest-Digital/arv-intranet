@@ -68,7 +68,7 @@ describe('anchor marks on the timeline (planner-tracker D-04, D-05, AC-10, AC-11
 
   it('shows the link mark, «+1h 30m» and the anchor tick, and says them in the bar’s name', () => {
     renderWith(<TimelineGrid data={timeline()} />, null);
-    const bar = screen.getByRole('button', { name: /^Cobalt billing, 4h/ });
+    const bar = screen.getByRole('button', { name: /^Cobalt billing, \+1h 30m, 4h,/ });
     expect(bar.getAttribute('aria-label')).toContain(
       'follows the previous allocation, pushed 1h 30m from where it was put',
     );

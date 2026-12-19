@@ -59,7 +59,7 @@ export function PushedLabel({ bar, className }: { bar: AnchorMarks; className?: 
     <span
       data-mark="pushed"
       title={pushedWords(bar) ?? undefined}
-      className={cn('num relative shrink-0 text-xs opacity-80', className)}
+      className={cn('num relative shrink-0 text-xs font-normal', className)}
     >
       {label}
     </span>

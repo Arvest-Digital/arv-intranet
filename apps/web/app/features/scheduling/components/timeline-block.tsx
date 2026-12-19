@@ -21,7 +21,7 @@ import {
   PopoverTrigger,
 } from '~/shared/ui/popover';
 import { firstName } from '../allocation';
-import { anchorDescription, anchorOf } from '../anchor';
+import { anchorDescription, anchorOf, pushedLabel } from '../anchor';
 import { lastWorkDay, mondayOf, TYPE_LABEL } from '../board';
 import { dayName } from '../day-view';
 import { byClockOf, type TimeScale } from '../gesture';
@@ -169,8 +169,10 @@ export function TimelineBlockView({
   // Anchor marks (planner-tracker D-04, D-05) sit on the bar's first day: its left edge is there.
   const startDay = source.kind === 'work' && source.bar.startsAt.date === date;
   const anchor = source.kind === 'work' ? anchorOf(source.bar) : null;
+  // The words in the order the bar shows them (WCAG 2.5.3): «+15m» sits between name and hours.
   const label = [
     name,
+    source.kind === 'work' && startDay ? pushedLabel(source.bar) || null : null,
     hours,
     time,
     ...(source.kind === 'work' && startDay ? anchorDescription(source.bar) : []),
