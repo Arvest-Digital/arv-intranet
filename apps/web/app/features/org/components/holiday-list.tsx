@@ -53,7 +53,7 @@ export function HolidayList({
       {holidays.length === 0 ? (
         <p className="text-muted-foreground">No holidays in {year} yet.</p>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-border">
+        <div className="overflow-hidden rounded-lg border border-border">
           <Table aria-label={`Holidays ${year}`}>
             <TableHeader className="bg-muted/50">
               <TableRow className="hover:bg-transparent">

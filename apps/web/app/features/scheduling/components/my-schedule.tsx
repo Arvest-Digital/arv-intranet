@@ -15,6 +15,7 @@ import { Link } from 'react-router';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
 import { Badge } from '~/shared/ui/badge';
+import { ScrollArea } from '~/shared/ui/scroll-area';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import {
   cellView,
@@ -336,11 +337,12 @@ export function MyWeekStrip({
   return (
     // Read only (AC-15), so nothing inside takes the focus: the region itself is the tab stop that
     // lets the keyboard scroll it (WCAG 2.1.1), as on «My days».
-    <section
-      aria-label="My weeks"
-      // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region needs a tab stop
-      tabIndex={0}
-      className="overflow-x-auto overscroll-x-none rounded-lg border border-border bg-background outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
+    <ScrollArea
+      orientation="horizontal"
+      className="overflow-hidden rounded-lg border border-border bg-background"
+      viewportClassName="overscroll-x-none"
+      // A scrollable region needs a tab stop (WCAG 2.1.1).
+      viewportProps={{ render: <section />, 'aria-label': 'My weeks', tabIndex: 0 }}
     >
       <table
         aria-label="My schedule, one column per week"
@@ -456,7 +458,7 @@ export function MyWeekStrip({
           )}
         </TableBody>
       </table>
-    </section>
+    </ScrollArea>
   );
 }
 
@@ -490,9 +492,11 @@ function MyWeekBoard({
     ],
   };
   return (
-    <section
-      aria-label="My weeks"
-      className="overflow-x-auto overscroll-x-none rounded-lg border border-border bg-background [--namew:248px]"
+    <ScrollArea
+      orientation="horizontal"
+      className="overflow-hidden rounded-lg border border-border bg-background [--namew:248px]"
+      viewportClassName="overscroll-x-none"
+      viewportProps={{ render: <section />, 'aria-label': 'My weeks', tabIndex: -1 }}
     >
       <BoardTable
         board={board}
@@ -505,7 +509,7 @@ function MyWeekBoard({
           <PersonRows key={row.employee.id} row={row} board={board} currentMonday={currentMonday} />
         ))}
       </BoardTable>
-    </section>
+    </ScrollArea>
   );
 }
 

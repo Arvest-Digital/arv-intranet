@@ -93,7 +93,7 @@ export function ProjectList({
       ) : groups.length === 0 ? (
         <p className="text-muted-foreground">No projects match these filters.</p>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-border">
+        <div className="overflow-hidden rounded-lg border border-border">
           <Table aria-label="Projects">
             <TableHeader className="bg-muted/50">
               <TableRow className="hover:bg-transparent">

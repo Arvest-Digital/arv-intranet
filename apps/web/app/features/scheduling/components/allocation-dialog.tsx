@@ -178,7 +178,7 @@ export function AllocationDialog({
   };
   return (
     <Dialog open={state !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-[560px]">
+      <DialogContent className="sm:max-w-[560px]">
         {state?.mode === 'remove' ? (
           <RemoveBody target={state.target} projects={projects} today={today} onDone={done} />
         ) : state?.mode === 'fact' ? (
@@ -888,7 +888,7 @@ const moveKey = (move: MoveValues) =>
  */
 function MovesTable({ label, moves }: { label: string; moves: ReadonlyArray<MoveValues> }) {
   return (
-    <div className="min-w-0 overflow-auto rounded-lg border border-border">
+    <div className="min-w-0 overflow-hidden rounded-lg border border-border">
       <Table aria-label={label}>
         <TableHeader>
           <TableRow className="hover:bg-transparent">
@@ -1242,7 +1242,7 @@ function ConflictView({
           {who} changed this allocation at {time} while you were editing.
         </p>
       </Alert>
-      <div className="overflow-auto rounded-lg border border-border">
+      <div className="overflow-hidden rounded-lg border border-border">
         <Table aria-label="Compare versions">
           <TableHeader>
             <TableRow className="hover:bg-transparent">

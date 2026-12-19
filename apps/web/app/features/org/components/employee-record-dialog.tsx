@@ -61,7 +61,7 @@ export function EmployeeRecordDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-[560px]">
+      <DialogContent className="sm:max-w-[560px]">
         <RecordDialogBody
           record={record}
           teams={teams}

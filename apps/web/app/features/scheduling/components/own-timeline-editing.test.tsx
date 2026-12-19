@@ -207,9 +207,8 @@ describe('own timeline with canEdit (AC-01, AC-02, AC-08, AC-14)', () => {
     expect(leave.hasAttribute('aria-keyshortcuts')).toBe(false);
     // AC-14: no read-only note on the desktop; the bars take the focus, not the region.
     expect(screen.queryByText(READ_ONLY_NOTE)).toBeNull();
-    expect(screen.getByRole('region', { name: 'My timeline' }).hasAttribute('tabindex')).toBe(
-      false,
-    );
+    // Out of the tab order: the scroll area would make it a tab stop of its own.
+    expect(screen.getByRole('region', { name: 'My timeline' }).getAttribute('tabindex')).toBe('-1');
   });
 
   it('moves a bar by 15 minutes through the board’s allocation action (AC-01)', async () => {

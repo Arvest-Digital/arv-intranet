@@ -6,6 +6,7 @@ import { refusalResponse } from '~/shared/lib/refusal.server';
 import { getSessionToken } from '~/shared/lib/session.server';
 import { PATHS } from '~/shared/paths';
 import { Button, buttonVariants } from '~/shared/ui/button';
+import { ScrollArea } from '~/shared/ui/scroll-area';
 import {
   addDays,
   clampFrom,
@@ -328,13 +329,17 @@ export default function MyScheduleRoute({ loaderData }: Route.ComponentProps) {
               <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:hidden">
                 {/* Read only, nothing inside takes the focus: the region itself is the tab stop that
               lets the keyboard scroll it (WCAG 2.1.1). Editable, its days and bars do. */}
-                <section
-                  aria-label="My days"
-                  tabIndex={view.canEdit ? undefined : 0}
-                  className="overflow-x-auto overscroll-x-none outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
+                <ScrollArea
+                  orientation="horizontal"
+                  viewportClassName="overscroll-x-none"
+                  viewportProps={{
+                    render: <section />,
+                    'aria-label': 'My days',
+                    tabIndex: view.canEdit ? -1 : 0,
+                  }}
                 >
                   <MyDayGrid view={view} today={today} />
-                </section>
+                </ScrollArea>
                 <BoardLegend showAttention={false} zoom="day" />
               </div>
               <div className="sm:hidden">
@@ -458,10 +463,14 @@ function MyTimelineScreen({ today, timeline }: { today: string; timeline: MyTime
             <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:hidden">
               {/* Read only, nothing inside takes the focus: the region itself is the tab stop that
             lets the keyboard scroll it (WCAG 2.1.1). Editable, its bars do. */}
-              <section
-                aria-label="My timeline"
-                tabIndex={canEdit ? undefined : 0}
-                className="overflow-x-auto overscroll-x-none outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
+              <ScrollArea
+                orientation="horizontal"
+                viewportClassName="overscroll-x-none"
+                viewportProps={{
+                  render: <section />,
+                  'aria-label': 'My timeline',
+                  tabIndex: canEdit ? -1 : 0,
+                }}
               >
                 <TimelineGrid
                   data={{ date, rows: [row] }}
@@ -476,7 +485,7 @@ function MyTimelineScreen({ today, timeline }: { today: string; timeline: MyTime
                     No allocations on this day.
                   </p>
                 ) : null}
-              </section>
+              </ScrollArea>
               <TimelineLegend />
             </div>
             {canEdit ? null : (

@@ -82,7 +82,7 @@ export function LeaveDialog({
 }) {
   return (
     <Dialog open={state !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-[560px]">
+      <DialogContent className="sm:max-w-[560px]">
         {state ? (
           <LeaveBody
             state={state}

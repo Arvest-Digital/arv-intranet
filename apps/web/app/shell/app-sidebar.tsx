@@ -6,6 +6,7 @@ import { AccountMenu } from '~/features/identity/components/account-menu';
 import { cn } from '~/shared/lib/utils';
 import { type Section, visibleItems } from '~/shared/nav/section';
 import { Button } from '~/shared/ui/button';
+import { ScrollArea } from '~/shared/ui/scroll-area';
 import type { SidebarState } from './sidebar';
 
 const MOTION = 'duration-150 ease-out motion-reduce:transition-none';
@@ -98,29 +99,28 @@ export function AppSidebar({
             {phoneOpen ? <PanelLeftCloseIcon /> : <PanelLeftOpenIcon />}
           </Button>
         </div>
-        <nav
-          aria-label={section.label}
-          className="flex flex-1 flex-col gap-0.5 overflow-y-auto p-2"
-        >
-          {visibleItems(section, me).map(({ label, to, icon: Icon, end }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={end}
-              onClick={() => setPhoneOpen(false)}
-              className={({ isActive }) =>
-                cn(
-                  'flex h-9 shrink-0 items-center gap-2.5 rounded-md px-3 font-medium text-muted-foreground outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-3 focus-visible:ring-ring/30',
-                  isActive &&
-                    'bg-background text-foreground ring-1 ring-border hover:bg-background',
-                )
-              }
-            >
-              <Icon aria-hidden="true" className="size-4 shrink-0" />
-              <span className={wideOnly}>{label}</span>
-            </NavLink>
-          ))}
-        </nav>
+        <ScrollArea className="flex-1">
+          <nav aria-label={section.label} className="flex flex-col gap-0.5 p-2">
+            {visibleItems(section, me).map(({ label, to, icon: Icon, end }) => (
+              <NavLink
+                key={to}
+                to={to}
+                end={end}
+                onClick={() => setPhoneOpen(false)}
+                className={({ isActive }) =>
+                  cn(
+                    'flex h-9 shrink-0 items-center gap-2.5 rounded-md px-3 font-medium text-muted-foreground outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-3 focus-visible:ring-ring/30',
+                    isActive &&
+                      'bg-background text-foreground ring-1 ring-border hover:bg-background',
+                  )
+                }
+              >
+                <Icon aria-hidden="true" className="size-4 shrink-0" />
+                <span className={wideOnly}>{label}</span>
+              </NavLink>
+            ))}
+          </nav>
+        </ScrollArea>
         <div className="shrink-0 border-t border-sidebar-border p-2">
           <AccountMenu me={me} detailsClassName={wideOnly} />
         </div>

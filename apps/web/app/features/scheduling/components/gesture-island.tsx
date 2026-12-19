@@ -328,7 +328,7 @@ function GestureIsland({ scale, children }: { scale: TimeScale; children: React.
           if (!open) controls.cancel();
         }}
       >
-        <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-[560px]">
+        <DialogContent className="sm:max-w-[560px]">
           {confirming ? (
             <PastChangeView
               personName={confirming.gesture.personName}

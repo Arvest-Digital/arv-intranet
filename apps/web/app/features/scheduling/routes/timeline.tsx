@@ -6,6 +6,7 @@ import { refusalResponse } from '~/shared/lib/refusal.server';
 import { getSessionToken } from '~/shared/lib/session.server';
 import { PATHS } from '~/shared/paths';
 import { Button } from '~/shared/ui/button';
+import { ScrollArea } from '~/shared/ui/scroll-area';
 import { toast } from '~/shared/ui/toast';
 import type { loader as rootLoader } from '../../../root';
 import {
@@ -353,7 +354,10 @@ function TimelineBody({
         ) : null}
       </div>
       {/* On a phone the axis scrolls sideways under the sticky name column. */}
-      <div className="relative max-h-[calc(100dvh-16rem)] min-h-64 overflow-auto overscroll-none">
+      <ScrollArea
+        orientation="both"
+        viewportClassName="max-h-[calc(100dvh-16rem)] min-h-64 overscroll-none"
+      >
         {timeline.rows.length === 0 && filtered ? (
           noResults
         ) : byProject ? (
@@ -375,7 +379,7 @@ function TimelineBody({
             No allocations on this day.
           </p>
         ) : null}
-      </div>
+      </ScrollArea>
       <TimelineLegend railSwitch={!byProject} />
     </div>
   );

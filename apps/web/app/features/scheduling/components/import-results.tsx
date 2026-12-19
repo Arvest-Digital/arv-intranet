@@ -95,7 +95,7 @@ export function ImportPreviewView({
           <p className="mt-1 mb-2 text-xs text-muted-foreground">
             Allowed. Shown for information; they will appear in red on the board.
           </p>
-          <div className="overflow-x-auto rounded-lg border border-border">
+          <div className="overflow-hidden rounded-lg border border-border">
             <Table>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
@@ -156,7 +156,7 @@ export function ImportProblems({
           {plural(count, 'row needs', 'rows need')} fixing before anything can be imported.
         </p>
       </Alert>
-      <div className="mt-4 overflow-x-auto rounded-lg border border-border">
+      <div className="mt-4 overflow-hidden rounded-lg border border-border">
         <Table aria-label="Problem rows">
           <TableHeader>
             <TableRow className="hover:bg-transparent">

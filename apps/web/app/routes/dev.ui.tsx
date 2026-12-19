@@ -19,6 +19,7 @@ import {
   DropdownMenuTrigger,
 } from '~/shared/ui/dropdown-menu';
 import { Input } from '~/shared/ui/input';
+import { ScrollArea } from '~/shared/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~/shared/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import { toast } from '~/shared/ui/toast';
@@ -128,6 +129,23 @@ export default function DevUi() {
             </DialogContent>
           </Dialog>
         </div>
+      </Section>
+
+      <Section title="Scroll area">
+        <ScrollArea
+          orientation="both"
+          className="w-80 overflow-hidden rounded-lg border border-border"
+          viewportClassName="max-h-40"
+        >
+          <div className="grid w-[640px] grid-cols-8 gap-2 p-3">
+            {Array.from({ length: 64 }, (_, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: a static showcase grid
+              <span key={i} className="num rounded-sm bg-muted p-2 text-center text-xs">
+                {i + 1}
+              </span>
+            ))}
+          </div>
+        </ScrollArea>
       </Section>
 
       <Section title="Toast">

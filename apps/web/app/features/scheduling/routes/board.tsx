@@ -12,6 +12,7 @@ import { refusalResponse } from '~/shared/lib/refusal.server';
 import { getSessionToken } from '~/shared/lib/session.server';
 import { PATHS } from '~/shared/paths';
 import { Button } from '~/shared/ui/button';
+import { ScrollArea } from '~/shared/ui/scroll-area';
 import { toast } from '~/shared/ui/toast';
 import type { loader as rootLoader } from '../../../root';
 import {
@@ -416,7 +417,10 @@ function BoardScreen({
             ) : null}
             {/* Scroll padding: what focus scrolls into view (a bar, a day) clears the sticky name
               column and header instead of hiding under them (WCAG 2.4.11; AC-20 keyboard-only). */}
-            <div className="relative max-h-[calc(100dvh-16rem)] min-h-64 scroll-pt-14 scroll-pl-[var(--namew)] overflow-auto overscroll-none">
+            <ScrollArea
+              orientation="both"
+              viewportClassName="max-h-[calc(100dvh-16rem)] min-h-64 scroll-pt-14 scroll-pl-[var(--namew)] overscroll-none"
+            >
               {empty && filtered ? (
                 noResults
               ) : loaderData.kind === 'day' ? (
@@ -444,7 +448,7 @@ function BoardScreen({
               {!filtered && rows.every((r) => r.projects.length === 0 && r.leave.length === 0) ? (
                 <EmptyWindow weeks={shown.weeks.length} />
               ) : null}
-            </div>
+            </ScrollArea>
             <BoardLegend showAttention={showAttention} zoom={params.zoom} />
           </div>
           {params.free && free ? (
