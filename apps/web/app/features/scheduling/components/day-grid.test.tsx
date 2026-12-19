@@ -765,6 +765,17 @@ describe('the «now» line down the days (owner, 2026-12-19)', () => {
       document.querySelector('[data-row="Olena Kovalenko · Atlas CRM"] [data-now-line]'),
     ).not.toBeNull();
     for (const line of lines) expect(line.className).toContain('-bottom-px');
+    // Each in today's own box, a day cell or a day's strip in a bar row, never placed across the
+    // row: there the cells' 1px borders added up, a few px off by the week's end.
+    const todayIndex = weekDayView().days.indexOf('2026-11-17');
+    for (const line of lines) {
+      const box = line.parentElement as HTMLElement;
+      const index =
+        box instanceof HTMLTableCellElement
+          ? box.cellIndex - 1
+          : [...(box.parentElement?.children ?? [])].indexOf(box);
+      expect(index).toBe(todayIndex);
+    }
     // Only on today: no other day's cell has one.
     const monday = screen.getByRole('cell', { name: /^Olena Kovalenko, Mon 16 Nov:/ });
     expect(monday.querySelector('[data-now-line]')).toBeNull();

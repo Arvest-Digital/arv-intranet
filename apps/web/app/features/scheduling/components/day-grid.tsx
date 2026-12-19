@@ -308,16 +308,6 @@ function DayBarRows<T>({
   const rows = lanes.length > 0 ? lanes : [[]];
   const dayScale = useDayScale();
   const offHours = { backgroundImage: offHoursBackground(dayScale) };
-  // The «now» line over every lane, where today is shown (planner-tracker D-08).
-  const now = useNow();
-  const nowLine =
-    now !== null && days.includes(now.date) ? (
-      <NowLine
-        left={`${(dayPosition(days, dayScale)(now) / days.length) * 100}%`}
-        // Over the 1px border under the row too, so the line runs unbroken down the table.
-        className="-bottom-px"
-      />
-    ) : null;
   const outlined = outlines ? <StepOutlines {...outlines} className="top-1.5 h-9" /> : null;
   const position = dayPosition(days, dayScale);
   // Under the bars' face (36 px from 6 px), 42–46 px: the logged time, at the hours it was logged.
@@ -389,6 +379,9 @@ function DayBarRows<T>({
                 style={offHours}
               >
                 {l === 0 ? dayCell(date) : null}
+                {/* The «now» line in today's own cell, as in every other row (planner-tracker D-08):
+                  placed across the row it drifted by the cells' borders, 1px a day. */}
+                <NowInDay days={days} date={date} />
                 {i === 0 ? (
                   // Above the cells' selection buttons (z-[1]); its empty parts let the pointer through.
                   <div
@@ -396,7 +389,6 @@ function DayBarRows<T>({
                     style={{ width: `${days.length * 100}%` }}
                   >
                     {barsOf(lane)}
-                    {nowLine}
                     {l === 0 ? outlined : null}
                     {l === 0 ? factStrip : null}
                   </div>
@@ -437,17 +429,18 @@ function DayBarRows<T>({
                 <span
                   key={date}
                   className={cn(
-                    'h-full flex-1 border-l border-l-border/60',
+                    'relative h-full flex-1 border-l border-l-border/60',
                     weekMark(date, i) && i > 0 && 'border-l-foreground/30',
                     date === today && currentTint,
                   )}
                   style={offHours}
-                />
+                >
+                  <NowInDay days={days} date={date} />
+                </span>
               ))}
             </span>
             <div className="relative h-12">
               {barsOf(lane)}
-              {nowLine}
               {l === 0 ? outlined : null}
               {l === 0 ? factStrip : null}
             </div>
