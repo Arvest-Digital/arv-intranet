@@ -318,7 +318,12 @@ export function BoardToolbar({
           {
             key: 'timeline',
             label: 'Day',
-            href: timelineHref({ date: timelineDay, team: params.team, project: params.project }),
+            href: timelineHref({
+              date: timelineDay,
+              team: params.team,
+              project: params.project,
+              view: params.view,
+            }),
             active: false,
           },
         ]}

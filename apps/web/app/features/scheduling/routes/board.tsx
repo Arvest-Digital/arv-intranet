@@ -296,9 +296,10 @@ function BoardScreen({
   // AC-15). No group at all: the filters' message, or nothing above the «No allocations» line.
   const membership = { projects, project: params.project };
   const noGroup = filtered ? noResults : null;
-  // A day header opens that day's timeline with the same filters (schedule-daily-view AC-21).
+  // A day header opens that day's timeline with the same filters and grouping (schedule-daily-view
+  // AC-21; owner, 2026-12-19).
   const timelineOf = (date: string) =>
-    timelineHref({ date, team: params.team, project: params.project });
+    timelineHref({ date, team: params.team, project: params.project, view: params.view });
 
   const fromUrl = canEdit ? allocateFromUrl(search) : null;
   const openDialog = dialog ?? fromUrl;

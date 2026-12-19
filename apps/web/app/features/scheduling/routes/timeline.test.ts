@@ -211,6 +211,31 @@ describe('timeline route (AC-21)', () => {
     );
   });
 
+  it('groups the day by project from the toolbar, keeping it on the way to the days (owner, 2026-12-19)', async () => {
+    setToday('2026-11-18');
+    await renderRoute(api(), `?date=${TIMELINE_DAY}&team=${TEAM_DELIVERY.id}`);
+    const group = await screen.findByRole('navigation', { name: 'Group schedule' });
+    expect(
+      within(group).getByRole('link', { name: 'By people' }).getAttribute('aria-current'),
+    ).toBe('true');
+    expect(document.querySelector('[data-rail-switch]')).not.toBeNull();
+    expect(within(group).getByRole('link', { name: 'By project' }).getAttribute('href')).toBe(
+      `${PATHS.timeline}?date=${TIMELINE_DAY}&team=${TEAM_DELIVERY.id}&view=project`,
+    );
+    cleanup();
+    await renderRoute(api(), `?date=${TIMELINE_DAY}&view=project`);
+    await screen.findByRole('table', { name: 'Timeline for Tue 24 Nov 2026 by project' });
+    // No day rail by project, so no switch for its colour (owner, 2026-12-19).
+    expect(document.querySelector('[data-rail-switch]')).toBeNull();
+    const zoom = screen.getByRole('navigation', { name: 'Zoom level' });
+    expect(within(zoom).getByRole('link', { name: 'Days' }).getAttribute('href')).toBe(
+      `/schedule?from=${W48}&view=project`,
+    );
+    expect(within(zoom).getByRole('link', { name: 'Day' }).getAttribute('href')).toBe(
+      `${PATHS.timeline}?date=${TIMELINE_DAY}&view=project`,
+    );
+  });
+
   it('offers no step back at 12 months back (AC-02)', async () => {
     // 12 months before Wed 17 Nov 2027 is Tue 17 Nov 2026, in the week of Mon 16 Nov.
     setToday('2027-11-17');

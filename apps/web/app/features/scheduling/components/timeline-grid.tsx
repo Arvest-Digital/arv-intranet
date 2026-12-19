@@ -28,17 +28,20 @@ import {
   useRef,
   useState,
 } from 'react';
+import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
 import { Button } from '~/shared/ui/button';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
+import { groupByProject, type Membership, type ProjectGroup, type ProjectGroupRow } from '../board';
 import { dayRail } from '../day-rail';
-import { dayCellView } from '../day-view';
+import { dayCellView, halfHours } from '../day-view';
 import {
   AXIS_OPEN_AT,
   blockLanes,
   clickRange,
   clockOf,
   type DayBlock,
+  joinSpans,
   placeIn,
   selectionRange,
   spanOnDay,
@@ -52,7 +55,9 @@ import {
   timelineScale,
   timeSpanText,
 } from '../timeline';
+import { ProjectGroupName } from './board-by-project';
 import {
+  groupNameClass,
   nameCellClass,
   type PersonFold,
   PersonName,
@@ -258,36 +263,35 @@ function useScrolledMark(table: React.RefObject<HTMLTableElement | null>) {
 /** A track's height for `lanes` lanes of blocks. */
 const laneHeight = (lanes: number) => LANE_GAP + Math.max(1, lanes) * (LANE + LANE_GAP);
 
-/**
- * The one-day timeline (AC-21; schedule-effort-allocations D-15, AC-14): a sticky name column and a
- * time axis of the whole day, 00:00–24:00, its scroller opened at 08:00 (AC-21 as amended, S-3).
- * Per person: the summary row (working hours in the name column; the day rail with the work, free
- * time and the day's figure «75% 6/8» after the window), one row per project with its bars at their
- * times, then the leave row when the person has leave that day (S-4). For editors (the board's
- * editing context) the rows sit in the shared gesture layer at 15 minutes (ADR-0003): a press on a
- * bar drags it, or its right edge. With `onSelect`, a press and drag on empty space in a person's
- * project row, or in the empty «New allocation» row under them, selects a time range on the
- * 15-minute grid (AC-12); the summary row is status only (owner, 2026-12-18). Viewers and phones get none. The own timeline (AC-30) draws its one row under its own `label`: read only, or with
- * `canEdit` in the own schedule's editing context and selection (own-schedule-editing AC-01).
- */
-export function TimelineGrid({
-  data,
-  label,
-  onSelect,
-}: {
-  data: TimelineByPerson;
-  label?: string;
-  /** A time range selected on empty space: «New allocation» with it (editors only). */
-  onSelect?: (selection: TimeSelection) => void;
-}) {
-  const { date } = data;
-  const days = useMemo(
-    () => data.rows.map((row) => ({ row, day: timelineDay(row, date) })),
-    [data.rows, date],
-  );
+/** The rows the grid's header folds at once, and which of them are folded (owner, 2026-12-18). */
+function useFolds(foldable: ReadonlyArray<string>) {
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
+  const anyOpen = foldable.some((id) => !folded.has(id));
+  return {
+    isOpen: (id: string) => !folded.has(id),
+    toggle: (id: string) =>
+      setFolded((current) => {
+        const next = new Set(current);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      }),
+    all:
+      foldable.length === 0
+        ? null
+        : {
+            anyOpen,
+            onToggle: () => setFolded(anyOpen ? new Set(foldable) : new Set()),
+          },
+  };
+}
+
+/** The table, the axis' measure and the gesture scale both groupings of the timeline share. */
+function useTimelineTable(date: string, rows: ReadonlyArray<TimelinePersonRow>) {
   const axis = TIMELINE_AXIS;
   const table = useRef<HTMLTableElement>(null);
   useOpenAtWorkingDay(table, axis);
+  useScrolledMark(table);
   const track = useCallback(() => {
     const rect = table.current?.querySelector('thead th[data-axis]')?.getBoundingClientRect();
     return rect ? { left: rect.left, width: rect.width } : null;
@@ -296,7 +300,7 @@ export function TimelineGrid({
   // Each person's bars: drawn against their own working hours (open questions 4 and 5).
   const scalesOf = useMemo(() => {
     const byPerson = new Map<string, BarScales>();
-    for (const { row } of days) {
+    for (const row of rows) {
       const hours = row.workingHours;
       byPerson.set(row.employee.id, {
         work: timelineScale({ date, axis, track, hours }),
@@ -304,33 +308,43 @@ export function TimelineGrid({
       });
     }
     return byPerson;
-  }, [days, date, track]);
-  const phone = useIsPhone();
-  const select = phone ? undefined : onSelect;
+  }, [rows, date, track]);
+  return { axis, table, scale, scalesOf };
+}
+
+/**
+ * The timeline's frame: a sticky name column headed `title` and its count, with «Collapse all /
+ * Expand all» (owner, 2026-12-18), and the axis of the whole day with the time cursor; the body
+ * rows in the shared gesture layer.
+ */
+function TimelineTable({
+  table,
+  axis,
+  scale,
+  label,
+  title,
+  count,
+  foldAll,
+  children,
+}: {
+  table: React.RefObject<HTMLTableElement | null>;
+  axis: TimelineAxis;
+  scale: ReturnType<typeof timelineScale>;
+  label: string;
+  title: string;
+  count: number;
+  foldAll: { readonly anyOpen: boolean; readonly onToggle: () => void } | null;
+  children: React.ReactNode;
+}) {
   const trackWidth = ((axis.endMinute - axis.startMinute) / 60) * MIN_HOUR_WIDTH;
   const range = `${clockOf(axis.startMinute)}–${clockOf(axis.endMinute)}`;
   const cursorLabel = useRef<HTMLSpanElement>(null);
   const cursor = useTimeCursor(table, cursorLabel, axis);
-  // Who is folded (owner, 2026-12-18): kept here so «Collapse all» folds every person at once; each
-  // name block still folds its own person.
-  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
-  const foldable = days
-    .filter(({ day }) => personRowCount(day, select !== undefined) > 0)
-    .map(({ row }) => row.employee.id);
-  const anyOpen = foldable.some((id) => !folded.has(id));
-  const toggleOne = (id: string) =>
-    setFolded((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  useScrolledMark(table);
   return (
     <>
       <table
         ref={table}
-        aria-label={label ?? `Timeline for ${timelineDayName(date)}, one row per person`}
+        aria-label={label}
         className="group/timeline w-full table-fixed border-separate border-spacing-0 text-sm"
         style={{ minWidth: `calc(var(--namew) + ${trackWidth}px)` }}
         {...cursor}
@@ -349,20 +363,20 @@ export function TimelineGrid({
             >
               <span className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5">
-                  People
-                  <span className="num text-foreground">{data.rows.length}</span>
+                  {title}
+                  <span className="num text-foreground">{count}</span>
                 </span>
-                {foldable.length > 0 ? (
+                {foldAll ? (
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon-xs"
                     data-fold-all
-                    aria-label={anyOpen ? 'Collapse all' : 'Expand all'}
-                    title={anyOpen ? 'Collapse all' : 'Expand all'}
-                    onClick={() => setFolded(anyOpen ? new Set(foldable) : new Set())}
+                    aria-label={foldAll.anyOpen ? 'Collapse all' : 'Expand all'}
+                    title={foldAll.anyOpen ? 'Collapse all' : 'Expand all'}
+                    onClick={foldAll.onToggle}
                   >
-                    {anyOpen ? (
+                    {foldAll.anyOpen ? (
                       <ChevronsDownUpIcon aria-hidden="true" />
                     ) : (
                       <ChevronsUpDownIcon aria-hidden="true" />
@@ -398,26 +412,317 @@ export function TimelineGrid({
             </TableHead>
           </TableRow>
         </TableHeader>
-        <GestureScope scale={scale}>
-          {days.map(({ row, day }) => (
-            <TimelinePerson
-              key={row.employee.id}
-              row={row}
-              day={day}
-              date={date}
-              axis={axis}
-              scales={scalesOf.get(row.employee.id)}
-              onSelect={select}
-              open={!folded.has(row.employee.id)}
-              onToggle={() => toggleOne(row.employee.id)}
-            />
-          ))}
-        </GestureScope>
+        <GestureScope scale={scale}>{children}</GestureScope>
       </table>
       <OpenAtWorkingDayScript axis={axis} />
     </>
   );
 }
+
+/**
+ * The one-day timeline (AC-21; schedule-effort-allocations D-15, AC-14): a sticky name column and a
+ * time axis of the whole day, 00:00–24:00, its scroller opened at 08:00 (AC-21 as amended, S-3).
+ * Per person: the summary row (working hours in the name column; the day rail with the work, free
+ * time and the day's figure «75% 6/8» after the window), one row per project with its bars at their
+ * times, then the leave row when the person has leave that day (S-4). For editors (the board's
+ * editing context) the rows sit in the shared gesture layer at 15 minutes (ADR-0003): a press on a
+ * bar drags it, or its right edge. With `onSelect`, a press and drag on empty space in a person's
+ * project row, or in the empty «New allocation» row under them, selects a time range on the
+ * 15-minute grid (AC-12); the summary row is status only (owner, 2026-12-18). Viewers and phones
+ * get none. The own timeline (AC-30) draws its one row under its own `label`: read only, or with
+ * `canEdit` in the own schedule's editing context and selection (own-schedule-editing AC-01).
+ */
+export function TimelineGrid({
+  data,
+  label,
+  onSelect,
+}: {
+  data: TimelineByPerson;
+  label?: string;
+  /** A time range selected on empty space: «New allocation» with it (editors only). */
+  onSelect?: (selection: TimeSelection) => void;
+}) {
+  const { date } = data;
+  const days = useMemo(
+    () => data.rows.map((row) => ({ row, day: timelineDay(row, date) })),
+    [data.rows, date],
+  );
+  const { axis, table, scale, scalesOf } = useTimelineTable(date, data.rows);
+  const phone = useIsPhone();
+  const select = phone ? undefined : onSelect;
+  // Who is folded: kept here so «Collapse all» folds every person at once; each name block still
+  // folds its own person.
+  const folds = useFolds(
+    days
+      .filter(({ day }) => personRowCount(day, select !== undefined) > 0)
+      .map(({ row }) => row.employee.id),
+  );
+  return (
+    <TimelineTable
+      table={table}
+      axis={axis}
+      scale={scale}
+      label={label ?? `Timeline for ${timelineDayName(date)}, one row per person`}
+      title="People"
+      count={data.rows.length}
+      foldAll={folds.all}
+    >
+      {days.map(({ row, day }) => (
+        <TimelinePerson
+          key={row.employee.id}
+          row={row}
+          day={day}
+          date={date}
+          axis={axis}
+          scales={scalesOf.get(row.employee.id)}
+          onSelect={select}
+          open={folds.isOpen(row.employee.id)}
+          onToggle={() => folds.toggle(row.employee.id)}
+        />
+      ))}
+    </TimelineTable>
+  );
+}
+
+/**
+ * The one-day timeline by project (owner, 2026-12-19): the same person rows regrouped as on the
+ * days by project (schedule-effort-allocations D-12, T19). Each project's header row carries, on
+ * the axis, when anyone works on it that day (its bookings joined) and its hours; a leave group's,
+ * when anyone under it is away. Under it, one row per person with their bars on the project, the
+ * name with the team and the day's working hours. No day rail and no day figure: a person's figures
+ * are the timeline by people's. With `membership`, an open project also lists its members who are
+ * rows of the view, on empty rows (own-schedule-editing T12, AC-15). Editors drag bars as on the
+ * timeline by people, and select on a person's row to book on that project; leave rows take no
+ * selection. No group at all shows `empty`.
+ */
+export function TimelineProjectGrid({
+  data,
+  onSelect,
+  membership,
+  empty = null,
+}: {
+  data: TimelineByPerson;
+  onSelect?: (selection: TimeSelection) => void;
+  membership?: Omit<Membership, 'from'>;
+  empty?: React.ReactNode;
+}) {
+  const { date } = data;
+  const groups = useMemo(
+    () => groupByProject(data.rows, membership ? { ...membership, from: date } : undefined),
+    [data.rows, membership, date],
+  );
+  const days = useMemo(
+    () => new Map(data.rows.map((row) => [row, timelineDay(row, date)])),
+    [data.rows, date],
+  );
+  const { axis, table, scale, scalesOf } = useTimelineTable(date, data.rows);
+  const phone = useIsPhone();
+  const select = phone ? undefined : onSelect;
+  const folds = useFolds(groups.filter((g) => g.rows.length > 0).map((g) => g.key));
+  if (groups.length === 0) return empty;
+  return (
+    <TimelineTable
+      table={table}
+      axis={axis}
+      scale={scale}
+      label={`Timeline for ${timelineDayName(date)} by project`}
+      title="Projects"
+      count={groups.length}
+      foldAll={folds.all}
+    >
+      {groups.map((group) => (
+        <TimelineProjectGroup
+          key={group.key}
+          group={group}
+          days={days}
+          date={date}
+          axis={axis}
+          scalesOf={scalesOf}
+          onSelect={select}
+          open={folds.isOpen(group.key)}
+          onToggle={() => folds.toggle(group.key)}
+        />
+      ))}
+    </TimelineTable>
+  );
+}
+
+/** A group's blocks that day, per person: their work on the project, or their leave under it. */
+function groupBlocks(
+  group: ProjectGroup<TimelinePersonRow>,
+  { leave }: Pick<ProjectGroupRow<TimelinePersonRow>, 'leave'>,
+  day: TimelineDay,
+): ReadonlyArray<DayBlock> {
+  if (group.leave) {
+    const ids = new Set(leave.map((l) => l.id));
+    return day.leave.filter((b) => b.source.kind === 'leave' && ids.has(b.source.leave.id));
+  }
+  return day.projects.find((p) => p.project.id === group.key)?.blocks ?? [];
+}
+
+function TimelineProjectGroup({
+  group,
+  days,
+  date,
+  axis,
+  scalesOf,
+  onSelect,
+  open,
+  onToggle,
+}: {
+  group: ProjectGroup<TimelinePersonRow>;
+  days: ReadonlyMap<TimelinePersonRow, TimelineDay>;
+  date: string;
+  axis: TimelineAxis;
+  scalesOf: ReadonlyMap<string, BarScales>;
+  onSelect: ((selection: TimeSelection) => void) | undefined;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const people = group.rows.flatMap((r) => {
+    const day = days.get(r.row);
+    return day ? [{ ...r, day, blocks: groupBlocks(group, r, day) }] : [];
+  });
+  const all = people.flatMap((p) => p.blocks);
+  const spans = joinSpans(all.map((b) => b.span));
+  const minutes = all.reduce((sum, b) => sum + b.minutes, 0);
+  const away = people.filter((p) => p.blocks.length > 0).length;
+  const figure = group.leave
+    ? away > 0
+      ? `${away} away`
+      : null
+    : minutes > 0
+      ? `${halfHours(minutes)}h`
+      : null;
+  const last = spans.at(-1);
+  // A project's bookings in its edge colour, as the day rail draws work by project.
+  const workStyle = group.leave
+    ? undefined
+    : ({
+        ...projectColorStyle(group.key),
+        color: 'oklch(var(--project-edge-l) var(--project-edge-c) var(--project-hue, 250))',
+      } as React.CSSProperties);
+  return (
+    <TableBody data-project={group.key} className="[&_tr:last-child]:border-b-0">
+      <TableRow className={rowClass}>
+        <TableHead
+          scope="rowgroup"
+          className={cn(groupNameClass, nameShadow, 'align-top font-normal')}
+        >
+          <ProjectGroupName group={group} open={open} onToggle={onToggle} />
+        </TableHead>
+        <TableCell
+          aria-label={`${group.name}, ${timelineDayName(date)}: ${
+            group.leave
+              ? `${figure ?? 'nobody away'} (not counted as work hours)`
+              : `${figure ?? '0h'} booked`
+          }`}
+          className={cn(weekCellClass, 'relative isolate bg-muted/50 p-0 align-top')}
+          style={gridLines(axis, false)}
+        >
+          <Track axis={axis} date={date} height={laneHeight(1)} select={null}>
+            {spans.map((span) => (
+              <span
+                key={span.startMinute}
+                aria-hidden="true"
+                data-project-span
+                title={timeSpanText(span)}
+                className={cn(
+                  'pointer-events-auto absolute top-5 z-[2] h-2 rounded-[2px]',
+                  group.leave ? 'time-off-hatch bg-muted' : 'bg-current',
+                )}
+                style={{ ...placeOf(span, axis), ...workStyle }}
+              />
+            ))}
+          </Track>
+          {figure && last ? (
+            <div className="pointer-events-none absolute inset-x-0 top-0 z-[5] flex h-12 items-center pr-1">
+              <span
+                aria-hidden="true"
+                className="min-w-0 shrink"
+                style={{
+                  flexBasis: `calc(${placeOf({ startMinute: last.endMinute, endMinute: last.endMinute }, axis).left} + 8px)`,
+                }}
+              />
+              <span
+                data-project-figure
+                className="num sticky right-1 left-[calc(var(--namew)+4px)] flex h-6 w-max shrink-0 items-center rounded-sm bg-background px-2 text-xs whitespace-nowrap text-muted-foreground shadow-[0_0_0_2px_var(--background)] ring-1 ring-border ring-inset"
+              >
+                {figure}
+              </span>
+            </div>
+          ) : null}
+        </TableCell>
+      </TableRow>
+      {open
+        ? people.map(({ row, day, blocks }) => {
+            const selectHere =
+              onSelect && !group.leave
+                ? (range: TimeSpan) =>
+                    onSelect({ employeeId: row.employee.id, projectId: group.key, date, ...range })
+                : null;
+            return (
+              <BlockRow
+                key={row.employee.id}
+                label={`${group.name} · ${row.employee.fullName}`}
+                header={
+                  <PersonName
+                    row={row}
+                    board={{ to: date }}
+                    showTeam
+                    detail={<DayHoursMark row={row} />}
+                  />
+                }
+                blocks={blocks}
+                row={row}
+                day={day}
+                date={date}
+                axis={axis}
+                scales={scalesOf.get(row.employee.id)}
+                select={selectHere}
+                {...(group.leave
+                  ? {}
+                  : {
+                      projectId: group.key,
+                      facts: row.projects.find((p) => p.project.id === group.key)?.allocations,
+                    })}
+              />
+            );
+          })
+        : null}
+    </TableBody>
+  );
+}
+
+/** The day's working hours under a name, or the day's state where there are none. */
+function DayHoursMark({ row }: { row: TimelinePersonRow }) {
+  if (row.workingHours) {
+    return (
+      <span
+        data-mark="working-hours"
+        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-foreground"
+      >
+        <MarkIcon mark="working-hours" className="size-3 text-muted-foreground" />
+        <span className="sr-only">Working hours</span>
+        <span className="num">{timeSpanText(row.workingHours)}</span>
+      </span>
+    );
+  }
+  const mark = dayMarkOf(row);
+  return (
+    <span data-mark={mark} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
+      <MarkIcon mark={mark} className="size-3" />
+      {TIMELINE_MARK_LABEL[mark]}
+    </span>
+  );
+}
+
+/**
+ * A day without working hours: a holiday, a day off, after a hidden employment end (AC-22, AC-29),
+ * or an incomplete record whose capacity is unknown.
+ */
+const dayMarkOf = (row: TimelinePersonRow): TimelineMark =>
+  row.day.state === 'incomplete-record' ? 'incomplete-record' : 'non-working';
 
 /**
  * A track across the axis. With `select`, a press on its empty space (not on a block) and a drag
@@ -788,14 +1093,7 @@ function TimelineSummaryRow({
   // The figure after the window or the last work; a day with neither (a holiday, nothing booked)
   // shows its state under the name only.
   const figureAt = rail.endMinute;
-  // No working hours: a holiday, a day off, after a hidden employment end (AC-22, AC-29), or an
-  // incomplete record whose capacity is unknown.
-  const dayMark: TimelineMark | null =
-    row.workingHours !== null
-      ? null
-      : row.day.state === 'incomplete-record'
-        ? 'incomplete-record'
-        : 'non-working';
+  const dayMark: TimelineMark | null = row.workingHours !== null ? null : dayMarkOf(row);
   return (
     <TableRow className={rowClass}>
       <TableHead scope="row" className={cn(nameCellClass, nameShadow, 'align-top font-normal')}>
@@ -803,27 +1101,7 @@ function TimelineSummaryRow({
           row={row}
           board={{ to: date }}
           fold={fold}
-          detail={
-            row.workingHours ? (
-              <span
-                data-mark="working-hours"
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-foreground"
-              >
-                <MarkIcon mark="working-hours" className="size-3 text-muted-foreground" />
-                <span className="sr-only">Working hours</span>
-                <span className="num">{timeSpanText(row.workingHours)}</span>
-              </span>
-            ) : dayMark ? (
-              // No working hours that day: the day's state where they would be.
-              <span
-                data-mark={dayMark}
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap"
-              >
-                <MarkIcon mark={dayMark} className="size-3" />
-                {TIMELINE_MARK_LABEL[dayMark]}
-              </span>
-            ) : null
-          }
+          detail={<DayHoursMark row={row} />}
         />
       </TableHead>
       <TableCell
@@ -917,7 +1195,7 @@ export const nothingOn = (data: TimelineByPerson) =>
  */
 const UNLISTED: ReadonlySet<TimelineMark> = new Set(['booked-twice']);
 
-export function TimelineLegend() {
+export function TimelineLegend({ railSwitch = true }: { railSwitch?: boolean } = {}) {
   return (
     // Two parts: the legend wraps in its own space; the rail's switch keeps its place on the right.
     <footer className="flex items-start gap-5 border-t border-border px-4 py-2.5 text-xs">
@@ -948,10 +1226,13 @@ export function TimelineLegend() {
             </span>
           ))}
       </div>
-      <div data-rail-switch className="flex shrink-0 items-center gap-2 whitespace-nowrap">
-        <span className="text-muted-foreground">Rail</span>
-        <RailColourSwitch />
-      </div>
+      {/* By project there is no day rail to colour (owner, 2026-12-19). */}
+      {railSwitch ? (
+        <div data-rail-switch className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+          <span className="text-muted-foreground">Rail</span>
+          <RailColourSwitch />
+        </div>
+      ) : null}
     </footer>
   );
 }

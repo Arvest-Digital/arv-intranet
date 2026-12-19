@@ -9,12 +9,12 @@ import type {
   TimeSpan,
 } from '@arv/contracts/scheduling';
 import { PATHS } from '~/shared/paths';
-import { addDays, isIsoDate, lastWorkDay, windowLimits } from './board';
+import { addDays, type BoardView, isIsoDate, lastWorkDay, windowLimits } from './board';
 import { dayName } from './day-view';
 import type { TimeScale } from './gesture';
 
 // The one-day timeline (schedule-daily-view AC-21, ADR-0001): its own route with `date=` and the
-// board's team and project filters, always grouped by resource. The server sends the blocks,
+// board's team and project filters, by resource or by project (`view`). The server sends the blocks,
 // working hours, free time and overlaps; the time axis is a rendering rule worked out here
 // (api-sync-report Notes).
 
@@ -24,6 +24,8 @@ export type TimelineParams = {
   readonly date: string | null;
   readonly team: string | null;
   readonly project: string | null;
+  /** Rows by person (the default) or regrouped by project (owner, 2026-12-19). */
+  readonly view: BoardView;
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -37,16 +39,21 @@ export function parseTimelineParams(search: URLSearchParams): TimelineParams {
     date: isIsoDate(date) ? date : null,
     team: UUID.test(team) ? team : null,
     project: UUID.test(project) ? project : null,
+    view: search.get('view') === 'project' ? 'project' : 'people',
   };
 }
 
 /** The timeline page's URL for `params` with `patch` applied. */
-export function timelineHref(params: TimelineParams, patch: Partial<TimelineParams> = {}): string {
+export function timelineHref(
+  params: Omit<TimelineParams, 'view'> & { readonly view?: TimelineParams['view'] },
+  patch: Partial<TimelineParams> = {},
+): string {
   const next = { ...params, ...patch };
   const search = new URLSearchParams();
   if (next.date) search.set('date', next.date);
   if (next.team) search.set('team', next.team);
   if (next.project) search.set('project', next.project);
+  if (next.view === 'project') search.set('view', 'project');
   const query = search.toString();
   return query ? `${PATHS.timeline}?${query}` : PATHS.timeline;
 }
@@ -92,6 +99,22 @@ export function clockOf(minute: number): string {
 /** «09:00–13:00». */
 export const timeSpanText = (span: TimeSpan) =>
   `${clockOf(span.startMinute)}–${clockOf(span.endMinute)}`;
+
+/** Spans joined where they overlap or touch, in order: when anyone works, for a project's row. */
+export function joinSpans(spans: ReadonlyArray<TimeSpan>): ReadonlyArray<TimeSpan> {
+  const sorted = [...spans].sort((a, b) => a.startMinute - b.startMinute);
+  const joined: TimeSpan[] = [];
+  for (const span of sorted) {
+    const last = joined.at(-1);
+    if (last && span.startMinute <= last.endMinute) {
+      joined[joined.length - 1] = {
+        startMinute: last.startMinute,
+        endMinute: Math.max(last.endMinute, span.endMinute),
+      };
+    } else joined.push({ startMinute: span.startMinute, endMinute: span.endMinute });
+  }
+  return joined;
+}
 
 // ---------- the axis ----------
 

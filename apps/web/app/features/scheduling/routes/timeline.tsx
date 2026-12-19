@@ -38,7 +38,12 @@ import {
 import { NavStep, ScheduleFilters, Segmented } from '../components/board-toolbar';
 import { HistoryPanel, type HistoryTarget } from '../components/history-panel';
 import { NowProvider } from '../components/now';
-import { nothingOn, TimelineGrid, TimelineLegend } from '../components/timeline-grid';
+import {
+  nothingOn,
+  TimelineGrid,
+  TimelineLegend,
+  TimelineProjectGrid,
+} from '../components/timeline-grid';
 import type { Notice } from '../gesture';
 import { schedulingGateway } from '../scheduling.server';
 import {
@@ -60,15 +65,15 @@ const boardOf = (params: TimelineParams, date: string | null, zoom: 'day' | 'wee
     weeks: zoom === 'day' ? DAY_WEEKS : MAX_WEEKS,
     team: params.team,
     project: params.project,
-    view: 'people',
+    view: params.view,
     zoom,
     free: null,
   })}`;
 
 /**
  * One day on a time-of-day axis (schedule-daily-view AC-21, flow 10, ADR-0001): `date` (today
- * when absent) and the board's team and project filters, one `getTimeline` call, always one row
- * per person. A date the api refuses shows the day view's explanation instead (AC-03). A viewer
+ * when absent), the board's team and project filters and its grouping (`view`), one `getTimeline`
+ * call: one row per person, or the same rows regrouped by project (owner, 2026-12-19). A date the api refuses shows the day view's explanation instead (AC-03). A viewer
  * without board permissions is offered their own day view, or told they have no schedule when they
  * are not a resource (AC-29 → AC-04).
  */
@@ -325,9 +330,37 @@ function TimelineBody({
 }) {
   const { params, timeline, teams, projects } = loaderData;
   const date = timeline.date;
+  const byProject = params.view === 'project';
+  const membership = useMemo(
+    () => ({ projects, project: params.project }),
+    [projects, params.project],
+  );
+  const noResults = (
+    <NoResults
+      clearHref={timelineHref(params, { team: null, project: null })}
+      what={byProject ? 'projects' : 'people'}
+    />
+  );
   return (
     <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:[--namew:168px]">
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+        <Segmented
+          label="Group schedule"
+          options={[
+            {
+              key: 'people',
+              label: 'By people',
+              href: timelineHref(params, { view: 'people' }),
+              active: params.view === 'people',
+            },
+            {
+              key: 'project',
+              label: 'By project',
+              href: timelineHref(params, { view: 'project' }),
+              active: params.view === 'project',
+            },
+          ]}
+        />
         <Segmented
           label="Zoom level"
           options={[
@@ -381,9 +414,14 @@ function TimelineBody({
       {/* On a phone the axis scrolls sideways under the sticky name column. */}
       <div className="relative max-h-[calc(100dvh-16rem)] min-h-64 overflow-auto overscroll-none">
         {timeline.rows.length === 0 && filtered ? (
-          <NoResults
-            clearHref={timelineHref(params, { team: null, project: null })}
-            what="people"
+          noResults
+        ) : byProject ? (
+          // Every open project's members are listed, as on the board by project (T12, AC-15).
+          <TimelineProjectGrid
+            data={timeline}
+            onSelect={onSelect}
+            membership={membership}
+            empty={filtered ? noResults : null}
           />
         ) : (
           <TimelineGrid data={timeline} onSelect={onSelect} />
@@ -397,7 +435,7 @@ function TimelineBody({
           </p>
         ) : null}
       </div>
-      <TimelineLegend />
+      <TimelineLegend railSwitch={!byProject} />
     </div>
   );
 }

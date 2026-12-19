@@ -17,6 +17,7 @@ import {
   blockLanes,
   clickRange,
   dayNav,
+  joinSpans,
   myTimelineHref,
   myTimelineItems,
   outsideParts,
@@ -33,7 +34,7 @@ import {
 } from './timeline';
 
 describe('parseTimelineParams', () => {
-  it('reads the date and the board filters, dropping what cannot be right', () => {
+  it('reads the date, the board filters and the grouping, dropping what cannot be right', () => {
     const search = new URLSearchParams(
       `date=2026-11-24&team=${TEAM_DELIVERY.id}&project=${ATLAS.id}&view=project`,
     );
@@ -41,11 +42,13 @@ describe('parseTimelineParams', () => {
       date: '2026-11-24',
       team: TEAM_DELIVERY.id,
       project: ATLAS.id,
+      view: 'project',
     });
-    expect(parseTimelineParams(new URLSearchParams('date=2026-02-30&team=x'))).toEqual({
+    expect(parseTimelineParams(new URLSearchParams('date=2026-02-30&team=x&view=x'))).toEqual({
       date: null,
       team: null,
       project: null,
+      view: 'people',
     });
   });
 });
@@ -60,6 +63,29 @@ describe('timelineHref', () => {
       '/schedule/timeline?date=2026-11-25',
     );
     expect(timelineHref({ date: null, team: null, project: null })).toBe('/schedule/timeline');
+  });
+
+  it('keeps «by project» in the URL, by people being the default (owner, 2026-12-19)', () => {
+    const params = { date: '2026-11-24', team: null, project: null, view: 'project' as const };
+    expect(timelineHref(params)).toBe('/schedule/timeline?date=2026-11-24&view=project');
+    expect(timelineHref(params, { view: 'people' })).toBe('/schedule/timeline?date=2026-11-24');
+  });
+});
+
+describe('joinSpans', () => {
+  it('joins spans that overlap or touch, in order, keeping gaps apart', () => {
+    expect(
+      joinSpans([
+        { startMinute: 840, endMinute: 960 },
+        { startMinute: 540, endMinute: 720 },
+        { startMinute: 600, endMinute: 780 },
+        { startMinute: 780, endMinute: 800 },
+      ]),
+    ).toEqual([
+      { startMinute: 540, endMinute: 800 },
+      { startMinute: 840, endMinute: 960 },
+    ]);
+    expect(joinSpans([])).toEqual([]);
   });
 });
 

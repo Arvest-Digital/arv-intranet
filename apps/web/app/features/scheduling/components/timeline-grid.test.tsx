@@ -24,6 +24,7 @@ import {
   TimelineGrid,
   TimelineLegend,
   type TimelineMark,
+  TimelineProjectGrid,
 } from './timeline-grid';
 
 afterEach(() => {
@@ -1130,5 +1131,132 @@ describe('selecting a time range on empty space (AC-12)', () => {
     expect(track.querySelector('[data-hover-cell]')).toBeNull();
     // Nor any dragging: viewers get no gesture layer.
     expect(screen.getByRole('table').querySelector('[data-gesture-bar]')).toBeNull();
+  });
+});
+
+// ---------- by project (owner, 2026-12-19) ----------
+
+/** A project's rows on the timeline by project, by the group header that names it. */
+const groupOf = (name: string) => {
+  const group = [...document.querySelectorAll<HTMLElement>('tbody[data-project]')].find((body) =>
+    body.querySelector('th')?.textContent?.startsWith(name),
+  );
+  if (!group) throw new Error(`No project group ${name}`);
+  return group;
+};
+
+describe('the timeline by project (owner, 2026-12-19)', () => {
+  it('lists each project with its people, their bars on it alone, with no day rail', () => {
+    renderAt(<TimelineProjectGrid data={fixture()} />);
+    screen.getByRole('table', { name: 'Timeline for Tue 24 Nov 2026 by project' });
+    expect(screen.getByRole('columnheader', { name: /^Projects/ }).textContent).toMatch(
+      /^Projects\d+/,
+    );
+    const atlas = groupOf('Atlas CRM');
+    const olena = within(atlas).getByRole('rowheader', { name: 'Atlas CRM · Olena Kovalenko' });
+    expect(
+      within(subRow('Atlas CRM · Olena Kovalenko')).getByRole('button', {
+        name: /^Atlas CRM, 4h, 09:00–13:00/,
+      }),
+    ).toBeTruthy();
+    expect(within(atlas).queryByRole('button', { name: /^Cobalt/ })).toBeNull();
+    // The name with the team and the day's working hours; no rail, free time or day figure.
+    expect(olena.textContent).toContain('09:00–17:00');
+    expect(marksIn(olena, 'working-hours')).toHaveLength(1);
+    expect(document.querySelector('[data-day-figure]')).toBeNull();
+    expect(marksIn(document.body, 'free')).toHaveLength(0);
+  });
+
+  it('draws on the project row when anyone works on it, joined, with its hours', () => {
+    renderAt(<TimelineProjectGrid data={fixture()} />);
+    const header = groupOf('Cobalt billing').querySelector('tr') as HTMLElement;
+    const spans = [...header.querySelectorAll('[data-project-span]')].map((s) =>
+      s.getAttribute('title'),
+    );
+    // Taras 10–12 and Iryna 11–12 join; Olena 14–16 stands apart: 5h in all.
+    expect(spans).toEqual(['10:00–12:00', '14:00–16:00']);
+    expect(header.querySelector('[data-project-figure]')?.textContent).toBe('5h');
+    expect(within(header).getByRole('cell').getAttribute('aria-label')).toBe(
+      'Cobalt billing, Tue 24 Nov 2026: 5h booked',
+    );
+  });
+
+  it('puts leave in its own group after the projects, its row showing who is away', () => {
+    renderAt(<TimelineProjectGrid data={fixture({ leaveReasons: true })} />);
+    const leave = subRow('Sick leave · Taras Melnyk');
+    expect(
+      within(leave).getByRole('button', { name: /^Sick leave, 8h, 09:00–17:00/ }),
+    ).toBeTruthy();
+    const header = groupOf('Sick leave').querySelector('tr') as HTMLElement;
+    expect(header.querySelector('[data-project-figure]')?.textContent).toBe('1 away');
+    const names = [...document.querySelectorAll('tbody[data-project]')].map(
+      (b) => b.querySelector('th')?.textContent ?? '',
+    );
+    expect(names.at(-1)).toContain('Sick leave');
+  });
+
+  it('folds a project, and every project from the header', async () => {
+    renderAt(<TimelineProjectGrid data={fixture()} />);
+    const user = userEvent.setup();
+    const rows = () => within(groupOf('Atlas CRM')).getAllByRole('row').length;
+    const open = rows();
+    expect(open).toBeGreaterThan(1);
+    await user.click(within(groupOf('Atlas CRM')).getByRole('button', { expanded: true }));
+    expect(rows()).toBe(1);
+    const header = screen.getByRole('columnheader', { name: /^Projects/ });
+    await user.click(within(header).getByRole('button', { name: 'Collapse all' }));
+    expect(within(groupOf('Cobalt billing')).getAllByRole('row')).toHaveLength(1);
+    await user.click(within(header).getByRole('button', { name: 'Expand all' }));
+    expect(rows()).toBe(open);
+  });
+
+  it('books on the project of the row selected, for that person; leave rows take none', () => {
+    stubTracks(24);
+    const onSelect = vi.fn();
+    renderAt(<TimelineProjectGrid data={fixture({ leaveReasons: true })} onSelect={onSelect} />);
+    const track = subRow('Atlas CRM · Olena Kovalenko').querySelector(
+      '[data-track]',
+    ) as HTMLElement;
+    pointer('down', track, xAt(14));
+    pointer('move', track, xAt(16));
+    pointer('up', track, xAt(16));
+    expect(onSelect).toHaveBeenCalledWith({
+      employeeId: '01933b8e-0000-7000-8000-000000000301',
+      projectId: ATLAS.id,
+      date: TIMELINE_DAY,
+      startMinute: 840,
+      endMinute: 960,
+    });
+    const leave = subRow('Sick leave · Taras Melnyk').querySelector('[data-track]') as HTMLElement;
+    expect(leave.className).not.toContain('cursor-cell');
+  });
+
+  it('lists a member of an open project with no work on it that day, on an empty row', () => {
+    const view = fixture();
+    const taras = view.rows.find((r) => r.employee.fullName === 'Taras Melnyk');
+    renderAt(
+      <TimelineProjectGrid
+        data={view}
+        membership={{
+          projects: [
+            { ...ATLAS, type: 'client', closeDate: null, memberIds: [taras?.employee.id ?? ''] },
+          ],
+          project: null,
+        }}
+      />,
+    );
+    const row = subRow('Atlas CRM · Taras Melnyk');
+    expect(row.querySelectorAll('[data-block]')).toHaveLength(0);
+  });
+
+  it('shows what it is given for no group at all', () => {
+    renderAt(
+      <TimelineProjectGrid
+        data={{ ...fixture(), rows: [] }}
+        empty={<p>No projects match these filters.</p>}
+      />,
+    );
+    expect(screen.getByText('No projects match these filters.')).toBeTruthy();
+    expect(screen.queryByRole('table')).toBeNull();
   });
 });

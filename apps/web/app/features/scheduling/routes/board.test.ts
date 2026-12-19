@@ -311,6 +311,17 @@ describe('board loader, zoom=day (schedule-daily-view ADR-0001)', () => {
     );
   });
 
+  it('keeps «by project» on the way to a day’s timeline (owner, 2026-12-19)', async () => {
+    setToday('2026-11-18');
+    await renderRoute(dayApi(), `?zoom=day&from=${W47}&view=project`);
+    const header = await screen.findByRole('link', { name: 'Tue 24 Nov, open the timeline' });
+    expect(header.getAttribute('href')).toBe(`${PATHS.timeline}?date=2026-11-24&view=project`);
+    const zoom = screen.getByRole('navigation', { name: 'Zoom level' });
+    expect(within(zoom).getByRole('link', { name: 'Day' }).getAttribute('href')).toBe(
+      `${PATHS.timeline}?date=2026-11-18&view=project`,
+    );
+  });
+
   it('opens the day view from the weekly board at its first week, with its filters', async () => {
     setToday('2026-11-18');
     await renderRoute(dayApi(), `?zoom=week&from=${W48}&weeks=4&team=${TEAM_DELIVERY.id}`);
