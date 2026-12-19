@@ -70,42 +70,54 @@
   --tracking-normal: 0em;
 }
 
+/*
+ * Dark: Jira's dark palette (Atlassian design tokens, @atlaskit/tokens 20.17.0 "atlassian-dark");
+ * the Atlassian token behind each value is noted beside it. Without Jira's brand blue (owner,
+ * 2026-12-19): primary and ring stay neutral, as in light.
+ */
 .dark {
   color-scheme: dark;
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  /* Brighter than shadcn's 0.556 so focus is clearly visible (7.6:1 on background). */
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.708 0 0);
-  --chart-3: oklch(0.556 0 0);
-  --chart-4: oklch(0.439 0 0);
-  --chart-5: oklch(0.371 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
+  --background: #1f1f21; /* elevation.surface */
+  --foreground: #cecfd2; /* color.text */
+  --card: #242528; /* elevation.surface.raised */
+  --card-foreground: #cecfd2;
+  --popover: #2b2c2f; /* elevation.surface.overlay: dialogs, sheets, menus, toasts */
+  --popover-foreground: #cecfd2;
+  --primary: #cecfd2; /* color.background.neutral.bold */
+  --primary-foreground: #1f1f21; /* color.text.inverse */
+  /* color.background.neutral.hovered over the surface; half of it on the page (bg-muted/50) is
+     color.background.neutral, #2b2b2e. Muted text on it keeps 5.2:1. */
+  --secondary: #37373a;
+  --secondary-foreground: #cecfd2;
+  --muted: #37373a;
+  --muted-foreground: #a9abaf; /* color.text.subtle */
+  /* elevation.surface.overlay.pressed: a highlighted menu item stands out on the popover. */
+  --accent: #3d3f43;
+  --accent-foreground: #cecfd2;
+  --destructive: #fd9891; /* color.text.danger */
+  --destructive-foreground: #1f1f21; /* color.text.inverse */
+  --border: #e3e4f21f; /* color.border */
+  /* color.border: fields fill with half of it, Jira's neutral background. */
+  --input: #e3e4f21f;
+  /* color.text.subtlest. Neutral, not Jira's blue focus: it also draws load bars, dashed outlines
+     and checkbox edges. 5.8:1 on background. */
+  --ring: #96999e;
+  /* Jira's gray ramp; chart-3 is color.chart.neutral. */
+  --chart-1: #cecfd2;
+  --chart-2: #a9abaf;
+  --chart-3: #7e8188;
+  --chart-4: #63666b;
+  --chart-5: #4b4d51;
+  /* elevation.surface.sunken: darker than the page, so the active item (bg-background) stands out. */
+  --sidebar: #18191a;
+  --sidebar-foreground: #cecfd2;
   /* shadcn ships a blue here; kept monochrome to match --primary. */
-  --sidebar-primary: oklch(0.922 0 0);
-  --sidebar-primary-foreground: oklch(0.205 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar-primary: #cecfd2;
+  --sidebar-primary-foreground: #1f1f21;
+  --sidebar-accent: #2b2c2f; /* elevation.surface.pressed */
+  --sidebar-accent-foreground: #cecfd2;
+  --sidebar-border: #e3e4f21f;
+  --sidebar-ring: #96999e;
 }
 
 @theme {
@@ -221,19 +233,23 @@
   --sticky-shadow: oklch(0 0 0 / 10%);
 }
 
+/* Dark: Jira's status colors; project L/C sit at the medians of Jira's accent ramps. */
 .dark {
-  --overload: oklch(0.577 0.245 27.325);
-  --overload-foreground: oklch(0.985 0 0);
-  --underutilized: oklch(0.828 0.189 84.429);
-  --underutilized-foreground: oklch(0.279 0.077 45.635);
-  --time-off: oklch(0.42 0 0);
+  --overload: #f87168; /* color.background.danger.bold */
+  --overload-foreground: #1f1f21; /* color.text.inverse */
+  --underutilized: #fbc828; /* color.background.warning.bold */
+  --underutilized-foreground: #1f1f21; /* color.text.warning.inverse */
+  --time-off: #4b4d51; /* color.background.accent.gray.subtlest.pressed */
 
-  --project-bg-l: 0.3;
-  --project-bg-c: 0.06;
+  /* color.background.accent.*.subtler */
+  --project-bg-l: 0.35;
+  --project-bg-c: 0.075;
+  /* color.border.accent.* */
   --project-edge-l: 0.7;
-  --project-edge-c: 0.14;
-  --project-fg-l: 0.9;
-  --project-fg-c: 0.06;
+  --project-edge-c: 0.16;
+  /* color.text.accent.*: at least 6.9:1 on the block for every hue. */
+  --project-fg-l: 0.85;
+  --project-fg-c: 0.1;
 
   --sticky-shadow: oklch(0 0 0 / 60%);
 }
