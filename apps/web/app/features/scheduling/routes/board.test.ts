@@ -582,6 +582,13 @@ describe('day view, starting a change (AC-09, AC-10, AC-11)', () => {
 
 // ---------- by project lists members (own-schedule-editing T12, AC-15) ----------
 
+/** A project or team group's header text without its hours total (checked on its own). */
+const groupName = (h: Element) => {
+  const copy = h.cloneNode(true) as Element;
+  for (const total of copy.querySelectorAll('[data-project-total]')) total.remove();
+  return copy.textContent;
+};
+
 describe('by project with nothing allocated (own-schedule-editing T12, AC-15)', () => {
   const OLENA = '01933b8e-0000-7000-8000-000000000301';
   const TARAS = '01933b8e-0000-7000-8000-000000000302';
@@ -618,7 +625,7 @@ describe('by project with nothing allocated (own-schedule-editing T12, AC-15)', 
     screen
       .getAllByRole('rowheader')
       .filter((h) => h.getAttribute('scope') === 'rowgroup')
-      .map((h) => h.textContent);
+      .map(groupName);
   const rowLabels = () =>
     screen
       .getAllByRole('rowheader')

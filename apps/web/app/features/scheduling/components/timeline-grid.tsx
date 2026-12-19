@@ -569,7 +569,12 @@ function TimelineProjectGroup({
     <TableBody data-project={group.key} className="[&_tr:last-child]:border-b-0">
       <TableRow className={rowClass}>
         <TableHead scope="rowgroup" className={cn(groupNameClass, 'align-top font-normal')}>
-          <ProjectGroupName group={group} open={open} onToggle={onToggle} />
+          <ProjectGroupName
+            group={group}
+            open={open}
+            onToggle={onToggle}
+            minutes={group.leave ? null : minutes}
+          />
         </TableHead>
         <TableCell
           aria-label={`${group.name}, ${timelineDayName(date)}: ${

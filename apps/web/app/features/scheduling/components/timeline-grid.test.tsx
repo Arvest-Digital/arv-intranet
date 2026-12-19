@@ -1268,3 +1268,11 @@ describe('the timeline by project (owner, 2026-12-19)', () => {
     expect(screen.queryByRole('table')).toBeNull();
   });
 });
+
+describe('a project’s hours on the day (owner, 2026-12-19, after the first design)', () => {
+  it('shows the day’s hours in the project block, none for leave', () => {
+    renderAt(<TimelineProjectGrid data={fixture({ leaveReasons: true })} />);
+    expect(groupOf('Cobalt billing').querySelector('[data-project-total]')?.textContent).toBe('5h');
+    expect(groupOf('Sick leave').querySelector('[data-project-total]')).toBeNull();
+  });
+});

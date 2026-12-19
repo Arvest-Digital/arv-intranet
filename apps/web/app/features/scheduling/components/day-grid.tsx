@@ -30,6 +30,7 @@ import {
   hourOverflowShare,
   hourPlace,
   offHoursBackground,
+  projectDaysMinutes,
   projectDayTotals,
   USUAL_DAY_SCALE,
   weekdayIndex,
@@ -723,7 +724,12 @@ function DayProjectRows({
     <TableBody className="[&_tr:last-child]:border-b-0">
       <TableRow className={rowClass}>
         <TableHead scope="rowgroup" className={cn(groupNameClass, 'font-normal')}>
-          <ProjectGroupName group={group} open={open} onToggle={onToggle} />
+          <ProjectGroupName
+            group={group}
+            open={open}
+            onToggle={onToggle}
+            minutes={projectDaysMinutes(group, data.days)}
+          />
         </TableHead>
         {totals.map((total, i) => {
           const date = data.days[i] ?? '';

@@ -166,6 +166,13 @@ describe('owner findings of 2026-12-04 (schedule-daily-view T35)', () => {
   });
 });
 
+/** A project or team group's header text without its hours total (checked on its own). */
+const groupName = (h: Element) => {
+  const copy = h.cloneNode(true) as Element;
+  for (const total of copy.querySelectorAll('[data-project-total]')) total.remove();
+  return copy.textContent;
+};
+
 describe('day view by project (AC-01b; schedule-effort-allocations T19)', () => {
   const groupRow = (name: RegExp) =>
     screen
@@ -180,7 +187,7 @@ describe('day view by project (AC-01b; schedule-effort-allocations T19)', () => 
     screen
       .getAllByRole('rowheader')
       .filter((h) => h.getAttribute('scope') === 'rowgroup')
-      .map((h) => h.textContent);
+      .map(groupName);
   /** The week view with its leave redacted, as a viewer without see-leave-reasons gets it. */
   const redacted = () => {
     const view = weekDayView();
@@ -839,5 +846,19 @@ describe('today in the days’ header (owner, 2026-12-19)', () => {
     expect(head.textContent).not.toContain('Today');
     const date = head.querySelector('[aria-current="date"]') as HTMLElement;
     expect(date.className).toContain('bg-primary');
+  });
+});
+
+describe('a project’s hours over the days shown (owner, 2026-12-19, after the first design)', () => {
+  it('sums its days into the project block', () => {
+    renderAt(<ProjectDayGrid data={weekDayView()} today={TODAY} />);
+    const head = screen
+      .getAllByRole('rowheader')
+      .find((h) => h.getAttribute('scope') === 'rowgroup' && h.textContent?.startsWith('Atlas CRM'))
+      ?.closest('tr') as HTMLElement;
+    const daily = [...head.querySelectorAll('td')]
+      .map((c) => Number(c.getAttribute('data-total') || 0))
+      .reduce((a, b) => a + b, 0);
+    expect(head.querySelector('[data-project-total]')?.textContent).toBe(`${daily}h`);
   });
 });

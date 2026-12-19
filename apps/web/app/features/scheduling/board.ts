@@ -652,6 +652,23 @@ export function projectWeekTotals(
   });
 }
 
+/**
+ * A project group's booked minutes over the whole window shown (owner, 2026-12-19, after the
+ * first design): the sum of its weeks' hours. Null for leave, which is not work hours.
+ */
+export function projectWindowMinutes(
+  group: Pick<ProjectGroup<BoardPersonRow>, 'leave' | 'rows'>,
+  weeks: ReadonlyArray<string>,
+): number | null {
+  if (group.leave) return null;
+  return group.rows.reduce(
+    (sum, r) =>
+      sum +
+      r.bars.reduce((s, bar) => s + weeks.reduce((w, week) => w + weekMinutes(bar, week), 0), 0),
+    0,
+  );
+}
+
 // ---------- project rows on the weeks board (schedule-effort-allocations D-15, AC-14) ----------
 
 /** Every day of the window, the first week's Monday to the last week's Sunday: 7 per week column. */

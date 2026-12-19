@@ -443,6 +443,31 @@ export function groupDaysByTeam<R extends DayTeamRow>(data: {
 // ---------- by project (AC-01b; schedule-effort-allocations T19) ----------
 
 /**
+ * A project group's booked minutes over the days shown (owner, 2026-12-19, after the first
+ * design): its bars' pieces on those days. Null for leave, which is not work hours.
+ */
+export function projectDaysMinutes(
+  group: Pick<ProjectGroup<DayViewPersonRow>, 'leave' | 'rows'>,
+  days: ReadonlyArray<string>,
+): number | null {
+  if (group.leave) return null;
+  const shown = new Set(days);
+  return group.rows.reduce(
+    (sum, r) =>
+      sum +
+      r.bars.reduce(
+        (s, bar) =>
+          s +
+          bar.pieces
+            .filter((p) => shown.has(p.date))
+            .reduce((m, p) => m + p.endMinute - p.startMinute, 0),
+        0,
+      ),
+    0,
+  );
+}
+
+/**
  * A project group's figure per day on the week view (AC-01b): the hours laid out on it that day
  * (its bars' pieces), or for leave how many people are away under it; empty when none.
  */

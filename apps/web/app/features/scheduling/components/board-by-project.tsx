@@ -5,10 +5,12 @@ import { cn } from '~/shared/lib/utils';
 import { TableBody, TableCell, TableHead, TableRow } from '~/shared/ui/table';
 import {
   groupByProject,
+  hours,
   leavePlace,
   type Membership,
   type ProjectGroup,
   projectWeekTotals,
+  projectWindowMinutes,
   TYPE_LABEL,
   weekName,
   windowDays,
@@ -59,12 +61,18 @@ export function ProjectGroupName({
   group,
   open,
   onToggle,
+  minutes = null,
 }: {
   group: Pick<ProjectGroup, 'key' | 'leave' | 'name' | 'type'> & {
     readonly rows: ReadonlyArray<unknown>;
   };
   open: boolean;
   onToggle: () => void;
+  /**
+   * Its booked minutes over the period shown, at the block's right (owner, 2026-12-19, after the
+   * first design); none for leave.
+   */
+  minutes?: number | null;
 }) {
   return (
     <GroupFold
@@ -79,6 +87,15 @@ export function ProjectGroupName({
           <span className="truncate font-semibold" title={group.name}>
             {group.name}
           </span>
+          {minutes === null ? null : (
+            <span
+              data-project-total
+              title="Booked hours in view"
+              className="num ml-auto shrink-0 text-xs text-foreground"
+            >
+              {hours(minutes)}h
+            </span>
+          )}
         </span>
         <span className="flex items-center gap-2 text-xs text-muted-foreground">
           {group.type ? <TypeChip leave={group.leave}>{TYPE_LABEL[group.type]}</TypeChip> : null}
@@ -107,7 +124,12 @@ function ProjectRows({
     <TableBody className="[&_tr:last-child]:border-b-0">
       <TableRow className={rowClass}>
         <TableHead scope="rowgroup" className={cn(groupNameClass, 'font-normal')}>
-          <ProjectGroupName group={group} open={open} onToggle={onToggle} />
+          <ProjectGroupName
+            group={group}
+            open={open}
+            onToggle={onToggle}
+            minutes={projectWindowMinutes(group, board.weeks)}
+          />
         </TableHead>
         {totals.map((total, i) => {
           const week = board.weeks[i] ?? '';

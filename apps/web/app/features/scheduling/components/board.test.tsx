@@ -137,6 +137,13 @@ describe('board by people', () => {
   });
 });
 
+/** A project or team group's header text without its hours total (checked on its own). */
+const groupName = (h: Element) => {
+  const copy = h.cloneNode(true) as Element;
+  for (const total of copy.querySelectorAll('[data-project-total]')) total.remove();
+  return copy.textContent;
+};
+
 describe('board by project (AC-02b; schedule-effort-allocations T19)', () => {
   const asViewer = (grid: React.ReactNode) => (
     <AllocationEditingContext.Provider
@@ -149,7 +156,7 @@ describe('board by project (AC-02b; schedule-effort-allocations T19)', () => {
     screen
       .getAllByRole('rowheader')
       .filter((h) => h.getAttribute('scope') === 'rowgroup')
-      .map((h) => h.textContent);
+      .map(groupName);
   const rowHeaders = () =>
     screen
       .getAllByRole('rowheader')
@@ -922,5 +929,26 @@ describe('a free week on the weeks board (owner, 2026-12-19)', () => {
     const free = document.querySelector('tbody[data-person] [data-state="free"]') as HTMLElement;
     expect(free.querySelector('[data-plaque]')?.className).toContain('bg-muted/50');
     expect(free.textContent).toMatch(/0%0\/\d+/);
+  });
+});
+
+describe('a project’s hours over the weeks shown (owner, 2026-12-19, after the first design)', () => {
+  it('sums its weeks into the project block, none for leave', () => {
+    renderAt(<ProjectGrid board={weeksBoard()} currentMonday={W47} />);
+    const groups = [...document.querySelectorAll<HTMLElement>('tbody')].filter((b) =>
+      b.querySelector('th[scope="rowgroup"]'),
+    );
+    expect(groups.length).toBeGreaterThan(0);
+    for (const group of groups) {
+      const head = group.querySelector('tr') as HTMLElement;
+      const total = head.querySelector('[data-project-total]');
+      const weekly = [...head.querySelectorAll('td')]
+        .map((c) => c.textContent ?? '')
+        .filter((t) => /h$/.test(t) && !/away/.test(t))
+        .reduce((sum, t) => sum + Number(t.replace('h', '')), 0);
+      if (/away/.test(head.textContent ?? '') || head.textContent?.includes('Leave')) continue;
+      expect(total?.textContent).toBe(`${weekly}h`);
+      expect(total?.getAttribute('title')).toBe('Booked hours in view');
+    }
   });
 });
