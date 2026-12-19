@@ -126,6 +126,9 @@ function FillBar({ view, className }: { view: CellView; className?: string }) {
 /**
  * A week cell in the multi-week grid: state icon, «allocated/capacity», the note (over, capacity
  * unknown, past end) and «away · N days». The state's text label is part of the cell's text.
+ * Always two lines and one height (owner, 2026-12-19): the figure, then the hours, what is over
+ * and the days away on one truncated line, so every week's plaque in a row is the same block; the
+ * whole of it is the cell's title.
  */
 export function WeekCell({ view }: { view: CellView }) {
   const tone = plaqueTone(view.kind);
@@ -136,7 +139,7 @@ export function WeekCell({ view }: { view: CellView }) {
       data-state={view.kind}
       title={view.description}
       className={cn(
-        'relative flex min-h-11 flex-col justify-center px-2 pt-1 pb-1.5',
+        'relative flex h-14 flex-col justify-center px-2 py-1',
         tone ? tone.text : quietText(view.kind) && 'text-muted-foreground',
         view.kind === 'needs-attention' &&
           'outline-1 -outline-offset-4 outline-foreground outline-dashed',
@@ -155,20 +158,25 @@ export function WeekCell({ view }: { view: CellView }) {
           {tone ? plaqueHeadline(view) : view.figure}
         </span>
       </span>
-      {second ? (
-        <span
-          className={cn(
-            'num relative truncate text-xs',
-            (view.kind === 'overbooked' || view.kind === 'needs-attention') && 'font-medium',
-          )}
-        >
-          {second}
-        </span>
-      ) : null}
-      {view.away ? (
-        <span className="relative inline-flex items-center gap-1 truncate text-xs">
-          <PlaneIcon aria-hidden="true" className="size-3 shrink-0" />
-          {view.away}
+      {second || view.away ? (
+        <span className="relative flex min-w-0 items-center gap-1 text-xs whitespace-nowrap">
+          {second ? (
+            <span
+              className={cn(
+                'num min-w-0 truncate',
+                (view.kind === 'overbooked' || view.kind === 'needs-attention') && 'font-medium',
+              )}
+            >
+              {second}
+            </span>
+          ) : null}
+          {second && view.away ? <span aria-hidden="true">·</span> : null}
+          {view.away ? (
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <PlaneIcon aria-hidden="true" className="size-3 shrink-0" />
+              <span className="truncate">{view.away}</span>
+            </span>
+          ) : null}
         </span>
       ) : null}
       {tone ? null : <FillBar view={view} className="absolute inset-x-2 bottom-[3px] h-0.5" />}

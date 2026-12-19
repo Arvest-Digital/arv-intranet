@@ -856,3 +856,25 @@ describe('a team’s whole block folds it on the weeks board (owner, 2026-12-19)
     expect(document.querySelectorAll('tbody[data-person]').length).toBeLessThan(before);
   });
 });
+
+describe('the weeks board reads at any width (owner, 2026-12-19)', () => {
+  it('gives every week plaque in a row one height and two lines, the days away on the second', () => {
+    renderAt(<PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />);
+    const cells = [...document.querySelectorAll<HTMLElement>('tbody[data-person] [data-state]')];
+    expect(cells.length).toBeGreaterThan(0);
+    for (const cell of cells) {
+      expect(cell.className.split(' ')).toContain('h-14');
+      // The figure, then at most one more line.
+      expect(cell.querySelectorAll(':scope > span.relative').length).toBeLessThanOrEqual(2);
+    }
+  });
+
+  it('lets a bar too narrow for words be a stripe: its name and marks give way, the title stays', () => {
+    renderAt(<PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />);
+    const face = document.querySelector('[data-bar="work"]') as HTMLElement;
+    expect(face.closest('.\\@container')).not.toBeNull();
+    expect(face.title).not.toBe('');
+    const name = [...face.querySelectorAll('span.truncate')][0] as HTMLElement;
+    expect(name.className).toContain('@max-[2.5rem]:hidden');
+  });
+});

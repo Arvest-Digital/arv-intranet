@@ -336,7 +336,8 @@ function DayBarRows<T>({
         data-place={`${place.start.toFixed(3)}+${place.span.toFixed(3)}`}
         // At least 8px: a short bar (an hour at night on the one day scale) stays a visible
         // stripe, not swallowed by its padding.
-        className="pointer-events-auto absolute top-0 h-12 min-w-2 px-0.5"
+        // A size container: a bar too narrow for words is a stripe (its title keeps them).
+        className="@container pointer-events-auto absolute top-0 h-12 min-w-2 px-0.5"
         style={{
           left: `${(place.start / days.length) * 100}%`,
           width: `${(place.span / days.length) * 100}%`,

@@ -523,18 +523,21 @@ export function WorkBar({
                 />
               ) : null}
               {bar.needsAttention === true ? (
-                <CalendarXIcon aria-hidden="true" className="relative size-3 shrink-0" />
+                <CalendarXIcon
+                  aria-hidden="true"
+                  className="relative size-3 shrink-0 @max-[2.5rem]:hidden"
+                />
               ) : null}
               {bar.byClock === true ? (
                 <ClockIcon
                   aria-hidden="true"
                   data-mark="by-clock"
-                  className="relative size-3 shrink-0"
+                  className="relative size-3 shrink-0 @max-[2.5rem]:hidden"
                 />
               ) : null}
               {/* Spaces keep the words apart in the text (WCAG 2.5.3); a flex row hides them. */}
-              <span className="relative truncate">{barName(bar)}</span>{' '}
-              <span className="relative ml-auto flex shrink-0 items-center gap-1.5">
+              <span className="relative truncate @max-[2.5rem]:hidden">{barName(bar)}</span>{' '}
+              <span className="relative ml-auto flex shrink-0 items-center gap-1.5 @max-[5rem]:hidden">
                 <PushedLabel bar={bar} /> <span className="num">{hours(bar.estimateMinutes)}h</span>
               </span>
             </span>
@@ -580,8 +583,8 @@ export function LeaveBlock({
             title={description}
             className="flex h-9 w-full min-w-0 items-center gap-1.5 rounded-sm border border-l-3 border-dashed border-ring bg-muted/50 px-1.5 text-xs font-medium text-foreground"
           >
-            <PlaneIcon aria-hidden="true" className="size-3 shrink-0" />
-            <span className="truncate">{name}</span>
+            <PlaneIcon aria-hidden="true" className="size-3 shrink-0 @max-[2.5rem]:hidden" />
+            <span className="truncate @max-[2.5rem]:hidden">{name}</span>
           </span>
         </AllocationPopover>
       )}
@@ -667,7 +670,8 @@ export function BarRows<T>({
                 <div
                   key={itemKey(item)}
                   data-place={`${place.start}+${place.span}`}
-                  className="absolute inset-y-0 px-0.5"
+                  // A size container: a bar too narrow for words is a stripe (its title keeps them).
+                  className="@container absolute inset-y-0 px-0.5"
                   style={{
                     left: `${(place.start / days.length) * 100}%`,
                     width: `${(place.span / days.length) * 100}%`,

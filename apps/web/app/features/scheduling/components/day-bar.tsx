@@ -136,18 +136,29 @@ export function DayWorkBar({
         />
       ) : null}
       {bar.needsAttention === true ? (
-        <CalendarXIcon aria-hidden="true" className="relative size-3 shrink-0" />
+        <CalendarXIcon
+          aria-hidden="true"
+          className="relative size-3 shrink-0 @max-[2.5rem]:hidden"
+        />
       ) : null}
       {bar.byClock === true ? (
-        <ClockIcon aria-hidden="true" data-mark="by-clock" className="relative size-3 shrink-0" />
+        <ClockIcon
+          aria-hidden="true"
+          data-mark="by-clock"
+          className="relative size-3 shrink-0 @max-[2.5rem]:hidden"
+        />
       ) : null}
       {bar.timerStartedAt ? (
         // A timer runs on it (planner-tracker D-09).
-        <TimerIcon aria-hidden="true" data-mark="timer" className="relative size-3 shrink-0" />
+        <TimerIcon
+          aria-hidden="true"
+          data-mark="timer"
+          className="relative size-3 shrink-0 @max-[2.5rem]:hidden"
+        />
       ) : null}
       {/* Spaces keep the words apart in the text (WCAG 2.5.3); a flex row hides them. */}
-      <span className="relative truncate">{barName(bar)}</span>{' '}
-      <span className="relative ml-auto flex shrink-0 items-center gap-1.5">
+      <span className="relative truncate @max-[2.5rem]:hidden">{barName(bar)}</span>{' '}
+      <span className="relative ml-auto flex shrink-0 items-center gap-1.5 @max-[5rem]:hidden">
         <PushedLabel bar={bar} /> <span className="num">{hours(bar.estimateMinutes)}h</span>
       </span>
     </span>
@@ -218,8 +229,8 @@ export function DayLeaveBar({
             title={description}
             className="flex h-9 w-full min-w-0 items-center gap-1.5 rounded-sm border border-l-3 border-dashed border-ring bg-muted/50 px-1.5 text-xs font-medium text-foreground"
           >
-            <PlaneIcon aria-hidden="true" className="size-3 shrink-0" />
-            <span className="truncate">{name}</span>
+            <PlaneIcon aria-hidden="true" className="size-3 shrink-0 @max-[2.5rem]:hidden" />
+            <span className="truncate @max-[2.5rem]:hidden">{name}</span>
           </span>
         </AllocationPopover>
       )}
