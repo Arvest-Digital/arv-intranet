@@ -325,9 +325,14 @@ test('a right edge dragged to the window end gives 9 h on that day, on the day v
     name: new RegExp(`^${escapeRe(ALPHA)}, 9h, 09:00–18:00\\.`),
   });
   await expect(block).toBeVisible();
-  const axis = await timelineAxis(page);
   const dragEnd = async (minute: number, expected: string) => {
     const end = page.locator('[data-gesture-bar] [data-gesture-handle="end"]').first();
+    // The timeline opens at 08:00 with 80px an hour, so 18:00 sits past the right edge: scrolled
+    // to 11:00 at the track's left (09:00–18:00 then in view), and the axis measured there.
+    await timeline.locator('xpath=..').evaluate((scroller) => {
+      scroller.scrollLeft = 11 * 80;
+    });
+    const axis = await timelineAxis(page);
     const endBox = await end.boundingBox();
     if (!endBox) throw new Error('no end handle');
     const endY = endBox.y + endBox.height / 2;

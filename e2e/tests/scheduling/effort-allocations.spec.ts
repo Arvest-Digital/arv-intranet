@@ -323,7 +323,7 @@ function barNamed(page: Page, view: View, project: string, [from, to]: [Instant,
   const name = view.timeline
     ? // The timeline names a block by its project, its hours that day and its time.
       new RegExp(
-        `^${escapeRe(project)}, [\\d.]+h, ${hhmm(from.minute)}–${hhmm(to.minute)}${anchor}\\.`,
+        `^${escapeRe(project)}(?:, \\+[^,]+)?, [\\d.]+h, ${hhmm(from.minute)}–${hhmm(to.minute)}${anchor}\\.`,
       )
     : new RegExp(
         `^${escapeRe(project)} [\\d.]+h estimate, ${escapeRe(timeSpan(from, to))}${anchor}\\. Open details$`,
@@ -425,7 +425,10 @@ for (const view of VIEWS) {
       page,
       baseURL,
     }) => {
-      const { token, ids } = await seedQueue({ timeline: view.timeline });
+      // Beta anchored, as for the drag: Alpha's step pushes it. A follower would take Alpha's
+      // place first (stage 2 ruling «a move settles first»), and Alpha 15 minutes later on the day
+      // timeline would cut a 15-minute crumb of it, a 20px bar under the 24px target size.
+      const { token, ids } = await seedQueue({ timeline: view.timeline, anchorBeta: true });
       await signIn(page, baseURL, token);
       await open(page, view.url);
       await expectNoAxeViolations(page);

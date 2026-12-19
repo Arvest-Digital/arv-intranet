@@ -352,14 +352,17 @@ test('a planner drags leave past the end of the day to the next working day, and
   await timeline.locator('xpath=..').evaluate((scroller) => {
     scroller.scrollLeft = scroller.scrollWidth;
   });
-  // Pressed in the middle, dragged past the day's end (over the day figures), let go.
+  // Pressed near its end, the part not under the sticky name column once scrolled to 24:00 (an
+  // hour is 80px, so the block's middle is out of view), dragged past the day's end (over the day
+  // figures), let go.
   const box = await away.boundingBox();
   const axisBox = await timeline.locator('thead th[data-axis]').boundingBox();
   if (!box || !axisBox) throw new Error('no timeline geometry');
   const y = box.y + box.height / 2;
-  await page.mouse.move(box.x + box.width / 2, y);
+  const grabX = box.x + box.width - 40;
+  await page.mouse.move(grabX, y);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width / 2 + 40, y, { steps: 4 });
+  await page.mouse.move(grabX + 40, y, { steps: 4 });
   await page.mouse.move(axisBox.x + axisBox.width + 30, y, { steps: 6 });
   const preview = page.getByRole('region', { name: 'Change preview' });
   await expect(preview).toContainText(dayName(addDays(nextWednesday, 1)));
