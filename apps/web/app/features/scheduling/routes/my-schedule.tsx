@@ -291,13 +291,12 @@ export default function MyScheduleRoute({ loaderData }: Route.ComponentProps) {
           projectOptions={view.projectOptions}
           today={today}
         >
-          {(notice) => (
+          {() => (
             <main className="flex flex-col gap-4">
               <Heading>
                 {view.row.employee.fullName} · {team}
                 <span className="sm:hidden"> · read-only</span>
               </Heading>
-              {notice}
               <div className="flex flex-wrap items-center gap-1">
                 <ZoomSwitch
                   zoom="day"
@@ -370,13 +369,12 @@ export default function MyScheduleRoute({ loaderData }: Route.ComponentProps) {
       projectOptions={schedule.projectOptions}
       today={today}
     >
-      {(notice) => (
+      {() => (
         <main className="flex flex-col gap-4">
           <Heading>
             {schedule.employee.fullName} · {team}
             <span className="sm:hidden"> · read-only</span>
           </Heading>
-          {notice}
           <div className="flex flex-wrap items-center gap-1">
             <ZoomSwitch
               zoom="week"
@@ -433,13 +431,12 @@ function MyTimelineScreen({ today, timeline }: { today: string; timeline: MyTime
         projectOptions={timeline.projectOptions}
         today={today}
       >
-        {(notice, selectTime) => (
+        {(selectTime) => (
           <main className="flex flex-col gap-4">
             <Heading>
               {row.employee.fullName} · {team}
               <span className="sm:hidden"> · read-only</span>
             </Heading>
-            {notice}
             <div className="flex flex-wrap items-center gap-1">
               <ZoomSwitch zoom="timeline" from={mondayOf(date)} today={today} day={date} />
               <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />

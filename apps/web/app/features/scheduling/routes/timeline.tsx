@@ -1,19 +1,12 @@
 import { SchedulingErrorCodes } from '@arv/contracts/scheduling';
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  CircleCheckIcon,
-  PlusIcon,
-  TriangleAlertIcon,
-  XIcon,
-} from 'lucide-react';
+import { ChevronLeftIcon, ChevronRightIcon, PlusIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { data, useNavigate, useRouteLoaderData } from 'react-router';
 import { refusalResponse } from '~/shared/lib/refusal.server';
 import { getSessionToken } from '~/shared/lib/session.server';
 import { PATHS } from '~/shared/paths';
-import { Alert } from '~/shared/ui/alert';
 import { Button } from '~/shared/ui/button';
+import { toast } from '~/shared/ui/toast';
 import type { loader as rootLoader } from '../../../root';
 import {
   boardHref,
@@ -160,9 +153,6 @@ function TimelineScreen({
     navigate(timelineHref(params, patch), { preventScrollReset: true });
   const [dialog, setDialog] = useState<AllocationDialogState | null>(null);
   const [history, setHistory] = useState<HistoryTarget | null>(null);
-  const [done, setDone] = useState<string | null>(null);
-  /** Why a gesture put the allocation back (schedule-effort-allocations AC-06, AC-17). */
-  const [refused, setRefused] = useState<string | null>(null);
   // Everyone gets the board's editing context, as on the weeks board: the allocation's details with
   // History (open question 6, 2026-12-03); editors also Edit and Remove, and drag bars by 15
   // minutes and leave by whole days (schedule-effort-allocations T18, ADR-0003).
@@ -171,16 +161,13 @@ function TimelineScreen({
       canEdit,
       today,
       open: (state) => {
-        setDone(null);
-        setRefused(null);
+        toast.dismiss();
         setDialog(state);
       },
       openHistory: setHistory,
       gestures: {
-        report: (notice: Notice) => {
-          setDone(notice.tone === 'done' ? notice.text : null);
-          setRefused(notice.tone === 'refused' ? notice.text : null);
-        },
+        // How a gesture ended, or why it went back (schedule-effort-allocations AC-06, AC-17).
+        report: (notice: Notice) => toast[notice.tone](notice.text),
       },
     }),
     [canEdit, today],
@@ -190,8 +177,7 @@ function TimelineScreen({
    * with its length as the estimate; a project row's open work project is kept.
    */
   const startFromTime = (selection: TimeSelection) => {
-    setDone(null);
-    setRefused(null);
+    toast.dismiss();
     const project = projects.find(
       (p) => p.id === selection.projectId && p.status !== 'closed' && p.type !== 'leave',
     );
@@ -223,16 +209,6 @@ function TimelineScreen({
       <NowProvider serverNow={timeline.now}>
         <main className="flex flex-col gap-4">
           <h1 className="text-2xl font-semibold">Schedule</h1>
-          {done ? (
-            <NoticeAlert tone="done" onDismiss={() => setDone(null)}>
-              {done}
-            </NoticeAlert>
-          ) : null}
-          {refused ? (
-            <NoticeAlert tone="refused" onDismiss={() => setRefused(null)}>
-              {refused}
-            </NoticeAlert>
-          ) : null}
           <TimelineBody
             loaderData={loaderData}
             nav={nav}
@@ -256,7 +232,7 @@ function TimelineScreen({
               onOpenChange={(open) => {
                 if (!open) setDialog(null);
               }}
-              onDone={setDone}
+              onDone={(text) => toast.done(text)}
               onHistory={({ allocation, employeeName }) => {
                 setDialog(null);
                 setHistory({ allocation, employeeName });
@@ -273,41 +249,6 @@ function TimelineScreen({
         </main>
       </NowProvider>
     </AllocationEditingContext.Provider>
-  );
-}
-
-/** Saved, or why a change went back, above the timeline. */
-function NoticeAlert({
-  tone,
-  onDismiss,
-  children,
-}: {
-  tone: 'done' | 'refused';
-  onDismiss: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <Alert
-      role={tone === 'done' ? 'status' : 'alert'}
-      variant={tone === 'done' ? 'default' : 'destructive'}
-      className="pr-12"
-    >
-      {tone === 'done' ? (
-        <CircleCheckIcon aria-hidden="true" />
-      ) : (
-        <TriangleAlertIcon aria-hidden="true" />
-      )}
-      <p>{children}</p>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Dismiss"
-        className="absolute top-2 right-2"
-        onClick={onDismiss}
-      >
-        <XIcon aria-hidden="true" />
-      </Button>
-    </Alert>
   );
 }
 

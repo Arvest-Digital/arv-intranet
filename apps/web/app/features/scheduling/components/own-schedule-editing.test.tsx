@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { createRoutesStub, data } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PATHS } from '~/shared/paths';
+import { Toaster } from '~/shared/ui/toast';
 import { ALLOCATION_MESSAGE } from '../allocation';
 import MyScheduleRoute from '../routes/my-schedule';
 import {
@@ -111,7 +112,13 @@ function renderPage(loaderData: unknown, answers: Answer[] = []) {
       },
     },
   ]);
-  render(<Stub initialEntries={[PATHS.mySchedule]} />);
+  // How a change ended shows as a toast (owner, 2026-12-19): the root layout's toaster.
+  render(
+    <>
+      <Stub initialEntries={[PATHS.mySchedule]} />
+      <Toaster />
+    </>,
+  );
   return { sent };
 }
 
@@ -189,12 +196,12 @@ describe('own day view with canEdit (AC-01, AC-02, AC-08)', () => {
       startsOn: '2026-11-16',
       startsAtMinute: '600',
     });
-    // How it ended shows above the grid, as on the board.
+    // How it ended shows as a toast, as on the board.
     await waitFor(() =>
       expect(
-        screen
-          .getAllByRole('status')
-          .some((el) => el.textContent?.startsWith('Atlas CRM for Olena Kovalenko now runs')),
+        [...document.querySelectorAll('[data-slot="toast"]')].some((el) =>
+          el.textContent?.startsWith('Atlas CRM for Olena Kovalenko now runs'),
+        ),
       ).toBe(true),
     );
   });

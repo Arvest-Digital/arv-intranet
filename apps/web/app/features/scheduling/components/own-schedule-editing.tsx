@@ -1,8 +1,8 @@
 import type { MyScheduleByPerson, ProjectOption } from '@arv/contracts/scheduling';
-import { CircleCheckIcon, PlusIcon, TriangleAlertIcon, XIcon } from 'lucide-react';
+import { PlusIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { Alert } from '~/shared/ui/alert';
 import { Button } from '~/shared/ui/button';
+import { toast } from '~/shared/ui/toast';
 import type { Notice } from '../gesture';
 import type { TimeSelection } from '../timeline';
 import { AllocationDialog, type AllocationDialogState, type Resource } from './allocation-dialog';
@@ -19,30 +19,6 @@ import { HistoryPanel, type HistoryTarget } from './history-panel';
 // details popover, the form and the past confirmation are the board's own (schedule-effort-
 // allocations ADR-0003); writes go through the board's allocation action, which the api answers
 // for a planner or the owner of the work (ADR-0001).
-
-/** A dismissable line above the grid: saved, or why a change was refused. */
-function NoticeLine({ notice, onDismiss }: { notice: Notice; onDismiss: () => void }) {
-  const refused = notice.tone === 'refused';
-  return (
-    <Alert
-      role={refused ? 'alert' : 'status'}
-      variant={refused ? 'destructive' : 'default'}
-      className="pr-12"
-    >
-      {refused ? <TriangleAlertIcon aria-hidden="true" /> : <CircleCheckIcon aria-hidden="true" />}
-      <p>{notice.text}</p>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Dismiss"
-        className="absolute top-2 right-2"
-        onClick={onDismiss}
-      >
-        <XIcon aria-hidden="true" />
-      </Button>
-    </Alert>
-  );
-}
 
 /**
  * Provides the editing context for the own schedule's grids when `canEdit`, with the form, the
@@ -63,14 +39,10 @@ export function OwnScheduleEditing({
   /** What «New allocation» may offer: filtered to those open on the start date by the form. */
   projectOptions: ReadonlyArray<ProjectOption>;
   today: string;
-  children: (
-    notice: React.ReactNode,
-    selectTime: ((selection: TimeSelection) => void) | undefined,
-  ) => React.ReactNode;
+  children: (selectTime: ((selection: TimeSelection) => void) | undefined) => React.ReactNode;
 }) {
   const [dialog, setDialog] = useState<AllocationDialogState | null>(null);
   const [history, setHistory] = useState<HistoryTarget | null>(null);
-  const [notice, setNotice] = useState<Notice | null>(null);
   const person = useMemo<Resource>(
     () => ({
       id: employee.id,
@@ -85,16 +57,16 @@ export function OwnScheduleEditing({
       today,
       leaveStatic: true,
       open: (state) => {
-        setNotice(null);
+        toast.dismiss();
         setDialog(state);
       },
       openHistory: setHistory,
-      gestures: { report: setNotice },
+      gestures: { report: (notice: Notice) => toast[notice.tone](notice.text) },
       // Days selected on the own day view open «New allocation» from them (AC-03); leave is not
       // offered here (AC-08).
       startFromDays: (kind, { from, to, startsAtMinute, estimateMinutes }) => {
         if (kind !== 'allocation') return;
-        setNotice(null);
+        toast.dismiss();
         setDialog({
           mode: 'create',
           employeeId: person.id,
@@ -115,7 +87,7 @@ export function OwnScheduleEditing({
    * closed before the start date), as the board timeline keeps an open work project.
    */
   const selectTime = (selection: TimeSelection) => {
-    setNotice(null);
+    toast.dismiss();
     setDialog({
       mode: 'create',
       employeeId: person.id,
@@ -130,13 +102,10 @@ export function OwnScheduleEditing({
     });
   };
 
-  if (!canEdit) return <>{children(null, undefined)}</>;
+  if (!canEdit) return <>{children(undefined)}</>;
   return (
     <AllocationEditingContext.Provider value={editing}>
-      {children(
-        notice ? <NoticeLine notice={notice} onDismiss={() => setNotice(null)} /> : null,
-        selectTime,
-      )}
+      {children(selectTime)}
       <AllocationDialog
         state={dialog}
         resources={[person]}
@@ -146,7 +115,7 @@ export function OwnScheduleEditing({
         onOpenChange={(open) => {
           if (!open) setDialog(null);
         }}
-        onDone={(text) => setNotice({ tone: 'done', text })}
+        onDone={(text) => toast.done(text)}
         onHistory={({ allocation, employeeName }) => {
           setDialog(null);
           setHistory({ allocation, employeeName });

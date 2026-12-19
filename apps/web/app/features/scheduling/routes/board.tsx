@@ -4,22 +4,15 @@ import {
   type FreeList,
   SchedulingErrorCodes,
 } from '@arv/contracts/scheduling';
-import {
-  CircleCheckIcon,
-  HistoryIcon,
-  PlaneIcon,
-  PlusIcon,
-  TriangleAlertIcon,
-  XIcon,
-} from 'lucide-react';
+import { HistoryIcon, PlaneIcon, PlusIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { data, useNavigate, useRouteLoaderData, useSearchParams } from 'react-router';
 import type { ApiResult } from '~/shared/lib/api.server';
 import { refusalResponse } from '~/shared/lib/refusal.server';
 import { getSessionToken } from '~/shared/lib/session.server';
 import { PATHS } from '~/shared/paths';
-import { Alert } from '~/shared/ui/alert';
 import { Button } from '~/shared/ui/button';
+import { toast } from '~/shared/ui/toast';
 import type { loader as rootLoader } from '../../../root';
 import {
   type BoardParams,
@@ -268,9 +261,6 @@ function BoardScreen({
   const [dialog, setDialog] = useState<AllocationDialogState | null>(null);
   const [leave, setLeave] = useState<LeaveDialogState | null>(null);
   const [history, setHistory] = useState<HistoryTarget | null>(null);
-  const [done, setDone] = useState<string | null>(null);
-  /** Why a gesture put the allocation back (schedule-daily-view AC-14, AC-16–AC-18). */
-  const [refused, setRefused] = useState<string | null>(null);
   const { params, today, teams, projects, free } = loaderData;
   const shown = loaderData.kind === 'day' ? loaderData.view : loaderData.board;
   const rows: ReadonlyArray<BoardPersonRow | DayViewPersonRow> = shown.rows;
@@ -312,23 +302,20 @@ function BoardScreen({
       canEdit,
       today,
       open: (state) => {
-        setDone(null);
-        setRefused(null);
+        toast.dismiss();
         setDialog(state);
       },
       // Dragging bars (schedule-effort-allocations ADR-0003) on the weeks board and the day view, by
-      // people (T16, T17) or by project (T19); how a gesture ended shows above the grid.
+      // people (T16, T17) or by project (T19); how a gesture ended, or why it went back
+      // (schedule-daily-view AC-14, AC-16–AC-18), shows as a toast.
       gestures: {
-        report: (notice: Notice) => {
-          setDone(notice.tone === 'done' ? notice.text : null);
-          setRefused(notice.tone === 'refused' ? notice.text : null);
-        },
+        report: (notice: Notice) => toast[notice.tone](notice.text),
       },
       openHistory: setHistory,
       // Days selected on the day view (schedule-daily-view AC-09): the row's project is kept when
       // the form offers it — an open work project for an allocation, an open leave type for leave.
       startFromDays: (kind, { employeeId, projectId, from, to, ...terms }) => {
-        setDone(null);
+        toast.dismiss();
         const project = projects.find((p) => p.id === projectId && p.status !== 'closed');
         const leaveType = project?.type === 'leave';
         if (kind === 'leave') {
@@ -373,36 +360,6 @@ function BoardScreen({
       <NowProvider serverNow={loaderData.kind === 'day' ? loaderData.view.now : undefined}>
         <main className="flex flex-col gap-4">
           <h1 className="text-2xl font-semibold">Schedule</h1>
-          {done ? (
-            <Alert role="status" className="pr-12">
-              <CircleCheckIcon aria-hidden="true" />
-              <p>{done}</p>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Dismiss"
-                className="absolute top-2 right-2"
-                onClick={() => setDone(null)}
-              >
-                <XIcon aria-hidden="true" />
-              </Button>
-            </Alert>
-          ) : null}
-          {refused ? (
-            <Alert role="alert" variant="destructive" className="pr-12">
-              <TriangleAlertIcon aria-hidden="true" />
-              <p>{refused}</p>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Dismiss"
-                className="absolute top-2 right-2"
-                onClick={() => setRefused(null)}
-              >
-                <XIcon aria-hidden="true" />
-              </Button>
-            </Alert>
-          ) : null}
           <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:[--namew:168px]">
             <BoardToolbar
               params={params}
@@ -420,7 +377,7 @@ function BoardScreen({
                       variant="outline"
                       aria-haspopup="dialog"
                       onClick={() => {
-                        setDone(null);
+                        toast.dismiss();
                         setLeave({ employeeId: null });
                       }}
                     >
@@ -502,7 +459,7 @@ function BoardScreen({
               onOpenChange={(open) => {
                 if (!open) closeDialog();
               }}
-              onDone={setDone}
+              onDone={(text) => toast.done(text)}
               onHistory={({ allocation, employeeName }) => {
                 closeDialog();
                 setHistory({ allocation, employeeName });
@@ -519,7 +476,7 @@ function BoardScreen({
               onOpenChange={(open) => {
                 if (!open) setLeave(null);
               }}
-              onDone={setDone}
+              onDone={(text) => toast.done(text)}
             />
           ) : null}
           <HistoryPanel

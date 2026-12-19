@@ -9,6 +9,7 @@ import userEvent from '@testing-library/user-event';
 import { createRoutesStub, data } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PATHS } from '~/shared/paths';
+import { Toaster } from '~/shared/ui/toast';
 import MyScheduleRoute from '../routes/my-schedule';
 import {
   ANNUAL,
@@ -121,7 +122,13 @@ function renderPage(loaderData: unknown, answers: Answer[] = []) {
       },
     },
   ]);
-  render(<Stub initialEntries={[PATHS.mySchedule]} />);
+  // How a change ended shows as a toast (owner, 2026-12-19): the root layout's toaster.
+  render(
+    <>
+      <Stub initialEntries={[PATHS.mySchedule]} />
+      <Toaster />
+    </>,
+  );
   return { sent };
 }
 
@@ -224,10 +231,12 @@ describe('own timeline with canEdit (AC-01, AC-02, AC-08, AC-14)', () => {
       startsOn: TIMELINE_DAY,
       startsAtMinute: '795',
     });
-    // How it ended shows above the timeline, as on the board.
+    // How it ended shows as a toast, as on the board.
     await waitFor(() =>
       expect(
-        screen.getAllByRole('status').some((el) => el.textContent?.includes('Olena Kovalenko')),
+        [...document.querySelectorAll('[data-slot="toast"]')].some((el) =>
+          el.textContent?.includes('Olena Kovalenko'),
+        ),
       ).toBe(true),
     );
   });
