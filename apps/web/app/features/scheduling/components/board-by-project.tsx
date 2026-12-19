@@ -30,6 +30,7 @@ import {
   WorkBar,
 } from './board-grid';
 import { useFold } from './fold-all';
+import { NoMatchRow, useSearched } from './name-search';
 
 export function Swatch({ group }: { group: Pick<ProjectGroup, 'key' | 'leave'> }) {
   return group.leave ? (
@@ -217,6 +218,7 @@ export function ProjectGrid({
     board.rows,
     membership ? { ...membership, from: board.from } : undefined,
   );
+  const { shown } = useSearched(groups, (group) => group.name);
   if (groups.length === 0) return empty;
   return (
     <BoardTable
@@ -225,11 +227,15 @@ export function ProjectGrid({
       today={today}
       label="Schedule by project, one column per week"
       title="Projects"
-      count={groups.length}
+      count={shown.length}
     >
-      {groups.map((group) => (
-        <ProjectRows key={group.key} group={group} board={board} currentMonday={currentMonday} />
-      ))}
+      {shown.length === 0 ? (
+        <NoMatchRow what="projects" colSpan={board.weeks.length + 1} />
+      ) : (
+        shown.map((group) => (
+          <ProjectRows key={group.key} group={group} board={board} currentMonday={currentMonday} />
+        ))
+      )}
     </BoardTable>
   );
 }

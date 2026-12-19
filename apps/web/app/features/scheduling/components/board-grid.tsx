@@ -45,6 +45,7 @@ import { FACE_INSET } from './bar-size';
 import { cellTone, OverCount, TypeChip, WeekCell, WeekDetailCell } from './board-cell';
 import { FoldAllButton, FoldAllProvider, useFold, useFoldAll } from './fold-all';
 import { GestureBar, GestureScope, type GestureTarget } from './gesture-island';
+import { NameSearchField, NoMatchRow, useSearched } from './name-search';
 import { StepOutlines } from './step-outlines';
 import {
   stickyColumnShadow,
@@ -429,12 +430,15 @@ export function BoardTable({
               stickyHeadShadow,
             )}
           >
-            <span className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5">
-                {title}
-                <span className="num text-foreground">{count}</span>
+            <span className="flex flex-col gap-1">
+              <span className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5">
+                  {title}
+                  <span className="num text-foreground">{count}</span>
+                </span>
+                <FoldAllButton control={folds.control} />
               </span>
-              <FoldAllButton control={folds.control} />
+              <NameSearchField title={title} />
             </span>
           </TableHead>
           {board.weeks.map((week) => {
@@ -941,6 +945,7 @@ export function PeopleGrid({
   currentMonday: string;
   today?: string | undefined;
 }) {
+  const { shown } = useSearched(board.rows, (row) => row.employee.fullName);
   return (
     <BoardTable
       board={board}
@@ -948,11 +953,15 @@ export function PeopleGrid({
       today={today}
       label="Team schedule, one column per week"
       title="People"
-      count={board.rows.length}
+      count={shown.length}
     >
-      {groupByTeam(board).map((group) => (
-        <TeamRows key={group.name} group={group} board={board} currentMonday={currentMonday} />
-      ))}
+      {shown.length === 0 && board.rows.length > 0 ? (
+        <NoMatchRow what="people" colSpan={board.weeks.length + 1} />
+      ) : (
+        groupByTeam({ ...board, rows: shown }).map((group) => (
+          <TeamRows key={group.name} group={group} board={board} currentMonday={currentMonday} />
+        ))
+      )}
     </BoardTable>
   );
 }

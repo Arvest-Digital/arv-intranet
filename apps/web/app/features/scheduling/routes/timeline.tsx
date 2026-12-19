@@ -31,6 +31,7 @@ import {
 } from '../components/board-states';
 import { NavStep, ScheduleFilters, Segmented } from '../components/board-toolbar';
 import { HistoryPanel, type HistoryTarget } from '../components/history-panel';
+import { NameSearchProvider } from '../components/name-search';
 import { NowProvider } from '../components/now';
 import {
   nothingOn,
@@ -354,35 +355,38 @@ function TimelineBody({
           </>
         ) : null}
       </div>
-      {/* On a phone the axis scrolls sideways under the sticky name column. */}
-      <ScrollArea
-        orientation="both"
-        className="flex flex-col"
-        // Its content's height, shrinking to what the page leaves; never under 256px.
-        viewportClassName="h-auto min-h-64 shrink overscroll-none"
-      >
-        {timeline.rows.length === 0 && filtered ? (
-          noResults
-        ) : byProject ? (
-          // Every open project's members are listed, as on the board by project (T12, AC-15).
-          <TimelineProjectGrid
-            data={timeline}
-            onSelect={onSelect}
-            membership={membership}
-            empty={filtered ? noResults : null}
-          />
-        ) : (
-          <TimelineGrid data={timeline} onSelect={onSelect} />
-        )}
-        {timeline.rows.length > 0 && nothingOn(timeline) ? (
-          <p
-            role="status"
-            className="sticky left-0 w-max max-w-[calc(100vw-2rem)] px-4 py-2.5 text-sm text-muted-foreground"
-          >
-            No allocations on this day.
-          </p>
-        ) : null}
-      </ScrollArea>
+      {/* The name column's search, its own for each grouping (by people, by project). */}
+      <NameSearchProvider key={params.view}>
+        {/* On a phone the axis scrolls sideways under the sticky name column. */}
+        <ScrollArea
+          orientation="both"
+          className="flex flex-col"
+          // Its content's height, shrinking to what the page leaves; never under 256px.
+          viewportClassName="h-auto min-h-64 shrink overscroll-none"
+        >
+          {timeline.rows.length === 0 && filtered ? (
+            noResults
+          ) : byProject ? (
+            // Every open project's members are listed, as on the board by project (T12, AC-15).
+            <TimelineProjectGrid
+              data={timeline}
+              onSelect={onSelect}
+              membership={membership}
+              empty={filtered ? noResults : null}
+            />
+          ) : (
+            <TimelineGrid data={timeline} onSelect={onSelect} />
+          )}
+          {timeline.rows.length > 0 && nothingOn(timeline) ? (
+            <p
+              role="status"
+              className="sticky left-0 w-max max-w-[calc(100vw-2rem)] px-4 py-2.5 text-sm text-muted-foreground"
+            >
+              No allocations on this day.
+            </p>
+          ) : null}
+        </ScrollArea>
+      </NameSearchProvider>
       <TimelineLegend railSwitch={!byProject} />
     </div>
   );

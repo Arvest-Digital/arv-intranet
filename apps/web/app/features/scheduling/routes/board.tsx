@@ -50,6 +50,7 @@ import { PeopleDayGrid, ProjectDayGrid } from '../components/day-grid';
 import { FreeListDrawer } from '../components/free-list-drawer';
 import { HistoryPanel, type HistoryTarget } from '../components/history-panel';
 import { LeaveDialog, type LeaveDialogState } from '../components/leave-dialog';
+import { NameSearchProvider } from '../components/name-search';
 import { NowProvider } from '../components/now';
 import { dayName } from '../day-view';
 import type { FreeListResult } from '../free-list';
@@ -416,43 +417,50 @@ function BoardScreen({
                 Weeks before W{isoWeek(currentMonday)} are in the past.{pastChanges}
               </PastNote>
             ) : null}
-            {/* Scroll padding: what focus scrolls into view (a bar, a day) clears the sticky name
+            {/* The name column's search, its own for each grouping (by people, by project). */}
+            <NameSearchProvider key={params.view}>
+              {/* Scroll padding: what focus scrolls into view (a bar, a day) clears the sticky name
               column and header instead of hiding under them (WCAG 2.4.11; AC-20 keyboard-only). */}
-            <ScrollArea
-              orientation="both"
-              className="flex flex-col"
-              // Its content's height, shrinking to what the page leaves; never under 256px.
-              viewportClassName="h-auto min-h-64 shrink scroll-pt-14 scroll-pl-[var(--namew)] overscroll-none"
-            >
-              {empty && filtered ? (
-                noResults
-              ) : loaderData.kind === 'day' ? (
-                params.view === 'project' ? (
-                  <ProjectDayGrid
-                    data={loaderData.view}
+              <ScrollArea
+                orientation="both"
+                className="flex flex-col"
+                // Its content's height, shrinking to what the page leaves; never under 256px.
+                viewportClassName="h-auto min-h-64 shrink scroll-pt-16 scroll-pl-[var(--namew)] overscroll-none"
+              >
+                {empty && filtered ? (
+                  noResults
+                ) : loaderData.kind === 'day' ? (
+                  params.view === 'project' ? (
+                    <ProjectDayGrid
+                      data={loaderData.view}
+                      today={today}
+                      dayHref={timelineOf}
+                      membership={membership}
+                      empty={noGroup}
+                    />
+                  ) : (
+                    <PeopleDayGrid data={loaderData.view} today={today} dayHref={timelineOf} />
+                  )
+                ) : params.view === 'project' ? (
+                  <ProjectGrid
+                    board={loaderData.board}
+                    currentMonday={currentMonday}
                     today={today}
-                    dayHref={timelineOf}
                     membership={membership}
                     empty={noGroup}
                   />
                 ) : (
-                  <PeopleDayGrid data={loaderData.view} today={today} dayHref={timelineOf} />
-                )
-              ) : params.view === 'project' ? (
-                <ProjectGrid
-                  board={loaderData.board}
-                  currentMonday={currentMonday}
-                  today={today}
-                  membership={membership}
-                  empty={noGroup}
-                />
-              ) : (
-                <PeopleGrid board={loaderData.board} currentMonday={currentMonday} today={today} />
-              )}
-              {!filtered && rows.every((r) => r.projects.length === 0 && r.leave.length === 0) ? (
-                <EmptyWindow weeks={shown.weeks.length} />
-              ) : null}
-            </ScrollArea>
+                  <PeopleGrid
+                    board={loaderData.board}
+                    currentMonday={currentMonday}
+                    today={today}
+                  />
+                )}
+                {!filtered && rows.every((r) => r.projects.length === 0 && r.leave.length === 0) ? (
+                  <EmptyWindow weeks={shown.weeks.length} />
+                ) : null}
+              </ScrollArea>
+            </NameSearchProvider>
             <BoardLegend showAttention={showAttention} zoom={params.zoom} />
           </div>
           {params.free && free ? (

@@ -59,6 +59,7 @@ import { DayRailFigure, DayRailMarks, RailColourSwitch } from './day-rail';
 import { useIsPhone } from './day-selection';
 import { FoldAllButton } from './fold-all';
 import { GestureScope } from './gesture-island';
+import { NameSearchField, NoMatchRow, useNameSearch, useSearched } from './name-search';
 import { FactStrip, NowLine, useNow } from './now';
 import { StepOutlines } from './step-outlines';
 import {
@@ -309,6 +310,8 @@ function TimelineTable({
   children: React.ReactNode;
 }) {
   const trackWidth = ((axis.endMinute - axis.startMinute) / 60) * MIN_HOUR_WIDTH;
+  // The name column's search makes the header taller for its field.
+  const searching = useNameSearch() !== null;
   const range = `${clockOf(axis.startMinute)}–${clockOf(axis.endMinute)}`;
   const cursorLabel = useRef<HTMLSpanElement>(null);
   const cursor = useTimeCursor(table, cursorLabel, axis);
@@ -332,24 +335,29 @@ function TimelineTable({
           <TableRow className={rowClass}>
             <TableHead
               className={cn(
-                'sticky top-0 left-0 z-20 h-10 border-r border-b border-border bg-background px-3 text-xs font-normal text-muted-foreground',
+                searching ? 'h-16' : 'h-10',
+                'sticky top-0 left-0 z-20 border-r border-b border-border bg-background px-3 text-xs font-normal text-muted-foreground',
                 stickyColumnShadow,
                 stickyHeadShadow,
               )}
             >
-              <span className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5">
-                  {title}
-                  <span className="num text-foreground">{count}</span>
+              <span className="flex flex-col gap-1">
+                <span className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5">
+                    {title}
+                    <span className="num text-foreground">{count}</span>
+                  </span>
+                  <FoldAllButton control={foldAll} />
                 </span>
-                <FoldAllButton control={foldAll} />
+                <NameSearchField title={title} />
               </span>
             </TableHead>
             <TableHead
               scope="col"
               data-axis
               className={cn(
-                'sticky top-0 z-10 h-10 border-b border-l border-border bg-background p-0 text-xs font-normal',
+                searching ? 'h-16' : 'h-10',
+                'sticky top-0 z-10 border-b border-l border-border bg-background p-0 text-xs font-normal',
                 stickyHeadShadow,
               )}
             >
@@ -406,10 +414,12 @@ export function TimelineGrid({
   onSelect?: (selection: TimeSelection) => void;
 }) {
   const { date } = data;
+  const { shown } = useSearched(data.rows, (row) => row.employee.fullName);
   const days = useMemo(
-    () => data.rows.map((row) => ({ row, day: timelineDay(row, date) })),
-    [data.rows, date],
+    () => shown.map((row) => ({ row, day: timelineDay(row, date) })),
+    [shown, date],
   );
+  // The axis and the rows' scales stay on every row, so typing does not move the grid.
   const { axis, table, scale, scalesOf } = useTimelineTable(date, data.rows);
   const phone = useIsPhone();
   const select = phone ? undefined : onSelect;
@@ -427,9 +437,10 @@ export function TimelineGrid({
       scale={scale}
       label={label ?? `Timeline for ${timelineDayName(date)}, one row per person`}
       title="People"
-      count={data.rows.length}
+      count={shown.length}
       foldAll={folds.all}
     >
+      {shown.length === 0 && data.rows.length > 0 ? <NoMatchRow what="people" colSpan={2} /> : null}
       {days.map(({ row, day }) => (
         <TimelinePerson
           key={row.employee.id}
@@ -481,7 +492,8 @@ export function TimelineProjectGrid({
   const { axis, table, scale, scalesOf } = useTimelineTable(date, data.rows);
   const phone = useIsPhone();
   const select = phone ? undefined : onSelect;
-  const folds = useFolds(groups.filter((g) => g.rows.length > 0).map((g) => g.key));
+  const { shown } = useSearched(groups, (group) => group.name);
+  const folds = useFolds(shown.filter((g) => g.rows.length > 0).map((g) => g.key));
   if (groups.length === 0) return empty;
   return (
     <TimelineTable
@@ -490,10 +502,11 @@ export function TimelineProjectGrid({
       scale={scale}
       label={`Timeline for ${timelineDayName(date)} by project`}
       title="Projects"
-      count={groups.length}
+      count={shown.length}
       foldAll={folds.all}
     >
-      {groups.map((group) => (
+      {shown.length === 0 ? <NoMatchRow what="projects" colSpan={2} /> : null}
+      {shown.map((group) => (
         <TimelineProjectGroup
           key={group.key}
           group={group}

@@ -57,6 +57,7 @@ import { DayCellContent } from './day-cell';
 import { DaySelectCell, DaySelectionScope } from './day-selection';
 import { FoldAllButton, FoldAllProvider, useFold, useFoldAll } from './fold-all';
 import { GestureScope } from './gesture-island';
+import { NameSearchField, NoMatchRow, useNameSearch, useSearched } from './name-search';
 import { FactStrip, NowLine, useNow } from './now';
 import { type OutlinePlace, StepOutlines } from './step-outlines';
 import {
@@ -133,6 +134,8 @@ export function DayTable({
   useStickyShadows(table);
   // Who is folded: the header's «Collapse all» folds every person, or every project by project.
   const folds = useFoldAll();
+  // The name column's search makes the header taller for its field.
+  const searching = useNameSearch() !== null;
   // The day headers measure the columns at the moment of each pointer move, so scrolling is
   // followed. The grid's own scale (whole days per cell) is the step and window of the outcome
   // table; bars draw and aim through their row's scale.
@@ -178,17 +181,21 @@ export function DayTable({
         <TableRow className={rowClass}>
           <TableHead
             className={cn(
-              'sticky top-0 left-0 z-20 h-14 border-r border-b border-border bg-background px-3 text-xs font-normal text-muted-foreground',
+              searching ? 'h-16' : 'h-14',
+              'sticky top-0 left-0 z-20 border-r border-b border-border bg-background px-3 text-xs font-normal text-muted-foreground',
               stickyColumnShadow,
               stickyHeadShadow,
             )}
           >
-            <span className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5">
-                {title}
-                <span className="num text-foreground">{count}</span>
+            <span className="flex flex-col gap-1">
+              <span className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5">
+                  {title}
+                  <span className="num text-foreground">{count}</span>
+                </span>
+                <FoldAllButton control={folds.control} />
               </span>
-              <FoldAllButton control={folds.control} />
+              <NameSearchField title={title} />
             </span>
           </TableHead>
           {data.days.map((date, i) => {
@@ -200,7 +207,8 @@ export function DayTable({
                 scope="col"
                 title={`${dayName(date)} ${date.slice(0, 4)}${date === today ? ' · Today' : ''}`}
                 className={cn(
-                  'sticky top-0 z-10 h-14 border-b border-l border-border bg-background px-1.5 text-xs leading-4 font-normal',
+                  searching ? 'h-16' : 'h-14',
+                  'sticky top-0 z-10 border-b border-l border-border bg-background px-1.5 text-xs leading-4 font-normal',
                   stickyHeadShadow,
                   mark && 'border-l-foreground/30',
                   date === today && currentTint,
@@ -693,6 +701,7 @@ export function PeopleDayGrid({
   today: string;
   dayHref?: (date: string) => string;
 }) {
+  const { shown } = useSearched(data.rows, (row) => row.employee.fullName);
   return (
     <DayTable
       data={data}
@@ -700,11 +709,15 @@ export function PeopleDayGrid({
       dayHref={dayHref}
       label="Team schedule, one column per day"
       title="People"
-      count={data.rows.length}
+      count={shown.length}
     >
-      {groupDaysByTeam(data).map((group) => (
-        <DayTeamRows key={group.name} group={group} data={data} today={today} />
-      ))}
+      {shown.length === 0 && data.rows.length > 0 ? (
+        <NoMatchRow what="people" colSpan={data.days.length + 1} />
+      ) : (
+        groupDaysByTeam({ ...data, rows: shown }).map((group) => (
+          <DayTeamRows key={group.name} group={group} data={data} today={today} />
+        ))
+      )}
     </DayTable>
   );
 }
@@ -888,6 +901,7 @@ export function ProjectDayGrid({
     data.rows,
     membership ? { ...membership, from: data.from } : undefined,
   );
+  const { shown } = useSearched(groups, (group) => group.name);
   if (groups.length === 0) return empty;
   return (
     <DayTable
@@ -896,11 +910,15 @@ export function ProjectDayGrid({
       dayHref={dayHref}
       label="Schedule by project, one column per day"
       title="Projects"
-      count={groups.length}
+      count={shown.length}
     >
-      {groups.map((group) => (
-        <DayProjectRows key={group.key} group={group} data={data} today={today} />
-      ))}
+      {shown.length === 0 ? (
+        <NoMatchRow what="projects" colSpan={data.days.length + 1} />
+      ) : (
+        shown.map((group) => (
+          <DayProjectRows key={group.key} group={group} data={data} today={today} />
+        ))
+      )}
     </DayTable>
   );
 }
