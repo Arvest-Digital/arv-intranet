@@ -1181,6 +1181,14 @@ describe('the timeline by project (owner, 2026-12-19)', () => {
     );
   });
 
+  it('runs the project row’s track down its whole cell, so the «now» line has no break', () => {
+    renderAt(<TimelineProjectGrid data={fixture()} />);
+    const header = groupOf('Cobalt billing').querySelector('tr') as HTMLElement;
+    const track = header.querySelector('[data-track]') as HTMLElement;
+    expect(track.className.split(' ')).toEqual(expect.arrayContaining(['absolute', 'inset-0']));
+    expect(track.style.height).toBe('');
+  });
+
   it('puts leave in its own group after the projects, its row showing who is away', () => {
     renderAt(<TimelineProjectGrid data={fixture({ leaveReasons: true })} />);
     const leave = subRow('Sick leave · Taras Melnyk');

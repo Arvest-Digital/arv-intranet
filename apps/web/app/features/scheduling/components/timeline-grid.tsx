@@ -617,10 +617,11 @@ function TimelineProjectGroup({
               ? `${figure ?? 'nobody away'} (not counted as work hours)`
               : `${figure ?? '0h'} booked`
           }`}
-          className={cn(weekCellClass, 'relative isolate bg-muted/50 p-0 align-top')}
+          // At least a lane high; the track fills it whatever the name makes the row.
+          className={cn(weekCellClass, 'relative isolate h-12 bg-muted/50 p-0 align-top')}
           style={gridLines(axis, false)}
         >
-          <Track axis={axis} date={date} height={laneHeight(1)} select={null}>
+          <Track axis={axis} date={date} height="fill" select={null}>
             {spans.map((span) => (
               <span
                 key={span.startMinute}
@@ -628,7 +629,7 @@ function TimelineProjectGroup({
                 data-project-span
                 title={timeSpanText(span)}
                 className={cn(
-                  'pointer-events-auto absolute top-5 z-[2] h-2 rounded-[2px]',
+                  'pointer-events-auto absolute top-[calc(50%-4px)] z-[2] h-2 rounded-[2px]',
                   group.leave ? 'time-off-hatch bg-muted' : 'bg-current',
                 )}
                 style={{ ...placeOf(span, axis), ...workStyle }}
@@ -636,7 +637,7 @@ function TimelineProjectGroup({
             ))}
           </Track>
           {figure && last ? (
-            <div className="pointer-events-none absolute inset-x-0 top-0 z-[5] flex h-12 items-center pr-1">
+            <div className="pointer-events-none absolute inset-0 z-[5] flex items-center pr-1">
               <span
                 aria-hidden="true"
                 className="min-w-0 shrink"
@@ -741,7 +742,11 @@ function Track({
   axis: TimelineAxis;
   /** The day shown: the «now» line is drawn on today (planner-tracker D-08). */
   date: string;
-  height: number;
+  /**
+   * In px, or `fill`: the whole cell, however tall its name makes the row, so the «now» line and
+   * the hour lines run unbroken to the next row (a project's header, two lines high).
+   */
+  height: number | 'fill';
   select: ((range: TimeSpan) => void) | null;
   /** The row's bookings: an hour cell any of them touches shows no hover (owner, 2026-12-18). */
   busy?: ReadonlyArray<TimeSpan>;
@@ -826,8 +831,12 @@ function Track({
   return (
     <div
       data-track
-      className={cn('relative', select && 'cursor-cell select-none', className)}
-      style={{ height, ...gridLines(axis, false) }}
+      className={cn(
+        height === 'fill' ? 'absolute inset-0' : 'relative',
+        select && 'cursor-cell select-none',
+        className,
+      )}
+      style={{ ...(height === 'fill' ? {} : { height }), ...gridLines(axis, false) }}
       {...handlers}
     >
       {hovered && !selected ? (
