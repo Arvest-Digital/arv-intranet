@@ -57,6 +57,12 @@ import { DaySelectCell, DaySelectionScope } from './day-selection';
 import { GestureScope } from './gesture-island';
 import { FactStrip, NowLine, useNow } from './now';
 import { type OutlinePlace, StepOutlines } from './step-outlines';
+import {
+  stickyColumnShadow,
+  stickyGroup,
+  stickyHeadShadow,
+  useStickyShadows,
+} from './sticky-shadows';
 
 /** A day column's frame: the board's week cell, today tinted. */
 const dayClass = (date: string, today: string) => cn(weekCellClass, date === today && currentTint);
@@ -111,6 +117,7 @@ export function DayTable({
   children: React.ReactNode;
 }) {
   const table = useRef<HTMLTableElement>(null);
+  useStickyShadows(table);
   // The day headers measure the columns at the moment of each pointer move, so scrolling is
   // followed. The grid's own scale (whole days per cell) is the step and window of the outcome
   // table; bars draw and aim through their row's scale.
@@ -141,7 +148,7 @@ export function DayTable({
     <table
       ref={table}
       aria-label={label}
-      className="w-full table-fixed border-separate border-spacing-0 text-sm"
+      className={cn('w-full table-fixed border-separate border-spacing-0 text-sm', stickyGroup)}
       style={{
         minWidth: `calc(var(--namew) + ${data.days.length * DAY_WIDTH}px)`,
       }}
@@ -154,7 +161,13 @@ export function DayTable({
       </colgroup>
       <TableHeader className="[&_tr]:border-b-0">
         <TableRow className={rowClass}>
-          <TableHead className="sticky top-0 left-0 z-20 h-14 border-r border-b border-border bg-background px-3 text-xs font-normal text-muted-foreground">
+          <TableHead
+            className={cn(
+              'sticky top-0 left-0 z-20 h-14 border-r border-b border-border bg-background px-3 text-xs font-normal text-muted-foreground',
+              stickyColumnShadow,
+              stickyHeadShadow,
+            )}
+          >
             <span className="flex items-center justify-between">
               <span>{title}</span>
               <span className="num">{count}</span>
@@ -169,12 +182,13 @@ export function DayTable({
                 scope="col"
                 title={`${dayName(date)} ${date.slice(0, 4)}${date === today ? ' · Today' : ''}`}
                 className={cn(
-                  'sticky top-0 z-10 h-14 overflow-hidden border-b border-l border-border bg-background px-1.5 text-xs leading-4 font-normal',
+                  'sticky top-0 z-10 h-14 border-b border-l border-border bg-background px-1.5 text-xs leading-4 font-normal',
+                  stickyHeadShadow,
                   mark && 'border-l-foreground/30',
                   date === today && cn(currentTint, 'shadow-[inset_0_2px_0_var(--primary)]'),
                 )}
               >
-                <span className="flex flex-col">
+                <span className="flex min-w-0 flex-col overflow-hidden">
                   <span className="num font-medium text-muted-foreground">{mark ?? ' '}</span>
                   {dayHref ? (
                     <Link

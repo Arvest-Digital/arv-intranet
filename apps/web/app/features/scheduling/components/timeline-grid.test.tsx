@@ -1059,12 +1059,12 @@ describe('selecting a time range on empty space (AC-12)', () => {
     const table = screen.getByRole('table');
     left = 0;
     fireEvent.scroll(scroller);
-    expect(table.hasAttribute('data-scrolled')).toBe(false);
+    expect(table.hasAttribute('data-scrolled-x')).toBe(false);
     left = 480;
     fireEvent.scroll(scroller);
-    expect(table.hasAttribute('data-scrolled')).toBe(true);
+    expect(table.hasAttribute('data-scrolled-x')).toBe(true);
     const name = screen.getByRole('rowheader', { name: /^Olena Kovalenko(?! ·)/ });
-    expect(name.className).toContain('group-data-[scrolled]/timeline:after:block');
+    expect(name.className).toContain('group-data-[scrolled-x]/sticky:after:block');
     scroller.remove();
   });
 

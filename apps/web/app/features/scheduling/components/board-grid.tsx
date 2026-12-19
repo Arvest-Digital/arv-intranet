@@ -41,6 +41,12 @@ import { PushedLabel, WithFollowsMark } from './anchor-marks';
 import { cellTone, OverCount, TypeChip, WeekCell, WeekDetailCell } from './board-cell';
 import { GestureBar, GestureScope, type GestureTarget } from './gesture-island';
 import { StepOutlines } from './step-outlines';
+import {
+  stickyColumnShadow,
+  stickyGroup,
+  stickyHeadShadow,
+  useStickyShadows,
+} from './sticky-shadows';
 
 /** Where a week sits relative to today, for its tint and «Past» mark (AC-01). */
 export const weekWhen = (week: string, currentMonday: string) =>
@@ -55,8 +61,10 @@ export const currentTint = 'bg-[color-mix(in_oklch,var(--foreground)_1.5%,var(--
 export const rowClass = 'border-b-0 hover:bg-transparent has-aria-expanded:bg-transparent';
 
 /** The sticky first column of a body row. */
-export const nameCellClass =
-  'sticky left-0 z-[5] border-r border-b border-border bg-background p-0 whitespace-normal';
+export const nameCellClass = cn(
+  'sticky left-0 z-[5] border-r border-b border-border bg-background p-0 whitespace-normal',
+  stickyColumnShadow,
+);
 export const nameInnerClass = 'flex min-h-11 min-w-0 items-center gap-2 py-1.5 pr-3 pl-2';
 
 /** A week cell's frame. */
@@ -280,6 +288,7 @@ export function BoardTable({
 }) {
   const one = board.weeks.length === 1;
   const table = useRef<HTMLTableElement>(null);
+  useStickyShadows(table);
   const scale = useMemo(
     () =>
       dayColumnsScale({
@@ -298,7 +307,7 @@ export function BoardTable({
     <table
       ref={table}
       aria-label={label}
-      className="w-full table-fixed border-separate border-spacing-0 text-sm"
+      className={cn('w-full table-fixed border-separate border-spacing-0 text-sm', stickyGroup)}
       style={{
         minWidth: one
           ? 'calc(var(--namew) + 640px)'
@@ -313,7 +322,13 @@ export function BoardTable({
       </colgroup>
       <TableHeader className="[&_tr]:border-b-0">
         <TableRow className={rowClass}>
-          <TableHead className="sticky top-0 left-0 z-20 h-14 border-r border-b border-border bg-background px-3 text-xs font-normal text-muted-foreground">
+          <TableHead
+            className={cn(
+              'sticky top-0 left-0 z-20 h-14 border-r border-b border-border bg-background px-3 text-xs font-normal text-muted-foreground',
+              stickyColumnShadow,
+              stickyHeadShadow,
+            )}
+          >
             <span className="flex items-center justify-between">
               <span>{title}</span>
               <span className="num">{count}</span>
@@ -327,11 +342,12 @@ export function BoardTable({
                 scope="col"
                 title={`${weekName(week)} · ${weekRange(week)}${when === 'past' ? ' · Past week, changes ask to confirm' : ''}`}
                 className={cn(
-                  'sticky top-0 z-10 h-14 overflow-hidden border-b border-l border-border bg-background px-2 text-xs leading-4 font-normal',
+                  'sticky top-0 z-10 h-14 border-b border-l border-border bg-background px-2 text-xs leading-4 font-normal',
+                  stickyHeadShadow,
                   when === 'current' && cn(currentTint, 'shadow-[inset_0_2px_0_var(--primary)]'),
                 )}
               >
-                <span className="flex flex-col">
+                <span className="flex min-w-0 flex-col overflow-hidden">
                   <span
                     className={cn('num font-medium', when === 'past' && 'text-muted-foreground')}
                   >

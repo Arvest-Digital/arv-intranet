@@ -11,6 +11,7 @@ import type {
   ProjectRow,
 } from '@arv/contracts/scheduling';
 import { ClockIcon, Layers2Icon, LockIcon, PlaneIcon, UserXIcon } from 'lucide-react';
+import { useRef } from 'react';
 import { Link } from 'react-router';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
@@ -44,6 +45,7 @@ import {
 } from './board-grid';
 import { DayCellContent } from './day-cell';
 import { DayPersonRows, DayTable } from './day-grid';
+import { stickyGroup, useStickyShadows } from './sticky-shadows';
 
 /** Shown under the own schedule when the viewer may not change it (AC-17, AC-12). */
 export const READ_ONLY_NOTE = 'Your schedule is read-only. Ask a planner to change an allocation.';
@@ -320,6 +322,8 @@ export function MyWeekStrip({
   schedule: MyScheduleByPerson;
   currentMonday: string;
 }) {
+  const table = useRef<HTMLTableElement>(null);
+  useStickyShadows(table);
   if (schedule.canEdit) return <MyWeekBoard schedule={schedule} currentMonday={currentMonday} />;
   const { weeks } = schedule;
   const weekOf = (date: string) => weeks.indexOf(mondayOf(date));
@@ -345,8 +349,9 @@ export function MyWeekStrip({
       viewportProps={{ render: <section />, 'aria-label': 'My weeks', tabIndex: 0 }}
     >
       <table
+        ref={table}
         aria-label="My schedule, one column per week"
-        className="w-full table-fixed border-separate border-spacing-0 text-sm"
+        className={cn('w-full table-fixed border-separate border-spacing-0 text-sm', stickyGroup)}
         style={{ minWidth: `calc(200px + ${weeks.length * 88}px)` }}
       >
         <colgroup>

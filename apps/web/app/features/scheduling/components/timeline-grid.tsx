@@ -19,15 +19,7 @@ import {
   PlusIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import {
-  Fragment,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
 import { Button } from '~/shared/ui/button';
@@ -71,6 +63,12 @@ import { useIsPhone } from './day-selection';
 import { GestureScope } from './gesture-island';
 import { FactStrip, NowLine, useNow } from './now';
 import { StepOutlines } from './step-outlines';
+import {
+  stickyColumnShadow,
+  stickyGroup,
+  stickyHeadShadow,
+  useStickyShadows,
+} from './sticky-shadows';
 import {
   type BarScales,
   FACE,
@@ -236,30 +234,6 @@ function CursorLine() {
   );
 }
 
-/**
- * The sticky name column's shadow on its right edge (owner, 2026-12-18): only while the axis is
- * scrolled under it, so it reads as a layer above the rows, not as a border. A fading strip past
- * each cell's border, not a box shadow: strips of stacked cells meet without the blur of one
- * cell's shadow spilling over the next (the «waves»), down the 1px border under each row too.
- */
-const nameShadow = cn(
-  "after:pointer-events-none after:absolute after:top-0 after:-bottom-px after:left-[calc(100%+1px)] after:hidden after:w-2 after:bg-linear-to-r after:from-(--sticky-shadow) after:to-transparent after:content-['']",
-  'group-data-[scrolled]/timeline:after:block',
-);
-
-/** Marks the table `data-scrolled` while its scroller (the table's parent) is scrolled sideways. */
-function useScrolledMark(table: React.RefObject<HTMLTableElement | null>) {
-  useEffect(() => {
-    const el = table.current;
-    const scroller = el?.parentElement;
-    if (!el || !scroller) return;
-    const mark = () => el.toggleAttribute('data-scrolled', scroller.scrollLeft > 0);
-    mark();
-    scroller.addEventListener('scroll', mark, { passive: true });
-    return () => scroller.removeEventListener('scroll', mark);
-  }, [table]);
-}
-
 /** A track's height for `lanes` lanes of blocks. */
 const laneHeight = (lanes: number) => LANE_GAP + Math.max(1, lanes) * (LANE + LANE_GAP);
 
@@ -291,7 +265,7 @@ function useTimelineTable(date: string, rows: ReadonlyArray<TimelinePersonRow>) 
   const axis = TIMELINE_AXIS;
   const table = useRef<HTMLTableElement>(null);
   useOpenAtWorkingDay(table, axis);
-  useScrolledMark(table);
+  useStickyShadows(table);
   const track = useCallback(() => {
     const rect = table.current?.querySelector('thead th[data-axis]')?.getBoundingClientRect();
     return rect ? { left: rect.left, width: rect.width } : null;
@@ -345,7 +319,10 @@ function TimelineTable({
       <table
         ref={table}
         aria-label={label}
-        className="group/timeline w-full table-fixed border-separate border-spacing-0 text-sm"
+        className={cn(
+          'group/timeline w-full table-fixed border-separate border-spacing-0 text-sm',
+          stickyGroup,
+        )}
         style={{ minWidth: `calc(var(--namew) + ${trackWidth}px)` }}
         {...cursor}
       >
@@ -358,7 +335,8 @@ function TimelineTable({
             <TableHead
               className={cn(
                 'sticky top-0 left-0 z-20 h-10 border-r border-b border-border bg-background px-3 text-xs font-normal text-muted-foreground',
-                nameShadow,
+                stickyColumnShadow,
+                stickyHeadShadow,
               )}
             >
               <span className="flex items-center justify-between gap-2">
@@ -388,7 +366,10 @@ function TimelineTable({
             <TableHead
               scope="col"
               data-axis
-              className="sticky top-0 z-10 h-10 border-b border-l border-border bg-background p-0 text-xs font-normal"
+              className={cn(
+                'sticky top-0 z-10 h-10 border-b border-l border-border bg-background p-0 text-xs font-normal',
+                stickyHeadShadow,
+              )}
             >
               <span className="sr-only">Time of day {range}</span>
               <div aria-hidden="true" className="relative h-full" style={gridLines(axis, true)}>
@@ -605,10 +586,7 @@ function TimelineProjectGroup({
   return (
     <TableBody data-project={group.key} className="[&_tr:last-child]:border-b-0">
       <TableRow className={rowClass}>
-        <TableHead
-          scope="rowgroup"
-          className={cn(groupNameClass, nameShadow, 'align-top font-normal')}
-        >
+        <TableHead scope="rowgroup" className={cn(groupNameClass, 'align-top font-normal')}>
           <ProjectGroupName group={group} open={open} onToggle={onToggle} />
         </TableHead>
         <TableCell
@@ -910,7 +888,7 @@ function BlockRow({
       <TableHead
         scope="row"
         aria-label={label}
-        className={cn(nameCellClass, nameShadow, 'align-top font-normal')}
+        className={cn(nameCellClass, 'align-top font-normal')}
       >
         {header}
       </TableHead>
@@ -1105,7 +1083,7 @@ function TimelineSummaryRow({
   const dayMark: TimelineMark | null = row.workingHours !== null ? null : dayMarkOf(row);
   return (
     <TableRow className={rowClass}>
-      <TableHead scope="row" className={cn(nameCellClass, nameShadow, 'align-top font-normal')}>
+      <TableHead scope="row" className={cn(nameCellClass, 'align-top font-normal')}>
         <PersonName
           row={row}
           board={{ to: date }}
