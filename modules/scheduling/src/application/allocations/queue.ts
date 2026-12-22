@@ -23,6 +23,7 @@ import {
   AllocationHistoryRepository,
   AllocationRepository,
   type StoredEffortAllocation,
+  TimeEntryRepository,
 } from '../ports';
 import { termsOf } from './context';
 
@@ -238,6 +239,14 @@ export const storeWrites = (
 ) =>
   Effect.gen(function* () {
     if (writes.length === 0) return;
+    // A join removes the later part: its logged time moves to the part that stays first
+    // (planner-tracker D-09), as the fact outlives the plan's parts.
+    const times = yield* TimeEntryRepository;
+    for (const w of writes) {
+      if (w.after === null && w.history.joinedInto !== null) {
+        yield* times.reassign(w.allocationId, w.history.joinedInto);
+      }
+    }
     yield* (yield* AllocationRepository).applyWrites(writes, changedBy);
     yield* (yield* AllocationHistoryRepository).appendTerms(
       writes.map((w) => ({
@@ -264,6 +273,13 @@ export const storeNewWrites = (
   storeWrites(queue, writes, changedBy).pipe(
     Effect.catchTags({ AllocationVersionConflict: Effect.die, AllocationNotFound: Effect.die }),
   );
+
+/**
+ * The allocation a save of `id` leaves its work in: `id` itself, or the part it joined when the
+ * save made it the later of two neighbouring parts of one split (D-20, AC-23).
+ */
+export const keptIdOf = (writes: ReadonlyArray<AllocationWrite>, id: AllocationId): AllocationId =>
+  writes.find((w) => w.allocationId === id)?.history.joinedInto ?? id;
 
 /** The allocation as stored after the save; a miss inside the save's own unit of work is a defect. */
 export const reread = (id: AllocationId) =>

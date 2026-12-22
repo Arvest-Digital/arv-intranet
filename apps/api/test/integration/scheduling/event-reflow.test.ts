@@ -145,6 +145,7 @@ type Setup = Awaited<ReturnType<typeof setup>>;
 
 const create = async (s: Setup, terms: Record<string, unknown>) => {
   const res = await send('POST', '/scheduling/allocations', s.tokens.planner, {
+    byClock: false,
     startsAtMinute: 9 * H,
     confirmPast: true,
     ...terms,
@@ -415,5 +416,45 @@ describe('project close (AC-08, D-17)', () => {
         404,
       );
     expect((await history(s, a)).at(-1)).toEqual({ kind: 'trimmed', by: s.ids.closer });
+  });
+});
+
+describe('logged time under an event (planner-tracker D-09)', () => {
+  it('closing a project removes later work with its logged time and running timer', async () => {
+    const s = await setup();
+    const { a, b, p } = await queue(s);
+    // A timer starts on any work, a future one too; a span can be logged on it as well.
+    const logged = await send(
+      'POST',
+      `/scheduling/allocations/${b}/time-entries`,
+      s.tokens.planner,
+      {
+        startsAt: { date: day(-1), minute: 10 * H },
+        endsAt: { date: day(-1), minute: 11 * H },
+      },
+    );
+    expect(logged.status, await logged.clone().text()).toBe(201);
+    const started = await send(
+      'POST',
+      `/scheduling/allocations/${p}/timer/start`,
+      s.tokens.planner,
+    );
+    expect(started.status, await started.clone().text()).toBe(200);
+
+    const closed = await send('POST', `/projects/${s.atlas.id}/close`, s.tokens.closer, {
+      closeDate: NEXT_MON,
+      confirm: true,
+    });
+    expect(closed.status, await closed.clone().text()).toBe(200);
+
+    expect((await read(s, a)).pieces).toEqual(weekdays(PAST_MON, NEXT_MON));
+    for (const gone of [b, p]) {
+      const log = await send(
+        'GET',
+        `/scheduling/allocations/${gone}/time-entries`,
+        s.tokens.planner,
+      );
+      expect(log.status).toBe(404);
+    }
   });
 });

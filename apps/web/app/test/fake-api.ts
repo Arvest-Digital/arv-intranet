@@ -12,7 +12,9 @@ export function fakeApi(handler: Handler) {
       return handler(request);
     },
   } as unknown as Fetcher;
-  const context = { cloudflare: { env: { API: binding } } } as unknown as AppLoadContext;
+  const context = {
+    cloudflare: { env: { API: binding, COMPANY_TIME_ZONE: 'Europe/Kyiv' } },
+  } as unknown as AppLoadContext;
   return { context, requests };
 }
 

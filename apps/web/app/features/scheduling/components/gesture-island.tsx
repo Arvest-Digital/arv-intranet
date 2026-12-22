@@ -15,6 +15,8 @@ import { Dialog, DialogContent } from '~/shared/ui/dialog';
 import type { AllocationActionResult } from '../allocation';
 import {
   type Aim,
+  type BarRun,
+  byClockOf,
   dropFields,
   failureText,
   GESTURE_KEYS,
@@ -29,6 +31,7 @@ import {
   IDLE,
   type Instant,
   outcomeOf,
+  runAt,
   type Span,
   savedText,
   type TimeScale,
@@ -49,7 +52,8 @@ import { GestureAnnouncer, GesturePreview, useHydrated } from './gesture-preview
 //   confirmation. Bars subscribe to their own slice of the state, so a step re-renders the dragged
 //   bar, the neighbours it shifts and the preview, never the grid's rows (300 ms per step).
 // - `GestureBar` wraps one bar: pointer and key input in, an aim out; while a step shifts it, it
-//   is drawn at its new span.
+//   is drawn at its new span. On the views with hours a press takes the run of the day under the
+//   pointer and every run has its own right-edge handle (planner-tracker D-11).
 //
 // Drop reliability (T13, ADR-0003 «Drop reliability»): the pointer is captured on the bar's root,
 // which the layer owns and never re-renders away, not on the pressed element. A short press is
@@ -240,6 +244,7 @@ function GestureIsland({ scale, children }: { scale: TimeScale; children: React.
       scale: loading.scale,
       from,
       weeks,
+      date: loading.day,
     });
     fetch(href, { signal: abort.signal, headers: { Accept: 'application/json' } })
       .then((res) => res.json() as Promise<GestureTableResult>)
@@ -323,7 +328,7 @@ function GestureIsland({ scale, children }: { scale: TimeScale; children: React.
           if (!open) controls.cancel();
         }}
       >
-        <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-[560px]">
+        <DialogContent className="sm:max-w-[560px]">
           {confirming ? (
             <PastChangeView
               personName={confirming.gesture.personName}
@@ -361,6 +366,9 @@ type Press = {
   readonly pointerId: number;
   readonly x: number;
   readonly kind: GestureKind;
+  /** The views with hours: the run pressed and the day of it under the pointer (D-11). */
+  readonly run: BarRun | null;
+  readonly day: string | null;
   /** Past the threshold: the gesture runs. */
   started: boolean;
   /** Where the pointer last aimed, for a drop after a lost capture. */
@@ -392,6 +400,22 @@ export type GestureTarget = {
   readonly endInWindow: boolean;
   /** False: the bar shows where a neighbour's step moves it, but cannot be dragged itself. */
   readonly draggable?: boolean;
+  /** Whose row and which project row the bar is on: where the step's outlines go (AC-09). */
+  readonly employeeId?: string;
+  readonly projectId?: string;
+  /**
+   * The views with hours (planner-tracker D-11; `runsOf`): the bar's runs in the window, each with
+   * where its end lies across the bar. A press takes the run of the day under the pointer, and each
+   * run whose end shows has its own right-edge handle. Absent on the weeks board and for leave: a
+   * gesture takes the whole booking, with one handle at its end (`endInWindow`).
+   */
+  readonly runs?: ReadonlyArray<GestureRun>;
+};
+
+/** A run of a work bar as the layer draws it (planner-tracker D-11). */
+export type GestureRun = BarRun & {
+  /** Where its end lies across the bar, 0–1; null when it is outside the window (no handle). */
+  readonly endAt: number | null;
 };
 
 /**
@@ -405,6 +429,7 @@ export type GestureTarget = {
 export function GestureBar({
   target,
   scale,
+  faceInset = 0,
   children,
 }: {
   target: GestureTarget;
@@ -413,6 +438,11 @@ export function GestureBar({
    * working hours, T17); its step and window must be the grid's. Defaults to the grid's scale.
    */
   scale?: TimeScale;
+  /**
+   * Px between the bar's button and its coloured face, top and bottom (the day timeline's 36 px
+   * face in a 48 px button): the drag frame, shadow and end handle follow the face. Default 0.
+   */
+  faceInset?: number;
   children: (keys: GestureKeyProps) => React.ReactNode;
 }) {
   const controls = useGestureControls();
@@ -420,7 +450,7 @@ export function GestureBar({
   // Where leave stays as it is (own-schedule-editing AC-08), a leave bar is a plain bar.
   if (!controls || (target.leave && editing?.leaveStatic)) return <>{children({})}</>;
   return (
-    <GestureBarIsland controls={controls} target={target} rowScale={scale}>
+    <GestureBarIsland controls={controls} target={target} rowScale={scale} faceInset={faceInset}>
       {children}
     </GestureBarIsland>
   );
@@ -430,14 +460,18 @@ function GestureBarIsland({
   controls,
   target,
   rowScale,
+  faceInset,
   children,
 }: {
   controls: GestureControls;
   target: GestureTarget;
   rowScale?: TimeScale | undefined;
+  faceInset: number;
   children: (keys: GestureKeyProps) => React.ReactNode;
 }) {
   const hydrated = useHydrated();
+  // Frame, shadow and handles at the face (none set where the face fills the bar).
+  const faceBox = faceInset > 0 ? { top: faceInset, bottom: faceInset } : undefined;
   const scale = rowScale ?? controls.scale;
   const draggable = target.draggable !== false;
   const state = useGestureStateOf(controls, target.allocationId);
@@ -474,28 +508,54 @@ function GestureBarIsland({
     };
   }, [active, state?.phase, cancel]);
 
+  /**
+   * The pointer read for a gesture: every hour of the day on the view's one scale (planner-tracker
+   * D-07); the grab and the aim are read alike, so only their distance counts.
+   */
+  const pointAt = (clientX: number) => scale.at(clientX);
+
   /** Where the pointer at `clientX` aims: by steps on a stepping scale, else at an instant. */
   const aimAt = (clientX: number): Aim | null => {
     if (scale.stepAt) {
       const steps = scale.stepAt(clientX);
       return steps === null ? null : { by: 'steps', steps };
     }
-    const at = scale.at(clientX);
+    const at = pointAt(clientX);
     return at ? { by: 'point', at } : null;
   };
 
-  const gestureOfKind = (kind: GestureKind, grab: Instant | null, keyboard: boolean): Gesture => ({
+  const runs = target.leave || scale.scale === 'week' ? [] : (target.runs ?? []);
+  /** The runs whose end shows: each has a handle, and E takes the last of them. */
+  const ends = runs.filter((r) => r.endAt !== null);
+  const endInWindow = runs.length > 0 ? ends.length > 0 : target.endInWindow;
+
+  /**
+   * A gesture of `kind`; on the views with hours it takes `run` as its origin and estimate, named by
+   * `day` (planner-tracker D-11). A run of a booking with others stays put while the grid outlines
+   * where it goes.
+   */
+  const gestureOfKind = (
+    kind: GestureKind,
+    grab: Instant | null,
+    keyboard: boolean,
+    run: BarRun | null = null,
+    day: string | null = null,
+  ): Gesture => ({
     allocationId: target.allocationId,
     version: target.version,
     kind,
     leave: target.leave,
-    origin: target.origin,
-    estimateMinutes: target.estimateMinutes,
+    origin: run ? run.span : target.origin,
+    estimateMinutes: run ? run.minutes : target.estimateMinutes,
     grab,
     scale: scale.scale,
     projectName: target.projectName,
     personName: target.personName,
     ...(keyboard ? { keyboard } : {}),
+    ...(run ? { day: day ?? run.days[0] } : {}),
+    ...(run && runs.length > 1 ? { runOnly: true } : {}),
+    ...(target.employeeId ? { employeeId: target.employeeId } : {}),
+    ...(target.projectId ? { projectId: target.projectId } : {}),
   });
 
   /** A trusted click right after a press of ours is the browser's own: the press handled it. */
@@ -512,19 +572,34 @@ function GestureBarIsland({
       if (event.pointerId !== press.current.pointerId) cancel();
       return;
     }
-    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
-      return;
-    }
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
     // React bubbles events from a portal (the bar's details popover) through the bar: a press
     // there is the popover's own, not a press on the bar.
     if (!insideBar(event)) return;
     if (active || controls.store.get().phase !== 'idle') return;
-    const onEnd =
-      event.target instanceof Element && event.target.closest('[data-gesture-handle="end"]');
+    const handle =
+      event.target instanceof Element ? event.target.closest('[data-gesture-handle="end"]') : null;
+    // The views with hours (planner-tracker D-11): the run of the day under the pointer, or the run
+    // whose handle it is; its other days stay. The weeks board takes the whole booking (AC-04).
+    let run: BarRun | null = null;
+    let day: string | null = null;
+    if (runs.length > 0) {
+      if (handle) {
+        const named = handle.getAttribute('data-run');
+        run = runs.find((r) => r.days[0] === named) ?? ends[ends.length - 1] ?? null;
+        day = run?.days[run.days.length - 1] ?? null;
+      } else {
+        const date = pointAt(event.clientX)?.date;
+        run = date ? runAt(runs, date) : (runs[0] ?? null);
+        day = run && date && run.days.includes(date) ? date : (run?.days[0] ?? null);
+      }
+    }
     press.current = {
       pointerId: event.pointerId,
       x: event.clientX,
-      kind: onEnd ? 'end' : 'move',
+      kind: handle ? 'end' : 'move',
+      run,
+      day,
       started: false,
       last: null,
     };
@@ -546,8 +621,8 @@ function GestureBarIsland({
       // Only the horizontal travel counts: a gesture changes time only (D-12).
       if (Math.abs(event.clientX - p.x) < DRAG_THRESHOLD) return;
       p.started = true;
-      const grab = p.kind === 'move' && !scale.stepAt ? scale.at(p.x) : null;
-      controls.start(gestureOfKind(p.kind, grab, false), aim);
+      const grab = p.kind !== 'end' && !scale.stepAt ? pointAt(p.x) : null;
+      controls.start(gestureOfKind(p.kind, grab, false, p.run, p.day), aim);
     }
     p.last = aim;
     controls.aim(aim);
@@ -591,13 +666,16 @@ function GestureBarIsland({
       const kind = event.shiftKey ? undefined : GESTURE_KEYS[event.key.toLowerCase()];
       if (!kind) return;
       event.preventDefault();
-      if (kind === 'end' && !target.endInWindow) {
+      if (kind === 'end' && !endInWindow) {
         controls.announce(
           `The end of ${target.projectName} is outside the days shown. Show those days to change it.`,
         );
         return;
       }
-      controls.start(gestureOfKind(kind, null, true), { by: 'steps', steps: 0 });
+      // The views with hours (D-11): M takes the first run shown, E the last one whose end shows.
+      const run = kind === 'move' ? (runs[0] ?? null) : (ends[ends.length - 1] ?? null);
+      const day = run ? (kind === 'move' ? run.days[0] : run.days[run.days.length - 1]) : null;
+      controls.start(gestureOfKind(kind, null, true, run, day ?? null), { by: 'steps', steps: 0 });
       return;
     }
     if (current.gesture.allocationId !== target.allocationId || !current.gesture.keyboard) return;
@@ -633,17 +711,25 @@ function GestureBarIsland({
     }
   };
 
-  // Where the bar shows: the aimed position while a gesture of it runs, the shifted span while a
-  // neighbour's step moves it.
+  // Where the bar shows: the aimed position while a move or an end of it runs; the shifted span
+  // while a neighbour's step moves it, drawn there by the grid's outline (AC-09) while the bar
+  // stays, dimmed. A run of a booking with others leaves the bar where it is, dimmed, and the grid
+  // outlines the run's new place (planner-tracker D-11).
+  const partial = state !== null && state.phase !== 'idle' && state.gesture.runOnly === true;
   const shown: Span | null =
     state && state.phase !== 'idle'
-      ? state.phase === 'loading'
-        ? target.origin
-        : (state.outcome ?? target.origin)
-      : (shift?.after ?? null);
+      ? partial
+        ? null
+        : state.phase === 'loading' || state.outcome === null
+          ? target.origin
+          : { ...state.outcome, ...byClockOf(state.outcome) }
+      : shift?.after
+        ? { ...shift.after, ...byClockOf(shift) }
+        : null;
   const removed = shift !== null && shift.after === null;
+  const moving = shown !== null && !shift;
   let style: React.CSSProperties | undefined;
-  if (shown) {
+  if (moving) {
     const was = scale.extent(target.origin);
     const now = scale.extent(shown);
     const width = root.current?.offsetWidth ?? 0;
@@ -654,7 +740,7 @@ function GestureBarIsland({
       };
     }
   }
-  const dragged = state !== null && state.phase !== 'idle';
+  const dragged = state !== null && state.phase !== 'idle' && !partial;
   const refused = state?.phase === 'stepping' && state.outcome?.refusal != null;
   const keys: GestureKeyProps = draggable
     ? {
@@ -662,7 +748,7 @@ function GestureBarIsland({
         ...(hydrated
           ? {
               'aria-describedby': controls.describedById,
-              'aria-keyshortcuts': target.endInWindow ? 'M E' : 'M',
+              'aria-keyshortcuts': endInWindow ? 'M E' : 'M',
             }
           : {}),
         onKeyDown,
@@ -701,29 +787,54 @@ function GestureBarIsland({
         draggable && (active ? 'cursor-grabbing' : 'cursor-grab'),
       )}
     >
-      {shown ? (
+      {moving ? (
         <span
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 rounded-sm border border-dashed border-ring"
+          style={faceBox}
         />
       ) : null}
       <div
         style={style}
         className={cn(
           'relative',
-          dragged && 'z-[2] rounded-sm shadow-md',
-          shift && 'z-[1] rounded-sm',
-          (refused || removed) && 'opacity-60',
+          dragged && 'z-[2]',
+          (refused || removed || shift || partial) && 'opacity-50',
           'transition-[transform,width] duration-100 ease-out motion-reduce:transition-none',
         )}
       >
         {children(keys)}
-        {draggable && target.endInWindow ? (
+        {dragged ? (
+          // The lifted bar's shadow, around its face.
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 -z-[1] rounded-sm shadow-md"
+            style={faceBox}
+          />
+        ) : null}
+        {!draggable ? null : runs.length > 0 ? (
+          // A handle at the end of every run that shows (planner-tracker D-11).
+          ends.map((run) => (
+            <span
+              key={run.days[0]}
+              aria-hidden="true"
+              data-gesture-handle="end"
+              data-run={run.days[0]}
+              title="Drag to change the end of this day"
+              className="absolute inset-y-0 z-[1] w-1.5 cursor-ew-resize touch-none rounded-r-sm hover:bg-ring/40"
+              style={{
+                left: `calc(${((run.endAt ?? 1) * 100).toFixed(3)}% - 0.375rem)`,
+                ...faceBox,
+              }}
+            />
+          ))
+        ) : target.endInWindow ? (
           <span
             aria-hidden="true"
             data-gesture-handle="end"
             title="Drag to change the end"
             className="absolute inset-y-0 right-0 z-[1] w-1.5 cursor-ew-resize touch-none rounded-r-sm hover:bg-ring/40"
+            style={faceBox}
           />
         ) : null}
       </div>

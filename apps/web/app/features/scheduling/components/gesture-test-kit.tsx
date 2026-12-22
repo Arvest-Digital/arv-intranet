@@ -28,6 +28,14 @@ export const stubScale = dayColumnsScale({
   columns: () => ({ left: 0, width: DAY_PX }),
 });
 
+/** The same columns at the hour step: the views with hours (planner-tracker D-11). */
+export const hourScale = dayColumnsScale({
+  scale: 'day',
+  days: DAYS,
+  weeks: 2,
+  columns: () => ({ left: 0, width: DAY_PX }),
+});
+
 export const atlas: GestureTarget = {
   allocationId: '01933b8e-0000-7000-8000-000000000701',
   version: 2,
@@ -121,6 +129,7 @@ export function setupLayer({
   ] as Answer[],
   editing = {} as Partial<AllocationEditing>,
   targets = [atlas, cobalt],
+  scale = stubScale,
 } = {}) {
   const fetchTable = vi.fn(async (href: string) => {
     const kind = new URL(href, 'http://web.test').searchParams.get('gesture') ?? '';
@@ -149,7 +158,7 @@ export function setupLayer({
       path: '/schedule',
       Component: () => (
         <AllocationEditingContext.Provider value={value}>
-          <GestureScope scale={stubScale}>
+          <GestureScope scale={scale}>
             {targets.map((target) => (
               <GestureBar key={target.allocationId} target={target}>
                 {(keys) => (

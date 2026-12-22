@@ -1,7 +1,19 @@
 import { cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { atlas, cobalt, preview, setupLayer, stubLayout } from './gesture-test-kit';
+import {
+  at,
+  atlas,
+  cobalt,
+  hourScale,
+  moveTable,
+  moveTo,
+  press,
+  preview,
+  setupLayer,
+  step,
+  stubLayout,
+} from './gesture-test-kit';
 
 // schedule-effort-allocations T15: the shared gesture layer by keyboard (AC-19, ADR-0003): M or E
 // chooses the mode on the focused bar, the arrows step one step of the view's scale, Enter saves,
@@ -102,6 +114,134 @@ describe('keyboard gestures (AC-19)', () => {
       `The end of ${atlas.projectName} is outside the days shown. Show those days to change it.`,
     );
     expect(fetchTable).not.toHaveBeenCalled();
+  });
+
+  // planner-tracker D-11: on the views with hours Atlas over Mon 16 and Tue 17 is two runs, and a
+  // gesture takes one of them; its other day stays.
+  const run = (date: string) => ({
+    days: [date],
+    span: { startsAt: at(date, 540), endsAt: at(date, 1020) },
+    minutes: 480,
+    endAt: date === '2026-11-16' ? 0.45 : 1,
+  });
+  const atlasRuns = { ...atlas, runs: [run('2026-11-16'), run('2026-11-17')] };
+  const hourMove = {
+    ...moveTable(),
+    scale: 'day' as const,
+    positions: [step(1, at('2026-11-16', 600), at('2026-11-16', 1080), { estimateMinutes: 480 })],
+  };
+  const hourEnd = {
+    ...moveTable(),
+    kind: 'end' as const,
+    scale: 'day' as const,
+    positions: [
+      step(1, at('2026-11-17', 540), at('2026-11-17', 1080), {
+        estimateMinutes: 540,
+        byClock: true,
+      }),
+    ],
+  };
+
+  it('M on a view with hours takes the first day shown; its run is named to the table and the drop (planner-tracker D-11)', async () => {
+    const { button, fetchTable, sent } = setupLayer({
+      targets: [atlasRuns, cobalt],
+      tables: { move: hourMove, end: hourEnd },
+      scale: hourScale,
+    });
+    expect(button.getAttribute('aria-keyshortcuts')).toBe('M E');
+    const help = document.getElementById(button.getAttribute('aria-describedby') ?? '');
+    expect(help?.textContent).toMatch(/they take its first day shown, and its other days stay/);
+    const user = userEvent.setup();
+    button.focus();
+    await user.keyboard('m');
+    expect(announcement().textContent).toMatch(
+      new RegExp(`^Moving Mon 16 Nov of ${atlas.projectName}, Mon 16 Nov 09:00`),
+    );
+    await waitFor(() => expect(preview().textContent).not.toContain('Calculating'));
+    const url = new URL(String(fetchTable.mock.calls[0]![0]), 'http://web.test');
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      gesture: 'move',
+      scale: 'day',
+      date: '2026-11-16',
+    });
+    await user.keyboard('{ArrowRight}{Enter}');
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      kind: 'move',
+      detachDay: '2026-11-16',
+      startsOn: '2026-11-16',
+      startsAtMinute: '600',
+      byClock: 'false',
+    });
+  });
+
+  it('E on a view with hours takes the last run whose end shows, and says the mode it turns to (D-11, D-12)', async () => {
+    const { button, fetchTable, sent } = setupLayer({
+      targets: [atlasRuns, cobalt],
+      tables: { move: hourMove, end: hourEnd },
+      scale: hourScale,
+    });
+    const user = userEvent.setup();
+    button.focus();
+    await user.keyboard('e');
+    expect(announcement().textContent).toMatch(
+      new RegExp(`^Changing the end of Tue 17 Nov of ${atlas.projectName}`),
+    );
+    await waitFor(() => expect(preview().textContent).not.toContain('Calculating'));
+    const url = new URL(String(fetchTable.mock.calls[0]![0]), 'http://web.test');
+    expect(url.searchParams.get('date')).toBe('2026-11-17');
+    await user.keyboard('{ArrowRight}');
+    expect(preview().textContent).toContain('turns by the clock');
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      kind: 'end',
+      detachDay: '2026-11-17',
+      startsOn: '2026-11-17',
+      startsAtMinute: '540',
+      estimateMinutes: '540',
+      byClock: 'true',
+    });
+  });
+
+  it('draws a right-edge handle at the end of every run on a view with hours (D-11)', () => {
+    const { bar } = setupLayer({ targets: [atlasRuns, cobalt], scale: hourScale });
+    const handles = [...bar.querySelectorAll<HTMLElement>('[data-gesture-handle="end"]')];
+    expect(handles.map((h) => h.dataset.run)).toEqual(['2026-11-16', '2026-11-17']);
+    expect(handles[0]?.style.left).toBe('calc(45% - 0.375rem)');
+  });
+
+  it('a press on a view with hours takes the day under the pointer (D-11)', async () => {
+    const tuesday = {
+      ...hourMove,
+      positions: [step(1, at('2026-11-18', 540), at('2026-11-18', 1020), { estimateMinutes: 480 })],
+    };
+    const { bar, fetchTable } = setupLayer({
+      targets: [atlasRuns, cobalt],
+      tables: { move: tuesday },
+      scale: hourScale,
+    });
+    press(bar, 1);
+    moveTo(bar, 2);
+    await waitFor(() => expect(preview().textContent).toContain('Moving Tue 17 Nov of'));
+    const url = new URL(String(fetchTable.mock.calls[0]![0]), 'http://web.test');
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      gesture: 'move',
+      date: '2026-11-17',
+    });
+  });
+
+  it('D and Alt detach nothing any more: D does nothing, an Alt-drag is a plain drag (AC-32)', async () => {
+    const { button, bar, fetchTable } = setupLayer();
+    button.focus();
+    await userEvent.setup().keyboard('d');
+    expect(fetchTable).not.toHaveBeenCalled();
+    press(bar, 0, { altKey: true });
+    moveTo(bar, 2);
+    await waitFor(() => expect(fetchTable).toHaveBeenCalled());
+    const url = new URL(String(fetchTable.mock.calls[0]![0]), 'http://web.test');
+    expect(url.searchParams.get('gesture')).toBe('move');
+    expect(url.searchParams.has('date')).toBe(false);
   });
 
   it('S no longer starts anything: the start moves only with the whole bar (D-14)', async () => {

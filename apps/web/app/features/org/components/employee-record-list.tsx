@@ -6,6 +6,7 @@ import { Badge } from '~/shared/ui/badge';
 import { Button } from '~/shared/ui/button';
 import { Checkbox } from '~/shared/ui/checkbox';
 import { Input } from '~/shared/ui/input';
+import { SegmentedFilter } from '~/shared/ui/segmented-filter';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import {
   hoursOf,
@@ -61,20 +62,12 @@ export function EmployeeRecordList({
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
         {teamChoices.length > 2 ? (
-          <fieldset className="inline-flex h-8 flex-wrap items-center gap-0.5 rounded-md border border-border bg-input/50 p-0.5">
-            <legend className="sr-only">Team</legend>
-            {teamChoices.map((choice) => (
-              <button
-                key={choice}
-                type="button"
-                aria-pressed={team === choice}
-                onClick={() => setTeam(choice)}
-                className="h-6.5 cursor-pointer rounded-sm px-2.5 text-[13px] font-medium text-muted-foreground outline-none transition-colors duration-150 ease-out hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/30 aria-pressed:bg-secondary aria-pressed:text-foreground"
-              >
-                {choice}
-              </button>
-            ))}
-          </fieldset>
+          <SegmentedFilter
+            label="Team"
+            choices={teamChoices.map((choice) => [choice, choice] as const)}
+            value={team}
+            onChange={setTeam}
+          />
         ) : null}
         {/* biome-ignore lint/a11y/noLabelWithoutControl: the Checkbox inside is the control */}
         <label className="inline-flex h-8 cursor-pointer items-center gap-2 px-1">

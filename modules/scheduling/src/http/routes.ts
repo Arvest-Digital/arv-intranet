@@ -5,18 +5,23 @@ import {
   AllocationTermsChange,
   AllocationTermsRemovalQuery,
   BoardQuery,
+  ChangeTimeEntryBody,
   DayViewQuery,
   FreeListQuery,
   GestureStepsQuery,
   ImportUpload,
   LayoutPreviewQuery,
   LeaveBooking,
+  LogTimeBody,
+  LogTimeUntilNowBody,
   MyDayViewQuery,
   MyScheduleQuery,
   MyTimelineQuery,
+  RemoveTimeEntryQuery,
+  TimeEntryIdPath,
   TimelineQuery,
 } from '@arv/contracts/scheduling';
-import { EmployeeId, ProjectId } from '@arv/kernel';
+import { EmployeeId, ProjectId, Today } from '@arv/kernel';
 import { type HttpEnv, runEffect, validate } from '@arv/platform/http';
 import { Effect, Option } from 'effect';
 import { Hono } from 'hono';
@@ -37,8 +42,20 @@ import { previewLayout } from '../application/layout-preview';
 import { bookLeave } from '../application/leave';
 import { getMyDayView, getMySchedule, getMyTimeline } from '../application/my-schedule';
 import { withRefs } from '../application/refs';
+import { listSplitParts } from '../application/split-parts';
+import {
+  changeTimeEntry,
+  listTimeEntries,
+  logTime,
+  logTimeUntilNow,
+  removeTimeEntry,
+  startTimer,
+  stopTimer,
+} from '../application/time-entries';
 import { getTimeline } from '../application/timeline';
 import { AllocationId, type IsoDate } from '../domain/allocation';
+import type { Instant } from '../domain/layout';
+import { TimeEntryId } from '../domain/time-entry';
 import {
   dayWindowOutOfRange,
   presentDayView,
@@ -62,10 +79,23 @@ import {
   presentMySchedule,
   presentRemovalResult,
   presentSaveResult,
+  presentSplitParts,
+  presentTimeLog,
   projectsOfWrites,
+  removalScopeFrom,
 } from './presenter';
 
 /** A query-string number as AC-05 reads it: blank or not a number is `NaN`, which fails the range. */
+/**
+ * A view's answer with the moment it was read on the company calendar (planner-tracker D-08): the
+ * «now» line starts there, and the client moves it on by its own clock.
+ */
+const withNow = <A extends object>(dto: A) =>
+  Effect.map(
+    Effect.flatMap(Today, (today) => today.now),
+    (now) => ({ ...dto, now }),
+  );
+
 const queryNumber = (raw: string) => (raw.trim() === '' ? Number.NaN : Number(raw));
 
 /** The names an allocation answer shows beside its ids. */
@@ -184,6 +214,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
           })),
         ),
         Effect.map(presentDayView),
+        Effect.flatMap(withNow),
         Effect.catchTag('DayWindowOutOfRange', (error) => Effect.fail(dayWindowOutOfRange(error))),
         mapSchedulingErrors,
       ),
@@ -200,6 +231,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
           })),
         ),
         Effect.map(presentMyDayView),
+        Effect.flatMap(withNow),
         Effect.catchTag('DayWindowOutOfRange', (error) => Effect.fail(dayWindowOutOfRange(error))),
         mapSchedulingErrors,
       ),
@@ -218,6 +250,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
           })),
         ),
         Effect.map(presentTimeline),
+        Effect.flatMap(withNow),
         Effect.catchTag('DayWindowOutOfRange', (error) => Effect.fail(dayWindowOutOfRange(error))),
         mapSchedulingErrors,
       ),
@@ -231,6 +264,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
           withRefs((mine) => ({ teamIds: [mine.row.teamId], userIds: changersOf(mine.row) })),
         ),
         Effect.map(presentMyTimeline),
+        Effect.flatMap(withNow),
         Effect.catchTag('DayWindowOutOfRange', (error) => Effect.fail(dayWindowOutOfRange(error))),
         mapSchedulingErrors,
       ),
@@ -243,7 +277,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
     validate('param', AllocationIdPath),
     validate('query', GestureStepsQuery),
     (c) => {
-      const { kind, scale, from, weeks } = c.req.valid('query');
+      const { kind, scale, from, weeks, date } = c.req.valid('query');
       return runEffect(
         c,
         getGestureOutcomes(AllocationId.make(c.req.valid('param').allocationId), {
@@ -251,6 +285,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
           scale,
           ...(from === undefined ? {} : { from: from as IsoDate }),
           ...(weeks === undefined ? {} : { weeks }),
+          ...(date === undefined ? {} : { date: date as IsoDate }),
         }).pipe(
           Effect.flatMap(
             withRefs((table) => ({
@@ -275,6 +310,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
         startsOn: query.startsOn as IsoDate,
         startsAtMinute: query.startsAtMinute,
         estimateMinutes: query.estimateMinutes,
+        ...(query.byClock === undefined ? {} : { byClock: query.byClock }),
         ...('allocationId' in query
           ? { allocationId: AllocationId.make(query.allocationId) }
           : {
@@ -288,6 +324,19 @@ export const schedulingRoutes = new Hono<HttpEnv>()
       ),
     );
   })
+  // The parts «Remove» offers to remove together (schedule-effort-allocations D-21, AC-24).
+  .get(
+    '/scheduling/allocations/:allocationId/split-parts',
+    validate('param', AllocationIdPath),
+    (c) =>
+      runEffect(
+        c,
+        listSplitParts(AllocationId.make(c.req.valid('param').allocationId)).pipe(
+          Effect.map(presentSplitParts),
+          mapSchedulingErrors,
+        ),
+      ),
+  )
   .get('/scheduling/allocations/:allocationId', validate('param', AllocationIdPath), (c) =>
     runEffect(
       c,
@@ -309,6 +358,7 @@ export const schedulingRoutes = new Hono<HttpEnv>()
         startsAtMinute: body.startsAtMinute,
         estimateMinutes: body.estimateMinutes,
         title: body.title ?? null,
+        ...(body.byClock === undefined ? {} : { byClock: body.byClock }),
         ...(body.confirmPast === undefined ? {} : { confirmPast: body.confirmPast }),
       }).pipe(
         Effect.flatMap(presentSaved),
@@ -323,13 +373,14 @@ export const schedulingRoutes = new Hono<HttpEnv>()
     validate('param', AllocationIdPath),
     validate('json', AllocationTermsChange),
     (c) => {
-      const { startsOn, endsOn, ...rest } = c.req.valid('json');
+      const { startsOn, endsOn, detachDay, ...rest } = c.req.valid('json');
       return runEffect(
         c,
         changeAllocation(AllocationId.make(c.req.valid('param').allocationId), {
           ...rest,
           ...(startsOn === undefined ? {} : { startsOn: startsOn as IsoDate }),
           ...(endsOn === undefined ? {} : { endsOn: endsOn as IsoDate }),
+          ...(detachDay === undefined ? {} : { detachDay: detachDay as IsoDate }),
         }).pipe(
           Effect.flatMap(presentSaved),
           Effect.catchTags(describeSaveFailures),
@@ -343,13 +394,14 @@ export const schedulingRoutes = new Hono<HttpEnv>()
     validate('param', AllocationIdPath),
     validate('query', AllocationTermsRemovalQuery),
     (c) => {
-      const { version, confirmPast } = c.req.valid('query');
+      const query = c.req.valid('query');
       return runEffect(
         c,
         removeAllocation(
           AllocationId.make(c.req.valid('param').allocationId),
-          version,
-          confirmPast,
+          query.version,
+          query.confirmPast,
+          removalScopeFrom(query),
         ).pipe(
           Effect.flatMap(
             withRefs((removed) => ({ projectIds: projectsOfWrites(removed.shifted) })),
@@ -428,7 +480,103 @@ export const schedulingRoutes = new Hono<HttpEnv>()
       ),
       201,
     );
-  });
+  })
+  // Logged time, the fact (planner-tracker D-09, stage 5): each answers the allocation's time log.
+  .get(
+    '/scheduling/allocations/:allocationId/time-entries',
+    validate('param', AllocationIdPath),
+    (c) =>
+      runEffect(
+        c,
+        listTimeEntries(AllocationId.make(c.req.valid('param').allocationId)).pipe(
+          Effect.map(presentTimeLog),
+          mapSchedulingErrors,
+        ),
+      ),
+  )
+  .post(
+    '/scheduling/allocations/:allocationId/time-entries',
+    validate('param', AllocationIdPath),
+    validate('json', LogTimeBody),
+    (c) => {
+      const { startsAt, endsAt } = c.req.valid('json');
+      return runEffect(
+        c,
+        logTime(AllocationId.make(c.req.valid('param').allocationId), {
+          start: startsAt as Instant,
+          end: endsAt as Instant,
+        }).pipe(Effect.map(presentTimeLog), mapSchedulingErrors),
+        201,
+      );
+    },
+  )
+  .post(
+    '/scheduling/allocations/:allocationId/time-entries/until-now',
+    validate('param', AllocationIdPath),
+    validate('json', LogTimeUntilNowBody),
+    (c) =>
+      runEffect(
+        c,
+        logTimeUntilNow(
+          AllocationId.make(c.req.valid('param').allocationId),
+          c.req.valid('json').minutes,
+        ).pipe(Effect.map(presentTimeLog), mapSchedulingErrors),
+        201,
+      ),
+  )
+  .post(
+    '/scheduling/allocations/:allocationId/timer/start',
+    validate('param', AllocationIdPath),
+    (c) =>
+      runEffect(
+        c,
+        startTimer(AllocationId.make(c.req.valid('param').allocationId)).pipe(
+          Effect.map(presentTimeLog),
+          mapSchedulingErrors,
+        ),
+      ),
+  )
+  .post(
+    '/scheduling/allocations/:allocationId/timer/stop',
+    validate('param', AllocationIdPath),
+    (c) =>
+      runEffect(
+        c,
+        stopTimer(AllocationId.make(c.req.valid('param').allocationId)).pipe(
+          Effect.map(presentTimeLog),
+          mapSchedulingErrors,
+        ),
+      ),
+  )
+  .patch(
+    '/scheduling/time-entries/:timeEntryId',
+    validate('param', TimeEntryIdPath),
+    validate('json', ChangeTimeEntryBody),
+    (c) => {
+      const { version, startsAt, endsAt } = c.req.valid('json');
+      return runEffect(
+        c,
+        changeTimeEntry(TimeEntryId.make(c.req.valid('param').timeEntryId), {
+          version,
+          start: startsAt as Instant,
+          end: endsAt as Instant | null,
+        }).pipe(Effect.map(presentTimeLog), mapSchedulingErrors),
+      );
+    },
+  )
+  .delete(
+    '/scheduling/time-entries/:timeEntryId',
+    validate('param', TimeEntryIdPath),
+    validate('query', RemoveTimeEntryQuery),
+    (c) =>
+      runEffect(
+        c,
+        removeTimeEntry(
+          TimeEntryId.make(c.req.valid('param').timeEntryId),
+          c.req.valid('query').version,
+        ).pipe(Effect.map(presentTimeLog), mapSchedulingErrors),
+      ),
+  );
 
 /** Route types for the scheduling client in apps/web (`hc<SchedulingRoutes>`). */
 export type SchedulingRoutes = typeof schedulingRoutes;

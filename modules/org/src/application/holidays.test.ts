@@ -133,7 +133,10 @@ describe('public holidays (AC-27, AC-28)', () => {
 
   describe('listing (US-09, api-sync-report D-5)', () => {
     /** Today is 16 November 2026 in the company zone. */
-    const today = Layer.succeed(Today, { date: Effect.succeed('2026-11-16') });
+    const today = Layer.succeed(Today, {
+      date: Effect.succeed('2026-11-16'),
+      now: Effect.succeed({ date: '2026-11-16', minute: 12 * 60 }),
+    });
     const list = (fakes: OrgFakes, actor: Actor, query = {}) =>
       run(fakes, actor, listPublicHolidays(query).pipe(Effect.provide(today)));
 

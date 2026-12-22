@@ -4,6 +4,7 @@ import type {
   AllocationSpan,
   AllocationTermsRule,
   BoardAllocation,
+  TimeLog,
 } from '@arv/contracts/scheduling';
 import { addDays, dayMonth, isIsoDate, weekdayIndex, weekdayShort } from './board';
 
@@ -102,11 +103,17 @@ export type AllocationValues = {
 export type LayoutPreviewResult =
   | {
       readonly ok: true;
+      /** Where the save would start it: later than asked when the start lies outside working time. */
+      readonly startsOn: string;
+      readonly startsAtMinute: number;
       readonly endsOn: string;
       readonly endsAtMinute: number;
       readonly shifted: ReadonlyArray<MoveValues>;
       readonly touchesPast: boolean;
+      /** The save would lay it out by the clock: for a create without a mode, as its estimate chose (planner-tracker D-06). */
+      readonly byClock: boolean;
     }
+  /** Nothing to show. */
   | { readonly ok: false };
 
 /** The form's preview read: the allocation route with `preview=layout` and the form's terms. */
@@ -116,6 +123,11 @@ export const layoutPreviewHref = (
     readonly startsOn: string;
     readonly startsAtMinute: number;
     readonly estimateMinutes: number;
+    /**
+     * Overtime D-01: laid out by the clock; left out, a create previews by its estimate
+     * (planner-tracker D-06) and a change keeps its mode.
+     */
+    readonly byClock?: boolean;
   } & (
     | { readonly employeeId: string; readonly projectId: string }
     | { readonly allocationId: string }
@@ -123,8 +135,40 @@ export const layoutPreviewHref = (
 ) =>
   `${base}?${new URLSearchParams({
     preview: 'layout',
-    ...Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)])),
+    ...Object.fromEntries(
+      Object.entries(query)
+        .filter(([, v]) => v !== undefined)
+        .map(([k, v]) => [k, String(v)]),
+    ),
   })}`;
+
+/** One part of a split as the Remove dialog lists it (schedule-effort-allocations D-21). */
+export type SplitPartValues = {
+  readonly allocationId: string;
+  /** The version listed: «All N parts» sends it back, to be refused if it moved on (ruling 2026-12-09). */
+  readonly version: number;
+  readonly span: SpanValues;
+  readonly estimateMinutes: number;
+};
+
+/**
+ * The Remove dialog's read (D-21, AC-24): every part of the allocation's split, itself included,
+ * in time order, or nothing to offer (`ok: false`): the dialog then removes the one allocation.
+ */
+export type SplitPartsResult =
+  | { readonly ok: true; readonly parts: ReadonlyArray<SplitPartValues> }
+  | { readonly ok: false };
+
+/**
+ * The parts «All N parts» removes, as the removal's `parts` carries them (`removeAllocation`,
+ * ruling 2026-12-09): `{allocationId}:{version}`, comma-separated.
+ */
+export const listedPartsParam = (parts: ReadonlyArray<SplitPartValues>) =>
+  parts.map((part) => `${part.allocationId}:${part.version}`).join(',');
+
+/** The Remove dialog's read: the allocation route with `parts=split`. */
+export const splitPartsHref = (base: string, allocationId: string) =>
+  `${base}?${new URLSearchParams({ parts: 'split', allocationId })}`;
 
 export type AllocationActionResult =
   | {
@@ -167,14 +211,24 @@ export type AllocationActionResult =
       readonly changedAt: string;
       readonly current: AllocationValues;
     }
+  /** A logged time write (planner-tracker D-09): the allocation's time log after it. */
+  | { readonly ok: true; readonly intent: 'time'; readonly log: TimeLog }
   /** The project is closed (AC-11), the permission is missing (AC-12), it is gone, … */
   | { readonly ok: false; readonly kind: 'error'; readonly error: string };
+
+/** What the allocation route answers the time dialog's read (planner-tracker D-09). */
+export type TimeLogResult =
+  | { readonly ok: true; readonly log: TimeLog }
+  | { readonly ok: false; readonly text: string };
 
 /** The longest title (AC-16). */
 export const TITLE_MAX = 200;
 
 export const ALLOCATION_MESSAGE = {
   employee: 'Choose a person',
+  /** «All N parts»: the split changed since the dialog listed it (D-21, ruling 2026-12-09). */
+  partsChanged:
+    'The parts changed meanwhile. These are the parts now; check them and remove again.',
   project: 'Choose an open project',
   leaveType: 'Choose a leave type',
   date: 'Enter a date as YYYY-MM-DD',
@@ -194,6 +248,8 @@ export const ALLOCATION_MESSAGE = {
     title_too_long: `Keep the title to ${TITLE_MAX} characters`,
     work_on_leave_project: 'Leave is booked with «Book leave».',
     end_date_on_work: 'Work has no end date — its end follows from the estimate.',
+    detach_day_not_in_booking:
+      'That day is not part of this booking any more. Reload to see where it is.',
   } satisfies Partial<Record<AllocationTermsRule, string>>,
   /** The start of work outside the employment period, naming the last bookable date (AC-13). */
   startOutsideEmployment: (last: string | null) =>
@@ -279,6 +335,7 @@ const TERMS_RULE_FIELD: Record<AllocationTermsRule, AllocationField> = {
   title_too_long: 'title',
   work_on_leave_project: 'projectId',
   end_date_on_work: 'startsOn',
+  detach_day_not_in_booking: 'startsOn',
 };
 
 /** Every broken start + estimate rule under its field, naming the last bookable date (AC-13). */
@@ -311,6 +368,12 @@ export type WorkInput = {
   readonly estimate: string;
   /** Optional; blank = none. */
   readonly title: string;
+  /**
+   * Laid out by the clock from the start (overtime D-01): sent only by «Switch to…» at a now
+   * outside the working window (planner-tracker D-10). Left out or null: a change keeps its mode,
+   * a create is ordinary.
+   */
+  readonly byClock?: boolean | null;
 };
 
 /** The work form checked as the api will check it; the body values when it passes. */
@@ -320,6 +383,8 @@ export type WorkTerms = {
   readonly estimateMinutes: number;
   /** Null when the title was left blank. */
   readonly title: string | null;
+  /** As typed; absent when the form did not say (a change then keeps the mode). */
+  readonly byClock?: boolean;
 };
 
 /** «20» → 1200 minutes; null when it is not a number of hours. */
@@ -361,6 +426,7 @@ export function workTerms(
       startsAtMinute,
       estimateMinutes: estimate,
       title: title === '' ? null : title,
+      ...(input.byClock === undefined || input.byClock === null ? {} : { byClock: input.byClock }),
     },
   };
 }
@@ -507,6 +573,16 @@ export const prefilledDates = (
 export type WorkEffort = SpanValues & {
   readonly estimateMinutes: number;
   readonly title: string | null;
+  /** Laid out by the clock (overtime D-01); absent = ordinary work. */
+  readonly byClock?: boolean;
+  /** Follows the allocation before it (planner-tracker D-05); absent = anchored. */
+  readonly follows?: true;
+  /** Clock minutes the queue pushed it past its anchor (planner-tracker D-04); absent = none. */
+  readonly pushedMinutes?: number;
+  /** Minutes of closed logged time (planner-tracker D-09); absent = none. */
+  readonly loggedMinutes?: number;
+  /** When its running timer started (planner-tracker D-09); absent = no timer runs. */
+  readonly timerStartedAt?: { readonly date: string; readonly minute: number };
 };
 
 type WithEffort = BoardAllocation & { readonly effort: WorkEffort };

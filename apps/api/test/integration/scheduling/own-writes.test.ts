@@ -162,6 +162,8 @@ const addMember = (projectId: string, employeeId: string, addedBy: string) =>
  * queue of full days is contiguous, so a removal pulls the next one back.
  */
 const terms = (s: Setup, overrides: Record<string, unknown> = {}) => ({
+  // Ordinary work, as a create without a mode is too (planner-tracker D-10).
+  byClock: false,
   employeeId: s.olena.id,
   projectId: s.atlas.id,
   startsOn: MON,
@@ -240,6 +242,7 @@ describe('an employee writes their own work (AC-01, AC-02, AC-05, AC-09)', () =>
       version: 2,
       lastChangedBy: { id: s.owner.id },
     });
+    // B, pushed to Tue 13:00, runs on into Wednesday as one allocation (planner-tracker D-01).
     expect(saved.shifted.map((m) => [m.allocationId, m.kind])).toEqual([[b.id, 'shifted']]);
     expect(await read(s, annsWork.id)).toMatchObject({ version: 1 });
 
@@ -254,8 +257,9 @@ describe('an employee writes their own work (AC-01, AC-02, AC-05, AC-09)', () =>
 
   it('removes it and pulls the chain back', async () => {
     const s = await setup();
-    const a = await created(s);
-    const b = await created(s, { startsOn: TUE });
+    // On one day: a manual pull never crosses a day (D-22).
+    const a = await created(s, { estimateMinutes: 4 * H });
+    const b = await created(s, { startsAtMinute: 13 * H, estimateMinutes: 4 * H });
     const removed = await send('DELETE', `/scheduling/allocations/${a.id}?version=1`, s.ownerToken);
     expect(removed.status, await removed.clone().text()).toBe(200);
     const result = await body(AllocationRemovalResult, removed);

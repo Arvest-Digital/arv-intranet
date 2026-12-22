@@ -20,6 +20,7 @@ import { sectionOf } from '~/shared/nav/section';
 import { SYSTEM_THEME_SCRIPT, themeClass } from '~/shared/theme/theme';
 import { getTheme } from '~/shared/theme/theme.server';
 import { useTheme, useThemeClass } from '~/shared/theme/use-theme';
+import { Toaster } from '~/shared/ui/toast';
 import { AppShell } from '~/shell/app-shell';
 import { getSidebar } from '~/shell/sidebar.server';
 import type { Route } from './+types/root';
@@ -69,6 +70,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         ) : (
           children
         )}
+        <Toaster />
         <ScrollRestoration />
         <Scripts />
       </body>

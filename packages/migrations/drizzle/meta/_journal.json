@@ -71,6 +71,41 @@
       "when": 1796412578242,
       "tag": "0009_projects_members",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796845038788,
+      "tag": "0010_scheduling_split_root",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796845039481,
+      "tag": "0011_scheduling_split_root_backfill",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796926775669,
+      "tag": "0012_scheduling_by_clock",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797068591215,
+      "tag": "0013_scheduling_anchor",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797166467889,
+      "tag": "0014_scheduling_time_entries",
+      "breakpoints": true
     }
   ]
 }

@@ -102,6 +102,7 @@ const setup = async () => {
   });
   const create = async (startsOn: string) => {
     const res = await send('POST', '/scheduling/allocations', s.planner, {
+      byClock: false,
       employeeId: s.ann,
       projectId: s.atlas,
       startsOn,
@@ -168,7 +169,7 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
     }
   });
 
-  it('week scale: working days, B pushed into the gap, C left after it (AC-09)', async () => {
+  it('week scale: working days; B, following A, takes its place; C, anchored after the gap, stays (AC-09)', async () => {
     const s = await setup();
     const table = await tableOf(s.a, s.planner, {
       kind: 'move',
@@ -193,14 +194,18 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
         kind: 'shifted',
         project: expect.objectContaining({ id: s.atlas, name: 'Atlas' }),
         before: { startsAt: { date: TUE, minute: 9 * H }, endsAt: { date: TUE, minute: 18 * H } },
-        after: { startsAt: { date: WED, minute: 9 * H }, endsAt: { date: WED, minute: 18 * H } },
+        // B was put at A's end, so it follows A and moves up to A's old place (planner-tracker
+        // D-05); A lands after it.
+        after: { startsAt: { date: MON, minute: 9 * H }, endsAt: { date: MON, minute: 18 * H } },
       }),
     ]);
-    // Wednesday: A in the gap, nothing else moves.
-    expect(at(table, 2).shifted).toEqual([]);
+    // Wednesday: A in the gap; B again takes A's place, C stays.
+    expect(at(table, 2).shifted.map((m) => [m.allocationId, m.after?.startsAt])).toEqual([
+      [s.b, { date: MON, minute: 9 * H }],
+    ]);
   });
 
-  it('day scale: working hours, a split of B and a push of C', async () => {
+  it('day scale: every clock hour; past the window A turns by the clock and keeps its 9 h there (planner-tracker D-12)', async () => {
     const s = await setup();
     const table = await tableOf(s.a, s.planner, {
       kind: 'move',
@@ -208,57 +213,81 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
       from: MON,
       weeks: 1,
     });
-    // Tue 10:00 (10 hours on): B is split; its rest takes the gap.
+    // Tue 10:00 leaves the window at 18:00: by the clock, Tue 10:00–19:00. B, following A, moves
+    // up to Monday (planner-tracker D-05).
     const tue10 = table.positions.find(
       (p) => p.startsAt.date === TUE && p.startsAt.minute === 10 * H,
     );
-    expect(tue10?.shifted.map((m) => [m.allocationId, m.kind])).toEqual([
-      [s.b, 'split'],
-      [null, 'created'],
+    expect(tue10).toMatchObject({
+      endsAt: { date: TUE, minute: 19 * H },
+      estimateMinutes: 9 * H,
+      byClock: true,
+    });
+    expect(tue10?.shifted.map((m) => [m.allocationId, m.kind, m.after?.startsAt])).toEqual([
+      [s.b, 'shifted', { date: MON, minute: 9 * H }],
     ]);
-    // Wed 10:00 runs into C: C is pushed an hour.
+    // Wed 10:00 ends Wed 19:00 and no longer reaches C on Thursday; B again takes A's place.
     const wed10 = table.positions.find(
       (p) => p.startsAt.date === WED && p.startsAt.minute === 10 * H,
     );
-    expect(wed10?.shifted).toEqual([
-      expect.objectContaining({
-        allocationId: s.c,
-        kind: 'shifted',
-        after: {
-          startsAt: { date: THU, minute: 10 * H },
-          endsAt: { date: addDays(THU, 1), minute: 10 * H },
-        },
-      }),
-    ]);
-    // Resize by the hour: one hour shorter pulls B back to Mon 17:00.
+    expect(wed10?.shifted.map((m) => m.allocationId)).toEqual([s.b]);
+    // A 09:00 start keeps it inside the window, ordinary.
+    const wed9 = table.positions.find(
+      (p) => p.startsAt.date === WED && p.startsAt.minute === 9 * H,
+    );
+    expect(wed9?.byClock).toBeUndefined();
+    // Resize by the hour: one hour shorter pulls B, following A, across the night to Mon 17:00
+    // (planner-tracker D-05); one hour longer runs past the window by the clock, and B stays.
     const end = await tableOf(s.a, s.planner, { kind: 'end', scale: 'day', from: MON, weeks: 1 });
     const shorter = at(end, -1);
     expect(shorter).toMatchObject({
       estimateMinutes: 8 * H,
       endsAt: { date: MON, minute: 17 * H },
     });
-    expect(shorter.shifted.map((m) => [m.allocationId, m.after?.startsAt])).toEqual([
-      [s.b, { date: MON, minute: 17 * H }],
+    expect(shorter.byClock).toBeUndefined();
+    expect(shorter.shifted.map((m) => [m.allocationId, m.kind, m.after])).toEqual([
+      [
+        s.b,
+        'shifted',
+        { startsAt: { date: MON, minute: 17 * H }, endsAt: { date: TUE, minute: 17 * H } },
+      ],
     ]);
+    expect(at(end, 1)).toMatchObject({
+      estimateMinutes: 10 * H,
+      endsAt: { date: MON, minute: 19 * H },
+      byClock: true,
+      shifted: [],
+    });
   });
 
-  it('quarter scale: 15-minute steps on the one day', async () => {
+  it('quarter scale: 15-minute steps on the one day, by the clock off the 09:00–18:00 block', async () => {
     const s = await setup();
     const table = await tableOf(s.b, s.planner, { kind: 'move', scale: 'quarter', from: TUE });
     expect(table).toMatchObject({ scale: 'quarter', from: TUE, to: TUE });
     const starts = table.positions.map((p) => p.startsAt);
     expect(starts.every((s) => s.minute % 15 === 0)).toBe(true);
-    expect(at(table, 1).startsAt).toEqual({ date: TUE, minute: 9 * H + 15 });
-    expect(at(table, -1).startsAt).toEqual({ date: MON, minute: 18 * H - 15 });
+    // B fills the window: any other start leaves it, so every step is by the clock (D-12).
+    expect(at(table, 1)).toMatchObject({
+      startsAt: { date: TUE, minute: 9 * H + 15 },
+      endsAt: { date: TUE, minute: 18 * H + 15 },
+      byClock: true,
+    });
+    expect(at(table, -1)).toMatchObject({
+      startsAt: { date: TUE, minute: 9 * H - 15 },
+      byClock: true,
+    });
+    expect(table.positions.every((p) => p.byClock === true)).toBe(true);
     const end = await tableOf(s.b, s.planner, { kind: 'end', scale: 'quarter', from: TUE });
-    // B ends at the day's end: on a one-day window its edge only goes back, a quarter at a time.
+    // B's end steps a quarter at a time over the whole day, up to 24:00.
     expect(end.positions.map((p) => p.estimateMinutes)).toEqual(
-      Array.from({ length: 35 }, (_, i) => (i + 1) * 15),
+      Array.from({ length: 60 }, (_, i) => (i + 1) * 15).filter((m) => m !== 9 * H),
     );
     expect(at(end, -1)).toMatchObject({
       estimateMinutes: 9 * H - 15,
       endsAt: { date: TUE, minute: 18 * H - 15 },
     });
+    expect(at(end, -1).byClock).toBeUndefined();
+    expect(at(end, 1)).toMatchObject({ endsAt: { date: TUE, minute: 18 * H + 15 }, byClock: true });
   });
 
   it('sets touchesPast on steps before today (D-09, AC-06)', async () => {
@@ -300,7 +329,9 @@ describe('GET /scheduling/allocations/{id}/gesture-outcomes', () => {
         // The request, its reads and the table; T10's budget for the table alone is 150 ms
         // (checked on the domain function), this leaves room for the reads under load.
         expect(ms, `${kind}/${scale}`).toBeLessThan(1000);
-        expect(table.positions.length).toBeLessThanOrEqual(200);
+        // An hour step lists every hour of every open day, for a move and a resize alike
+        // (planner-tracker D-07, D-12).
+        expect(table.positions.length).toBeLessThanOrEqual(scale === 'day' ? 700 : 200);
       }
     }
     console.info('gesture table positions', sizes, 'request ms', timings);

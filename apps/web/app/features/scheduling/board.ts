@@ -19,7 +19,7 @@ export const SEE_LEAVE_REASONS = 'scheduling:see-leave-reasons';
 /** Sees employment ends and needing-attention marks (AC-22). */
 export const MANAGE_EMPLOYEE_RECORDS = 'org:manage-employee-records';
 
-/** The window size, 1 to 12 weeks (OpenAPI `WindowWeeks`); the board opens on 12. */
+/** The window size, 1 to 12 weeks (OpenAPI `WindowWeeks`); the weekly view opens on 12. */
 export const MAX_WEEKS = 12;
 /** The zoom presets: they only set `weeks` (PRD §8 may add «Days» later). */
 export const ZOOMS: ReadonlyArray<readonly [number, string]> = [
@@ -34,12 +34,16 @@ export const WEEKS_AHEAD = 52;
 export type BoardView = 'people' | 'project';
 
 /**
- * The board's zoom (schedule-daily-view ADR-0001): week columns, or day columns over 1 to 4 weeks
- * (`zoom=day`). Both read the same `from`, `weeks`, `team`, `project` and `view`.
+ * The board's zoom (schedule-daily-view ADR-0001): day columns over 1 to 4 weeks, which the board
+ * opens on, or week columns (`zoom=week`). Both read the same `from`, `weeks`, `team`, `project`
+ * and `view`.
  */
 export type BoardZoom = 'week' | 'day';
-/** The day view's window: 2 weeks by default, 1 to 4 (schedule-daily-view AC-02). */
-export const DAY_WEEKS = 2;
+/**
+ * The day view's window: 1 week by default, 1 to 4 (schedule-daily-view AC-02, amended by the
+ * owner's ruling of 2026-12-09, finding S-1).
+ */
+export const DAY_WEEKS = 1;
 export const DAY_ZOOMS: ReadonlyArray<readonly [number, string]> = [
   [1, '1 week'],
   [2, '2 weeks'],
@@ -97,29 +101,44 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isIsoDate = (value: string) =>
   ISO_DATE.test(value) && toIso(Date.parse(`${value}T00:00:00Z`)) === value;
 
+/** `weeks` as a whole number, or null when the URL has none or not a whole number. */
+const wholeWeeks = (search: URLSearchParams): number | null => {
+  const raw = search.get('weeks')?.trim() ?? '';
+  const weeks = raw === '' ? Number.NaN : Number(raw);
+  return Number.isInteger(weeks) ? weeks : null;
+};
+
+/**
+ * A window of week columns from the URL (`from`, `weeks`), as the weekly board and My Schedule's
+ * weeks read it: a malformed date means the current week, a weeks count outside 1–12 means 12.
+ */
+export function parseWeekWindow(search: URLSearchParams): {
+  readonly from: string | null;
+  readonly weeks: number;
+} {
+  const from = search.get('from') ?? '';
+  const weeks = wholeWeeks(search);
+  return {
+    from: isIsoDate(from) ? mondayOf(from) : null,
+    weeks: weeks !== null && weeks >= 1 && weeks <= MAX_WEEKS ? weeks : MAX_WEEKS,
+  };
+}
+
 /**
  * Reads the board's search params. A value that can't be right (a malformed date, a weeks count
  * outside 1–12, a filter that is not an id) is dropped, so the board falls back to its default.
+ * The board opens on days (S-1): only `zoom=week` gives week columns.
  * On the day zoom any whole number of weeks is kept: one outside 1–4 is a link the api refuses
  * with the allowed range (schedule-daily-view AC-03), not one to quietly correct.
  */
 export function parseBoardParams(search: URLSearchParams): BoardParams {
-  const from = search.get('from') ?? '';
-  const rawWeeks = search.get('weeks')?.trim() ?? '';
-  const weeks = rawWeeks === '' ? Number.NaN : Number(rawWeeks);
   const team = search.get('team') ?? '';
   const project = search.get('project') ?? '';
-  const zoom: BoardZoom = search.get('zoom') === 'day' ? 'day' : 'week';
+  const zoom: BoardZoom = search.get('zoom') === 'week' ? 'week' : 'day';
+  const week = parseWeekWindow(search);
   return {
-    from: isIsoDate(from) ? mondayOf(from) : null,
-    weeks:
-      zoom === 'day'
-        ? Number.isInteger(weeks)
-          ? weeks
-          : DAY_WEEKS
-        : Number.isInteger(weeks) && weeks >= 1 && weeks <= MAX_WEEKS
-          ? weeks
-          : MAX_WEEKS,
+    from: week.from,
+    weeks: zoom === 'day' ? (wholeWeeks(search) ?? DAY_WEEKS) : week.weeks,
     team: UUID.test(team) ? team : null,
     project: UUID.test(project) ? project : null,
     view: search.get('view') === 'project' ? 'project' : 'people',
@@ -133,11 +152,14 @@ export function parseBoardParams(search: URLSearchParams): BoardParams {
   };
 }
 
-/** The board's URL for `params` with `patch` applied; defaults stay out of the URL. */
+/**
+ * The board's URL for `params` with `patch` applied; defaults stay out of the URL, so the day view
+ * (the default zoom) has none and the weekly view carries `zoom=week`.
+ */
 export function boardHref(params: BoardParams, patch: Partial<BoardParams> = {}): string {
   const next = { ...params, ...patch };
   const search = new URLSearchParams();
-  if (next.zoom === 'day') search.set('zoom', 'day');
+  if (next.zoom === 'week') search.set('zoom', 'week');
   if (next.from) search.set('from', next.from);
   if (next.weeks !== defaultWeeks(next.zoom)) search.set('weeks', String(next.weeks));
   if (next.team) search.set('team', next.team);
@@ -170,6 +192,23 @@ const toTime = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
 const toIso = (time: number) => new Date(time).toISOString().slice(0, 10);
 
 export const addDays = (iso: string, days: number) => toIso(toTime(iso) + days * DAY);
+
+/**
+ * The calendar date of `now` in `timeZone` (an IANA name): the business «today» the api keeps in
+ * the company's zone, not the Worker's UTC one, so a page opened just after midnight shows the
+ * new day.
+ */
+export function todayIn(timeZone: string, now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
 
 /** The Monday of `iso`'s week (ISO weeks start on Monday). */
 export function mondayOf(iso: string): string {
@@ -301,7 +340,7 @@ export const STATE_LABEL: Record<StateKind, string> = {
   free: 'Free',
   'partly-booked': 'Partly booked',
   'fully-booked': 'Fully booked',
-  overbooked: 'Overbooked',
+  overbooked: 'Overtime',
   'non-working': 'Non-working',
   'incomplete-record': 'Incomplete record',
   'needs-attention': 'Needs attention',
@@ -320,9 +359,17 @@ export type CellView = {
   readonly away: string | null;
   /** Booked share of capacity, 0–100, for the thin bar. */
   readonly fill: number;
+  /** Booked share of capacity in whole percent, above 100 when over; null without capacity. */
+  readonly percent: number | null;
   /** The whole cell in words, for the accessible name and tooltip. */
   readonly description: string;
 };
+
+/** Booked over capacity in whole percent («75%», «200%»); null without capacity. */
+export const percentOf = (allocatedMinutes: number, capacityMinutes: number | null) =>
+  capacityMinutes && capacityMinutes > 0
+    ? Math.round((allocatedMinutes / capacityMinutes) * 100)
+    : null;
 
 /** A day's hours over, rounded up to the tenth so a sliver over never reads «+0h». */
 const hoursOverText = (minutes: number) => hours(Math.ceil(minutes / 6) * 6);
@@ -398,6 +445,7 @@ export function cellView(cell: BoardCell): CellView {
     note,
     away,
     fill,
+    percent: percentOf(cell.allocatedMinutes, cell.capacityMinutes),
     description: parts.filter(Boolean).join(' · '),
   };
 }
@@ -619,6 +667,23 @@ export function projectWeekTotals(
     );
     return minutes > 0 ? `${hours(minutes)}h` : '';
   });
+}
+
+/**
+ * A project group's booked minutes over the whole window shown (owner, 2026-12-19, after the
+ * first design): the sum of its weeks' hours. Null for leave, which is not work hours.
+ */
+export function projectWindowMinutes(
+  group: Pick<ProjectGroup<BoardPersonRow>, 'leave' | 'rows'>,
+  weeks: ReadonlyArray<string>,
+): number | null {
+  if (group.leave) return null;
+  return group.rows.reduce(
+    (sum, r) =>
+      sum +
+      r.bars.reduce((s, bar) => s + weeks.reduce((w, week) => w + weekMinutes(bar, week), 0), 0),
+    0,
+  );
 }
 
 // ---------- project rows on the weeks board (schedule-effort-allocations D-15, AC-14) ----------

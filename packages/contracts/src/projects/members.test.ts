@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiErrorBody } from '../shared';
 import { AddProjectMember, ProjectMember, ProjectMemberList, ProjectMemberPath } from './members';
 
-// Examples from docs/features/own-schedule-editing/contracts/openapi.yaml (components.examples).
+// Examples from docs/features/scheduling/contracts/openapi.yaml (components.examples).
 const member = {
   employeeId: '01933b8e-0000-7000-8000-000000000301',
   addedAt: '2026-12-04T09:00:00.000Z',

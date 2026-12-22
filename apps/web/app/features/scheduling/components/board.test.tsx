@@ -57,7 +57,7 @@ describe('board by people', () => {
       free: 'Free',
       'partly-booked': 'Partly booked',
       'fully-booked': 'Fully booked',
-      overbooked: 'Overbooked',
+      overbooked: 'Overtime',
       'non-working': 'Non-working',
       'incomplete-record': 'Incomplete record',
       'needs-attention': 'Needs attention',
@@ -92,7 +92,7 @@ describe('board by people', () => {
     const over = screen
       .getByRole('table', { name: 'Team schedule, one column per week' })
       .querySelector('[data-state="overbooked"]');
-    expect(over?.textContent).toContain('Overbooked');
+    expect(over?.textContent).toContain('Overtime');
     expect(over?.textContent).toContain('40/40');
     expect(over?.textContent).toContain('Wed +8h');
     expect(over?.textContent).not.toContain('+0h');
@@ -108,11 +108,12 @@ describe('board by people', () => {
     expect(screen.getByText('1 over')).toBeTruthy();
   });
 
-  it('always shows each person’s project rows and leave row, no expand toggle (D-15)', () => {
+  it('always shows each person’s project rows, no expand toggle (D-15), and a leave row only with leave (S-4)', () => {
     renderAt(<PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />);
     expect(screen.queryByRole('button', { name: /^Show allocations for/ })).toBeNull();
     expect(screen.getByRole('rowheader', { name: 'Taras Melnyk · Cobalt billing' })).toBeTruthy();
-    expect(screen.getByRole('rowheader', { name: 'Taras Melnyk · Leave' })).toBeTruthy();
+    expect(screen.getByRole('rowheader', { name: 'Andrii Shevchenko · Leave' })).toBeTruthy();
+    expect(screen.queryByRole('rowheader', { name: 'Taras Melnyk · Leave' })).toBeNull();
   });
 
   it('keeps only the load and state in the 1-week summary cell', () => {
@@ -132,9 +133,16 @@ describe('board by people', () => {
     expect(
       screen.queryByRole('list', { name: 'Allocations for Taras Melnyk this week' }),
     ).toBeNull();
-    expect(screen.getByText('Overbooked')).toBeTruthy();
+    expect(screen.getByText('Overtime')).toBeTruthy();
   });
 });
+
+/** A project or team group's header text without its hours total (checked on its own). */
+const groupName = (h: Element) => {
+  const copy = h.cloneNode(true) as Element;
+  for (const total of copy.querySelectorAll('[data-project-total]')) total.remove();
+  return copy.textContent;
+};
 
 describe('board by project (AC-02b; schedule-effort-allocations T19)', () => {
   const asViewer = (grid: React.ReactNode) => (
@@ -148,7 +156,7 @@ describe('board by project (AC-02b; schedule-effort-allocations T19)', () => {
     screen
       .getAllByRole('rowheader')
       .filter((h) => h.getAttribute('scope') === 'rowgroup')
-      .map((h) => h.textContent);
+      .map(groupName);
   const rowHeaders = () =>
     screen
       .getAllByRole('rowheader')
@@ -282,7 +290,7 @@ describe('board screens', () => {
   });
 
   it('keeps every control in the URL', () => {
-    const params = parseBoardParams(new URLSearchParams('weeks=4'));
+    const params = parseBoardParams(new URLSearchParams('zoom=week&weeks=4'));
     renderAt(
       <BoardToolbar
         params={params}
@@ -293,7 +301,7 @@ describe('board screens', () => {
         projects={[]}
         canSeeLeaveReasons={false}
       />,
-      '/schedule?weeks=4',
+      '/schedule?zoom=week&weeks=4',
     );
     const zoom = screen.getByRole('navigation', { name: 'Zoom: number of week columns' });
     expect(
@@ -301,18 +309,18 @@ describe('board screens', () => {
         .getAllByRole('link')
         .map((a) => [a.textContent, a.getAttribute('href')]),
     ).toEqual([
-      ['1 week', '/schedule?weeks=1'],
-      ['4 weeks', '/schedule?weeks=4'],
-      ['12 weeks', '/schedule'],
+      ['1 week', '/schedule?zoom=week&weeks=1'],
+      ['4 weeks', '/schedule?zoom=week&weeks=4'],
+      ['12 weeks', '/schedule?zoom=week'],
     ]);
     expect(within(zoom).getByRole('link', { name: '4 weeks' }).getAttribute('aria-current')).toBe(
       'true',
     );
     expect(screen.getByRole('link', { name: 'By project' }).getAttribute('href')).toBe(
-      '/schedule?weeks=4&view=project',
+      '/schedule?zoom=week&weeks=4&view=project',
     );
     expect(screen.getByRole('link', { name: 'Next week' }).getAttribute('href')).toBe(
-      `/schedule?from=${W48}&weeks=4`,
+      `/schedule?zoom=week&from=${W48}&weeks=4`,
     );
     // Already on the current week.
     expect(screen.getByRole('button', { name: 'Today' })).toHaveProperty('disabled', true);
@@ -354,7 +362,7 @@ describe('board editing (US-03)', () => {
     // AC-07: who changed it last; the week's overbooking from the cell.
     expect(within(details).getByText('Marko Ivanov · 10 Nov 2026, 09:00')).toBeTruthy();
     expect(
-      within(details).getByText('Taras is overbooked in W47 2026 (48/40): Wed +4h.'),
+      within(details).getByText('Taras has overtime in W47 2026 (48/40): Wed +4h.'),
     ).toBeTruthy();
     await user.click(within(details).getByRole('button', { name: 'Edit' }));
     expect(open).toHaveBeenCalledWith(
@@ -394,7 +402,7 @@ describe('board editing (US-03)', () => {
     );
     const details = await screen.findByRole('dialog', { name: 'Cobalt billing' });
     expect(
-      within(details).getByText('Taras is overbooked in W47 2026 (40/40): Wed +1h.'),
+      within(details).getByText('Taras has overtime in W47 2026 (40/40): Wed +1h.'),
     ).toBeTruthy();
     expect(within(details).queryByText(/0h over/)).toBeNull();
   });
@@ -495,7 +503,7 @@ describe('weeks board project rows (D-15, AC-14, AC-08, AC-21)', () => {
     ]);
     // The summary row keeps its states in text and icon (QS-7).
     const summary = screen.getByRole('cell', { name: /^Olena Kovalenko, W48 2026: / });
-    expect(summary.querySelector('[data-state="overbooked"]')?.textContent).toContain('Overbooked');
+    expect(summary.querySelector('[data-state="overbooked"]')?.textContent).toContain('Overtime');
     expect(summary.querySelector('svg')).toBeTruthy();
     // Each project's bars sit on that project's row only.
     const atlasRow = document.querySelector('[data-row="Olena Kovalenko · Atlas CRM"]');
@@ -731,6 +739,14 @@ describe.each([
     moveTo(bar, 9);
     await waitFor(() => expect(bar.dataset.shownTo).toBe('2026-11-25'));
     expect(barOf(WEEKS_COBALT).dataset.shownFrom).toBe('2026-11-26');
+    // On the grid (planner-tracker AC-09): Cobalt stays, dimmed, and its new place is outlined on
+    // its row — Thu 26 to Fri 27 Nov, days 10–11 of the window — with how far its start moves.
+    const outline = document.querySelector<HTMLElement>('[data-step-outline="moved"]');
+    expect(outline?.closest('[data-row]')?.getAttribute('data-row')).toMatch(/Cobalt billing/);
+    expect(outline?.textContent).toBe('+1d');
+    expect(outline?.style.left).toBe(`${(10 / 14) * 100}%`);
+    expect(outline?.style.width).toBe(`${(2 / 14) * 100}%`);
+    expect(barOf(WEEKS_COBALT).querySelector('.opacity-50')).not.toBeNull();
     release(bar, 9);
     await waitFor(() =>
       expect(report).toHaveBeenCalledWith(expect.objectContaining({ tone: 'done' })),
@@ -800,5 +816,139 @@ describe.each([
     await userEvent.click(within(confirm).getByRole('button', { name: 'Save change' }));
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]).toMatchObject({ startsOn: '2026-11-17', confirm: 'true' });
+  });
+});
+
+describe('the weeks board as the day timeline (owner, 2026-12-19)', () => {
+  it('folds every person from the People header and unfolds them again', async () => {
+    renderAt(<PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />);
+    const user = userEvent.setup();
+    const rows = () => document.querySelectorAll('[data-row]').length;
+    const open = rows();
+    expect(open).toBeGreaterThan(0);
+    const header = screen.getByRole('columnheader', { name: /^People/ });
+    await user.click(within(header).getByRole('button', { name: 'Collapse all' }));
+    expect(rows()).toBe(0);
+    await user.click(within(header).getByRole('button', { name: 'Expand all' }));
+    expect(rows()).toBe(open);
+  });
+
+  it('folds every project by project', async () => {
+    renderAt(<ProjectGrid board={weeksBoard()} currentMonday={W47} />);
+    const user = userEvent.setup();
+    const header = screen.getByRole('columnheader', { name: /^Projects/ });
+    await user.click(within(header).getByRole('button', { name: 'Collapse all' }));
+    expect(document.querySelectorAll('[data-row]')).toHaveLength(0);
+  });
+
+  it('draws a 36px face in a 48px lane', () => {
+    renderAt(<PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />);
+    const face = document.querySelector('[data-bar="work"]') as HTMLElement;
+    expect(face.className.split(' ')).toContain('h-9');
+    expect(face.closest('td')?.className.split(' ')).toContain('h-12');
+  });
+});
+
+describe('a team’s whole block folds it on the weeks board (owner, 2026-12-19)', () => {
+  it('folds a team from a click on its name', async () => {
+    renderAt(<PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />);
+    const user = userEvent.setup();
+    const header = screen
+      .getAllByRole('rowheader')
+      .find((h) => h.getAttribute('scope') === 'rowgroup') as HTMLElement;
+    const block = within(header).getByRole('button', { expanded: true });
+    const before = document.querySelectorAll('tbody[data-person]').length;
+    await user.click(within(block).getByText(/people|person/));
+    expect(block.getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelectorAll('tbody[data-person]').length).toBeLessThan(before);
+  });
+});
+
+describe('the weeks board reads at any width (owner, 2026-12-19)', () => {
+  it('gives every week plaque in a row one height and two lines, the days away on the second', () => {
+    renderAt(<PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />);
+    const cells = [...document.querySelectorAll<HTMLElement>('tbody[data-person] [data-state]')];
+    expect(cells.length).toBeGreaterThan(0);
+    for (const cell of cells) {
+      expect(cell.className.split(' ')).toContain('h-14');
+      // The figure, then at most one more line.
+      expect(cell.querySelectorAll(':scope > span.relative').length).toBeLessThanOrEqual(2);
+    }
+  });
+
+  it('lets a bar too narrow for words be a stripe: its name and marks give way, the title stays', () => {
+    renderAt(<PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />);
+    const face = document.querySelector('[data-bar="work"]') as HTMLElement;
+    expect(face.closest('.\\@container')).not.toBeNull();
+    expect(face.title).not.toBe('');
+    const name = [...face.querySelectorAll('span.truncate')][0] as HTMLElement;
+    expect(name.className).toContain('@max-[2.5rem]:hidden');
+  });
+});
+
+describe('the weeks board after the first design (owner, 2026-12-19)', () => {
+  it('shows each week’s seven days under it, today’s date highlighted, no «This week»', () => {
+    renderAt(
+      <PeopleGrid
+        board={boardByPerson(everyStateBoard())}
+        currentMonday={W47}
+        today="2026-11-18"
+      />,
+    );
+    const [first] = screen
+      .getAllByRole('columnheader')
+      .filter((h) => h.getAttribute('scope') === 'col');
+    const days = [...(first as HTMLElement).querySelectorAll('[data-day]')];
+    expect(days.map((d) => d.textContent)).toEqual([
+      'Mo16',
+      'Tu17',
+      'We18',
+      'Th19',
+      'Fr20',
+      'Sa21',
+      'Su22',
+    ]);
+    const today = document.querySelector('[aria-current="date"]') as HTMLElement;
+    expect(today.getAttribute('data-day')).toBe('2026-11-18');
+    expect(screen.queryByText('This week')).toBeNull();
+  });
+
+  it('keeps a week 252px wide at least at any window, so more weeks scroll', () => {
+    renderAt(<PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />);
+    const table = screen.getByRole('table');
+    const weeks = screen
+      .getAllByRole('columnheader')
+      .filter((h) => h.getAttribute('scope') === 'col');
+    expect(table.style.minWidth).toBe(`calc(var(--namew) + ${weeks.length * 252}px)`);
+  });
+});
+
+describe('a free week on the weeks board (owner, 2026-12-19)', () => {
+  it('is a quiet plaque like a booked week’s: «0%» over its hours, no fill bar', () => {
+    renderAt(<PeopleGrid board={boardByPerson(everyStateBoard())} currentMonday={W47} />);
+    const free = document.querySelector('tbody[data-person] [data-state="free"]') as HTMLElement;
+    expect(free.querySelector('[data-plaque]')?.className).toContain('bg-muted/50');
+    expect(free.textContent).toMatch(/0%0\/\d+/);
+  });
+});
+
+describe('a project’s hours over the weeks shown (owner, 2026-12-19, after the first design)', () => {
+  it('sums its weeks into the project block, none for leave', () => {
+    renderAt(<ProjectGrid board={weeksBoard()} currentMonday={W47} />);
+    const groups = [...document.querySelectorAll<HTMLElement>('tbody')].filter((b) =>
+      b.querySelector('th[scope="rowgroup"]'),
+    );
+    expect(groups.length).toBeGreaterThan(0);
+    for (const group of groups) {
+      const head = group.querySelector('tr') as HTMLElement;
+      const total = head.querySelector('[data-project-total]');
+      const weekly = [...head.querySelectorAll('td')]
+        .map((c) => c.textContent ?? '')
+        .filter((t) => /h$/.test(t) && !/away/.test(t))
+        .reduce((sum, t) => sum + Number(t.replace('h', '')), 0);
+      if (/away/.test(head.textContent ?? '') || head.textContent?.includes('Leave')) continue;
+      expect(total?.textContent).toBe(`${weekly}h`);
+      expect(total?.getAttribute('title')).toBe('Booked hours in view');
+    }
   });
 });

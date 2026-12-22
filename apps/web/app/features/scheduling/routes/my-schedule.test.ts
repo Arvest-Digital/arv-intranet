@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { createRoutesStub } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
 import { fakeApi, json } from '../../../test/fake-api';
+import { todayIn } from '../board';
 import {
   dayViewFixture,
   myDayViewAnswer,
@@ -88,6 +89,18 @@ describe('my schedule loader', () => {
     expect(Object.fromEntries(call.searchParams)).toEqual({ from: '2026-11-16', weeks: '4' });
   });
 
+  it('keeps opening on 12 weeks without a zoom, unlike the board (schedule-daily-view T35, S-1)', async () => {
+    const { fake, result } = load(() => json(myScheduleAnswer(mySchedule())));
+    expect(body(await result)).toMatchObject({ kind: 'schedule', weeks: 12 });
+    const call = new URL(fake.requests[0]?.url ?? '');
+    expect(call.pathname).toBe('/scheduling/my-schedule');
+    expect(Object.fromEntries(call.searchParams)).toEqual({ weeks: '12' });
+    // A weeks count outside 1–12 still falls back to 12.
+    const wide = load(() => json(myScheduleAnswer(mySchedule())), '?weeks=13');
+    await wide.result;
+    expect(new URL(wide.fake.requests[0]?.url ?? '').searchParams.get('weeks')).toBe('12');
+  });
+
   it('tells a login with no employee record it is not set up (AC-18)', async () => {
     const { result } = load(notAResource);
     expect(body(await result)).toEqual({ kind: 'not-set-up' });
@@ -112,38 +125,22 @@ describe('my schedule loader, day zoom (schedule-daily-view AC-12)', () => {
     expect(fake.requests).toHaveLength(1);
   });
 
-  it('opens on two weeks by default on a desktop', async () => {
-    const { fake, result } = load(dayViewAnswer, '?zoom=day', { 'user-agent': DESKTOP_UA });
-    expect(body(await result)).toMatchObject({ kind: 'days', weeks: 2, params: { weeks: null } });
-    expect(dayCall(fake).query).toEqual({ weeks: '2' });
+  it('opens on one week by default, on a desktop and on a phone alike (AC-12 as amended)', async () => {
+    for (const headers of [
+      { 'user-agent': DESKTOP_UA },
+      { 'user-agent': IPHONE_UA },
+      { 'sec-ch-ua-mobile': '?1', 'user-agent': DESKTOP_UA },
+    ] as Record<string, string>[]) {
+      const { fake, result } = load(dayViewAnswer, '?zoom=day', headers);
+      expect(body(await result)).toMatchObject({ kind: 'days', weeks: 1, params: { weeks: null } });
+      expect(dayCall(fake).query).toEqual({ weeks: '1' });
+    }
   });
 
-  it('opens on one week by default on a phone (390 px), told by the user agent', async () => {
-    const { fake, result } = load(dayViewAnswer, '?zoom=day', { 'user-agent': IPHONE_UA });
-    expect(body(await result)).toMatchObject({ kind: 'days', weeks: 1, params: { weeks: null } });
-    expect(dayCall(fake).query).toEqual({ weeks: '1' });
-  });
-
-  it('trusts the Sec-CH-UA-Mobile client hint over the user agent', async () => {
-    const phone = load(dayViewAnswer, '?zoom=day', {
-      'sec-ch-ua-mobile': '?1',
-      'user-agent': DESKTOP_UA,
-    });
-    await phone.result;
-    expect(dayCall(phone.fake).query.weeks).toBe('1');
-
-    const desktop = load(dayViewAnswer, '?zoom=day', {
-      'sec-ch-ua-mobile': '?0',
-      'user-agent': IPHONE_UA,
-    });
-    await desktop.result;
-    expect(dayCall(desktop.fake).query.weeks).toBe('2');
-  });
-
-  it('keeps a weeks count from the URL on a phone (1 to 4 weeks)', async () => {
+  it('keeps a weeks count from the URL (1 to 4 weeks)', async () => {
     for (const weeks of [1, 2, 3, 4]) {
       const { fake, result } = load(dayViewAnswer, `?zoom=day&weeks=${weeks}`, {
-        'user-agent': IPHONE_UA,
+        'user-agent': DESKTOP_UA,
       });
       expect(body(await result)).toMatchObject({ kind: 'days', weeks, params: { weeks } });
       expect(dayCall(fake).query.weeks).toBe(String(weeks));
@@ -155,7 +152,7 @@ describe('my schedule loader, day zoom (schedule-daily-view AC-12)', () => {
       'user-agent': DESKTOP_UA,
     });
     await result;
-    expect(dayCall(fake).query).toEqual({ weeks: '2' });
+    expect(dayCall(fake).query).toEqual({ weeks: '1' });
   });
 
   it('passes a window longer than four weeks to the api and shows its refusal', async () => {
@@ -213,7 +210,7 @@ describe('my schedule loader, own timeline (schedule-daily-view AC-30, flow 10)'
   });
 
   it('opens on today without a date, or with one that cannot be right', async () => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayIn('Europe/Kyiv');
     for (const query of ['?zoom=timeline', '?zoom=timeline&date=2026-02-30']) {
       const { fake, result } = load(timelineAnswer, query);
       await result;
@@ -280,13 +277,13 @@ describe('my schedule links near the 52-weeks-ahead limit (AC-03)', () => {
     ]);
   });
 
-  it('opens the day zoom from a late one-week window at the last two-week window', async () => {
+  it('opens the day zoom from a late one-week window on that week (one-week default)', async () => {
     const schedule = { ...mySchedule(), from: '2027-11-15', to: '2027-11-21' };
     render_({ kind: 'schedule', weeks: 1, today, schedule }, '?from=2027-11-15&weeks=1');
 
     expect(await hrefs('Zoom level')).toEqual([
       ['Weeks', '/my-schedule?from=2027-08-30'],
-      ['Days', '/my-schedule?zoom=day&from=2027-11-08'],
+      ['Days', '/my-schedule?zoom=day&from=2027-11-15'],
       ['Day', '/schedule/mine?zoom=timeline&date=2027-11-15'],
     ]);
   });

@@ -7,6 +7,7 @@ import { PATHS } from '~/shared/paths';
 import { Alert } from '~/shared/ui/alert';
 import { Badge } from '~/shared/ui/badge';
 import { Button } from '~/shared/ui/button';
+import { ScrollArea } from '~/shared/ui/scroll-area';
 import { Sheet, SheetClose, SheetContent, SheetTitle } from '~/shared/ui/sheet';
 import { allocationName, dayMonth, TYPE_LABEL } from '../board';
 import {
@@ -100,34 +101,36 @@ function HistoryBody({ target }: { target: HistoryTarget }) {
           <XIcon aria-hidden="true" />
         </SheetClose>
       </div>
-      <div className="flex-1 overflow-auto p-4" aria-busy={loading}>
-        {loading ? (
-          <p className="text-[13px] text-muted-foreground">Loading history…</p>
-        ) : result.kind === 'error' ? (
-          <Alert variant="destructive">
-            <CircleAlertIcon aria-hidden="true" />
-            <p>{result.message}</p>
-          </Alert>
-        ) : (
-          <>
-            {redacted ? (
-              <Alert role="note" className="mb-4 bg-muted/50">
-                <InfoIcon aria-hidden="true" />
-                <p>{HISTORY_MESSAGE.redacted}</p>
-              </Alert>
-            ) : null}
-            {entries.length === 0 ? (
-              <p className="text-[13px] text-muted-foreground">{HISTORY_MESSAGE.empty}</p>
-            ) : (
-              <ol aria-label="Changes, newest first" className="flex flex-col">
-                {entries.map((entry) => (
-                  <HistoryItem key={entry.id} entry={entryView(entry)} />
-                ))}
-              </ol>
-            )}
-          </>
-        )}
-      </div>
+      <ScrollArea className="flex-1">
+        <div className="p-4" aria-busy={loading}>
+          {loading ? (
+            <p className="text-[13px] text-muted-foreground">Loading history…</p>
+          ) : result.kind === 'error' ? (
+            <Alert variant="destructive">
+              <CircleAlertIcon aria-hidden="true" />
+              <p>{result.message}</p>
+            </Alert>
+          ) : (
+            <>
+              {redacted ? (
+                <Alert role="note" className="mb-4 bg-muted/50">
+                  <InfoIcon aria-hidden="true" />
+                  <p>{HISTORY_MESSAGE.redacted}</p>
+                </Alert>
+              ) : null}
+              {entries.length === 0 ? (
+                <p className="text-[13px] text-muted-foreground">{HISTORY_MESSAGE.empty}</p>
+              ) : (
+                <ol aria-label="Changes, newest first" className="flex flex-col">
+                  {entries.map((entry) => (
+                    <HistoryItem key={entry.id} entry={entryView(entry)} />
+                  ))}
+                </ol>
+              )}
+            </>
+          )}
+        </div>
+      </ScrollArea>
       <p className="shrink-0 border-t border-border px-4 py-3 text-xs text-muted-foreground">
         {HISTORY_MESSAGE.covers}
       </p>
@@ -144,6 +147,7 @@ const BADGE_CLASS: Record<EntryView['kind'], string> = {
   shifted: 'border-dashed border-foreground',
   reflowed: 'border-dashed border-foreground',
   trimmed: 'border-dashed border-foreground',
+  joined: 'border-foreground',
   removed: 'border-destructive/50 text-destructive',
 };
 

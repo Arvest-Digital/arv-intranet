@@ -15,7 +15,7 @@ import {
   OrgErrorCode,
 } from './errors';
 
-// Examples from docs/features/resource-scheduling/contracts/openapi.yaml (components.examples).
+// Examples from docs/features/scheduling/contracts/openapi.yaml (components.examples).
 const record = {
   id: '01933b8e-0000-7000-8000-000000000301',
   fullName: 'Test User 1',
@@ -192,7 +192,7 @@ describe('employee-record request rules (AC-20)', () => {
   });
 });
 
-// Examples from docs/features/schedule-daily-view/contracts/openapi.yaml (stage 3, AC-27, AC-27b).
+// Examples from docs/features/scheduling/contracts/openapi.yaml (stage 3, AC-27, AC-27b).
 describe('working-day start (schedule-daily-view AC-27, AC-27b)', () => {
   const s3Record = {
     ...record,

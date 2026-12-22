@@ -2,7 +2,7 @@ import type { EmployeeId, UserId } from '@arv/kernel';
 import { OrgApi, type ResourceTerms } from '@arv/org';
 import { ProjectsApi } from '@arv/projects';
 import { Effect, Either, Option } from 'effect';
-import type { IsoDate } from '../../domain/allocation';
+import type { AllocationId, IsoDate } from '../../domain/allocation';
 import { addDays, type EmploymentTerms } from '../../domain/capacity';
 import {
   type AllocationWrite,
@@ -15,7 +15,7 @@ import {
 } from '../../domain/effort-allocation';
 import type { WorkCalendar } from '../../domain/work-calendar';
 import { newAllocationId } from '../new-id';
-import { AllocationHistoryRepository, AllocationRepository } from '../ports';
+import { AllocationHistoryRepository, AllocationRepository, TimeEntryRepository } from '../ports';
 import { HOLIDAY_HORIZON_DAYS, leaveDaysOf } from './queue';
 
 // Shared steps of the event hooks (schedule-effort-allocations D-07, D-08, D-17; T09). An event can
@@ -232,6 +232,31 @@ export const movesOf = (writes: ReadonlyArray<AllocationWrite>) => ({
 export const storeEventWrites = (writes: ReadonlyArray<AllocationWrite>, changedBy: UserId) =>
   Effect.gen(function* () {
     if (writes.length === 0) return;
+    // Logged time outlives the plan's parts (planner-tracker D-09): a part the event joins into
+    // its neighbour hands its entries to the part that stays, as a manual join does
+    // (`storeWrites`); an allocation the event removes outright (trimmed to nothing) takes its
+    // entries with it, as removing it by hand does. Either way before the delete, which the
+    // `time_entries.allocation_id` foreign key would refuse otherwise.
+    // A join into a part the same event deletes follows on to where that part's time goes.
+    const deleted = new Map<string, AllocationId | null>();
+    for (const w of writes) {
+      if (w.after === null && w.before !== null) deleted.set(w.allocationId, w.history.joinedInto);
+    }
+    const destination = (id: AllocationId): AllocationId | null => {
+      let at: AllocationId | null = id;
+      for (let hops = 0; at !== null && deleted.has(at) && hops <= deleted.size; hops++) {
+        at = deleted.get(at) ?? null;
+      }
+      return at !== null && deleted.has(at) ? null : at;
+    };
+    const times = yield* TimeEntryRepository;
+    const removed: AllocationId[] = [];
+    for (const id of deleted.keys() as Iterable<AllocationId>) {
+      const to = destination(id);
+      if (to === null) removed.push(id);
+      else yield* times.reassign(id, to);
+    }
+    if (removed.length > 0) yield* times.deleteForAllocations(removed);
     yield* (yield* AllocationRepository).applyWrites(writes, changedBy);
     yield* (yield* AllocationHistoryRepository).appendTerms(
       writes.flatMap((w) => {

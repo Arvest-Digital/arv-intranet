@@ -11,10 +11,12 @@ import type {
   ProjectRow,
 } from '@arv/contracts/scheduling';
 import { ClockIcon, Layers2Icon, LockIcon, PlaneIcon, UserXIcon } from 'lucide-react';
+import { useRef } from 'react';
 import { Link } from 'react-router';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
 import { Badge } from '~/shared/ui/badge';
+import { ScrollArea } from '~/shared/ui/scroll-area';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import {
   cellView,
@@ -35,12 +37,15 @@ import {
   nameCellClass,
   PersonName,
   PersonRows,
+  personGroupClass,
   rowClass,
+  SubRowLabel,
   weekCellClass,
   weekWhen,
 } from './board-grid';
 import { DayCellContent } from './day-cell';
 import { DayPersonRows, DayTable } from './day-grid';
+import { stickyGroup, useStickyShadows } from './sticky-shadows';
 
 /** Shown under the own schedule when the viewer may not change it (AC-17, AC-12). */
 export const READ_ONLY_NOTE = 'Your schedule is read-only. Ask a planner to change an allocation.';
@@ -79,6 +84,7 @@ export const barDescription = (bar: AllocationBar) =>
     bar.project.name,
     barSpanText(bar),
     `${estimateText(bar)} estimate`,
+    bar.byClock === true ? 'booked by the clock' : null,
     bar.needsAttention === true ? 'needs attention' : null,
   ]
     .filter((part): part is string => part !== null)
@@ -212,13 +218,13 @@ function BarRows<T>({
             piece.kind === 'gap' ? (
               <TableCell
                 key={columnKey(piece.index)}
-                className={cn(gapClassName(piece.index), 'h-8 border-b-border/40')}
+                className={cn(gapClassName(piece.index), 'h-12 border-b-border/40')}
               />
             ) : (
               <TableCell
                 key={itemKey(piece.placed.item)}
                 colSpan={piece.placed.span}
-                className={cn(weekCellClass, 'h-8 border-b-border/40 px-0.5 py-1')}
+                className={cn(weekCellClass, 'h-12 border-b-border/40 px-0.5 py-1.5')}
               >
                 {renderBar(piece.placed.item)}
               </TableCell>
@@ -248,21 +254,16 @@ function Swatch({ project }: { project: ProjectRef | null }) {
 
 /** A project row's header: the project and its type. */
 function ProjectHeader({ project }: { project: ProjectRef }) {
-  return (
-    <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-2">
-      <Swatch project={project} />
-      <span className="truncate">{project.name}</span>
-    </div>
-  );
+  return <SubRowLabel projectId={project.id}>{project.name}</SubRowLabel>;
 }
 
 /** The leave row's header. */
 function LeaveHeader() {
   return (
-    <div className="flex min-h-8 min-w-0 items-center gap-2 py-1 pr-3 pl-2 text-muted-foreground">
+    <SubRowLabel projectId={null}>
       <PlaneIcon aria-hidden="true" className="size-3.5 shrink-0" />
-      <span>Leave</span>
-    </div>
+      Leave
+    </SubRowLabel>
   );
 }
 
@@ -278,9 +279,12 @@ function WorkBar({ bar }: { bar: AllocationBar }) {
       role="img"
       aria-label={description}
       title={description}
-      className="project-block flex h-6 w-full min-w-0 items-center gap-1.5 rounded-sm px-1.5 text-xs font-medium"
+      className="project-block flex h-9 w-full min-w-0 items-center gap-1.5 rounded-sm px-1.5 text-xs font-medium"
       style={projectColorStyle(bar.project.id)}
     >
+      {bar.byClock === true ? (
+        <ClockIcon aria-hidden="true" data-mark="by-clock" className="size-3 shrink-0" />
+      ) : null}
       <span className="truncate">{barName(bar)}</span>
       <span className="num ml-auto shrink-0">{estimateText(bar)}</span>
     </span>
@@ -296,7 +300,7 @@ function LeaveBlock({ leave }: { leave: LeaveBar }) {
       role="img"
       aria-label={description}
       title={description}
-      className="flex h-6 w-full min-w-0 items-center gap-1.5 rounded-sm border border-l-3 border-dashed border-ring bg-muted/50 px-1.5 text-xs font-medium text-foreground"
+      className="flex h-9 w-full min-w-0 items-center gap-1.5 rounded-sm border border-l-3 border-dashed border-ring bg-muted/50 px-1.5 text-xs font-medium text-foreground"
     >
       <PlaneIcon aria-hidden="true" className="size-3 shrink-0" />
       <span className="truncate">{leaveName(leave)}</span>
@@ -314,11 +318,17 @@ function LeaveBlock({ leave }: { leave: LeaveBar }) {
 export function MyWeekStrip({
   schedule,
   currentMonday,
+  today,
 }: {
   schedule: MyScheduleByPerson;
   currentMonday: string;
+  /** Today, highlighted among the week's days. */
+  today?: string | undefined;
 }) {
-  if (schedule.canEdit) return <MyWeekBoard schedule={schedule} currentMonday={currentMonday} />;
+  const table = useRef<HTMLTableElement>(null);
+  useStickyShadows(table);
+  if (schedule.canEdit)
+    return <MyWeekBoard schedule={schedule} currentMonday={currentMonday} today={today} />;
   const { weeks } = schedule;
   const weekOf = (date: string) => weeks.indexOf(mondayOf(date));
   const gapClass = (i: number) => {
@@ -335,15 +345,17 @@ export function MyWeekStrip({
   return (
     // Read only (AC-15), so nothing inside takes the focus: the region itself is the tab stop that
     // lets the keyboard scroll it (WCAG 2.1.1), as on «My days».
-    <section
-      aria-label="My weeks"
-      // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region needs a tab stop
-      tabIndex={0}
-      className="overflow-x-auto rounded-lg border border-border bg-background outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
+    <ScrollArea
+      orientation="horizontal"
+      className="overflow-hidden rounded-lg border border-border bg-background"
+      viewportClassName="overscroll-x-none"
+      // A scrollable region needs a tab stop (WCAG 2.1.1).
+      viewportProps={{ render: <section />, 'aria-label': 'My weeks', tabIndex: 0 }}
     >
       <table
+        ref={table}
         aria-label="My schedule, one column per week"
-        className="w-full table-fixed border-separate border-spacing-0 text-sm"
+        className={cn('w-full table-fixed border-separate border-spacing-0 text-sm', stickyGroup)}
         style={{ minWidth: `calc(200px + ${weeks.length * 88}px)` }}
       >
         <colgroup>
@@ -367,12 +379,18 @@ export function MyWeekStrip({
                   className={cn(
                     'h-14 overflow-hidden border-b border-border bg-background px-2 text-xs leading-4 font-normal',
                     i > 0 && 'border-l',
-                    when === 'current' && cn(currentTint, 'shadow-[inset_0_2px_0_var(--primary)]'),
+                    when === 'current' && currentTint,
                   )}
                 >
                   <span className="flex flex-col">
+                    {/* The current week's number highlighted, no «This week» label (owner, 2026-12-19). */}
                     <span
-                      className={cn('num font-medium', when === 'past' && 'text-muted-foreground')}
+                      aria-current={when === 'current' ? 'date' : undefined}
+                      className={cn(
+                        'num w-max rounded-sm font-medium',
+                        when === 'past' && 'text-muted-foreground',
+                        when === 'current' && 'bg-primary px-1 text-primary-foreground',
+                      )}
                     >
                       W{isoWeek(week)}
                     </span>
@@ -382,11 +400,6 @@ export function MyWeekStrip({
                         <LockIcon aria-hidden="true" className="size-3" />
                         Past
                       </span>
-                    ) : when === 'current' ? (
-                      <span className="inline-flex items-center gap-1">
-                        <ClockIcon aria-hidden="true" className="size-3" />
-                        This week
-                      </span>
                     ) : null}
                   </span>
                 </TableHead>
@@ -394,7 +407,7 @@ export function MyWeekStrip({
             })}
           </TableRow>
         </TableHeader>
-        <TableBody>
+        <TableBody className={personGroupClass}>
           <TableRow className={rowClass}>
             <TableHead scope="row" className={cn(nameCellClass, 'font-normal')}>
               <PersonName
@@ -442,18 +455,20 @@ export function MyWeekStrip({
               renderBar={(bar) => <WorkBar bar={bar} />}
             />
           ))}
-          <BarRows
-            header={<LeaveHeader />}
-            placed={leave}
-            count={weeks.length}
-            columnKey={(i) => weeks[i] ?? String(i)}
-            gapClassName={gapClass}
-            itemKey={(l) => l.id}
-            renderBar={(l) => <LeaveBlock leave={l} />}
-          />
+          {leave.length === 0 ? null : (
+            <BarRows
+              header={<LeaveHeader />}
+              placed={leave}
+              count={weeks.length}
+              columnKey={(i) => weeks[i] ?? String(i)}
+              gapClassName={gapClass}
+              itemKey={(l) => l.id}
+              renderBar={(l) => <LeaveBlock leave={l} />}
+            />
+          )}
         </TableBody>
       </table>
-    </section>
+    </ScrollArea>
   );
 }
 
@@ -467,9 +482,11 @@ export function MyWeekStrip({
 function MyWeekBoard({
   schedule,
   currentMonday,
+  today,
 }: {
   schedule: MyScheduleByPerson;
   currentMonday: string;
+  today?: string | undefined;
 }) {
   const board: BoardByPerson = {
     from: schedule.from,
@@ -487,29 +504,25 @@ function MyWeekBoard({
     ],
   };
   return (
-    <section
-      aria-label="My weeks"
-      className="overflow-x-auto rounded-lg border border-border bg-background [--namew:248px]"
+    <ScrollArea
+      orientation="horizontal"
+      className="overflow-hidden rounded-lg border border-border bg-background [--namew:248px]"
+      viewportClassName="overscroll-x-none"
+      viewportProps={{ render: <section />, 'aria-label': 'My weeks', tabIndex: -1 }}
     >
       <BoardTable
         board={board}
         currentMonday={currentMonday}
+        today={today}
         label="My schedule, one column per week"
         title="Weeks"
         count={schedule.weeks.length}
       >
-        <TableBody className="[&_tr:last-child]:border-b-0">
-          {board.rows.map((row) => (
-            <PersonRows
-              key={row.employee.id}
-              row={row}
-              board={board}
-              currentMonday={currentMonday}
-            />
-          ))}
-        </TableBody>
+        {board.rows.map((row) => (
+          <PersonRows key={row.employee.id} row={row} board={board} currentMonday={currentMonday} />
+        ))}
       </BoardTable>
-    </section>
+    </ScrollArea>
   );
 }
 
@@ -798,7 +811,7 @@ export function MyDayGrid({ view, today }: { view: MyDayViewByPerson; today: str
       count={days.length}
       dayHref={myTimelineHref}
     >
-      <TableBody className="[&_tr:last-child]:border-b-0">
+      <TableBody className={personGroupClass}>
         <MyDaySummaryRow row={row} view={view} today={today} />
         {row.projects.map((project) => (
           <BarRows
@@ -819,15 +832,17 @@ export function MyDayGrid({ view, today }: { view: MyDayViewByPerson; today: str
             renderBar={(bar) => <WorkBar bar={bar} />}
           />
         ))}
-        <BarRows
-          header={<LeaveHeader />}
-          placed={leave}
-          count={days.length}
-          columnKey={(i) => days[i] ?? String(i)}
-          gapClassName={gapClass}
-          itemKey={(l) => l.id}
-          renderBar={(l) => <LeaveBlock leave={l} />}
-        />
+        {leave.length === 0 ? null : (
+          <BarRows
+            header={<LeaveHeader />}
+            placed={leave}
+            count={days.length}
+            columnKey={(i) => days[i] ?? String(i)}
+            gapClassName={gapClass}
+            itemKey={(l) => l.id}
+            renderBar={(l) => <LeaveBlock leave={l} />}
+          />
+        )}
       </TableBody>
     </DayTable>
   );
@@ -849,9 +864,7 @@ function MyDayBoard({ view, today }: { view: MyDayViewByPerson; today: string })
       count={view.days.length}
       dayHref={myTimelineHref}
     >
-      <TableBody className="[&_tr:last-child]:border-b-0">
-        <DayPersonRows row={view.row} data={view} today={today} />
-      </TableBody>
+      <DayPersonRows row={view.row} data={view} today={today} />
     </DayTable>
   );
 }

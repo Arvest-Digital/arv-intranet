@@ -18,14 +18,34 @@ export type IsoWeekday = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
 const MS_PER_DAY = 86_400_000;
 
+/**
+ * Date arithmetic is the hot path of a gesture table (hundreds of reflows, each walking days), so
+ * both conversions are memoised. They are pure, and the dates a request touches are few; the
+ * caches are cleared when they grow past `CACHE_LIMIT`, which bounds memory in a long-lived isolate.
+ */
+const CACHE_LIMIT = 20_000;
+const epochDays = new Map<string, number>();
+const isoDates = new Map<number, IsoDate>();
+
 /** Days since 1970-01-01 (UTC calendar arithmetic, so no time-zone or DST drift). */
 const toEpochDay = (date: IsoDate): number => {
+  const cached = epochDays.get(date);
+  if (cached !== undefined) return cached;
   const [year, month, day] = date.split('-').map(Number);
-  return Math.floor(Date.UTC(year ?? 0, (month ?? 1) - 1, day ?? 1) / MS_PER_DAY);
+  const epochDay = Math.floor(Date.UTC(year ?? 0, (month ?? 1) - 1, day ?? 1) / MS_PER_DAY);
+  if (epochDays.size >= CACHE_LIMIT) epochDays.clear();
+  epochDays.set(date, epochDay);
+  return epochDay;
 };
 
-const fromEpochDay = (epochDay: number): IsoDate =>
-  new Date(epochDay * MS_PER_DAY).toISOString().slice(0, 10);
+const fromEpochDay = (epochDay: number): IsoDate => {
+  const cached = isoDates.get(epochDay);
+  if (cached !== undefined) return cached;
+  const date = new Date(epochDay * MS_PER_DAY).toISOString().slice(0, 10);
+  if (isoDates.size >= CACHE_LIMIT) isoDates.clear();
+  isoDates.set(epochDay, date);
+  return date;
+};
 
 export const addDays = (date: IsoDate, days: number): IsoDate =>
   fromEpochDay(toEpochDay(date) + days);
@@ -111,10 +131,18 @@ export const isWithinEmployment = (terms: EmploymentTerms, date: IsoDate): boole
  * and what one day of leave takes (AC-15). `None` when the contract hours are unknown.
  */
 export const dailyShare = (terms: EmploymentTerms): Option.Option<Ticks> => {
+  // Read once per working day of every layout: memoised per terms object (they are immutable).
+  const cached = dailyShares.get(terms);
+  if (cached !== undefined) return cached;
   const days = workingDayCount(terms);
-  if (terms.contractMinutes === null || days === 0) return Option.none();
-  return Option.some(divideTicksExactly(minutesToTicks(terms.contractMinutes), days));
+  const share =
+    terms.contractMinutes === null || days === 0
+      ? Option.none()
+      : Option.some(divideTicksExactly(minutesToTicks(terms.contractMinutes), days));
+  dailyShares.set(terms, share);
+  return share;
 };
+const dailyShares = new WeakMap<EmploymentTerms, Option.Option<Ticks>>();
 
 /**
  * Capacity on `date`: the daily share on a working day inside the employment period, zero on a
@@ -154,6 +182,11 @@ export const isFullDay = (segment: { readonly startsAtMinute: number | null }): 
  * full daily share (leave, following later contract changes). The employment period is not
  * applied: allocations past it stay visible and are marked needing attention (AC-21). `None` only
  * for leave on unknown contract hours.
+ *
+ * Overtime (BRIEF D-03, D-04, AC-03): a laid-out day of start + estimate work (one segment of one
+ * day with a time) counts on any day, a non-working day or public holiday included, so a Saturday
+ * booked by the clock reads over. A date range segment of the older model still books only working
+ * days.
  */
 export const allocatedOn = (
   segment: BookedSegment,
@@ -162,7 +195,17 @@ export const allocatedOn = (
   date: IsoDate,
 ): Option.Option<Ticks> => {
   if (date < segment.startsOn || date > segment.endsOn) return Option.some(ZERO_TICKS);
-  if (!isWorkingDay(terms, holidays, date)) return Option.some(ZERO_TICKS);
+  if (!isWorkingDay(terms, holidays, date)) {
+    const laidOutDay =
+      segment.startsOn === segment.endsOn &&
+      segment.startsAtMinute !== null &&
+      segment.endsAtMinute !== null;
+    return Option.some(
+      laidOutDay
+        ? minutesToTicks((segment.endsAtMinute ?? 0) - (segment.startsAtMinute ?? 0))
+        : ZERO_TICKS,
+    );
+  }
   if (segment.startsAtMinute === null || segment.endsAtMinute === null) return dailyShare(terms);
   return Option.some(minutesToTicks(segment.endsAtMinute - segment.startsAtMinute));
 };

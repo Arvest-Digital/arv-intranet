@@ -3,6 +3,7 @@ import { SchedulingApiLive } from './application/scheduling-api';
 import { DrizzleAllocationRepositoryLive } from './infrastructure/drizzle-allocation-repository';
 import { DrizzleAllocationHistoryRepositoryLive } from './infrastructure/drizzle-history-repository';
 import { DrizzleImportRunRepositoryLive } from './infrastructure/drizzle-import-run-repository';
+import { DrizzleTimeEntryRepositoryLive } from './infrastructure/drizzle-time-entry-repository';
 
 // org's and projects' ports, implemented here and wired by the host (ADR-0007). Each requires
 // scheduling's repositories, `OrgApi`, `ProjectsApi` and `Today`.
@@ -13,6 +14,7 @@ const RepositoriesLive = Layer.mergeAll(
   DrizzleAllocationRepositoryLive,
   DrizzleAllocationHistoryRepositoryLive,
   DrizzleImportRunRepositoryLive,
+  DrizzleTimeEntryRepositoryLive,
 );
 
 /**

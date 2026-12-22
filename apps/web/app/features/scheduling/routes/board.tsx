@@ -4,22 +4,16 @@ import {
   type FreeList,
   SchedulingErrorCodes,
 } from '@arv/contracts/scheduling';
-import {
-  CircleCheckIcon,
-  HistoryIcon,
-  PlaneIcon,
-  PlusIcon,
-  TriangleAlertIcon,
-  XIcon,
-} from 'lucide-react';
+import { HistoryIcon, PlaneIcon, PlusIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { data, useNavigate, useRouteLoaderData, useSearchParams } from 'react-router';
 import type { ApiResult } from '~/shared/lib/api.server';
 import { refusalResponse } from '~/shared/lib/refusal.server';
 import { getSessionToken } from '~/shared/lib/session.server';
 import { PATHS } from '~/shared/paths';
-import { Alert } from '~/shared/ui/alert';
 import { Button } from '~/shared/ui/button';
+import { ScrollArea } from '~/shared/ui/scroll-area';
+import { toast } from '~/shared/ui/toast';
 import type { loader as rootLoader } from '../../../root';
 import {
   type BoardParams,
@@ -33,6 +27,7 @@ import {
   mondayOf,
   parseBoardParams,
   SEE_LEAVE_REASONS,
+  todayIn,
 } from '../board';
 import {
   AllocationDialog,
@@ -56,6 +51,8 @@ import { PeopleDayGrid, ProjectDayGrid } from '../components/day-grid';
 import { FreeListDrawer } from '../components/free-list-drawer';
 import { HistoryPanel, type HistoryTarget } from '../components/history-panel';
 import { LeaveDialog, type LeaveDialogState } from '../components/leave-dialog';
+import { NameSearchProvider } from '../components/name-search';
+import { NowProvider } from '../components/now';
 import { dayName } from '../day-view';
 import type { FreeListResult } from '../free-list';
 import type { Notice } from '../gesture';
@@ -72,13 +69,14 @@ type Gateway = ReturnType<typeof schedulingGateway>;
  * and `view`. One `getBoard` call per window; by-project regroups the same response (AC-02b).
  * Without a board permission the page offers the viewer's own schedule (AC-03). With `free` set
  * the loader also asks who is free (`freeWeeks`, `minFreeHours`) for the drawer (AC-04, AC-05);
- * the board's window and filters do not apply to that list. `zoom=day` shows the same window and
- * filters by day instead (schedule-daily-view ADR-0001), see `dayLoader`.
+ * the board's window and filters do not apply to that list. All of this is the weekly view,
+ * `zoom=week`; without it the board opens by day (schedule-daily-view ADR-0001, AC-02 as amended), see
+ * `dayLoader`.
  */
 export async function loader({ request, context }: Route.LoaderArgs) {
   const params = parseBoardParams(new URL(request.url).searchParams);
   const gateway = schedulingGateway(context.cloudflare.env.API, await getSessionToken(request));
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIn(context.cloudflare.env.COMPANY_TIME_ZONE);
   if (params.zoom === 'day') return dayLoader(gateway, params, today, request);
 
   const board = await gateway.getBoard(params);
@@ -154,7 +152,8 @@ async function dayLoader(gateway: Gateway, params: BoardParams, today: string, r
 /**
  * What a viewer refused the day view gets (schedule-daily-view AC-04): their own day view for the
  * same window when they are a resource, otherwise that they have no schedule to show. Whether they
- * are a resource is the answer for their own schedule's smallest window.
+ * are a resource is the answer for their own schedule's smallest window. The board's default
+ * window stays out of the link, so My Schedule's own default applies (AC-12: one week, as here).
  */
 async function ownDayView(gateway: Gateway, params: BoardParams, request: Request) {
   const mine = await gateway.getMySchedule({ from: null, weeks: 1 });
@@ -265,9 +264,6 @@ function BoardScreen({
   const [dialog, setDialog] = useState<AllocationDialogState | null>(null);
   const [leave, setLeave] = useState<LeaveDialogState | null>(null);
   const [history, setHistory] = useState<HistoryTarget | null>(null);
-  const [done, setDone] = useState<string | null>(null);
-  /** Why a gesture put the allocation back (schedule-daily-view AC-14, AC-16–AC-18). */
-  const [refused, setRefused] = useState<string | null>(null);
   const { params, today, teams, projects, free } = loaderData;
   const shown = loaderData.kind === 'day' ? loaderData.view : loaderData.board;
   const rows: ReadonlyArray<BoardPersonRow | DayViewPersonRow> = shown.rows;
@@ -293,9 +289,10 @@ function BoardScreen({
   // AC-15). No group at all: the filters' message, or nothing above the «No allocations» line.
   const membership = { projects, project: params.project };
   const noGroup = filtered ? noResults : null;
-  // A day header opens that day's timeline with the same filters (schedule-daily-view AC-21).
+  // A day header opens that day's timeline with the same filters and grouping (schedule-daily-view
+  // AC-21; owner, 2026-12-19).
   const timelineOf = (date: string) =>
-    timelineHref({ date, team: params.team, project: params.project });
+    timelineHref({ date, team: params.team, project: params.project, view: params.view });
 
   const fromUrl = canEdit ? allocateFromUrl(search) : null;
   const openDialog = dialog ?? fromUrl;
@@ -308,23 +305,20 @@ function BoardScreen({
       canEdit,
       today,
       open: (state) => {
-        setDone(null);
-        setRefused(null);
+        toast.dismiss();
         setDialog(state);
       },
       // Dragging bars (schedule-effort-allocations ADR-0003) on the weeks board and the day view, by
-      // people (T16, T17) or by project (T19); how a gesture ended shows above the grid.
+      // people (T16, T17) or by project (T19); how a gesture ended, or why it went back
+      // (schedule-daily-view AC-14, AC-16–AC-18), shows as a toast.
       gestures: {
-        report: (notice: Notice) => {
-          setDone(notice.tone === 'done' ? notice.text : null);
-          setRefused(notice.tone === 'refused' ? notice.text : null);
-        },
+        report: (notice: Notice) => toast[notice.tone](notice.text),
       },
       openHistory: setHistory,
       // Days selected on the day view (schedule-daily-view AC-09): the row's project is kept when
       // the form offers it — an open work project for an allocation, an open leave type for leave.
       startFromDays: (kind, { employeeId, projectId, from, to, ...terms }) => {
-        setDone(null);
+        toast.dismiss();
         const project = projects.find((p) => p.id === projectId && p.status !== 'closed');
         const leaveType = project?.type === 'leave';
         if (kind === 'leave') {
@@ -366,164 +360,150 @@ function BoardScreen({
 
   return (
     <AllocationEditingContext.Provider value={editing}>
-      <main className="flex flex-col gap-4">
-        <h1 className="text-2xl font-semibold">Schedule</h1>
-        {done ? (
-          <Alert role="status" className="pr-12">
-            <CircleCheckIcon aria-hidden="true" />
-            <p>{done}</p>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Dismiss"
-              className="absolute top-2 right-2"
-              onClick={() => setDone(null)}
-            >
-              <XIcon aria-hidden="true" />
-            </Button>
-          </Alert>
-        ) : null}
-        {refused ? (
-          <Alert role="alert" variant="destructive" className="pr-12">
-            <TriangleAlertIcon aria-hidden="true" />
-            <p>{refused}</p>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Dismiss"
-              className="absolute top-2 right-2"
-              onClick={() => setRefused(null)}
-            >
-              <XIcon aria-hidden="true" />
-            </Button>
-          </Alert>
-        ) : null}
-        <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:[--namew:168px]">
-          <BoardToolbar
-            params={params}
-            from={shown.from}
-            weeks={shown.weeks}
-            today={today}
-            teams={teams}
-            projects={projects}
-            canSeeLeaveReasons={canSeeLeaveReasons}
-            actions={
-              canEdit ? (
-                <>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    aria-haspopup="dialog"
-                    onClick={() => {
-                      setDone(null);
-                      setLeave({ employeeId: null });
-                    }}
-                  >
-                    <PlaneIcon aria-hidden="true" />
-                    Book leave
-                  </Button>
-                  <Button
-                    size="sm"
-                    aria-haspopup="dialog"
-                    onClick={() =>
-                      editing.open({
-                        mode: 'create',
-                        employeeId: null,
-                        startsOn: null,
-                        endsOn: null,
-                      })
-                    }
-                  >
-                    <PlusIcon aria-hidden="true" />
-                    New allocation
-                  </Button>
-                </>
+      <NowProvider serverNow={loaderData.kind === 'day' ? loaderData.view.now : undefined}>
+        {/* The page fits the window: the grid takes the height left and scrolls inside it. */}
+        <main className="flex max-h-[calc(100dvh-var(--page-chrome))] min-h-0 flex-col gap-4">
+          <h1 className="text-2xl font-semibold">Schedule</h1>
+          <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:[--namew:168px]">
+            <BoardToolbar
+              params={params}
+              from={shown.from}
+              weeks={shown.weeks}
+              today={today}
+              teams={teams}
+              projects={projects}
+              canSeeLeaveReasons={canSeeLeaveReasons}
+              actions={
+                canEdit ? (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      aria-haspopup="dialog"
+                      onClick={() => {
+                        toast.dismiss();
+                        setLeave({ employeeId: null });
+                      }}
+                    >
+                      <PlaneIcon aria-hidden="true" />
+                      Book leave
+                    </Button>
+                    <Button
+                      size="sm"
+                      aria-haspopup="dialog"
+                      onClick={() =>
+                        editing.open({
+                          mode: 'create',
+                          employeeId: null,
+                          startsOn: null,
+                          endsOn: null,
+                        })
+                      }
+                    >
+                      <PlusIcon aria-hidden="true" />
+                      New allocation
+                    </Button>
+                  </>
+                ) : null
+              }
+            />
+            {loaderData.kind === 'day' ? (
+              shown.from < today ? (
+                <PastNote>
+                  Days before today ({dayName(today)}) are in the past.{pastChanges}
+                </PastNote>
               ) : null
-            }
-          />
-          {loaderData.kind === 'day' ? (
-            shown.from < today ? (
+            ) : firstWeek < currentMonday ? (
               <PastNote>
-                Days before today ({dayName(today)}) are in the past.{pastChanges}
+                Weeks before W{isoWeek(currentMonday)} are in the past.{pastChanges}
               </PastNote>
-            ) : null
-          ) : firstWeek < currentMonday ? (
-            <PastNote>
-              Weeks before W{isoWeek(currentMonday)} are in the past.{pastChanges}
-            </PastNote>
-          ) : null}
-          {/* Scroll padding: what focus scrolls into view (a bar, a day) clears the sticky name
-              column and header instead of hiding under them (WCAG 2.4.11; AC-20 keyboard-only). */}
-          <div className="relative max-h-[calc(100dvh-16rem)] min-h-64 scroll-pt-14 scroll-pl-[var(--namew)] overflow-auto overscroll-contain">
-            {empty && filtered ? (
-              noResults
-            ) : loaderData.kind === 'day' ? (
-              params.view === 'project' ? (
-                <ProjectDayGrid
-                  data={loaderData.view}
-                  today={today}
-                  dayHref={timelineOf}
-                  membership={membership}
-                  empty={noGroup}
-                />
-              ) : (
-                <PeopleDayGrid data={loaderData.view} today={today} dayHref={timelineOf} />
-              )
-            ) : params.view === 'project' ? (
-              <ProjectGrid
-                board={loaderData.board}
-                currentMonday={currentMonday}
-                membership={membership}
-                empty={noGroup}
-              />
-            ) : (
-              <PeopleGrid board={loaderData.board} currentMonday={currentMonday} />
-            )}
-            {!filtered && rows.every((r) => r.projects.length === 0 && r.leave.length === 0) ? (
-              <EmptyWindow weeks={shown.weeks.length} />
             ) : null}
+            {/* The name column's search, its own for each grouping (by people, by project). */}
+            <NameSearchProvider key={params.view}>
+              {/* Scroll padding: what focus scrolls into view (a bar, a day) clears the sticky name
+              column and header instead of hiding under them (WCAG 2.4.11; AC-20 keyboard-only). */}
+              <ScrollArea
+                orientation="both"
+                className="flex flex-col"
+                // Its content's height, shrinking to what the page leaves; never under 256px.
+                viewportClassName="h-auto min-h-64 shrink scroll-pt-16 scroll-pl-[var(--namew)] overscroll-none"
+              >
+                {empty && filtered ? (
+                  noResults
+                ) : loaderData.kind === 'day' ? (
+                  params.view === 'project' ? (
+                    <ProjectDayGrid
+                      data={loaderData.view}
+                      today={today}
+                      dayHref={timelineOf}
+                      membership={membership}
+                      empty={noGroup}
+                    />
+                  ) : (
+                    <PeopleDayGrid data={loaderData.view} today={today} dayHref={timelineOf} />
+                  )
+                ) : params.view === 'project' ? (
+                  <ProjectGrid
+                    board={loaderData.board}
+                    currentMonday={currentMonday}
+                    today={today}
+                    membership={membership}
+                    empty={noGroup}
+                  />
+                ) : (
+                  <PeopleGrid
+                    board={loaderData.board}
+                    currentMonday={currentMonday}
+                    today={today}
+                  />
+                )}
+                {!filtered && rows.every((r) => r.projects.length === 0 && r.leave.length === 0) ? (
+                  <EmptyWindow weeks={shown.weeks.length} />
+                ) : null}
+              </ScrollArea>
+            </NameSearchProvider>
+            <BoardLegend showAttention={showAttention} zoom={params.zoom} />
           </div>
-          <BoardLegend showAttention={showAttention} zoom={params.zoom} />
-        </div>
-        {params.free && free ? (
-          <FreeListDrawer params={params} free={params.free} result={free} canEdit={canEdit} />
-        ) : null}
-        {canEdit ? (
-          <AllocationDialog
-            state={openDialog}
-            resources={resources}
-            projects={projects}
-            today={today}
+          {params.free && free ? (
+            <FreeListDrawer params={params} free={params.free} result={free} canEdit={canEdit} />
+          ) : null}
+          {canEdit ? (
+            <AllocationDialog
+              state={openDialog}
+              resources={resources}
+              projects={projects}
+              today={today}
+              onOpenChange={(open) => {
+                if (!open) closeDialog();
+              }}
+              onDone={(text) => toast.done(text)}
+              onHistory={({ allocation, employeeName }) => {
+                closeDialog();
+                setHistory({ allocation, employeeName });
+              }}
+              onRemove={(target) => setDialog({ mode: 'remove', target })}
+            />
+          ) : null}
+          {canEdit ? (
+            <LeaveDialog
+              state={leave}
+              resources={resources}
+              projects={projects}
+              today={today}
+              onOpenChange={(open) => {
+                if (!open) setLeave(null);
+              }}
+              onDone={(text) => toast.done(text)}
+            />
+          ) : null}
+          <HistoryPanel
+            target={history}
             onOpenChange={(open) => {
-              if (!open) closeDialog();
+              if (!open) setHistory(null);
             }}
-            onDone={setDone}
-            onHistory={({ allocation, employeeName }) => {
-              closeDialog();
-              setHistory({ allocation, employeeName });
-            }}
-            onRemove={(target) => setDialog({ mode: 'remove', target })}
           />
-        ) : null}
-        {canEdit ? (
-          <LeaveDialog
-            state={leave}
-            resources={resources}
-            projects={projects}
-            today={today}
-            onOpenChange={(open) => {
-              if (!open) setLeave(null);
-            }}
-            onDone={setDone}
-          />
-        ) : null}
-        <HistoryPanel
-          target={history}
-          onOpenChange={(open) => {
-            if (!open) setHistory(null);
-          }}
-        />
-      </main>
+        </main>
+      </NowProvider>
     </AllocationEditingContext.Provider>
   );
 }

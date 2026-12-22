@@ -13,6 +13,7 @@ ticket: "TBD"
 # 0005 — Check permissions with one kernel `requirePermission` over a per-request, uncached actor
 
 - **Status:** Accepted
+- **Current status:** Amended: in force, but the 401 contract error is `Unauthenticated` (not `Unauthorized`), and `org` and `projects` keep their own `requireAnyPermission` helpers for «any of» checks, which fail with the same kernel `PermissionDenied`.
 - **Date:** 2026-11-03
 - **Deciders:** dmitro.b (Architect), with Claude during the architecture-design Socratic pass
 
@@ -54,6 +55,5 @@ In all three, the permission set on the actor is the user's granted keys interse
 
 ## Links
 
-- PRD: [[../PRD.md]] US-08, AC-08, AC-16 – AC-19, §6, §7
-- SAD: [[../sad.md]] §4, §5, §8, §10
-- Related ADR: [[0003-sign-in-with-google-oidc-and-server-side-sessions]], [[0004-declare-permissions-in-module-code-and-collect-them-in-the-host]], resource-scheduling [[../../resource-scheduling/adr/0004-resolve-permissions-into-actor-per-request]]
+- Identity: [README](../README.md) §6, §8, §9 (US-08, AC-08, AC-16 – AC-19), §10
+- Related ADR: [0003](./0003-sign-in-with-google-oidc-and-server-side-sessions.md), [0004](./0004-declare-permissions-in-module-code-and-collect-them-in-the-host.md), scheduling [RS ADR-0004](../../scheduling/adr/rs-0004-resolve-permissions-into-actor-per-request.md)

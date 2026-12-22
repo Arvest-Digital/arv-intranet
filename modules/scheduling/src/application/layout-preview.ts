@@ -4,11 +4,13 @@ import type { AllocationId, IsoDate } from '../domain/allocation';
 import {
   changeWorkAllocation,
   createWorkAllocation,
+  type LayoutPiece,
   type QueueUpdate,
   type WorkAllocation,
 } from '../domain/effort-allocation';
 import { AllocationNotFound } from '../domain/errors';
 import { endOf, type GestureStep, startOf, stepOf } from '../domain/gesture-outcomes';
+import type { Instant } from '../domain/layout';
 import { stepUntil } from '../domain/visibility';
 import { loadProject } from './allocations/context';
 import { readQueue } from './allocations/queue';
@@ -27,6 +29,11 @@ export type LayoutPreviewInput = {
   readonly startsOn: IsoDate;
   readonly startsAtMinute: number;
   readonly estimateMinutes: number;
+  /**
+   * Laid out by the clock (overtime D-01). Left out: a create previews by the estimate
+   * (planner-tracker D-06, as the create defaults), a change keeps the allocation's mode.
+   */
+  readonly byClock?: boolean;
 } & (
   | { readonly employeeId: EmployeeId; readonly projectId: ProjectId }
   /** A change of this work allocation: its person and project are kept. */
@@ -36,8 +43,20 @@ export type LayoutPreviewInput = {
 /** What saving would do (contract `LayoutPreview`): the step the gesture table would list here. */
 export type LayoutPreview = Pick<
   GestureStep,
-  'start' | 'end' | 'estimateMinutes' | 'shifted' | 'touchesPast' | 'overflow'
->;
+  'start' | 'end' | 'estimateMinutes' | 'shifted' | 'touchesPast' | 'overflow' | 'byClock'
+> & {
+  /**
+   * Where its first piece starts: later than `start` when the start lies outside working time and
+   * the layout moves it (planner-tracker D-14). Null when nothing could be laid out.
+   */
+  readonly laidOutFrom: Instant | null;
+};
+
+/** Where `allocation`'s first piece starts, as laid out; null with no piece. */
+const firstPieceOf = (allocation: { readonly pieces: ReadonlyArray<LayoutPiece> } | undefined) => {
+  const first = allocation?.pieces[0];
+  return first === undefined ? null : { date: first.date, minute: first.startsAtMinute };
+};
 
 /**
  * The computed end of the allocation form before saving (schedule-effort-allocations AC-01; owner
@@ -87,6 +106,7 @@ const computePreview = (writer: AllocationWriter, input: LayoutPreviewInput) =>
           startsOn: input.startsOn,
           startsAtMinute: input.startsAtMinute,
           estimateMinutes: input.estimateMinutes,
+          ...(input.byClock === undefined ? {} : { byClock: input.byClock }),
         },
         queue.context(),
       ).pipe(Effect.catchTag('AllocationVersionConflict', (e) => Effect.die(e)));
@@ -96,6 +116,7 @@ const computePreview = (writer: AllocationWriter, input: LayoutPreviewInput) =>
     yield* requireOwnCreate(writer, input);
     const project = yield* loadProject(input.projectId);
     const queue = yield* readQueue(input.employeeId, today, [input.startsOn], [project]);
+    const ctx = queue.context();
     const update = yield* createWorkAllocation(
       queue.work,
       {
@@ -105,8 +126,10 @@ const computePreview = (writer: AllocationWriter, input: LayoutPreviewInput) =>
         startsAtMinute: input.startsAtMinute,
         estimateMinutes: input.estimateMinutes,
         title: null,
+        // A create without a mode previews ordinary work, as the create defaults (D-10).
+        byClock: input.byClock ?? false,
       },
-      queue.context(),
+      ctx,
     );
     // The aggregate puts the created allocation first.
     const own = update.writes[0];
@@ -116,27 +139,59 @@ const computePreview = (writer: AllocationWriter, input: LayoutPreviewInput) =>
 
 /**
  * The preview of `update` for allocation `id`. A change to the values it already has writes
- * nothing: it then stays where it is (`current`).
+ * nothing: it then stays where it is (`current`). A change that joins it into the part of its
+ * split before it (D-20, AC-23) previews that part, as the save answers it; its own removal is
+ * listed with what else moves.
  */
 const previewOf = (
   id: string,
   update: QueueUpdate,
   current: WorkAllocation | null,
 ): LayoutPreview => {
+  const joinedInto = update.writes.find((w) => w.allocationId === id)?.history.joinedInto ?? null;
+  if (joinedInto !== null) {
+    const kept = stepOf(0, joinedInto, update, {
+      start: { date: '' as IsoDate, minute: 0 },
+      end: { date: '' as IsoDate, minute: 0 },
+    });
+    // The kept part's whole estimate, as the save answers it: `stepOf` leaves out siblings joined
+    // into the step's own allocation, and here the joined sibling is the previewed one.
+    const keptAfter = update.writes.find((w) => w.allocationId === joinedInto)?.after;
+    return {
+      laidOutFrom: firstPieceOf(keptAfter?.kind === 'work' ? keptAfter : undefined),
+      start: kept.start,
+      end: kept.end,
+      estimateMinutes:
+        keptAfter?.kind === 'work' ? keptAfter.estimateMinutes : kept.estimateMinutes,
+      shifted: kept.shifted,
+      touchesPast: kept.touchesPast,
+      overflow: kept.overflow,
+      byClock: kept.byClock,
+    };
+  }
   const step = stepOf(
     0,
     id,
     update,
     current === null
       ? { start: { date: '' as IsoDate, minute: 0 }, end: { date: '' as IsoDate, minute: 0 } }
-      : { start: startOf(current), end: endOf(current) },
+      : { start: startOf(current), end: endOf(current), byClock: current.byClock },
   );
+  const ownAfter = update.writes.find((w) => w.allocationId === id)?.after;
   return {
+    laidOutFrom: firstPieceOf(
+      ownAfter?.kind === 'work'
+        ? ownAfter
+        : ownAfter === undefined
+          ? (current ?? undefined)
+          : undefined,
+    ),
     start: step.start,
     end: step.end,
     estimateMinutes: step.estimateMinutes ?? current?.estimateMinutes ?? null,
     shifted: step.shifted,
     touchesPast: step.touchesPast,
     overflow: step.overflow,
+    byClock: step.byClock,
   };
 };

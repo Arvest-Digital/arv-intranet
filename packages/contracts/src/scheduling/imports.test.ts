@@ -11,7 +11,7 @@ import {
   MissingPermissions,
 } from './imports';
 
-// Examples from docs/features/resource-scheduling/contracts/openapi.yaml (components.examples).
+// Examples from docs/features/scheduling/contracts/openapi.yaml (components.examples).
 const importResult = {
   id: '01933b8e-0000-7000-8000-000000000801',
   importedBy: { id: '01933b8e-0000-7000-8000-000000000102', name: 'Test User 2' },

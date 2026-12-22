@@ -28,6 +28,12 @@ export interface AllocationCreateInput {
   /** On a 15-minute step, above 0. */
   readonly estimateMinutes: number;
   readonly title: string | null;
+  /**
+   * Laid out by the clock (overtime D-01, D-09): in clock time from its start, past 24:00 on from
+   * 00:00 of the next open day; `false` = ordinary work over the working window. Left out = by
+   * the estimate (planner-tracker D-06): by the clock when it fits the person's usual window.
+   */
+  readonly byClock?: boolean;
   /** The user saw what a create touching days before today moves, and confirms it (AC-06). */
   readonly confirmPast?: boolean;
 }
@@ -62,6 +68,7 @@ export const createAllocation = (input: AllocationCreateInput) =>
       Effect.gen(function* () {
         const project = yield* loadProject(input.projectId);
         const queue = yield* loadQueue(input.employeeId, today, [input.startsOn], [project]);
+        const ctx = queue.context();
         const update = yield* createWorkAllocation(
           queue.work,
           {
@@ -71,8 +78,10 @@ export const createAllocation = (input: AllocationCreateInput) =>
             startsAtMinute: input.startsAtMinute,
             estimateMinutes: input.estimateMinutes,
             title: input.title,
+            // Left out: over the working windows (planner-tracker D-10).
+            byClock: input.byClock ?? false,
           },
-          queue.context(),
+          ctx,
         );
         yield* requirePastConfirmation(update, input.confirmPast);
         yield* storeNewWrites(queue, update.writes, actor);

@@ -12,6 +12,7 @@ import { clickToOpen, open } from '../identity/session';
 import {
   addDays,
   BOARD_TABLE,
+  bookOrdinary,
   effortSeed,
   expectNoAxeViolations,
   expectTextStates,
@@ -20,6 +21,7 @@ import {
   resetWithSignedInUser,
   signIn,
   thisMonday,
+  toastWith,
   weekCell,
 } from './support';
 
@@ -76,7 +78,7 @@ test('a planner books 16 h for someone booked 30 h that week: no overbooking que
 }) => {
   await signIn(page, baseURL, await seedBoard());
 
-  await open(page, '/schedule');
+  await open(page, '/schedule?zoom=week');
   const board = page.getByRole('table', { name: BOARD_TABLE });
   await expect(board).toBeVisible();
 
@@ -99,6 +101,7 @@ test('a planner books 16 h for someone booked 30 h that week: no overbooking que
   await dialog.getByLabel('Start date', { exact: true }).fill(nextMonday);
   await dialog.getByLabel('Start time', { exact: true }).fill('09:00');
   await dialog.getByLabel('Estimate (hours)', { exact: true }).fill('16');
+  await bookOrdinary(dialog);
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
 
   // Saved straight away: Beta Monday 09:00–18:00 and Tuesday to 16:00 (the 09:00–18:00 window,
@@ -112,9 +115,9 @@ test('a planner books 16 h for someone booked 30 h that week: no overbooking que
     'Test Project Alpha',
   );
   await page.getByRole('button', { name: 'Done' }).click();
-  await expect(
-    page.getByRole('status').filter({ hasText: 'Allocated Test Resource A' }),
-  ).toHaveText('Allocated Test Resource A to Test Project Beta.');
+  await expect(toastWith(page, 'Allocated Test Resource A')).toHaveText(
+    'Allocated Test Resource A to Test Project Beta.',
+  );
   await expect(dialog).toBeHidden();
 
   // 46 h laid out over working time: next week's five 9 h days full (45/40, within its window, so
@@ -123,7 +126,7 @@ test('a planner books 16 h for someone booked 30 h that week: no overbooking que
   await expect(nextWeek).toContainText('45/40');
   await expect(weekAfter).toContainText('Partly booked');
   await expect(weekAfter).toContainText('1/40');
-  await expect(board).not.toContainText('Overbooked');
+  await expect(board).not.toContainText('Overtime');
   await expect(weekCell(board, 'Test Resource A', thisMonday)).toContainText('Free');
   await expectTextStates(page, BOARD_TABLE, 3);
 });
@@ -136,7 +139,7 @@ test('the board passes the accessibility audit in light and dark (QS-7)', async 
 
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
-    await open(page, '/schedule');
+    await open(page, '/schedule?zoom=week');
     await expect(page.getByRole('table', { name: BOARD_TABLE })).toBeVisible();
     // The audit covers the shell too: the section switcher and the side navigation.
     await expect(page.getByRole('complementary', { name: 'Main navigation' })).toBeVisible();
@@ -176,7 +179,7 @@ test('by project with nothing allocated lists the open projects with their membe
   });
   await signIn(page, baseURL, token);
 
-  await open(page, '/schedule?view=project');
+  await open(page, '/schedule?zoom=week&view=project');
   const board = page.getByRole('table', { name: 'Schedule by project, one column per week' });
   await expect(board).toBeVisible();
   // Gamma with its member on an empty row; Delta has neither members nor work.
@@ -187,8 +190,8 @@ test('by project with nothing allocated lists the open projects with their membe
   await expect(board).not.toContainText('Test Resource B');
   await expect(page.getByText('No allocations in these 12 weeks.')).toBeVisible();
 
-  // The day view by project lists them too.
-  await open(page, '/schedule?zoom=day&view=project');
+  // The day view by project (the board's default zoom) lists them too.
+  await open(page, '/schedule?view=project');
   await expect(
     page
       .getByRole('table', { name: 'Schedule by project, one column per day' })

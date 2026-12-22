@@ -7,6 +7,7 @@ import {
   AllocationBar,
   AllocationDetail,
   AllocationMove,
+  AllocationSplitParts,
   BoardByPerson,
   BoardPersonRow,
   DayViewByPerson,
@@ -28,7 +29,7 @@ import {
   AllocationTermsRuleViolations,
 } from './writes';
 
-// The examples of docs/features/schedule-effort-allocations/contracts/openapi.yaml
+// The examples of docs/features/scheduling/contracts/openapi.yaml
 // (components.examples), copied verbatim: the contract and these schemas must agree.
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -353,6 +354,38 @@ describe('schedule-effort-allocations writes', () => {
     );
     expect(Either.isLeft(decode({ version: '3', confirmPast: 'yes' }))).toBe(true);
     expect(Either.isLeft(decode({}))).toBe(true);
+    // D-21, AC-24: what a removal takes; left out = the allocation alone.
+    expect(decode({ version: '3', scope: 'allocation' })).toEqual(
+      Either.right({ version: 3, scope: 'allocation' }),
+    );
+    expect(Either.isLeft(decode({ version: '3', scope: 'all' }))).toBe(true);
+    // Ruling 2026-12-09: `scope=split` carries the listed parts with their versions.
+    const p1 = '01933b8e-0000-7000-8000-000000000601';
+    const p2 = '01933b8e-0000-7000-8000-000000000602';
+    expect(decode({ version: '3', scope: 'split', parts: `${p1}:3,${p2}:1` })).toEqual(
+      Either.right({
+        version: 3,
+        scope: 'split',
+        parts: [
+          { allocationId: p1, version: 3 },
+          { allocationId: p2, version: 1 },
+        ],
+      }),
+    );
+    expect(
+      Schema.encodeSync(AllocationTermsRemovalQuery)({
+        version: 3,
+        scope: 'split',
+        parts: [{ allocationId: p1, version: 3 }],
+      }),
+    ).toEqual({ version: '3', scope: 'split', parts: `${p1}:3` });
+    // Without the parts, with parts for one allocation, or with a malformed part: refused.
+    expect(Either.isLeft(decode({ version: '3', scope: 'split' }))).toBe(true);
+    expect(Either.isLeft(decode({ version: '3', parts: `${p1}:3` }))).toBe(true);
+    expect(Either.isLeft(decode({ version: '3', scope: 'split', parts: '' }))).toBe(true);
+    expect(Either.isLeft(decode({ version: '3', scope: 'split', parts: `${p1}:0` }))).toBe(true);
+    expect(Either.isLeft(decode({ version: '3', scope: 'split', parts: `${p1}` }))).toBe(true);
+    expect(Either.isLeft(decode({ version: '3', scope: 'split', parts: 'nope:1' }))).toBe(true);
     roundTrips(AllocationRemovalResult, {
       allocationId: '01933b8e-0000-7000-8000-000000000601',
       shifted: [shiftedOne],
@@ -456,6 +489,7 @@ describe('schedule-effort-allocations reads', () => {
       day: dayCell,
       workingHours: { startMinute: 540, endMinute: 1020 },
       freeTime: [],
+      dayWork: [{ startMinute: 540, endMinute: 780, project: projects[0]!.project }],
       projects,
       leave: [],
     });
@@ -542,6 +576,7 @@ describe('schedule-effort-allocations reads', () => {
       day: dayCell,
       workingHours: null,
       freeTime: [],
+      dayWork: [],
       projects,
       leave: [],
     };
@@ -631,5 +666,42 @@ describe('schedule-effort-allocations gesture outcome table', () => {
     expect(Either.isLeft(decode({ scale: 'day' }))).toBe(true);
     expect(Either.isLeft(decode({ kind: 'end-edge', scale: 'day' }))).toBe(true);
     expect(Either.isLeft(decode({ kind: 'move', scale: 'day', weeks: '1.5' }))).toBe(true);
+  });
+});
+
+describe('schedule-effort-allocations split parts (D-21, AC-24)', () => {
+  // components.examples.AllocationSplitParts
+  const example = {
+    allocationId: '01933b8e-0000-7000-8000-000000000611',
+    parts: [
+      {
+        allocationId: '01933b8e-0000-7000-8000-000000000610',
+        version: 2,
+        startsAt: { date: '2026-12-07', minute: 540 },
+        endsAt: { date: '2026-12-07', minute: 780 },
+        estimateMinutes: 240,
+      },
+      {
+        allocationId: '01933b8e-0000-7000-8000-000000000611',
+        version: 1,
+        startsAt: { date: '2026-12-08', minute: 540 },
+        endsAt: { date: '2026-12-08', minute: 1020 },
+        estimateMinutes: 480,
+      },
+    ],
+  };
+
+  it('round-trips the AllocationSplitParts example, and none for leave', () => {
+    roundTrips(AllocationSplitParts, example);
+    roundTrips(AllocationSplitParts, { allocationId: example.allocationId, parts: [] });
+  });
+
+  it('refuses a part without a version or with a version of 0', () => {
+    const first = example.parts[0] as (typeof example.parts)[number];
+    const { version: _, ...noVersion } = first;
+    expect(fails(AllocationSplitParts, { ...example, parts: [noVersion] })).toBe(true);
+    expect(fails(AllocationSplitParts, { ...example, parts: [{ ...first, version: 0 }] })).toBe(
+      true,
+    );
   });
 });

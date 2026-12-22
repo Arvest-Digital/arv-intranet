@@ -9,12 +9,12 @@ import type {
   TimeSpan,
 } from '@arv/contracts/scheduling';
 import { PATHS } from '~/shared/paths';
-import { addDays, isIsoDate, lastWorkDay, windowLimits } from './board';
+import { addDays, type BoardView, isIsoDate, lastWorkDay, windowLimits } from './board';
 import { dayName } from './day-view';
 import type { TimeScale } from './gesture';
 
 // The one-day timeline (schedule-daily-view AC-21, ADR-0001): its own route with `date=` and the
-// board's team and project filters, always grouped by resource. The server sends the blocks,
+// board's team and project filters, by resource or by project (`view`). The server sends the blocks,
 // working hours, free time and overlaps; the time axis is a rendering rule worked out here
 // (api-sync-report Notes).
 
@@ -24,6 +24,8 @@ export type TimelineParams = {
   readonly date: string | null;
   readonly team: string | null;
   readonly project: string | null;
+  /** Rows by person (the default) or regrouped by project (owner, 2026-12-19). */
+  readonly view: BoardView;
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -37,16 +39,21 @@ export function parseTimelineParams(search: URLSearchParams): TimelineParams {
     date: isIsoDate(date) ? date : null,
     team: UUID.test(team) ? team : null,
     project: UUID.test(project) ? project : null,
+    view: search.get('view') === 'project' ? 'project' : 'people',
   };
 }
 
 /** The timeline page's URL for `params` with `patch` applied. */
-export function timelineHref(params: TimelineParams, patch: Partial<TimelineParams> = {}): string {
+export function timelineHref(
+  params: Omit<TimelineParams, 'view'> & { readonly view?: TimelineParams['view'] },
+  patch: Partial<TimelineParams> = {},
+): string {
   const next = { ...params, ...patch };
   const search = new URLSearchParams();
   if (next.date) search.set('date', next.date);
   if (next.team) search.set('team', next.team);
   if (next.project) search.set('project', next.project);
+  if (next.view === 'project') search.set('view', 'project');
   const query = search.toString();
   return query ? `${PATHS.timeline}?${query}` : PATHS.timeline;
 }
@@ -93,11 +100,29 @@ export function clockOf(minute: number): string {
 export const timeSpanText = (span: TimeSpan) =>
   `${clockOf(span.startMinute)}–${clockOf(span.endMinute)}`;
 
+/** Spans joined where they overlap or touch, in order: when anyone works, for a project's row. */
+export function joinSpans(spans: ReadonlyArray<TimeSpan>): ReadonlyArray<TimeSpan> {
+  const sorted = [...spans].sort((a, b) => a.startMinute - b.startMinute);
+  const joined: TimeSpan[] = [];
+  for (const span of sorted) {
+    const last = joined.at(-1);
+    if (last && span.startMinute <= last.endMinute) {
+      joined[joined.length - 1] = {
+        startMinute: last.startMinute,
+        endMinute: Math.max(last.endMinute, span.endMinute),
+      };
+    } else joined.push({ startMinute: span.startMinute, endMinute: span.endMinute });
+  }
+  return joined;
+}
+
 // ---------- the axis ----------
 
-/** The axis covers at least 08:00–18:00 (AC-21). */
-export const AXIS_START = 8 * 60;
-export const AXIS_END = 18 * 60;
+/** The axis covers the whole day, 00:00–24:00 (AC-21, amended by the owner's ruling of 2026-12-09, S-3). */
+export const AXIS_START = 0;
+export const AXIS_END = 24 * 60;
+/** The hour the timeline's scroller opens on: 08:00 at its left edge (AC-21, S-3). */
+export const AXIS_OPEN_AT = 8 * 60;
 
 export type TimelineAxis = {
   readonly startMinute: number;
@@ -107,20 +132,14 @@ export type TimelineAxis = {
 };
 
 /**
- * At least 08:00–18:00, widened to the whole hours around the earliest start and latest end shown:
- * every block and every working-hours band (AC-21).
+ * The timeline's axis: always the whole day, 00:00–24:00, whatever it shows (AC-21 as amended:
+ * it no longer widens around the blocks), so every block and working-hours band fits.
  */
-export function timelineAxis(spans: Iterable<TimeSpan>): TimelineAxis {
-  let start = AXIS_START;
-  let end = AXIS_END;
-  for (const span of spans) {
-    start = Math.min(start, Math.floor(span.startMinute / 60) * 60);
-    end = Math.max(end, Math.ceil(span.endMinute / 60) * 60);
-  }
-  const hours: number[] = [];
-  for (let m = start; m < end; m += 60) hours.push(m);
-  return { startMinute: start, endMinute: end, hours };
-}
+export const TIMELINE_AXIS: TimelineAxis = {
+  startMinute: AXIS_START,
+  endMinute: AXIS_END,
+  hours: Array.from({ length: (AXIS_END - AXIS_START) / 60 }, (_, i) => AXIS_START + i * 60),
+};
 
 /** Where `span` sits within `within` (the axis, or a block), as CSS percentages of its width. */
 export function placeIn(span: TimeSpan, within: TimeSpan) {
@@ -129,6 +148,30 @@ export function placeIn(span: TimeSpan, within: TimeSpan) {
     left: `${((span.startMinute - within.startMinute) / width) * 100}%`,
     width: `${((span.endMinute - span.startMinute) / width) * 100}%`,
   };
+}
+
+/**
+ * A span's part on `date` as the timeline draws it (planner-tracker AC-09): from its start, or the
+ * day's start where it began earlier; to its end, or the day's end where it goes on. The day's
+ * edges are the working hours (`hours`), or 00:00 and 24:00 for work by the clock or a day
+ * without working hours. Null when the span has no time on the day.
+ */
+export function spanOnDay(
+  span: {
+    readonly startsAt: { readonly date: string; readonly minute: number };
+    readonly endsAt: { readonly date: string; readonly minute: number };
+    readonly byClock?: boolean | undefined;
+  },
+  date: string,
+  hours: TimeSpan | null,
+): TimeSpan | null {
+  if (span.startsAt.date > date || span.endsAt.date < date) return null;
+  const clock = span.byClock === true || hours === null;
+  const startMinute =
+    span.startsAt.date < date ? (clock ? AXIS_START : hours.startMinute) : span.startsAt.minute;
+  const endMinute =
+    span.endsAt.date > date ? (clock ? AXIS_END : hours.endMinute) : span.endsAt.minute;
+  return endMinute > startMinute ? { startMinute, endMinute } : null;
 }
 
 // ---------- blocks ----------
@@ -277,13 +320,6 @@ export function timelineDay(row: TimelinePersonRow, date: string): TimelineDay {
   return { projects, leave, overlaps };
 }
 
-/** Every span a day draws, to fit the axis to: the working hours and each block. */
-export const daySpans = (row: Pick<TimelinePersonRow, 'workingHours'>, day: TimelineDay) => [
-  ...(row.workingHours ? [row.workingHours] : []),
-  ...day.projects.flatMap((r) => r.blocks.map((b) => b.span)),
-  ...day.leave.map((b) => b.span),
-];
-
 /** Exact hours of a block: 135 → «2.25», 240 → «4». */
 export const blockHours = (minutes: number) => String(Number((minutes / 60).toFixed(2)));
 
@@ -292,7 +328,8 @@ export const blockHours = (minutes: number) => String(Number((minutes / 60).toFi
  * minutes (`quarter`) over the one day shown. `track` measures the axis column at call time (it
  * follows scroll); null before layout. A span reaching into another day is drawn to the edge of
  * the person's working hours (`hours`), where its piece on this day starts or ends: work is laid
- * out over working time only (ADR-0001). Without working hours, to the axis edge. The grid's scale
+ * out over working time only (ADR-0001), except a span by the clock, which runs in clock time and
+ * past 24:00 goes on from 00:00 (overtime D-01, D-09). Without working hours, to the axis edge. The grid's scale
  * passes no `hours`; each row's bars take the row's own (open question 4, 2026-12-03).
  */
 export function timelineScale({
@@ -324,15 +361,21 @@ export function timelineScale({
       const t = track();
       if (!t || t.width <= 0) return null;
       const x = (minute: number) => t.left + ((minute - axis.startMinute) / length) * t.width;
+      const clock = span.byClock === true;
       const start =
         span.startsAt.date < date
-          ? dayStart
+          ? clock
+            ? axis.startMinute
+            : dayStart
           : span.startsAt.date > date
             ? axis.endMinute
             : clamp(span.startsAt.minute);
+      // By the clock it runs to 24:00 and on from 00:00 (overtime D-01, D-09): to the axis edges.
       const end =
         span.endsAt.date > date
-          ? dayEnd
+          ? clock
+            ? axis.endMinute
+            : dayEnd
           : span.endsAt.date < date
             ? axis.startMinute
             : clamp(span.endsAt.minute);
@@ -406,6 +449,22 @@ export function selectionRange(
     Math.min(axis.endMinute, Math.max(axis.startMinute, Math.round(minute / QUARTER) * QUARTER));
   const [a, b] = [snap(from), snap(to)].sort((x, y) => x - y) as [number, number];
   return { startMinute: a, endMinute: b };
+}
+
+/**
+ * A click on the track without a drag: the hour cell under the pointer, from its full hour, an
+ * hour long (cut at the axis end), as a click on a day cell selects that day.
+ */
+export function clickRange(
+  axis: Pick<TimelineAxis, 'startMinute' | 'endMinute'>,
+  minute: number,
+): TimeSpan {
+  const hour = Math.min(axis.endMinute - QUARTER, Math.max(axis.startMinute, minute));
+  const full = Math.floor(hour / 60) * 60;
+  return {
+    startMinute: Math.max(axis.startMinute, full),
+    endMinute: Math.min(axis.endMinute, full + 60),
+  };
 }
 
 // ---------- the own day as a list (AC-30, phones) ----------

@@ -60,7 +60,7 @@ export const AllocationRuleViolations = Schema.Struct({
 export type AllocationRuleViolations = typeof AllocationRuleViolations.Type;
 
 // ───────────── schedule-effort-allocations (T07): start + estimate + title ─────────────
-// docs/features/schedule-effort-allocations/contracts/openapi.yaml (ADR-0001). Work saves carry
+// docs/features/scheduling/contracts/openapi.yaml (ADR-0001). Work saves carry
 // no overbooking or time-overlap confirmation any more (D-16, AC-18); a save that touches days
 // before today answers `scheduling.past_change_needs_confirmation` until it is re-sent with
 // `confirmPast: true` (D-09, AC-06). T08 removed the date-range bodies they replaced.
@@ -84,6 +84,13 @@ export const AllocationTerms = strict(
     startsAtMinute: MinuteOfDay,
     estimateMinutes: EstimateMinutes,
     title: Schema.optional(AllocationTitle),
+    /**
+     * Overtime D-01, D-09: laid out by the clock — in clock time from the start, past 24:00 on from
+     * 00:00 of the next open day (not leave). `false` books ordinary work over the working window.
+     * Left out = ordinary (planner-tracker D-10, contract 0.16.0); the web sends `true` only for
+     * «Switch to…» outside the working window. The decoded body keeps it absent.
+     */
+    byClock: Schema.optional(Schema.Boolean),
     confirmPast: Schema.optional(Schema.Boolean),
   }),
 );
@@ -104,16 +111,83 @@ export const AllocationTermsChange = strict(
     startsAtMinute: Schema.optional(MinuteOfDay),
     estimateMinutes: Schema.optional(EstimateMinutes),
     title: Schema.optional(Schema.NullOr(AllocationTitle)),
+    /** Work only (overtime D-01): switch the layout mode; left out keeps it. `true` on leave is refused. */
+    byClock: Schema.optional(Schema.Boolean),
+    /**
+     * Work only (planner-tracker D-03, D-11; 0.16.0): edit the run of this day alone — its piece
+     * and the pieces glued to it through midnight — put at `startsOn` + `startsAtMinute` (default:
+     * the run's start) with `estimateMinutes` (default: the run's minutes) and `byClock` (default:
+     * the allocation's mode); its other days stay where they are. A booking of one run takes the
+     * change whole. A day it has no piece on is refused (`detach_day_not_in_booking`).
+     */
+    detachDay: Schema.optional(IsoDate),
+    /**
+     * Work only (planner-tracker D-05): `true` follows the allocation before it, `false` anchors it
+     * at its current start. Sent alone.
+     */
+    follows: Schema.optional(Schema.Boolean),
     confirmPast: Schema.optional(Schema.Boolean),
   }),
 );
 export type AllocationTermsChange = typeof AllocationTermsChange.Type;
 
-/** `removeAllocation` query from this feature on: the version, and the past confirmation as a query string. */
+/**
+ * `removeAllocation` `scope` (D-21, AC-24): `allocation` (the default) removes the allocation
+ * alone; `split` removes every part of its split the caller may see, in one save.
+ */
+export const AllocationRemovalScope = Schema.Literal('allocation', 'split');
+export type AllocationRemovalScope = typeof AllocationRemovalScope.Type;
+
+const VersionFromString = Schema.NumberFromString.pipe(
+  Schema.int(),
+  Schema.greaterThanOrEqualTo(1),
+);
+
+/** One part the Remove dialog listed, with the version it showed (D-21, ruling 2026-12-09). */
+export const ListedSplitPart = Schema.Struct({ allocationId: Schema.UUID, version: Version });
+export type ListedSplitPart = typeof ListedSplitPart.Type;
+
+/** A listed part on the wire: `{allocationId}:{version}`. */
+const ListedSplitPartFromString = Schema.transform(
+  Schema.TemplateLiteralParser(Schema.UUID, ':', VersionFromString),
+  ListedSplitPart,
+  {
+    strict: true,
+    decode: ([allocationId, , version]) => ({ allocationId, version }),
+    encode: ({ allocationId, version }) => [allocationId, ':', version] as const,
+  },
+);
+
+/**
+ * `removeAllocation` `parts` (D-21, ruling 2026-12-09): every part the dialog listed
+ * (`listSplitParts`), the asked one included, comma-separated `{allocationId}:{version}`.
+ */
+export const ListedSplitParts = Schema.compose(
+  Schema.split(','),
+  Schema.Array(ListedSplitPartFromString).pipe(Schema.minItems(1)),
+);
+
+/**
+ * `removeAllocation` query from this feature on: the version, the past confirmation as a query
+ * string, and what to remove (`scope`, D-21). `scope=split` requires `parts`, the parts the dialog
+ * listed with their versions; the api refuses with `scheduling.version_conflict` when the parts
+ * the caller may see now differ from them in set or in any version. `parts` without
+ * `scope=split` is refused.
+ */
 export const AllocationTermsRemovalQuery = Schema.Struct({
-  version: Schema.NumberFromString.pipe(Schema.int(), Schema.greaterThanOrEqualTo(1)),
+  version: VersionFromString,
   confirmPast: Schema.optional(Schema.transformLiterals(['true', true], ['false', false])),
-});
+  scope: Schema.optional(AllocationRemovalScope),
+  parts: Schema.optional(ListedSplitParts),
+}).pipe(
+  Schema.filter((query) =>
+    query.scope === 'split' && query.parts === undefined
+      ? { path: ['parts'], message: 'scope=split needs the listed parts' }
+      : query.scope !== 'split' && query.parts !== undefined
+        ? { path: ['parts'], message: 'parts go with scope=split only' }
+        : undefined,
+  ),
+);
 export type AllocationTermsRemovalQuery = typeof AllocationTermsRemovalQuery.Type;
 
 /**
@@ -128,7 +202,10 @@ export const AllocationSaveResult = Schema.Struct({
 export type AllocationSaveResult = typeof AllocationSaveResult.Type;
 export type AllocationSaveResultEncoded = typeof AllocationSaveResult.Encoded;
 
-/** `removeAllocation` 200 from this feature on (D-05, AC-05): the chain pulled back behind it. */
+/**
+ * `removeAllocation` 200 from this feature on (D-05, AC-05): the chain pulled back behind it. With
+ * scope `split`, the other parts removed are listed first, `removed` with `after` null (D-21).
+ */
 export const AllocationRemovalResult = Schema.Struct({
   allocationId: Schema.UUID,
   shifted: Schema.Array(AllocationMove),
@@ -142,7 +219,9 @@ export type AllocationRemovalResultEncoded = typeof AllocationRemovalResult.Enco
  * open at the start). There is no past rule any more: the past is confirmed, not refused (D-09).
  * `estimate_not_positive`, `title_blank` and `title_too_long` are refused by the body schemas
  * first and reach a client only from the import (T11); `work_on_leave_project`: work booked on a
- * leave-type project; `end_date_on_work`: an end date sent for work, whose end is computed.
+ * leave-type project; `end_date_on_work`: an end date sent for work, whose end is computed;
+ * `detach_day_not_in_booking` (planner-tracker D-03, D-11): `detachDay` names no day of the
+ * allocation.
  */
 export const AllocationTermsRule = Schema.Literal(
   'start_off_quarter_hour',
@@ -154,6 +233,7 @@ export const AllocationTermsRule = Schema.Literal(
   'title_too_long',
   'work_on_leave_project',
   'end_date_on_work',
+  'detach_day_not_in_booking',
 );
 export type AllocationTermsRule = typeof AllocationTermsRule.Type;
 

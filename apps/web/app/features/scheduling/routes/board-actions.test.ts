@@ -318,6 +318,18 @@ describe('allocation action: change and remove', () => {
     });
   });
 
+  it('takes no `link` any more: there is no unlinking by hand (planner-tracker D-11)', async () => {
+    const api = fakeApi(() => json({}));
+    const result = await submit(api, {
+      intent: 'link',
+      allocationId: ALLOCATION,
+      version: '3',
+      follows: 'false',
+    });
+    expect(status(result)).toBe(400);
+    expect(api.requests).toHaveLength(0);
+  });
+
   it('removes at the opened version; the whole allocation goes (AC-07a, D-09)', async () => {
     const api = fakeApi(() => json({ allocationId: ALLOCATION, shifted: [] }));
     const result = await submit(api, {
@@ -525,6 +537,29 @@ describe('gesture outcome table (ADR-0003)', () => {
     });
   });
 
+  it('asks for the run of the grabbed day, for a move and an end (planner-tracker D-11)', async () => {
+    const api = fakeApi(() => json(table()));
+    for (const kind of ['move', 'end']) {
+      const res = await readTable(
+        api,
+        `gesture=${kind}&scale=day&allocationId=${ALLOCATION}&from=2026-11-30&weeks=2&date=2026-12-01`,
+      );
+      expect(res.status).toBe(200);
+    }
+    expect(api.requests.map((r) => Object.fromEntries(new URL(r.url).searchParams))).toEqual([
+      { kind: 'move', scale: 'day', from: '2026-11-30', weeks: '2', date: '2026-12-01' },
+      { kind: 'end', scale: 'day', from: '2026-11-30', weeks: '2', date: '2026-12-01' },
+    ]);
+  });
+
+  it('refuses a day it cannot read, and the old `detach`, without calling the api', async () => {
+    const api = fakeApi(() => json(table()));
+    expect((await readTable(api, `${query}&date=tuesday`)).status).toBe(400);
+    const detach = `gesture=detach&scale=day&allocationId=${ALLOCATION}&from=2026-11-30&weeks=2`;
+    expect((await readTable(api, `${detach}&date=2026-12-01`)).status).toBe(400);
+    expect(api.requests).toHaveLength(0);
+  });
+
   it('says the permission is missing when the role lost it', async () => {
     const api = fakeApi(() =>
       apiError('Forbidden', 'platform.forbidden', 'Missing permission', 403),
@@ -564,6 +599,21 @@ describe('the form’s end before saving (AC-01; open question 13)', () => {
   };
   const terms = 'startsOn=2026-11-23&startsAtMinute=600&estimateMinutes=1200';
 
+  it('answers where it would start: its first piece, later than asked outside working time (D-14)', async () => {
+    const api = fakeApi(() =>
+      json({
+        ...preview,
+        startsAt: { date: '2026-11-23', minute: 1200 },
+        laidOutFrom: { date: '2026-11-24', minute: 540 },
+      }),
+    );
+    const res = await readTable(
+      api,
+      `preview=layout&employeeId=${EMPLOYEE}&projectId=${ATLAS.id}&${terms}`,
+    );
+    expect(await res.json()).toMatchObject({ startsOn: '2026-11-24', startsAtMinute: 540 });
+  });
+
   it('asks the api for a new allocation and answers its computed end', async () => {
     const api = fakeApi(() => json(preview));
     const res = await readTable(
@@ -572,10 +622,14 @@ describe('the form’s end before saving (AC-01; open question 13)', () => {
     );
     expect(await res.json()).toEqual({
       ok: true,
+      startsOn: '2026-11-23',
+      startsAtMinute: 600,
       endsOn: '2026-11-25',
       endsAtMinute: 840,
       shifted: [],
       touchesPast: false,
+      // Over working days: the api chose it by the estimate (planner-tracker D-06).
+      byClock: false,
     });
     const url = new URL(api.requests[0]!.url);
     expect(url.pathname).toBe('/scheduling/layout-preview');
@@ -611,6 +665,258 @@ describe('the form’s end before saving (AC-01; open question 13)', () => {
   });
 });
 
+describe('booking by the clock (overtime D-01, AC-02, AC-04)', () => {
+  const preview = {
+    startsAt: { date: '2026-11-23', minute: 900 },
+    endsAt: { date: '2026-11-23', minute: 1200 },
+    estimateMinutes: 300,
+    shifted: [],
+    touchesPast: false,
+    overflow: { pastEmploymentEnd: false, pastProjectClose: false },
+  };
+
+  it('sends byClock on a create as the form says, and none from a form that did not say', async () => {
+    const api = fakeApi(() => json(saved(), 201));
+    await submit(api, { ...create, byClock: 'true' });
+    expect(await api.requests[0]!.json()).toMatchObject({ byClock: true });
+    // Unticked is sent: the api books by the clock when it is left out (overtime D-07).
+    await submit(api, { ...create, byClock: 'false' });
+    expect(await api.requests[1]!.json()).toMatchObject({ byClock: false });
+    await submit(api, create);
+    expect(await api.requests[2]!.json()).not.toHaveProperty('byClock');
+  });
+
+  it('sends the mode on a change from the form, and none from a form that did not say', async () => {
+    const api = fakeApi(() => json(saved()));
+    const change = {
+      intent: 'change',
+      allocationId: ALLOCATION,
+      version: '2',
+      startsOn: '2026-11-23',
+      startsAt: '15:00',
+      estimate: '5',
+      title: '',
+    };
+    await submit(api, { ...change, byClock: 'false' });
+    expect(await api.requests[0]!.json()).toMatchObject({ byClock: false });
+    await submit(api, change);
+    expect(await api.requests[1]!.json()).not.toHaveProperty('byClock');
+  });
+
+  it('asks the preview by the clock', async () => {
+    const api = fakeApi(() => json(preview));
+    const terms = 'startsOn=2026-11-23&startsAtMinute=900&estimateMinutes=300';
+    await readTable(
+      api,
+      `preview=layout&employeeId=${EMPLOYEE}&projectId=${ATLAS.id}&${terms}&byClock=true`,
+    );
+    expect(new URL(api.requests[0]!.url).searchParams.get('byClock')).toBe('true');
+  });
+});
+
+describe('split parts and removing them all (schedule-effort-allocations D-21, AC-24)', () => {
+  const OTHER = '01933b8e-0000-7000-8000-000000000703';
+
+  it('reads the parts of the split for the Remove dialog, as spans', async () => {
+    const api = fakeApi(() =>
+      json({
+        allocationId: ALLOCATION,
+        parts: [
+          {
+            allocationId: OTHER,
+            version: 2,
+            startsAt: { date: '2026-11-16', minute: 540 },
+            endsAt: { date: '2026-11-16', minute: 780 },
+            estimateMinutes: 240,
+          },
+          {
+            allocationId: ALLOCATION,
+            version: 1,
+            startsAt: { date: '2026-11-23', minute: 540 },
+            endsAt: { date: '2026-11-23', minute: 780 },
+            estimateMinutes: 240,
+          },
+        ],
+      }),
+    );
+    const res = await readTable(api, `parts=split&allocationId=${ALLOCATION}`);
+    expect(await res.json()).toEqual({
+      ok: true,
+      parts: [
+        {
+          allocationId: OTHER,
+          version: 2,
+          span: {
+            startsOn: '2026-11-16',
+            startsAtMinute: 540,
+            endsOn: '2026-11-16',
+            endsAtMinute: 780,
+          },
+          estimateMinutes: 240,
+        },
+        { allocationId: ALLOCATION, version: 1, span: SAVED_SPAN, estimateMinutes: 240 },
+      ],
+    });
+    expect(new URL(api.requests[0]!.url).pathname).toBe(
+      `/scheduling/allocations/${ALLOCATION}/split-parts`,
+    );
+  });
+
+  it('answers nothing to offer for a bad id or a refusal', async () => {
+    const api = fakeApi(() =>
+      apiError('Forbidden', 'scheduling.missing_permission', 'Missing permission', 403),
+    );
+    expect(await (await readTable(api, 'parts=split&allocationId=42')).json()).toEqual({
+      ok: false,
+    });
+    expect(api.requests).toHaveLength(0);
+    expect(await (await readTable(api, `parts=split&allocationId=${ALLOCATION}`)).json()).toEqual({
+      ok: false,
+    });
+  });
+
+  it('sends scope=split with the listed parts for «All N parts», nothing for one allocation', async () => {
+    const api = fakeApi(() => json({ allocationId: ALLOCATION, shifted: [] }));
+    const parts = `${OTHER}:2,${ALLOCATION}:1`;
+    await submit(api, {
+      intent: 'remove',
+      allocationId: ALLOCATION,
+      version: '2',
+      scope: 'split',
+      parts,
+      confirm: 'true',
+    });
+    await submit(api, { intent: 'remove', allocationId: ALLOCATION, version: '2' });
+    const [all, one] = api.requests.map((r) => new URL(r.url).searchParams);
+    expect(Object.fromEntries(all!)).toEqual({
+      version: '2',
+      confirmPast: 'true',
+      scope: 'split',
+      parts,
+    });
+    expect(Object.fromEntries(one!)).toEqual({ version: '2' });
+  });
+
+  it('refuses «All N parts» without well-formed parts, asking nothing of the api', async () => {
+    const api = fakeApi(() => json({ allocationId: ALLOCATION, shifted: [] }));
+    const res = await submit(api, {
+      intent: 'remove',
+      allocationId: ALLOCATION,
+      version: '2',
+      scope: 'split',
+      parts: 'nope',
+    });
+    expect(api.requests).toHaveLength(0);
+    expect(body(res)).toMatchObject({ ok: false, kind: 'error' });
+  });
+
+  it('answers changed parts as a conflict (ruling 2026-12-09)', async () => {
+    const api = fakeApi(() =>
+      apiError('Conflict', 'scheduling.version_conflict', 'Changed meanwhile', 409, {
+        current: allocationBody({ version: 4 }),
+      }),
+    );
+    const result = body(
+      await submit(api, {
+        intent: 'remove',
+        allocationId: ALLOCATION,
+        version: '2',
+        scope: 'split',
+        parts: `${OTHER}:2,${ALLOCATION}:1`,
+      }),
+    );
+    expect(result).toMatchObject({ ok: false, kind: 'conflict', version: 4 });
+  });
+});
+
+describe('allocation action: logged time (planner-tracker D-09)', () => {
+  const log = { allocationId: ALLOCATION, loggedMinutes: 90, runningSince: null, entries: [] };
+
+  it('starts a timer, logs until now and logs a span, each answering the time log', async () => {
+    const api = fakeApi(() => json(log));
+    expect(await submit(api, { intent: 'timer-start', allocationId: ALLOCATION })).toEqual({
+      ok: true,
+      intent: 'time',
+      log,
+    });
+    expect(new URL(api.requests[0]!.url).pathname).toBe(
+      `/scheduling/allocations/${ALLOCATION}/timer/start`,
+    );
+    await submit(api, { intent: 'log-until-now', allocationId: ALLOCATION, minutes: '30' });
+    expect(await api.requests[1]!.json()).toEqual({ minutes: 30 });
+    await submit(api, {
+      intent: 'log-time',
+      allocationId: ALLOCATION,
+      startsOn: '2026-11-17',
+      startsAt: '23:00',
+      endsOn: '2026-11-18',
+      endsAt: '01:00',
+    });
+    expect(await api.requests[2]!.json()).toEqual({
+      startsAt: { date: '2026-11-17', minute: 1380 },
+      endsAt: { date: '2026-11-18', minute: 60 },
+    });
+    const ENTRY = '01933b8e-0000-7000-8000-000000000900';
+    await submit(api, {
+      intent: 'time-change',
+      timeEntryId: ENTRY,
+      version: '2',
+      startsOn: '2026-11-17',
+      startsAt: '09:00',
+      endsOn: '2026-11-17',
+      endsAt: '10:30',
+    });
+    expect(api.requests[3]!.method).toBe('PATCH');
+    expect(new URL(api.requests[3]!.url).pathname).toBe(`/scheduling/time-entries/${ENTRY}`);
+    expect(await api.requests[3]!.json()).toEqual({
+      version: 2,
+      startsAt: { date: '2026-11-17', minute: 540 },
+      endsAt: { date: '2026-11-17', minute: 630 },
+    });
+    await submit(api, {
+      intent: 'time-change',
+      timeEntryId: ENTRY,
+      version: '2',
+      startsOn: '2026-11-17',
+      startsAt: '08:30',
+      endsOn: '',
+      endsAt: '',
+    });
+    expect(await api.requests[4]!.json()).toEqual({
+      version: 2,
+      startsAt: { date: '2026-11-17', minute: 510 },
+      endsAt: null,
+    });
+  });
+
+  it('refuses a span it cannot read, and says the api’s reason', async () => {
+    const api = fakeApi(() =>
+      apiError(
+        'ValidationError',
+        'scheduling.invalid_time_entry',
+        'This time is already logged on other work',
+        400,
+      ),
+    );
+    expect(
+      body(await submit(api, { intent: 'log-time', allocationId: ALLOCATION, startsOn: 'x' })),
+    ).toMatchObject({ ok: false, kind: 'error' });
+    expect(api.requests).toHaveLength(0);
+    expect(
+      body(
+        await submit(api, {
+          intent: 'log-time',
+          allocationId: ALLOCATION,
+          startsOn: '2026-11-17',
+          startsAt: '10:00',
+          endsOn: '2026-11-17',
+          endsAt: '11:00',
+        }),
+      ),
+    ).toEqual({ ok: false, kind: 'error', error: 'This time is already logged on other work' });
+  });
+});
+
 describe('allocation action: gesture drop (AC-09, AC-10, AC-06, AC-17)', () => {
   const drop = {
     intent: 'gesture',
@@ -633,6 +939,56 @@ describe('allocation action: gesture drop (AC-09, AC-10, AC-06, AC-17)', () => {
     expect(sent.method).toBe('PATCH');
     expect(new URL(sent.url).pathname).toBe(`/scheduling/allocations/${ALLOCATION}`);
     expect(await sent.json()).toEqual({ version: 3, startsOn: '2026-12-02', startsAtMinute: 600 });
+  });
+
+  it('saves a move on a view with hours as the run of its day, its start and the place’s mode (planner-tracker D-11, D-12)', async () => {
+    const api = fakeApi(() => json(saved(allocationBody({ version: 4 }))));
+    await submit(api, {
+      ...drop,
+      startsAtMinute: '1200',
+      detachDay: '2026-12-01',
+      byClock: 'true',
+    });
+    expect(await api.requests[0]!.json()).toEqual({
+      version: 3,
+      detachDay: '2026-12-01',
+      startsOn: '2026-12-02',
+      startsAtMinute: 1200,
+      byClock: true,
+    });
+    await submit(api, { ...drop, detachDay: '2026-12-01', byClock: 'false' });
+    expect(await api.requests[1]!.json()).toMatchObject({ byClock: false });
+  });
+
+  it('saves an end on a view with hours as the run’s day, its start, the estimate and the mode (D-11, D-12)', async () => {
+    const api = fakeApi(() => json(saved(allocationBody({ version: 4 }))));
+    await submit(api, {
+      ...drop,
+      kind: 'end',
+      detachDay: '2026-12-02',
+      startsAtMinute: '540',
+      estimateMinutes: '660',
+      byClock: 'true',
+    });
+    expect(await api.requests[0]!.json()).toEqual({
+      version: 3,
+      detachDay: '2026-12-02',
+      startsOn: '2026-12-02',
+      startsAtMinute: 540,
+      estimateMinutes: 660,
+      byClock: true,
+    });
+  });
+
+  it('refuses the old `detach`, a day or a mode it cannot read, without calling the api', async () => {
+    const api = fakeApi(() => json(saved(allocationBody({ version: 4 }))));
+    const refused = { data: { ok: false, kind: 'invalid' }, init: { status: 400 } };
+    expect(await submit(api, { ...drop, kind: 'detach', detachDay: '2026-12-01' })).toMatchObject(
+      refused,
+    );
+    expect(await submit(api, { ...drop, detachDay: 'tuesday' })).toMatchObject(refused);
+    expect(await submit(api, { ...drop, byClock: 'maybe' })).toMatchObject(refused);
+    expect(api.requests).toHaveLength(0);
   });
 
   it('saves a right-edge drag as the new estimate, keeping the start (AC-10, D-14)', async () => {

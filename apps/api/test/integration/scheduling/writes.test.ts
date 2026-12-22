@@ -58,7 +58,6 @@ const mondayOf = (date: string) => {
 const MON = addDays(mondayOf(day(0)), 14);
 const TUE = addDays(MON, 1);
 const WED = addDays(MON, 2);
-const THU = addDays(MON, 3);
 const FRI = addDays(MON, 4);
 /** The Monday of last week: wholly before today. */
 const PAST_MON = addDays(mondayOf(day(0)), -7);
@@ -162,6 +161,8 @@ type Setup = Awaited<ReturnType<typeof setup>>;
 
 /** Ann on Atlas, a full day (9 h) from Monday 09:00. */
 const terms = (s: Setup, overrides: Record<string, unknown> = {}) => ({
+  // Ordinary work: a create without a mode up to 9 h is by the clock (planner-tracker D-06).
+  byClock: false,
   employeeId: s.ann.id,
   projectId: s.atlas.id,
   startsOn: MON,
@@ -204,7 +205,7 @@ const countWork = () =>
   });
 
 describe('POST /scheduling/allocations (AC-01, AC-03, AC-04, AC-18)', () => {
-  it('answers 201 with Mon 10:00 + 20 h laid out to Wed 12:00, stamped by the planner (AC-01)', async () => {
+  it('answers 201 with Mon 10:00 + 20 h laid out to Wed 12:00 as one allocation, stamped by the planner (AC-01, planner-tracker D-01)', async () => {
     const s = await setup();
     const res = await create(s, { startsAtMinute: 10 * H, estimateMinutes: 20 * H, title: 'Spec' });
     expect(res.status).toBe(201);
@@ -227,29 +228,37 @@ describe('POST /scheduling/allocations (AC-01, AC-03, AC-04, AC-18)', () => {
 
   it('splits the allocation its start falls inside and stores both parts with history (AC-03)', async () => {
     const s = await setup();
-    const a = await created(s, { estimateMinutes: 3 * DAY, title: 'Feature' });
-    const res = await create(s, { projectId: s.beacon.id, startsOn: TUE });
+    // All on Monday, so the insert splits A within one day: A 09:00–15:00, X inserted at 12:00 for 2 h.
+    const a = await created(s, { estimateMinutes: 6 * H, title: 'Feature' });
+    const res = await create(s, {
+      projectId: s.beacon.id,
+      startsAtMinute: 12 * H,
+      estimateMinutes: 2 * H,
+    });
     expect(res.status).toBe(201);
     const { allocation: x, shifted } = await body(AllocationSaveResult, res);
 
-    expect(x).toMatchObject({ startsAt: { date: TUE, minute: 540 }, pieces: [piece(TUE)] });
+    expect(x).toMatchObject({
+      startsAt: { date: MON, minute: 720 },
+      pieces: [piece(MON, 720, 840)],
+    });
     expect(shifted.map((m) => m.kind)).toEqual(['split', 'created']);
     const [split, rest] = shifted;
     expect(split).toMatchObject({
       allocationId: a.id,
       title: 'Feature',
-      after: { startsAt: { date: MON, minute: 540 }, endsAt: { date: MON, minute: 1080 } },
+      after: { startsAt: { date: MON, minute: 540 }, endsAt: { date: MON, minute: 720 } },
     });
     expect(rest).toMatchObject({
       project: { id: s.atlas.id },
       title: 'Feature',
       before: null,
-      after: { startsAt: { date: WED, minute: 540 }, endsAt: { date: THU, minute: 1080 } },
+      after: { startsAt: { date: MON, minute: 840 }, endsAt: { date: MON, minute: 1020 } },
     });
 
-    expect(await read(s, a.id)).toMatchObject({ estimateMinutes: DAY, version: 2 });
+    expect(await read(s, a.id)).toMatchObject({ estimateMinutes: 3 * H, version: 2 });
     const a2 = await read(s, rest!.allocationId!);
-    expect(a2).toMatchObject({ estimateMinutes: 2 * DAY, title: 'Feature', version: 1 });
+    expect(a2).toMatchObject({ estimateMinutes: 3 * H, title: 'Feature', version: 1 });
     expect((await history(s, a.id)).map((i) => [i.changeKind, i.splitOf])).toEqual([
       ['created', null],
       ['split', null],
@@ -267,15 +276,15 @@ describe('POST /scheduling/allocations (AC-01, AC-03, AC-04, AC-18)', () => {
 
   it('never asks to confirm overbooking or a time overlap; the queue moves instead (AC-18)', async () => {
     const s = await setup();
-    const week = await created(s, { estimateMinutes: 5 * DAY });
+    const full = await created(s);
     const res = await create(s, { projectId: s.beacon.id });
     expect(res.status).toBe(201);
     const { allocation, shifted } = await body(AllocationSaveResult, res);
     expect(allocation).toMatchObject({ pieces: [piece(MON)] });
-    expect(shifted).toMatchObject([{ allocationId: week.id, kind: 'shifted', touchesPast: false }]);
-    expect(await read(s, week.id)).toMatchObject({
+    expect(shifted).toMatchObject([{ allocationId: full.id, kind: 'shifted', touchesPast: false }]);
+    expect(await read(s, full.id)).toMatchObject({
       startsAt: { date: TUE, minute: 540 },
-      endsAt: { date: addDays(MON, 7), minute: 1080 },
+      endsAt: { date: TUE, minute: 1080 },
     });
   });
 
@@ -366,6 +375,7 @@ describe('PATCH /scheduling/allocations/:id (AC-04, AC-06, AC-16, AC-17)', () =>
     });
     expect(res.status, await res.clone().text()).toBe(200);
     const { allocation, shifted } = await body(AllocationSaveResult, res);
+    // The growth stays on A as its Tuesday piece (planner-tracker D-01); B is pushed to Wednesday.
     expect(allocation).toMatchObject({ version: 2, pieces: [piece(MON), piece(TUE)] });
     expect(shifted.map((m) => [m.allocationId, m.kind])).toEqual([[b.id, 'shifted']]);
     expect(await read(s, b.id)).toMatchObject({ startsAt: { date: WED }, version: 2 });
@@ -470,17 +480,25 @@ describe('PATCH /scheduling/allocations/:id (AC-04, AC-06, AC-16, AC-17)', () =>
 describe('DELETE /scheduling/allocations/:id (AC-05, AC-06)', () => {
   it('removes it whole and pulls the contiguous chain back; the history keeps the removal (AC-05)', async () => {
     const s = await setup();
-    const a = await created(s);
-    const b = await created(s, { projectId: s.beacon.id, startsOn: TUE });
-    const c = await created(s, { startsOn: THU });
+    // On one day: a manual pull never crosses a day (D-22). A 09–12, B 12–15, a gap, C 16–17.
+    const a = await created(s, { estimateMinutes: 3 * H });
+    const b = await created(s, {
+      projectId: s.beacon.id,
+      startsAtMinute: 12 * H,
+      estimateMinutes: 3 * H,
+    });
+    const c = await created(s, { startsAtMinute: 16 * H, estimateMinutes: H });
 
     const res = await send('DELETE', `/scheduling/allocations/${a.id}?version=1`, s.plannerToken);
     expect(res.status).toBe(200);
     const removed = await body(AllocationRemovalResult, res);
     expect(removed.allocationId).toBe(a.id);
     expect(removed.shifted.map((m) => [m.allocationId, m.kind])).toEqual([[b.id, 'shifted']]);
-    expect(await read(s, b.id)).toMatchObject({ startsAt: { date: MON } });
-    expect(await read(s, c.id)).toMatchObject({ startsAt: { date: THU }, version: 1 });
+    expect(await read(s, b.id)).toMatchObject({ startsAt: { date: MON, minute: 540 } });
+    expect(await read(s, c.id)).toMatchObject({
+      startsAt: { date: MON, minute: 960 },
+      version: 1,
+    });
     expect(await kinds(s, a.id)).toEqual(['created', 'removed']);
     expect((await send('GET', `/scheduling/allocations/${a.id}`, s.plannerToken)).status).toBe(404);
   });
@@ -540,6 +558,7 @@ describe('leave (D-11, AC-20)', () => {
       endsOn: TUE,
       version: 1,
     });
+    // A's Tuesday piece moves to Wednesday; A stays one allocation (planner-tracker D-01).
     expect(saved.shifted).toMatchObject([{ allocationId: a.id, kind: 'shifted' }]);
     expect(await read(s, a.id)).toMatchObject({
       estimateMinutes: 2 * DAY,

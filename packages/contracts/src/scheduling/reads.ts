@@ -182,7 +182,8 @@ export type FreeListEncoded = typeof FreeList.Encoded;
 
 /**
  * OpenAPI `ChangeKind` (AC-16; schedule-effort-allocations: `split` cut by another allocation's
- * start, `shifted` moved by someone else's save, `reflowed` moved by a working-time event).
+ * start, `shifted` moved by someone else's save, `reflowed` moved by a working-time event,
+ * `joined` took a neighbouring part of the same split, D-20).
  */
 export const ChangeKind = Schema.Literal(
   'created',
@@ -192,6 +193,7 @@ export const ChangeKind = Schema.Literal(
   'shifted',
   'reflowed',
   'trimmed',
+  'joined',
   'removed',
 );
 export type ChangeKind = typeof ChangeKind.Type;
@@ -384,7 +386,7 @@ export type AllocationHistoryQuery = typeof AllocationHistoryQuery.Type;
 export const AllocationIdPath = Schema.Struct({ allocationId: Schema.UUID });
 
 // ───────────── schedule-effort-allocations (T07): start + estimate + title, project rows ─────────────
-// docs/features/schedule-effort-allocations/contracts/openapi.yaml (ADR-0001, ADR-0003). These
+// docs/features/scheduling/contracts/openapi.yaml (ADR-0001, ADR-0003). These
 // schemas sit beside the date-range + daily-interval ones above until their consumers move over:
 // T12 switches the reads to the person rows, T08 / T14 the detail and the save result. The old row,
 // bar and detail schemas are removed then.
@@ -421,6 +423,8 @@ export const HistorySpan = Schema.Struct({
   endsAt: AllocationInstant,
   estimateMinutes: Minutes,
   title: Schema.NullOr(AllocationTitle),
+  /** Laid out by the clock (overtime BRIEF «History»: the mode shows in before / after). */
+  byClock: Schema.optional(Schema.Boolean),
 });
 export type HistorySpan = typeof HistorySpan.Type;
 
@@ -448,6 +452,11 @@ export const AllocationHistoryEntry = Schema.Struct({
    * title, so the entry's own `project` and `afterSpan.title` name the origin.
    */
   splitOf: Schema.NullOr(Schema.UUID),
+  /**
+   * The part this one joined (D-20, AC-23): set only on the `removed` entry of a part a join took
+   * («removed via join»); null otherwise.
+   */
+  joinedInto: Schema.NullOr(Schema.UUID),
   changedBy: UserRef,
   createdAt: Schema.Date,
 });
@@ -483,7 +492,8 @@ export type AllocationOverflow = typeof AllocationOverflow.Type;
 /**
  * What a save does to one allocation (OpenAPI `AllocationMoveKind`, ADR-0001): the edited one is
  * `created`, `changed` or `removed`; a neighbour the queue moved is `shifted`; an allocation the new
- * start fell inside is `split`, and its second part is `created` (AC-03).
+ * start fell inside is `split`, and its second part is `created` (AC-03). Two neighbouring parts
+ * of one split join (D-20, AC-23): the earlier is `joined` (it grows), the later `removed`.
  */
 export const AllocationMoveKind = Schema.Literal(
   'created',
@@ -491,6 +501,7 @@ export const AllocationMoveKind = Schema.Literal(
   'removed',
   'split',
   'shifted',
+  'joined',
 );
 export type AllocationMoveKind = typeof AllocationMoveKind.Type;
 
@@ -506,15 +517,47 @@ export const AllocationMove = Schema.Struct({
   kind: AllocationMoveKind,
   project: ProjectRef,
   title: Schema.NullOr(AllocationTitle),
+  /** Laid out by the clock (overtime D-01), after the move (before it for a removal). Absent = ordinary. */
+  byClock: Schema.optional(Schema.Boolean),
   before: Schema.NullOr(AllocationSpan),
   after: Schema.NullOr(AllocationSpan),
   touchesPast: Schema.Boolean,
   overflow: AllocationOverflow,
+  /**
+   * Deprecated (planner-tracker D-01): no longer sent, since a booking is one allocation over all
+   * its days. Was: a later day cut off the booked allocation (schedule-effort-allocations D-22).
+   */
+  dayPart: Schema.optional(Schema.Literal(true)),
 });
 export type AllocationMove = typeof AllocationMove.Type;
 export type AllocationMoveEncoded = typeof AllocationMove.Encoded;
 
 const AllocationVersion = Schema.Int.pipe(Schema.greaterThanOrEqualTo(1));
+
+/**
+ * OpenAPI `AllocationSplitPart` (schedule-effort-allocations D-21): one part of a split as the
+ * Remove dialog lists it, with the version it was read at.
+ */
+export const AllocationSplitPart = Schema.Struct({
+  allocationId: Schema.UUID,
+  version: AllocationVersion,
+  startsAt: AllocationInstant,
+  endsAt: AllocationInstant,
+  estimateMinutes: Minutes,
+});
+export type AllocationSplitPart = typeof AllocationSplitPart.Type;
+
+/**
+ * OpenAPI `AllocationSplitParts` (`listSplitParts` 200, D-21, AC-24): every part of the split the
+ * allocation belongs to, itself included, in time order, as the caller may see them. One part for
+ * an allocation never split or whose other parts are gone; none for leave.
+ */
+export const AllocationSplitParts = Schema.Struct({
+  allocationId: Schema.UUID,
+  parts: Schema.Array(AllocationSplitPart),
+});
+export type AllocationSplitParts = typeof AllocationSplitParts.Type;
+export type AllocationSplitPartsEncoded = typeof AllocationSplitParts.Encoded;
 
 /**
  * OpenAPI `BarPiece` (D-17, AC-08, ADR-0001 ruling 1): a layout piece on a bar, marked when it lies
@@ -543,6 +586,28 @@ export const AllocationBar = Schema.Struct({
   startsAt: AllocationInstant,
   endsAt: AllocationInstant,
   estimateMinutes: Minutes,
+  /** Laid out by the clock (overtime D-01): the bar carries the clock mark. Absent = ordinary work. */
+  byClock: Schema.optional(Schema.Boolean),
+  /** Follows the allocation before it (planner-tracker D-05). Absent = anchored. */
+  follows: Schema.optional(Schema.Literal(true)),
+  /**
+   * Clock minutes the queue pushed it past where it was put (planner-tracker D-04): it returns when
+   * room frees up. Absent = at its anchor.
+   */
+  pushedMinutes: Schema.optional(Minutes),
+  /**
+   * Planner-tracker D-09 (contract 0.15.0): minutes of closed logged time. Absent = none logged.
+   * Progress is this, plus a running timer's time, over the estimate.
+   */
+  loggedMinutes: Schema.optional(Minutes),
+  /** Planner-tracker D-09: when its running timer started. Absent = no timer runs on it. */
+  timerStartedAt: Schema.optional(AllocationInstant),
+  /**
+   * Planner-tracker D-09 (contract 0.17.0): its logged time on the days shown, cut at midnight, a
+   * running timer up to now, by start; drawn next to the plan on views with hours. Absent = none
+   * logged on those days, or an older api.
+   */
+  loggedPieces: Schema.optional(Schema.Array(LayoutPiece)),
   pieces: Schema.Array(BarPiece),
   minutesPerWeek: Schema.Array(WeekMinutes),
   needsAttention: Schema.NullOr(Schema.Boolean),
@@ -615,9 +680,15 @@ export const DayViewPersonRow = Schema.Struct({
 });
 export type DayViewPersonRow = typeof DayViewPersonRow.Type;
 
+/** One piece of a person's work on the timeline's day, by the clock, with its project. */
+export const DayWorkSpan = Schema.Struct({ ...TimeSpan.fields, project: ProjectRef });
+export type DayWorkSpan = typeof DayWorkSpan.Type;
+
 /**
  * OpenAPI `TimelinePersonRow` (day): the day's figures, working hours and free time as the summary,
  * then the rows. Work never overlaps under the queue (D-04), so there are no overlaps to list.
+ * `dayWork`: the day's work pieces over all the person's projects, by start, taken before a project
+ * filter narrows `projects`, so the day rail still shows the whole day (planner-tracker D-15).
  */
 export const TimelinePersonRow = Schema.Struct({
   employee: EmployeeRef,
@@ -626,6 +697,7 @@ export const TimelinePersonRow = Schema.Struct({
   day: DayCell,
   workingHours: Schema.NullOr(TimeSpan),
   freeTime: Schema.Array(TimeSpan),
+  dayWork: Schema.Array(DayWorkSpan),
   ...PersonRowsFields,
 });
 export type TimelinePersonRow = typeof TimelinePersonRow.Type;
@@ -665,7 +737,19 @@ export const MyScheduleByPerson = Schema.Struct({
 export type MyScheduleByPerson = typeof MyScheduleByPerson.Type;
 export type MyScheduleByPersonEncoded = typeof MyScheduleByPerson.Encoded;
 
-const DayWindowFields = { from: IsoDate, to: IsoDate, days: DayViewDays, weeks: DayViewWeeks };
+/**
+ * Planner-tracker D-08 (contract 0.14.0): the moment the api answered, on the company-time-zone
+ * calendar, for the «now» line. The client moves it on by its own clock. Left out by an older api.
+ */
+const NowField = { now: Schema.optional(AllocationInstant) };
+
+const DayWindowFields = {
+  from: IsoDate,
+  to: IsoDate,
+  days: DayViewDays,
+  weeks: DayViewWeeks,
+  ...NowField,
+};
 
 /** `getDayView` 200 from this feature on (OpenAPI `DayView`, AC-14). */
 export const DayViewByPerson = Schema.Struct({
@@ -688,6 +772,7 @@ export type MyDayViewByPersonEncoded = typeof MyDayViewByPerson.Encoded;
 export const TimelineByPerson = Schema.Struct({
   date: IsoDate,
   rows: Schema.Array(TimelinePersonRow),
+  ...NowField,
 });
 export type TimelineByPerson = typeof TimelineByPerson.Type;
 export type TimelineByPersonEncoded = typeof TimelineByPerson.Encoded;
@@ -697,6 +782,7 @@ export const MyTimelineByPerson = Schema.Struct({
   date: IsoDate,
   row: TimelinePersonRow,
   ...OwnEditingFields,
+  ...NowField,
 });
 export type MyTimelineByPerson = typeof MyTimelineByPerson.Type;
 export type MyTimelineByPersonEncoded = typeof MyTimelineByPerson.Encoded;
@@ -720,6 +806,15 @@ export const WorkAllocationDetail = Schema.Struct({
   startsAt: AllocationInstant,
   endsAt: AllocationInstant,
   estimateMinutes: Minutes,
+  /** Laid out by the clock (overtime D-01): the form opens with «Any time» ticked. Absent = ordinary. */
+  byClock: Schema.optional(Schema.Boolean),
+  /** Follows the allocation before it (planner-tracker D-05). Absent = anchored. */
+  follows: Schema.optional(Schema.Literal(true)),
+  /**
+   * Clock minutes the queue pushed it past where it was put (planner-tracker D-04): it returns when
+   * room frees up. Absent = at its anchor.
+   */
+  pushedMinutes: Schema.optional(Minutes),
   /** Empty only while the record is incomplete and no working time can take the estimate. */
   pieces: Schema.Array(LayoutPiece),
 });

@@ -9,7 +9,7 @@ import {
   AllocationVersionConflict,
   ProjectClosed,
 } from './errors';
-import type { DayPiece, Instant } from './layout';
+import { type DayPiece, type Instant, runAround } from './layout';
 import {
   type QueuedAllocation,
   type ReflowChange,
@@ -78,6 +78,29 @@ export class WorkAllocation extends Schema.Class<WorkAllocation>('WorkAllocation
   estimateMinutes: Schema.Int,
   title: Schema.NullOr(Schema.String),
   pieces: Schema.Array(LayoutPiece),
+  /**
+   * For a part a split made (D-06): the original the first split started from, followed through
+   * every later split (D-20). Parts with the same root join back when they become neighbours.
+   * Null for an allocation never split off.
+   */
+  splitRoot: Schema.optionalWith(Schema.NullOr(AllocationId), { default: () => null }),
+  /**
+   * Laid out by the clock (overtime D-01, D-09): in clock time on any day but leave, past 24:00 on
+   * from 00:00 of the next open day. False for ordinary work. Reflow keeps it on every relayout.
+   */
+  byClock: Schema.optionalWith(Schema.Boolean, { default: () => false }),
+  /**
+   * Where it was put (planner-tracker D-04): the queue may push it later and brings it back, never
+   * earlier. Null for work stored before anchors (its start then counts).
+   */
+  anchor: Schema.optionalWith(Schema.NullOr(Schema.Struct({ date: IsoDate, minute: Schema.Int })), {
+    default: () => null,
+  }),
+  /**
+   * Follows the allocation before it in the queue (planner-tracker D-05). Left out for work stored
+   * before anchors: the queue infers it from contact.
+   */
+  follows: Schema.optional(Schema.Boolean),
 }) {}
 
 /** Leave (D-11, AC-20): whole days, both dates inclusive; no time, estimate or title. */
@@ -103,6 +126,8 @@ export const WorkTerms = Schema.Struct({
   estimateMinutes: Schema.Int,
   title: Schema.NullOr(Schema.String),
   pieces: Schema.Array(LayoutPiece),
+  /** Present (true) only for by-clock work (overtime BRIEF «History»), so ordinary terms read as before. */
+  byClock: Schema.optional(Schema.Boolean),
 });
 export const LeaveTerms = Schema.Struct({
   kind: Schema.Literal('leave'),
@@ -123,13 +148,16 @@ export const termsOf = (a: Allocation): AllocationTerms =>
         estimateMinutes: a.estimateMinutes,
         title: a.title,
         pieces: a.pieces,
+        ...(a.byClock ? { byClock: true } : {}),
       }
     : { kind: 'leave', projectId: a.projectId, startsOn: a.startsOn, endsOn: a.endsOn };
 
 /**
  * History kinds (BRIEF §3 defaults): `split` = cut by another allocation's start (D-06); `shifted`
  * = moved by someone else's change; `reflowed` = moved by an event (D-07); `trimmed` = estimate cut
- * at an employment end or close date (D-17). A part created by a split is `created` with `splitOf`.
+ * at an employment end or close date (D-17); `joined` = took a neighbouring part of the same split
+ * (D-20). A part created by a split is `created` with `splitOf`; a part a join took is `removed`
+ * with `joinedInto`.
  */
 export const ChangeKind = Schema.Literal(
   'created',
@@ -139,6 +167,7 @@ export const ChangeKind = Schema.Literal(
   'shifted',
   'reflowed',
   'trimmed',
+  'joined',
   'removed',
 );
 export type ChangeKind = typeof ChangeKind.Type;
@@ -152,6 +181,8 @@ export class HistoryEntry extends Schema.Class<HistoryEntry>('AllocationTermsHis
   after: Schema.NullOr(AllocationTerms),
   /** For a part created by a split: the allocation it was cut from (AC-03). */
   splitOf: Schema.NullOr(AllocationId),
+  /** For a part removed by a join (D-20, AC-23): the part it joined. */
+  joinedInto: Schema.optionalWith(Schema.NullOr(AllocationId), { default: () => null }),
 }) {}
 
 /** Limits a write's layout runs past (D-17, AC-08): saved, marked needs attention. */
@@ -301,6 +332,10 @@ const queued = (a: WorkAllocation, ctx: QueueContext): QueuedAllocation => ({
   estimateMinutes: a.estimateMinutes,
   pieces: a.pieces,
   projectCloseDate: closeDateOf(ctx, a.projectId),
+  splitRoot: a.splitRoot,
+  byClock: a.byClock,
+  anchor: a.anchor,
+  ...(a.follows === undefined ? {} : { follows: a.follows }),
 });
 
 const plainPieces = (pieces: ReadonlyArray<DayPiece>): LayoutPiece[] =>
@@ -317,6 +352,7 @@ const KIND: Record<Exclude<ReflowChange, 'unchanged'>, ChangeKind> = {
   reflowed: 'reflowed',
   split: 'split',
   createdBySplit: 'created',
+  joined: 'joined',
 };
 
 /**
@@ -347,6 +383,10 @@ const writesOf = (
         estimateMinutes: r.estimateMinutes,
         title: r.title,
         pieces: plainPieces(r.pieces),
+        splitRoot: r.splitRoot as AllocationId | null,
+        byClock: r.byClock,
+        anchor: r.anchor,
+        follows: r.follows,
       },
       true,
     );
@@ -360,6 +400,7 @@ const writesOf = (
           before: before === null ? null : termsOf(before),
           after: termsOf(after),
           splitOf: r.change === 'createdBySplit' ? (r.splitOf as AllocationId | null) : null,
+          joinedInto: null,
         },
         true,
       ),
@@ -367,23 +408,44 @@ const writesOf = (
       overflow: r.overflow,
     });
   }
-  if (result.removed !== null) {
-    const before = stored.get(result.removed.id) ?? null;
-    if (before !== null) {
-      writes.push({
-        allocationId: before.id,
-        before,
+  // Removed first, in time order: the operation's own is moved to the front below.
+  const removals: AllocationWrite[] = [];
+  for (const r of result.removed) {
+    const before = stored.get(r.id) ?? null;
+    if (before === null) continue;
+    removals.push({
+      allocationId: before.id,
+      before,
+      after: null,
+      history: new HistoryEntry({
+        changeKind: 'removed',
+        before: termsOf(before),
         after: null,
-        history: new HistoryEntry({
-          changeKind: 'removed',
-          before: termsOf(before),
-          after: null,
-          splitOf: null,
-        }),
-        touchesPast: result.removed.touchesPast,
-        overflow: NO_OVERFLOW,
-      });
-    }
+        splitOf: null,
+      }),
+      touchesPast: r.touchesPast,
+      overflow: NO_OVERFLOW,
+    });
+  }
+  writes.unshift(...removals);
+  // Parts a join took (D-20): removed, `joinedInto` the part that stays.
+  for (const j of result.joined) {
+    const before = stored.get(j.id) ?? null;
+    if (before === null) continue;
+    writes.push({
+      allocationId: before.id,
+      before,
+      after: null,
+      history: new HistoryEntry({
+        changeKind: 'removed',
+        before: termsOf(before),
+        after: null,
+        splitOf: null,
+        joinedInto: j.into as AllocationId,
+      }),
+      touchesPast: j.touchesPast,
+      overflow: NO_OVERFLOW,
+    });
   }
   const own = writes.filter((w) => w.allocationId === ownId);
   return [...own, ...writes.filter((w) => w.allocationId !== ownId)];
@@ -428,6 +490,8 @@ export interface NewWorkTerms {
   readonly startsAtMinute: number;
   readonly estimateMinutes: number;
   readonly title: string | null;
+  /** Laid out by the clock (overtime D-01); left out = ordinary work. */
+  readonly byClock?: boolean;
 }
 
 /**
@@ -454,7 +518,7 @@ export const createWorkAllocation = (
     ];
     if (rules.length > 0) return yield* termsBroken(rules, period.lastBookableDate);
     const id = ctx.newId();
-    return runReflow(
+    const update = runReflow(
       queue,
       queue,
       {
@@ -466,11 +530,13 @@ export const createWorkAllocation = (
           start: { date: terms.startsOn, minute: terms.startsAtMinute },
           estimateMinutes: terms.estimateMinutes,
           projectCloseDate: closeDate,
+          byClock: terms.byClock ?? false,
         },
       },
       id,
       ctx,
     );
+    return update;
   });
 
 /** A change to a work allocation; fields left out keep their value, `title: null` clears it. */
@@ -479,6 +545,20 @@ export interface WorkChange {
   readonly startsAtMinute?: number;
   readonly estimateMinutes?: number;
   readonly title?: string | null;
+  /** Switches the layout mode (overtime D-01): relaid out from its start with the new mode. */
+  readonly byClock?: boolean;
+  /**
+   * Edits the run of this day alone (planner-tracker D-03, D-11): its piece and the pieces glued to
+   * it through midnight become a part of their own, put at the new start (default: the run's
+   * start) with the new estimate (default: the run's minutes) and mode; the other days stay where
+   * they are. A booking that is one run takes the change whole. The title is left as it is.
+   */
+  readonly detachDay?: IsoDate;
+  /**
+   * Follow the allocation before it (`true`), or stay anchored at the current start (`false`):
+   * planner-tracker D-05. Only alone; it moves nothing else of the allocation itself.
+   */
+  readonly follows?: boolean;
 }
 
 const touchesDaysBefore = (a: WorkAllocation, today: IsoDate): boolean =>
@@ -508,13 +588,57 @@ export const changeWorkAllocation = (
     const closeDate = closeDateOf(ctx, current.projectId);
     yield* checkProjectOpen(current.projectId, closeDate, ctx.today);
 
+    if (change.follows !== undefined) {
+      return runReflow(queue, queue, { kind: 'link', id, follows: change.follows }, id, ctx);
+    }
+    if (change.detachDay !== undefined) {
+      const day = change.detachDay;
+      const run = runAround(current.pieces, day);
+      const first = run[0];
+      if (first === undefined) return yield* termsBroken(['detach_day_not_in_booking'], null);
+      // A booking that is one run takes the change whole (D-11), below.
+      if (run.length < current.pieces.length) {
+        const to = {
+          date: change.startsOn ?? first.date,
+          minute: change.startsAtMinute ?? first.startsAtMinute,
+        };
+        const runMinutes = run.reduce((sum, p) => sum + p.endsAtMinute - p.startsAtMinute, 0);
+        const estimateMinutes = change.estimateMinutes ?? runMinutes;
+        const byClock = change.byClock ?? current.byClock;
+        if (
+          to.date === first.date &&
+          to.minute === first.startsAtMinute &&
+          estimateMinutes === runMinutes &&
+          byClock === current.byClock
+        ) {
+          return { allocation: current, writes: [], touchesPast: false };
+        }
+        const period = startPeriodRules(to.date, closeDate, ctx.calendar);
+        const rules = [
+          ...startRules(to.minute),
+          ...(change.estimateMinutes === undefined ? [] : estimateRules(estimateMinutes)),
+          ...period.rules,
+        ];
+        if (rules.length > 0) return yield* termsBroken(rules, period.lastBookableDate);
+        return runReflow(
+          queue,
+          queue,
+          { kind: 'detach', id, date: day, start: to, estimateMinutes, byClock },
+          id,
+          ctx,
+        );
+      }
+    }
+
     const startsOn = change.startsOn ?? current.startsOn;
     const startsAtMinute = change.startsAtMinute ?? current.startsAtMinute;
     const estimateMinutes = change.estimateMinutes ?? current.estimateMinutes;
     const title = change.title === undefined ? current.title : change.title;
+    const byClock = change.byClock ?? current.byClock;
     const startChanged = startsOn !== current.startsOn || startsAtMinute !== current.startsAtMinute;
     const estimateChanged = estimateMinutes !== current.estimateMinutes;
     const titleChanged = title !== current.title;
+    const modeChanged = byClock !== current.byClock;
 
     const period = startChanged
       ? startPeriodRules(startsOn, closeDate, ctx.calendar)
@@ -527,12 +651,12 @@ export const changeWorkAllocation = (
     ];
     if (rules.length > 0) return yield* termsBroken(rules, period.lastBookableDate);
 
-    if (!startChanged && !estimateChanged && !titleChanged) {
+    if (!startChanged && !estimateChanged && !titleChanged && !modeChanged) {
       return { allocation: current, writes: [], touchesPast: false };
     }
     const titlePast = titleChanged && touchesDaysBefore(current, ctx.today);
 
-    if (!startChanged && !estimateChanged) {
+    if (!startChanged && !estimateChanged && !modeChanged) {
       const after = new WorkAllocation({ ...current, title, version: current.version + 1 });
       const write: AllocationWrite = {
         allocationId: id,
@@ -550,12 +674,15 @@ export const changeWorkAllocation = (
       return { allocation: after, writes: [write], touchesPast: titlePast };
     }
 
-    // Reflow carries the edited allocation's title and, for a move, its new estimate.
-    const edited = new WorkAllocation({ ...current, title, estimateMinutes });
+    // Reflow carries the edited allocation's title, mode and, for a move or a mode change, its
+    // new estimate.
+    const edited = new WorkAllocation({ ...current, title, estimateMinutes, byClock });
     const input = queue.map((a) => (a.id === id ? edited : a));
     const operation: ReflowOperation = startChanged
       ? { kind: 'move', id, start: { date: startsOn, minute: startsAtMinute } }
-      : { kind: 'resizeEnd', id, estimateMinutes };
+      : modeChanged
+        ? { kind: 'relayout', id }
+        : { kind: 'resizeEnd', id, estimateMinutes };
     const update = runReflow(input, queue, operation, id, ctx);
     if (!titlePast) return update;
     return {
@@ -569,19 +696,54 @@ export const changeWorkAllocation = (
  * Removes a work allocation whole, past days included, and pulls the contiguous chain behind it
  * back to where it started (AC-05). Removing one that ran before today is allowed and flagged
  * (D-09). Refused when its project closed before today (AC-11).
+ *
+ * `also`: other allocations of the queue removed in the same save, the other parts of its split
+ * when the whole split goes (D-21, AC-24, `splitPartsOf`). Only `id`'s version is checked: the
+ * others are taken as the queue holds them, read under the person's lock. They close up one after
+ * the other in time order, each written `removed`.
  */
 export const removeWorkAllocation = (
   queue: ReadonlyArray<WorkAllocation>,
   id: AllocationId,
   expectedVersion: number,
   ctx: QueueContext,
+  also: ReadonlyArray<AllocationId> = [],
 ): Either.Either<QueueUpdate<WorkAllocation>, ProjectClosed | AllocationVersionConflict> =>
   Either.gen(function* () {
     const current = findIn(queue, id);
     yield* checkVersion(current, expectedVersion);
     yield* checkProjectOpen(current.projectId, closeDateOf(ctx, current.projectId), ctx.today);
-    return runReflow(queue, queue, { kind: 'remove', id }, id, ctx);
+    for (const other of also) {
+      const part = findIn(queue, other);
+      yield* checkProjectOpen(part.projectId, closeDateOf(ctx, part.projectId), ctx.today);
+    }
+    const others = also.filter((other) => other !== id);
+    return runReflow(queue, queue, { kind: 'remove', id, also: others }, id, ctx);
   });
+
+/**
+ * The parts of the split `id` belongs to (D-06, D-20, D-21): every work allocation in `queue` with
+ * the same original (`splitRoot`, or the allocation itself for the original), `id`'s own included,
+ * in time order. Just `id` for an allocation never split, or whose other parts are gone; empty when
+ * the queue does not hold it.
+ */
+export const splitPartsOf = (
+  queue: ReadonlyArray<WorkAllocation>,
+  id: AllocationId,
+): ReadonlyArray<WorkAllocation> => {
+  const target = queue.find((a) => a.id === id);
+  if (target === undefined) return [];
+  const root = target.splitRoot ?? target.id;
+  return queue
+    .filter((a) => (a.splitRoot ?? a.id) === root)
+    .sort((a, b) =>
+      a.startsOn === b.startsOn
+        ? a.startsAtMinute - b.startsAtMinute
+        : a.startsOn < b.startsOn
+          ? -1
+          : 1,
+    );
+};
 
 /**
  * Recalculates the person's queue after a work-calendar event (D-07, D-08, AC-07): `before` is the

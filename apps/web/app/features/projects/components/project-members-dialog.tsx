@@ -39,7 +39,7 @@ export function ProjectMembersDialog({
 }) {
   return (
     <Dialog open={project !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-[480px]">
+      <DialogContent className="sm:max-w-[480px]">
         {project ? (
           <MembersBody project={project} employees={employees} canManage={canManage} />
         ) : null}

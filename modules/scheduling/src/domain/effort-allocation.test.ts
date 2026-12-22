@@ -376,15 +376,16 @@ describe('createWorkAllocation (AC-01, AC-03, AC-04)', () => {
 // ─── change ──────────────────────────────────────────────────────────────────────────────────
 
 describe('changeWorkAllocation (AC-04, AC-05, AC-06, AC-10, AC-16)', () => {
-  it('moves the start: the allocation `changed`, the chain it lands on `shifted`', () => {
+  it('moves the start: the allocation `changed`, its follower takes its place `shifted` (planner-tracker D-05)', () => {
     const a = work(1, projectA, MON, '09:00', 8, { version: 2 });
+    // Stored before anchors, touching A's end across the night: B follows A.
     const b = work(2, projectB, TUE, '09:00', 8);
     const update = right(
       changeWorkAllocation([a, b], a.id, 2, { startsOn: TUE, startsAtMinute: 9 * H }, context()),
     );
     expect(summary(update)).toEqual([
       { id: aid(1), kind: 'changed', estimate: 8, pieces: [piece(TUE, '09:00', '17:00')] },
-      { id: aid(2), kind: 'shifted', estimate: 8, pieces: [piece(WED, '09:00', '17:00')] },
+      { id: aid(2), kind: 'shifted', estimate: 8, pieces: [piece(MON, '09:00', '17:00')] },
     ]);
     expect(writeOf(update, aid(1)).after).toMatchObject({ version: 3 });
     expect(update.touchesPast).toBe(false);
@@ -412,19 +413,21 @@ describe('changeWorkAllocation (AC-04, AC-05, AC-06, AC-10, AC-16)', () => {
     ]);
   });
 
-  it('AC-05: a smaller estimate pulls the contiguous chain back', () => {
-    const a = work(1, projectA, MON, '09:00', 8);
-    const b = work(2, projectB, TUE, '09:00', 8);
+  it('AC-05: a smaller estimate pulls the followers back, across the night (planner-tracker D-05)', () => {
+    const a = work(1, projectA, MON, '09:00', 4);
+    const b = work(2, projectB, MON, '13:00', 4);
+    const c = work(3, projectB, TUE, '09:00', 8); // the next day, touching B's end: follows B
     const update = right(
-      changeWorkAllocation([a, b], a.id, 1, { estimateMinutes: 4 * H }, context()),
+      changeWorkAllocation([a, b, c], a.id, 1, { estimateMinutes: 2 * H }, context()),
     );
     expect(summary(update)).toEqual([
-      { id: aid(1), kind: 'changed', estimate: 4, pieces: [piece(MON, '09:00', '13:00')] },
+      { id: aid(1), kind: 'changed', estimate: 2, pieces: [piece(MON, '09:00', '11:00')] },
+      { id: aid(2), kind: 'shifted', estimate: 4, pieces: [piece(MON, '11:00', '15:00')] },
       {
-        id: aid(2),
+        id: aid(3),
         kind: 'shifted',
         estimate: 8,
-        pieces: [piece(MON, '13:00', '17:00'), piece(TUE, '09:00', '13:00')],
+        pieces: [piece(MON, '15:00', '17:00'), piece(TUE, '09:00', '15:00')],
       },
     ]);
   });
@@ -559,15 +562,21 @@ describe('changeWorkAllocation (AC-04, AC-05, AC-06, AC-10, AC-16)', () => {
 // ─── remove ──────────────────────────────────────────────────────────────────────────────────
 
 describe('removeWorkAllocation (AC-05, AC-06)', () => {
-  it('removes the whole allocation and pulls the contiguous chain back to where it started', () => {
-    const a = work(1, projectA, MON, '09:00', 8);
-    const b = work(2, projectB, TUE, '09:00', 8);
-    const c = work(3, projectB, THU, '09:00', 8); // after a gap on Wed: stays put
+  it('removes the whole allocation and pulls the followers back to where it started, across the night (planner-tracker D-05)', () => {
+    const a = work(1, projectA, MON, '09:00', 4);
+    const b = work(2, projectB, MON, '13:00', 4);
+    const c = work(3, projectB, TUE, '09:00', 8); // the next day, touching B's end: follows B
     const update = right(removeWorkAllocation([a, b, c], a.id, 1, context()));
     expect(update.allocation).toBeNull();
     expect(summary(update)).toEqual([
       { id: aid(1), kind: 'removed', estimate: null, pieces: null },
-      { id: aid(2), kind: 'shifted', estimate: 8, pieces: [piece(MON, '09:00', '17:00')] },
+      { id: aid(2), kind: 'shifted', estimate: 4, pieces: [piece(MON, '09:00', '13:00')] },
+      {
+        id: aid(3),
+        kind: 'shifted',
+        estimate: 8,
+        pieces: [piece(MON, '13:00', '17:00'), piece(TUE, '09:00', '13:00')],
+      },
     ]);
     const removed = writeOf(update, aid(1));
     expect(removed.before).toBe(a);

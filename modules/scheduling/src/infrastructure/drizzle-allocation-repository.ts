@@ -77,6 +77,13 @@ const toEffort = (row: AllocationRow, segments: ReadonlyArray<SegmentRow>): Effo
       startsAtMinute: row.startsAtMinute,
       estimateMinutes: row.estimateMinutes,
       title: row.title,
+      splitRoot: row.splitRoot === null ? null : AllocationId.make(row.splitRoot),
+      byClock: row.byClock,
+      anchor:
+        row.anchorOn === null || row.anchorAtMinute === null
+          ? null
+          : { date: row.anchorOn, minute: row.anchorAtMinute },
+      ...(row.follows === null ? {} : { follows: row.follows }),
       pieces: segments.map((s) => {
         if (s.startsOn !== s.endsOn || s.startsAtMinute === null || s.endsAtMinute === null)
           throw new Error(`work allocation ${row.id} has a segment that is not one laid-out day`);
@@ -90,6 +97,7 @@ const toEffort = (row: AllocationRow, segments: ReadonlyArray<SegmentRow>): Effo
     row.startsAtMinute !== null ||
     row.estimateMinutes !== null ||
     row.title !== null ||
+    row.byClock ||
     leave === undefined ||
     more.length > 0 ||
     leave.startsAtMinute !== null ||
@@ -99,7 +107,7 @@ const toEffort = (row: AllocationRow, segments: ReadonlyArray<SegmentRow>): Effo
   return new LeaveAllocation({ ...common, startsOn: leave.startsOn, endsOn: leave.endsOn });
 };
 
-/** The allocation columns of a start + estimate aggregate; all null for leave. */
+/** The allocation columns of a start + estimate aggregate; null (and not by the clock) for leave. */
 const termsColumns = (a: EffortAllocation) =>
   a.kind === 'work'
     ? {
@@ -107,8 +115,24 @@ const termsColumns = (a: EffortAllocation) =>
         startsAtMinute: a.startsAtMinute,
         estimateMinutes: a.estimateMinutes,
         title: a.title,
+        byClock: a.byClock,
+        anchorOn: a.anchor?.date ?? null,
+        anchorAtMinute: a.anchor?.minute ?? null,
+        follows: a.follows ?? null,
       }
-    : { startsOn: null, startsAtMinute: null, estimateMinutes: null, title: null };
+    : {
+        startsOn: null,
+        startsAtMinute: null,
+        estimateMinutes: null,
+        title: null,
+        byClock: false,
+        anchorOn: null,
+        anchorAtMinute: null,
+        follows: null,
+      };
+
+/** Lineage is set once, when a split inserts the part (D-20); an update never changes it. */
+const splitRootColumn = (a: EffortAllocation) => (a.kind === 'work' ? a.splitRoot : null);
 
 /**
  * The terms and whole layout of a start + estimate work row (T12); `undefined` for leave and for a
@@ -125,6 +149,12 @@ const workInWindow = (
     startsAtMinute: row.startsAtMinute,
     estimateMinutes: row.estimateMinutes,
     title: row.title,
+    byClock: row.byClock,
+    anchor:
+      row.anchorOn === null || row.anchorAtMinute === null
+        ? null
+        : { date: row.anchorOn, minute: row.anchorAtMinute },
+    follows: row.follows,
     layout: segments.map((s) => {
       if (s.startsOn !== s.endsOn || s.startsAtMinute === null || s.endsAtMinute === null)
         throw new Error(`work allocation ${row.id} has a segment that is not one laid-out day`);
@@ -436,6 +466,7 @@ export const DrizzleAllocationRepositoryLive = Layer.effect(
                   employeeId: after.employeeId,
                   projectId: after.projectId,
                   ...termsColumns(after),
+                  splitRoot: splitRootColumn(after),
                   version: after.version,
                   lastChangedBy: changedBy,
                 };
@@ -453,12 +484,12 @@ export const DrizzleAllocationRepositoryLive = Layer.effect(
               updates.slice(i, i + GUARDED_BATCH_SIZE).map((w) => {
                 const after = w.after as EffortAllocation;
                 const t = termsColumns(after);
-                return sql`(${(w.before as EffortAllocation).id}::uuid, ${(w.before as EffortAllocation).version}::int, ${t.startsOn}::date, ${t.startsAtMinute}::int, ${t.estimateMinutes}::int, ${t.title}::varchar, ${after.version}::int)`;
+                return sql`(${(w.before as EffortAllocation).id}::uuid, ${(w.before as EffortAllocation).version}::int, ${t.startsOn}::date, ${t.startsAtMinute}::int, ${t.estimateMinutes}::int, ${t.title}::varchar, ${t.byClock}::boolean, ${t.anchorOn}::date, ${t.anchorAtMinute}::int, ${t.follows}::boolean, ${after.version}::int)`;
               }),
               sql`, `,
             );
             const { rows: hit } = await db.execute<{ id: string }>(
-              sql`UPDATE ${allocations} AS a SET starts_on = v.starts_on, starts_at_minute = v.starts_at_minute, estimate_minutes = v.estimate_minutes, title = v.title, version = v.version, last_changed_by = ${changedBy}::uuid, last_changed_at = now() FROM (VALUES ${rows}) AS v(id, expected, starts_on, starts_at_minute, estimate_minutes, title, version) WHERE a.id = v.id AND a.version = v.expected RETURNING a.id`,
+              sql`UPDATE ${allocations} AS a SET starts_on = v.starts_on, starts_at_minute = v.starts_at_minute, estimate_minutes = v.estimate_minutes, title = v.title, by_clock = v.by_clock, anchor_on = v.anchor_on, anchor_at_minute = v.anchor_at_minute, follows = v.follows, version = v.version, last_changed_by = ${changedBy}::uuid, last_changed_at = now() FROM (VALUES ${rows}) AS v(id, expected, starts_on, starts_at_minute, estimate_minutes, title, by_clock, anchor_on, anchor_at_minute, follows, version) WHERE a.id = v.id AND a.version = v.expected RETURNING a.id`,
             );
             for (const r of hit) matched.add(r.id);
           }

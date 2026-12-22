@@ -206,6 +206,10 @@ describe('GET /scheduling/timeline (AC-21, AC-22, AC-25, AC-29)', () => {
     const timeline = await body(Timeline, res);
 
     expect(timeline.date).toBe(NEXT_TUESDAY());
+    // The moment it answered, on the company calendar, for the «now» line (planner-tracker D-08).
+    expect(timeline.now?.minute).toBeGreaterThanOrEqual(0);
+    expect(timeline.now?.minute).toBeLessThan(1440);
+    expect(timeline.now?.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     // Always grouped by resource, by full name.
     expect(timeline.rows.map((r) => r.employee.fullName)).toEqual([
       'Ann Resource',
@@ -228,6 +232,11 @@ describe('GET /scheduling/timeline (AC-21, AC-22, AC-25, AC-29)', () => {
       // The window is capacity + the reserve hour (working-day-lunch ADR-0001).
       workingHours: span(540, 1080),
       freeTime: [span(780, 840), span(960, 1080)],
+      // The day's work over all projects, for the day rail (planner-tracker D-15).
+      dayWork: [
+        { ...span(540, 780), project: { id: s.atlas.id, name: 'Atlas', type: 'client' } },
+        { ...span(840, 960), project: { id: s.beacon.id, name: 'Beacon', type: 'internal' } },
+      ],
       projects: [
         {
           project: { id: s.atlas.id, name: 'Atlas', type: 'client' },
@@ -341,13 +350,23 @@ describe('GET /scheduling/timeline (AC-21, AC-22, AC-25, AC-29)', () => {
     ]);
   });
 
-  it('keeps the project filter (AC-21)', async () => {
+  it('keeps everyone on a project filter, each with only that project’s rows (planner-tracker D-15)', async () => {
     const s = await setup();
     const timeline = await body(
       Timeline,
       await call(`/scheduling/timeline?date=${NEXT_TUESDAY()}&projectId=${s.beacon.id}`, s.token),
     );
-    expect(timeline.rows.map((r) => r.employee.id)).toEqual([s.ann.id, s.cleo.id]);
+    expect(timeline.rows.map((r) => r.employee.id)).toEqual([s.ann.id, s.bob.id, s.cleo.id]);
+    const rowsOf = (id: string) => {
+      const row = timeline.rows.find((r) => r.employee.id === id)!;
+      return [row.projects.map((p) => p.project.name), row.leave.length];
+    };
+    expect(rowsOf(s.ann.id)).toEqual([['Beacon'], 0]);
+    // Bob works on Atlas and is on leave: no rows under him, his figures still count both.
+    expect(rowsOf(s.bob.id)).toEqual([[], 0]);
+    expect(rowsOf(s.cleo.id)).toEqual([['Beacon'], 0]);
+    const ann = timeline.rows.find((r) => r.employee.id === s.ann.id)!;
+    expect(ann.day.allocatedMinutes).toBe(240 + 120);
   });
 
   it.each([

@@ -10,13 +10,17 @@ import {
 import { AllocationTermsRule, EstimateMinutes } from './writes';
 
 // The gesture outcome table with ripple, per view scale (schedule-effort-allocations T07;
-// docs/features/schedule-effort-allocations/contracts/openapi.yaml; ADR-0003). Served by T10 at
+// docs/features/scheduling/contracts/openapi.yaml; ADR-0003). Served by T10 at
 // `GET /scheduling/allocations/{id}/gesture-outcomes?kind=move|end&scale=week|day|quarter`. Read
 // only: the drop is the ordinary `updateAllocation`. It replaced the stage 2 table of
 // schedule-daily-view (ADR-0004), removed in T15.
 
-/** OpenAPI `GestureStepKind` (D-14): move the start (estimate kept), or drag the right edge (estimate). */
-export const GestureStepKind = Schema.Literal('move', 'end');
+/**
+ * OpenAPI `GestureStepKind` (D-14): move the start (estimate kept) or drag the right edge
+ * (estimate). On the hour and quarter steps both take the run of the grabbed day (`date`,
+ * planner-tracker D-11). `detach` (D-03) is kept as an alias of `move` with `date` (0.16.0).
+ */
+export const GestureStepKind = Schema.Literal('move', 'end', 'detach');
 export type GestureStepKind = typeof GestureStepKind.Type;
 
 /**
@@ -59,6 +63,13 @@ export const GestureStepOutcome = Schema.Struct({
   touchesPast: Schema.Boolean,
   overflow: AllocationOverflow,
   refusal: Schema.NullOr(GestureStepRefusal),
+  /**
+   * Planner-tracker D-07, D-12 (contract 0.13.0, 0.16.0): the step saves the allocation (on the
+   * hour and quarter steps: the grabbed day's run) laid out by the clock; left out = ordinary. On
+   * those steps the place decides: by the clock when the run leaves the working window, ordinary
+   * inside it, and the drop sends `byClock` either way. The weeks board keeps the mode.
+   */
+  byClock: Schema.optional(Schema.Literal(true)),
 });
 export type GestureStepOutcome = typeof GestureStepOutcome.Type;
 
@@ -85,6 +96,13 @@ export const GestureStepsQuery = Schema.Struct({
   scale: GestureScale,
   from: Schema.optional(IsoDate),
   weeks: Schema.optional(Schema.NumberFromString.pipe(Schema.int())),
+  /**
+   * The hour and quarter steps (planner-tracker D-11, 0.16.0): the day of the bar grabbed; the
+   * gesture takes its run (its piece and the pieces glued to it through midnight). Left out: the
+   * first run for a move, the last for a resize; a day it has no piece on (a stale view) takes the
+   * whole booking. Ignored on the `week` step.
+   */
+  date: Schema.optional(IsoDate),
 });
 export type GestureStepsQuery = typeof GestureStepsQuery.Type;
 
@@ -92,6 +110,12 @@ const LayoutPreviewTerms = {
   startsOn: IsoDate,
   startsAtMinute: Schema.NumberFromString.pipe(Schema.compose(MinuteOfDay)),
   estimateMinutes: Schema.NumberFromString.pipe(Schema.compose(EstimateMinutes)),
+  /**
+   * Overtime D-01: preview the layout by the clock (`true`) or over the working window (`false`).
+   * Left out: a create previews ordinary work (planner-tracker D-10, as the create defaults), a
+   * change keeps the allocation's mode.
+   */
+  byClock: Schema.optional(Schema.transformLiterals(['true', true], ['false', false])),
 };
 
 /**
@@ -118,6 +142,14 @@ export const LayoutPreview = Schema.Struct({
   shifted: Schema.Array(AllocationMove),
   touchesPast: Schema.Boolean,
   overflow: AllocationOverflow,
+  /** Planner-tracker D-06, D-10 (contract 0.13.0): the save would lay it out by the clock. Left out = ordinary. */
+  byClock: Schema.optional(Schema.Literal(true)),
+  /**
+   * Planner-tracker D-14 (contract 0.19.0): where its first piece starts — later than `startsAt`
+   * when the start lies outside working time and the layout moves it. Absent = nothing laid out,
+   * or an older api.
+   */
+  laidOutFrom: Schema.optional(AllocationInstant),
 });
 export type LayoutPreview = typeof LayoutPreview.Type;
 export type LayoutPreviewEncoded = typeof LayoutPreview.Encoded;

@@ -3,7 +3,7 @@
 How to deploy identity (sign-in, sessions, access list, access roles) and how to recover when no admin can sign in.
 
 - Owner: Tech Lead
-- Sources: [identity SAD §7 and §11](../features/identity/sad.md), [PRD AC-02, AC-15 and §8 Q4](../features/identity/PRD.md), [ADR-0003](../features/identity/adr/0003-sign-in-with-google-oidc-and-server-side-sessions.md), [ADR-0007](../features/identity/adr/0007-split-sign-in-into-a-web-browser-leg-and-an-identity-server-leg.md)
+- Sources: [identity README](../features/identity/README.md) §7, §9 (AC-02, AC-15), §12, [ADR-0003](../features/identity/adr/0003-sign-in-with-google-oidc-and-server-side-sessions.md), [ADR-0007](../features/identity/adr/0007-split-sign-in-into-a-web-browser-leg-and-an-identity-server-leg.md)
 - Status: draft, waiting for Tech Lead review
 
 ## Contents
@@ -24,18 +24,20 @@ All identity settings live in the api Worker (`arv-api`). The web Worker holds n
 | `GOOGLE_CLIENT_ID` | secret | OAuth client ID from Google Cloud | `wrangler secret put` |
 | `GOOGLE_CLIENT_SECRET` | secret | OAuth client secret from Google Cloud | `wrangler secret put` |
 | `COMPANY_EMAIL_DOMAIN` | var | the single company email domain | committed in `apps/api/wrangler.jsonc` |
-| `SIGN_IN_RETURN_URL` | var | `https://<web host>/sign-in/return`, exactly as registered with Google | `apps/api/wrangler.jsonc`, once the custom domain is known |
+| `SIGN_IN_RETURN_URL` | var | `https://<web host>/sign-in/return`, exactly as registered with Google | committed in `apps/api/wrangler.jsonc` `vars`, once the custom domain is known (not a secret) |
 | `FIRST_ADMIN_EMAIL` | var | company address of the first admin, or empty | `--var` at deploy time, never committed |
 | `SKIP_HOSTED_DOMAIN_CHECK` | var | `true` skips Google's `hd` check; local development only | `apps/api/.dev.vars` only, never in `wrangler.jsonc` or on a deployed Worker |
 
 A missing value fails closed: with no company domain every sign-in is refused, and with no first-admin address no admin is created.
 
 > [!WARNING]
-> `wrangler deploy` replaces the Worker's vars with the ones in `wrangler.jsonc`. A plain `pnpm deploy` therefore resets `FIRST_ADMIN_EMAIL` to empty. That is safe once an admin exists. Before the first admin has signed in, deploy the api with `--var` as shown below.
+> `wrangler deploy` deletes the Worker's vars and sets only the ones in `wrangler.jsonc` (unless `--keep-vars` is passed). Secrets survive a deploy; vars set with `--var` or in the dashboard do not.
+> - `FIRST_ADMIN_EMAIL`: a plain `pnpm deploy` resets it to empty. That is safe once an admin exists. Before the first admin has signed in, deploy the api with `--var` as shown below.
+> - `SIGN_IN_RETURN_URL`: **never** set it with `--var` or in the dashboard. The next `pnpm deploy` resets it to the empty value in `wrangler.jsonc` and every sign-in breaks. Commit the value in `apps/api/wrangler.jsonc` `vars` (the comment there says «set at deploy time»; ignore it). A Worker secret is not an alternative while the empty `SIGN_IN_RETURN_URL` var stays in `wrangler.jsonc`: on deploy a config var replaces a remote secret of the same name.
 
 Local development uses `apps/api/.dev.vars` (copy `.dev.vars.example`) and a **separate** Google OAuth client whose redirect URI is the local web origin plus `/sign-in/return`. Production and local clients never share a secret.
 
-To try sign-in locally with a personal Google account (no company Workspace account), set `SKIP_HOSTED_DOMAIN_CHECK=true` and `COMPANY_EMAIL_DOMAIN=gmail.com` in `.dev.vars`, and use a client in a personal Google Cloud project with an **External** consent screen in Testing mode. Identity then skips only the `hd` check: the email must still be verified and on `COMPANY_EMAIL_DOMAIN`. The flag is ignored unless `SIGN_IN_RETURN_URL` is `http://` on `localhost` or `127.0.0.1`, so it can't weaken a deployed Worker.
+To try sign-in locally with a personal Google account (no company Workspace account), set `SKIP_HOSTED_DOMAIN_CHECK=true` and `COMPANY_EMAIL_DOMAIN=gmail.com` in `.dev.vars`, and use a client in a personal Google Cloud project with an **External** consent screen in Testing mode. Identity then skips only the `hd` check: the email must still be verified and on `COMPANY_EMAIL_DOMAIN`. The flag is ignored unless `SIGN_IN_RETURN_URL` is `http://` on `localhost`, `127.0.0.1` or `[::1]`, so it can't weaken a deployed Worker.
 
 ## One-time setup
 
@@ -102,11 +104,11 @@ The admin then adds a second admin, so the intranet never depends on one person.
 
 ## Recovery: no admin can sign in
 
-This closes PRD §8 Q4. Pick the case that matches.
+Pick the case that matches.
 
 ### Case A: no user holds manage access
 
-For example, two admins removed each other at the same moment (PRD §6.1).
+For example, two admins removed each other at the same moment (accepted race, see the [identity README](../features/identity/README.md) §11).
 
 1. Choose a current employee to become admin.
 2. Redeploy the api with `FIRST_ADMIN_EMAIL` set to their address (deploy checklist, step 3, first form). No migration or web deploy is needed.
@@ -135,4 +137,4 @@ For example, the only admin has left and their Google account is gone. The first
    ```
 
 3. Continue with Case A.
-4. Write down what was done and why. There is no audit log in v1 (PRD §3).
+4. Write down what was done and why. There is no audit log (identity README §3).

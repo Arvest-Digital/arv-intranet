@@ -22,8 +22,9 @@ import {
 
 // The gesture preview budget at target scale (schedule-daily-view QG-3, PRD §6): on a seeded
 // 100-resource × 4-week day view, the preview shows the new dates within 300 ms of each arrow-key
-// step — one working hour since the day view moved to the hour step (schedule-effort-allocations
-// T17), so the table holds about 160 positions.
+// step — one hour of the day since planner-tracker D-07 (every hour of every open day is
+// reachable, outside the window the bar turns by the clock), so the table holds about 650
+// positions.
 //
 // Method. The outcome table is read once, when the mode key is pressed (ADR-0004); the timer only
 // runs after it has loaded («Calculating where it can go…» gone), so each step is the local lookup
@@ -50,28 +51,19 @@ const at = (date: string, minute: number) =>
   `${dayName(date)} ${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 
 /**
- * The 27 h allocation's span after `steps` working hours (09:00–18:00, Monday to Friday: 8 h of
- * capacity plus the reserve hour, working-day-lunch): it starts `steps` working hours after Monday
- * 09:00 and ends 27 working hours later — at 18:00 two working days on when it starts at 09:00,
- * else at the same time three working days on.
+ * The 27 h allocation's span after `steps` hours from Monday 09:00 (planner-tracker D-07: the hour
+ * step is a clock hour). Inside the window (09:00–18:00, Monday to Friday) it stays ordinary and
+ * ends 27 working hours later, at the same time three working days on. From 18:00 it turns by the
+ * clock: 27 h from Monday 18:00 runs to Tuesday 21:00.
  */
 function spanAfter(steps: number) {
-  const startsOn = addWorkingDays(ORIGIN.startsOn, Math.floor(steps / 9));
-  const minute = 540 + (steps % 9) * 60;
-  return minute === 540
-    ? `${at(startsOn, 540)} – ${at(addWorkingDays(startsOn, 2), 1080)}`
-    : `${at(startsOn, minute)} – ${at(addWorkingDays(startsOn, 3), minute)}`;
-}
-
-/** `date` plus `n` working days (Monday to Friday; no holidays are seeded). */
-function addWorkingDays(date: string, n: number) {
-  let day = date;
-  for (let left = n; left > 0; ) {
-    day = addDays(day, 1);
-    const weekday = new Date(`${day}T00:00:00Z`).getUTCDay();
-    if (weekday !== 0 && weekday !== 6) left -= 1;
-  }
-  return day;
+  // The keys take Monday's run, 9 h (planner-tracker D-11). At 09:00 it fills Monday's window;
+  // later it leaves it and runs by the clock, past 24:00 into Tuesday (D-12).
+  const minute = 540 + steps * 60;
+  const end = minute + 9 * 60;
+  return end <= 1440
+    ? `${at(ORIGIN.startsOn, minute)} – ${at(ORIGIN.startsOn, end)}`
+    : `${at(ORIGIN.startsOn, minute)} – ${at(addDays(ORIGIN.startsOn, 1), end - 1440)}`;
 }
 
 /**
@@ -139,7 +131,7 @@ test('the preview updates within 300 ms of each arrow-key step on a 100 × 4-wee
 }, testInfo) => {
   test.setTimeout(180_000);
   await signIn(page, baseURL, await seedBoard());
-  await open(page, `/schedule?zoom=day&from=${nextMonday}&weeks=${WEEKS}`);
+  await open(page, `/schedule?from=${nextMonday}&weeks=${WEEKS}`);
   const days = page.getByRole('table', { name: DAY_TABLE });
   await expect(days.getByRole('columnheader')).toHaveCount(1 + WEEKS * 7);
   // The person rows only, not their project and leave rows («Test Resource 000 · …», T17).
@@ -154,7 +146,7 @@ test('the preview updates within 300 ms of each arrow-key step on a 100 × 4-wee
   await page.keyboard.press('m');
   // The outcome table is loaded before any timing starts.
   const preview = page.getByRole('region', { name: 'Change preview' });
-  await expect(preview).toContainText(`Moving ${TARGET_PROJECT}`);
+  await expect(preview).toContainText(new RegExp(`^Moving (.+ of )?${TARGET_PROJECT}`));
   await expect(preview).not.toContainText('Calculating');
   await expect(preview).toContainText(spanAfter(0));
 
@@ -202,7 +194,7 @@ test('the preview updates within 300 ms of each arrow-key step on a 100 × 4-wee
     );
     if (!step) throw new Error(`no timing for step ${i}`);
     steps.push(step);
-    // The right answer: the allocation `i` working hours later.
+    // The right answer: the allocation `i` hours later.
     expect(step.text).toBe(spanAfter(i));
   }
   await page.keyboard.press('Escape');

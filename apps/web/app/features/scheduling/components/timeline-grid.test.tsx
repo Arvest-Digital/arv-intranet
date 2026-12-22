@@ -7,6 +7,7 @@ import { PATHS } from '~/shared/paths';
 import {
   ANNUAL,
   ATLAS,
+  COBALT,
   DAY_ATLAS,
   DAY_COBALT,
   effortTimeline,
@@ -23,6 +24,7 @@ import {
   TimelineGrid,
   TimelineLegend,
   type TimelineMark,
+  TimelineProjectGrid,
 } from './timeline-grid';
 
 afterEach(() => {
@@ -76,63 +78,194 @@ describe('timeline grid (AC-21)', () => {
     expect(cobalt).toBeTruthy();
 
     expect(marksIn(olena, 'free').map((m) => m.textContent)).toEqual([
+      'Free 1h 13:00–14:00',
+      'Free 1h 16:00–17:00',
+    ]);
+    expect(marksIn(olena, 'free').map((m) => m.title)).toEqual([
       'Free 13:00–14:00',
       'Free 16:00–17:00',
     ]);
-    expect(within(olena).getByText('6/8')).toBeTruthy();
-    expect(within(olena).getByText('Partly booked')).toBeTruthy();
+    // The day rail (owner ruling 2026-12-18): the window, the work on it, no fill over the window.
+    const summary = olena.querySelector('tr') as HTMLElement;
+    expect(summary.querySelector('[data-track] [data-rail-window]')).not.toBeNull();
+    expect(summary.querySelectorAll('[data-track] [data-rail="in"]')).toHaveLength(2);
+    expect(summary.querySelector('[data-track] [data-window-load]')).toBeNull();
+    const figure = summary.querySelector('[data-day-figure]') as HTMLElement;
+    expect(figure.textContent).toBe('Partly booked75%6/8');
   });
 
-  it('places each block on the axis, which covers 08:00–18:00 widened to fit', () => {
+  it('places each block on the axis, which always covers 00:00–24:00 (AC-21 as amended, S-3)', () => {
     renderAt(<TimelineGrid data={fixture()} />);
-    // Sofia's 17:00–19:00 block widens the end to 19:00.
-    const axis = screen.getByRole('columnheader', { name: /^Time of day 08:00–19:00/ });
+    const axis = screen.getByRole('columnheader', { name: /^Time of day 00:00–24:00/ });
+    // A tick per hour, 00:00 to 23:00; 24:00 is the end, unlabelled.
+    expect(within(axis).getByText('00:00')).toBeTruthy();
     expect(within(axis).getByText('08:00')).toBeTruthy();
-    expect(within(axis).getByText('18:00')).toBeTruthy();
+    expect(within(axis).getByText('23:00')).toBeTruthy();
+    expect(within(axis).queryByText('24:00')).toBeNull();
     const atlas = within(rowOf('Olena Kovalenko')).getByRole('button', { name: /^Atlas CRM/ });
     const box = atlas.closest('[data-block]') as HTMLElement;
-    // 09:00–13:00 on an 08:00–19:00 axis: from 1/11 for 4/11 of the width.
-    expect(Number.parseFloat(box.style.left)).toBeCloseTo((1 / 11) * 100, 5);
-    expect(Number.parseFloat(box.style.width)).toBeCloseTo((4 / 11) * 100, 5);
+    // 09:00–13:00 on a 24-hour axis: from 9/24 for 4/24 of the width.
+    expect(Number.parseFloat(box.style.left)).toBeCloseTo((9 / 24) * 100, 5);
+    expect(Number.parseFloat(box.style.width)).toBeCloseTo((4 / 24) * 100, 5);
   });
 
-  it('keeps the day figure in view: sticky on the right from `sm` up, opaque', () => {
+  it('opens its scroller with 08:00 at the left edge of the axis, on the first render only (S-3)', () => {
+    // jsdom has no layout: the axis is 24 × 60px wide.
+    const real = Element.prototype.getBoundingClientRect;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      if (this.matches('th[data-axis]')) {
+        return { left: 248, right: 1688, width: 1440, top: 0, bottom: 40, height: 40 } as DOMRect;
+      }
+      return real.call(this);
+    });
+    const Stub = createRoutesStub([
+      {
+        path: '/schedule/timeline',
+        Component: () => (
+          <div data-testid="scroller" className="overflow-auto">
+            <TimelineGrid data={fixture()} />
+          </div>
+        ),
+      },
+    ]);
+    const { rerender } = render(<Stub initialEntries={['/schedule/timeline']} />);
+    const scroller = screen.getByTestId('scroller');
+    // The sticky name column stays put, so 8/24 of the axis is the offset: 08:00 right beside it.
+    expect(scroller.scrollLeft).toBe(480);
+    // Where the reader scrolls to stays on a later render.
+    scroller.scrollLeft = 100;
+    rerender(<Stub initialEntries={['/schedule/timeline']} />);
+    expect(scroller.scrollLeft).toBe(100);
+  });
+
+  it('scrolls to 08:00 from the server-rendered page before hydration, which then keeps it (T35 follow-up)', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      return {
+        left: 0,
+        width: this.matches('th[data-axis]') ? 1440 : 0,
+        top: 0,
+        height: 0,
+      } as DOMRect;
+    });
+    const Stub = createRoutesStub([
+      {
+        path: '/schedule/timeline',
+        Component: () => (
+          <div data-testid="scroller" className="overflow-auto">
+            <TimelineGrid data={fixture()} />
+          </div>
+        ),
+      },
+    ]);
+    render(<Stub initialEntries={['/schedule/timeline']} />);
+    const scroller = screen.getByTestId('scroller');
+    // The inline script sits right after the table, inside the scroller.
+    const script = scroller.querySelector('table + script');
+    if (!script?.textContent) throw new Error('no inline script after the timeline table');
+    // As the browser runs it while parsing the server's HTML (React never runs it on the client).
+    scroller.scrollLeft = 0;
+    new Function('document', script.textContent)({ currentScript: script });
+    expect(scroller.scrollLeft).toBe(480);
+  });
+
+  it('leaves a scroller already scrolled before hydration where it is', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      return {
+        left: 0,
+        width: this.matches('th[data-axis]') ? 1440 : 0,
+        top: 0,
+        height: 0,
+      } as DOMRect;
+    });
+    const scroller = document.createElement('div');
+    document.body.appendChild(scroller);
+    Object.defineProperty(scroller, 'scrollLeft', { value: 300, writable: true });
+    const Stub = createRoutesStub([
+      { path: '/schedule/timeline', Component: () => <TimelineGrid data={fixture()} /> },
+    ]);
+    render(<Stub initialEntries={['/schedule/timeline']} />, { container: scroller });
+    expect(scroller.scrollLeft).toBe(300);
+    scroller.remove();
+  });
+
+  it('puts the day figure after the window, sticky in view, with no figure column', () => {
     renderAt(<TimelineGrid data={fixture()} />);
-    const header = screen.getByRole('columnheader', { name: 'Day' });
-    expect(header.className).toMatch(/\bsm:right-0\b/);
-    const figure = rowOf('Olena Kovalenko').querySelector('td[data-day-figure]') as HTMLElement;
-    expect(figure.className).toMatch(/\bsm:sticky\b/);
-    expect(figure.className).toMatch(/\bsm:right-0\b/);
-    expect(figure.className).toContain('bg-background');
-    expect(within(figure).getByText('6/8')).toBeTruthy();
+    expect(screen.queryByRole('columnheader', { name: 'Day' })).toBeNull();
+    const cell = screen.getByRole('cell', {
+      name: 'Olena Kovalenko, Tue 24 Nov 2026: Partly booked · 6h of 8h',
+    });
+    const figure = cell.querySelector('[data-day-figure]') as HTMLElement;
+    expect(figure.className).toMatch(/\bsticky\b/);
+    expect(figure.className).toMatch(/\bright-1\b/);
+    // Late in the day there may be no room after the work: the space before the figure gives way,
+    // the figure does not, so it stops at the row's right edge instead of leaving the table.
+    expect(figure.className).toMatch(/\bshrink-0\b/);
+    expect((figure.previousElementSibling as HTMLElement).className).toMatch(/\bshrink\b/);
+    expect((figure.parentElement as HTMLElement).className).toMatch(/\binset-x-0\b/);
+    // After the 17:00 window end, 8px on.
+    expect((figure.previousElementSibling as HTMLElement).style.flexBasis).toMatch(
+      /^calc\(70\.83\d*% \+ 8px\)$/,
+    );
+    // Sofia works 17:00–19:00 by the clock: the figure goes after it.
+    const sofia = rowOf('Sofia Lys').querySelector('[data-day-figure]') as HTMLElement;
+    expect((sofia.previousElementSibling as HTMLElement).style.flexBasis).toMatch(
+      /^calc\(79\.16\d*% \+ 8px\)$/,
+    );
+    expect(rowOf('Sofia Lys').querySelector('[data-rail-run="out"]')?.textContent).toBe(
+      '2h outside hours',
+    );
+    // Taras works on a leave day: all of it over, on a hatched rail.
+    const taras = rowOf('Taras Melnyk');
+    expect(taras.querySelector('[data-rail-window]')?.className).toContain('time-off-hatch');
+    expect(taras.querySelectorAll('[data-rail="over"]')).toHaveLength(1);
   });
 
-  it('lets the axis shrink to the space left, down to 48px an hour', () => {
+  it('colours the rail by project when the reader picks it in the legend, and keeps the pick', async () => {
+    window.localStorage.removeItem('arv.schedule.rail-colour');
+    renderAt(
+      <>
+        <TimelineGrid data={fixture()} />
+        <TimelineLegend />
+      </>,
+    );
+    const part = () => rowOf('Olena Kovalenko').querySelector('[data-rail="in"]') as HTMLElement;
+    expect(part().className).toContain('text-chart-3');
+    await userEvent.click(screen.getByRole('button', { name: 'Projects' }));
+    expect(part().className).not.toContain('text-chart-3');
+    expect(part().style.getPropertyValue('--project-hue')).not.toBe('');
+    expect(window.localStorage.getItem('arv.schedule.rail-colour')).toBe('project');
+    await userEvent.click(screen.getByRole('button', { name: 'Neutral' }));
+    expect(part().className).toContain('text-chart-3');
+  });
+
+  it('lets the axis shrink to the space left, down to 80px an hour', () => {
     renderAt(<TimelineGrid data={fixture()} />);
-    // 08:00–19:00 is 11 hours: the table scrolls only below 11 × 48px of axis.
-    expect(screen.getByRole('table').style.minWidth).toBe('calc(var(--namew) + 624px)');
+    // 24 hours: the table scrolls below 24 × 80px of axis; the day figure rides on the rail.
+    expect(screen.getByRole('table').style.minWidth).toBe('calc(var(--namew) + 1920px)');
   });
 
-  it('keeps the minimum axis when everything fits', () => {
+  it('keeps the whole day when nothing is booked', () => {
     renderAt(<TimelineGrid data={timelineByPerson(timelineHolidayFixture())} />);
-    expect(screen.getByRole('columnheader', { name: /^Time of day 08:00–18:00/ })).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: /^Time of day 00:00–24:00/ })).toBeTruthy();
   });
 });
 
 describe('project rows on the timeline (schedule-effort-allocations D-15, AC-14)', () => {
-  it('draws per person the summary, one row per project with its bars, then the leave row', () => {
+  it('draws per person the summary, one row per project with its bars, then a leave row only with leave (S-4)', () => {
     renderAt(<TimelineGrid data={fixture()} />);
     const olena = rowOf('Olena Kovalenko');
     expect(
       within(olena)
         .getAllByRole('rowheader')
         .map((h) => h.getAttribute('aria-label') ?? 'summary'),
-    ).toEqual([
-      'summary',
-      'Olena Kovalenko · Atlas CRM',
-      'Olena Kovalenko · Cobalt billing',
-      'Olena Kovalenko · Leave',
-    ]);
+    ).toEqual(['summary', 'Olena Kovalenko · Atlas CRM', 'Olena Kovalenko · Cobalt billing']);
+    expect(screen.queryByRole('rowheader', { name: 'Olena Kovalenko · Leave' })).toBeNull();
     // Each bar sits in its own project's row; the summary row has none.
     const atlasRow = subRow('Olena Kovalenko · Atlas CRM');
     expect(within(atlasRow).getByRole('button', { name: /^Atlas CRM, 4h/ })).toBeTruthy();
@@ -161,6 +294,79 @@ describe('project rows on the timeline (schedule-effort-allocations D-15, AC-14)
   });
 });
 
+/** The bars with `loggedPieces` (planner-tracker D-09), keeping the row's non-empty list. */
+const withLogged = <B extends object>(
+  [first, ...rest]: readonly [B, ...B[]],
+  loggedPieces: ReadonlyArray<{ date: string; startMinute: number; endMinute: number }>,
+): readonly [B, ...B[]] => [
+  { ...first, loggedPieces },
+  ...rest.map((bar) => ({ ...bar, loggedPieces })),
+];
+
+describe('logged time next to the plan (planner-tracker D-09)', () => {
+  it('draws the day’s logged time as a strip under the project row’s blocks', () => {
+    const view = fixture();
+    const withFact = {
+      ...view,
+      rows: view.rows.map((row) => ({
+        ...row,
+        projects: row.projects.map((p) =>
+          p.project.id !== ATLAS.id
+            ? p
+            : {
+                ...p,
+                allocations: withLogged(p.allocations, [
+                  { date: '2026-01-01', startMinute: 540, endMinute: 600 },
+                  { date: TIMELINE_DAY, startMinute: 540, endMinute: 600 },
+                ]),
+              },
+        ),
+      })),
+    };
+    renderAt(<TimelineGrid data={withFact} />);
+    // Only the piece on the day shown.
+    expect(subRow('Olena Kovalenko · Atlas CRM').querySelectorAll('[data-fact]')).toHaveLength(1);
+    expect(subRow('Olena Kovalenko · Cobalt billing').querySelector('[data-fact]')).toBeNull();
+  });
+});
+
+describe('folding a person’s rows on the timeline (2026-12-17)', () => {
+  it('hides the project rows under the name, keeping the summary row', async () => {
+    renderAt(<TimelineGrid data={fixture()} />);
+    const user = userEvent.setup();
+    const olena = rowOf('Olena Kovalenko');
+    expect(within(olena).getAllByRole('row')).toHaveLength(3);
+    await user.click(
+      within(olena).getByRole('button', { name: /^Olena Kovalenko/, expanded: true }),
+    );
+    expect(within(rowOf('Olena Kovalenko')).getAllByRole('row')).toHaveLength(1);
+  });
+
+  it('folds and unfolds everyone from the People header, the count beside its label', async () => {
+    renderAt(<TimelineGrid data={fixture()} />);
+    const user = userEvent.setup();
+    const header = screen.getByRole('columnheader', { name: /^People/ });
+    expect(header.textContent).toBe('People4');
+    const rows = () =>
+      ['Olena Kovalenko', 'Sofia Lys'].map((n) => within(rowOf(n)).getAllByRole('row').length);
+    expect(rows()).toEqual([3, 2]);
+    await user.click(within(header).getByRole('button', { name: 'Collapse all' }));
+    expect(rows()).toEqual([1, 1]);
+    // One person unfolded: the button still folds everyone.
+    await user.click(
+      within(rowOf('Olena Kovalenko')).getByRole('button', {
+        name: /^Olena Kovalenko/,
+        expanded: false,
+      }),
+    );
+    expect(rows()).toEqual([3, 1]);
+    await user.click(within(header).getByRole('button', { name: 'Collapse all' }));
+    expect(rows()).toEqual([1, 1]);
+    await user.click(within(header).getByRole('button', { name: 'Expand all' }));
+    expect(rows()).toEqual([3, 2]);
+  });
+});
+
 describe('leave and holidays on the timeline (AC-22)', () => {
   it('fills the working hours with leave and draws work over it with the overbooked mark', () => {
     renderAt(<TimelineGrid data={fixture()} />);
@@ -170,12 +376,12 @@ describe('leave and holidays on the timeline (AC-22)', () => {
     expect(leave.querySelector('svg.lucide-plane')).not.toBeNull();
 
     const work = within(taras).getByRole('button', {
-      name: /^Cobalt billing, 2h, 10:00–12:00, overbooked/,
+      name: /^Cobalt billing, 2h, 10:00–12:00, overtime/,
     });
     expect(marksIn(work, 'overbooked')).toHaveLength(1);
     // Work on leave is never an overlap.
     expect(marksIn(taras, 'booked-twice')).toEqual([]);
-    expect(within(taras).getByText('Away · 2h')).toBeTruthy();
+    expect(within(taras).getAllByText(/^Away · 2h/).length).toBeGreaterThan(0);
   });
 
   it('labels leave «away» for a viewer who may not see its type (AC-29)', () => {
@@ -192,8 +398,13 @@ describe('leave and holidays on the timeline (AC-22)', () => {
       'Non-working all day',
     ]);
     expect(marksIn(olena, 'working-hours')).toEqual([]);
+    // Where the working hours would be, under the name, not over the track (owner, 2026-12-17).
+    const [mark] = marksIn(olena, 'non-working');
+    expect(mark?.closest('th')).not.toBeNull();
+    expect(mark?.closest('[data-track]')).toBeNull();
     expect(within(olena).queryAllByRole('button')).toEqual([]);
-    expect(within(olena).getByText('—')).toBeTruthy();
+    // Nothing booked and no window: no rail and no figure, the state under the name says it.
+    expect(olena.querySelector('[data-rail-window], [data-day-figure]')).toBeNull();
   });
 });
 
@@ -308,17 +519,20 @@ describe('states and details', () => {
 
   it('explains every mark in the legend', () => {
     renderAt(<TimelineLegend />);
-    for (const label of Object.values(TIMELINE_MARK_LABEL)) {
+    for (const [mark, label] of Object.entries(TIMELINE_MARK_LABEL)) {
+      if (mark === 'booked-twice') continue;
       expect(screen.getByText(label)).toBeTruthy();
     }
+    // Saves no longer produce overlaps (owner ruling 2026-12-04), as on the days legend.
+    expect(screen.queryByText('Booked twice')).toBeNull();
   });
 });
 
 // ---------- the timeline as an editor sees it (schedule-effort-allocations T18) ----------
 
-/** 100 px an hour from 08:00 at x = 0: the effort timeline's axis is 08:00–18:00. */
+/** 100 px an hour from 00:00 at x = 0: the axis is 00:00–24:00. */
 const HOUR_PX = 100;
-const xAt = (hour: number, minute = 0) => ((hour - 8) * 60 + minute) * (HOUR_PX / 60);
+const xAt = (hour: number, minute = 0) => (hour * 60 + minute) * (HOUR_PX / 60);
 
 /** jsdom has no layout: the axis header and every track span the axis at 100 px an hour. */
 function stubTracks(hours: number) {
@@ -343,7 +557,7 @@ function stubTracks(hours: number) {
 
 const quarterTable = (
   allocationId: string,
-  kind: 'move' | 'end',
+  kind: GestureStepTable['kind'],
   positions: GestureStepTable['positions'],
 ): GestureStepTable => ({
   allocationId,
@@ -363,7 +577,7 @@ function renderEditor({
   canEdit = true,
 } = {}) {
   stubLayout();
-  stubTracks(10);
+  stubTracks(24);
   vi.stubGlobal(
     'fetch',
     vi.fn(async (href: string) => {
@@ -436,6 +650,11 @@ describe('dragging on the timeline at 15 minutes (AC-09, AC-10; ADR-0003)', () =
     pointer('move', bar, xAt(14, 10));
     pointer('move', bar, xAt(14, 15));
     await screen.findByRole('region', { name: 'Change preview' });
+    // The frame and the shadow hug the 36 px face, not the 48 px button.
+    for (const lifted of bar.querySelectorAll<HTMLElement>('.shadow-md, .border-dashed')) {
+      expect([lifted.style.top, lifted.style.bottom]).toEqual(['6px', '6px']);
+    }
+    expect(bar.querySelector('.shadow-md')).not.toBeNull();
     pointer('up', bar, xAt(14, 15));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({
@@ -456,29 +675,96 @@ describe('dragging on the timeline at 15 minutes (AC-09, AC-10; ADR-0003)', () =
     const { sent } = renderEditor({
       tables: {
         [`${DAY_ATLAS}:end`]: quarterTable(DAY_ATLAS, 'end', [
-          step(1, at('2026-11-23', 540), at(TIMELINE_DAY, 735), { estimateMinutes: 675 }),
-          step(2, at('2026-11-23', 540), at(TIMELINE_DAY, 750), { estimateMinutes: 690 }),
-          step(4, at('2026-11-23', 540), at(TIMELINE_DAY, 780), { estimateMinutes: 720 }),
+          // The run of the day shown, Tue 09:00–12:00 (planner-tracker D-11).
+          step(1, at(TIMELINE_DAY, 540), at(TIMELINE_DAY, 735), { estimateMinutes: 195 }),
+          step(2, at(TIMELINE_DAY, 540), at(TIMELINE_DAY, 750), { estimateMinutes: 210 }),
+          step(4, at(TIMELINE_DAY, 540), at(TIMELINE_DAY, 780), { estimateMinutes: 240 }),
         ]),
       },
     });
     const bar = barRoot(/^CRM discovery/);
     const handle = bar.querySelector('[data-gesture-handle="end"]') as HTMLElement;
     expect(handle).not.toBeNull();
-    // Only a bar that ends this day has a right edge to drag.
-    expect(barRoot(/^Cobalt billing/).querySelector('[data-gesture-handle="end"]')).toBeNull();
+    // Every run that ends this day has a right edge to drag: Cobalt's Tuesday too, though the
+    // booking goes on on Wednesday (planner-tracker D-11).
+    expect(barRoot(/^Cobalt billing/).querySelector('[data-gesture-handle="end"]')).not.toBeNull();
     pointer('down', handle, xAt(12));
     pointer('move', handle, xAt(12, 30));
     pointer('move', handle, xAt(13));
     const preview = await screen.findByRole('region', { name: 'Change preview' });
-    await waitFor(() => expect(preview.textContent).toContain('Estimate 11h → 12h'));
+    await waitFor(() => expect(preview.textContent).toContain('Estimate 3h → 4h'));
     pointer('up', handle, xAt(13));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({
       kind: 'end',
       allocationId: DAY_ATLAS,
       version: '3',
-      estimateMinutes: '720',
+      detachDay: TIMELINE_DAY,
+      startsOn: TIMELINE_DAY,
+      startsAtMinute: '540',
+      estimateMinutes: '240',
+      byClock: 'false',
+    });
+  });
+});
+
+// planner-tracker D-11, T04 (AC-09, AC-27): CRM discovery runs Mon 23 09:00 – Tue 24 12:00; the
+// timeline shows Tuesday, so a drag takes Tuesday's piece and Monday stays.
+describe('dragging the day shown, with the step outlined (planner-tracker D-11, AC-09)', () => {
+  beforeEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('drags the day’s piece alone, outlining what it pushes', async () => {
+    const { sent } = renderEditor({
+      tables: {
+        [`${DAY_ATLAS}:move`]: quarterTable(DAY_ATLAS, 'move', [
+          step(7, at(TIMELINE_DAY, 645), at(TIMELINE_DAY, 825), {
+            estimateMinutes: 180,
+            shifted: [
+              {
+                allocationId: DAY_COBALT,
+                kind: 'shifted',
+                project: COBALT,
+                title: null,
+                before: { startsAt: at(TIMELINE_DAY, 780), endsAt: at('2026-11-25', 660) } as never,
+                after: { startsAt: at(TIMELINE_DAY, 825), endsAt: at('2026-11-25', 705) } as never,
+                touchesPast: false,
+                overflow: { pastEmploymentEnd: false, pastProjectClose: false },
+              },
+            ],
+          }),
+        ]),
+      },
+    });
+    const bar = barRoot(/^CRM discovery/);
+    const init = { pointerId: 1, button: 0, isPrimary: true };
+    // Grabbed at 10:00, let go at 11:45: Tuesday's 3 h then run 10:45–13:45.
+    fireEvent.pointerDown(bar, { ...init, clientX: xAt(10) });
+    fireEvent.pointerMove(bar, { ...init, clientX: xAt(11, 45) });
+    const preview = await screen.findByRole('region', { name: 'Change preview' });
+    await waitFor(() => expect(preview.textContent).toContain('10:45'));
+    expect(preview.textContent).toContain('Moving Atlas CRM');
+    const calls = vi.mocked(fetch).mock.calls.map(([href]) => new URL(String(href), 'http://w'));
+    expect(calls[0]?.searchParams.get('gesture')).toBe('move');
+    expect(calls[0]?.searchParams.get('date')).toBe(TIMELINE_DAY);
+    // The block itself shows where the day goes; Cobalt is outlined where it is pushed, 45
+    // minutes on (AC-09).
+    const outlineIn = (row: string) =>
+      document.querySelector<HTMLElement>(`[data-row="${row}"] [data-step-outline="moved"]`);
+    expect(outlineIn('Olena Kovalenko · Atlas CRM')).toBeNull();
+    const cobalt = outlineIn('Olena Kovalenko · Cobalt billing');
+    expect(cobalt?.textContent).toBe('+45m');
+    expect(cobalt?.style.left).toBe(`${(825 / 1440) * 100}%`);
+    fireEvent.pointerUp(bar, { ...init, clientX: xAt(11, 45) });
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      kind: 'move',
+      allocationId: DAY_ATLAS,
+      detachDay: TIMELINE_DAY,
+      startsOn: TIMELINE_DAY,
+      startsAtMinute: '645',
+      byClock: 'false',
     });
   });
 });
@@ -558,9 +844,9 @@ describe('timeline fixes before release (open questions 4–6, 2026-12-03)', () 
     const preview = await screen.findByRole('region', { name: 'Change preview' });
     // Still inside the day: where it was.
     await waitFor(() => expect(preview.textContent).toContain('nothing changes'));
-    pointer('move', bar, xAt(18, 30));
+    pointer('move', bar, xAt(24, 30));
     await waitFor(() => expect(preview.textContent).toContain('Wed 25 Nov'));
-    pointer('up', bar, xAt(18, 30));
+    pointer('up', bar, xAt(24, 30));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({
       intent: 'gesture',
@@ -595,6 +881,27 @@ describe('timeline fixes before release (open questions 4–6, 2026-12-03)', () 
     expect(sent[0]).toMatchObject({ leave: 'true', startsOn: '2026-11-26', endsOn: '2026-11-26' });
   });
 
+  it('marks a bar booked by the clock, in its name and its details (overtime BRIEF «Bar marker»)', async () => {
+    const timeline = effortTimeline();
+    const byClock = {
+      ...timeline,
+      rows: timeline.rows.map((row) => ({
+        ...row,
+        projects: row.projects.map((p) => ({
+          ...p,
+          allocations: p.allocations.map((bar) => ({ ...bar, byClock: true })),
+        })),
+      })),
+    } as unknown as TimelineByPerson;
+    renderEditor({ timeline: byClock, canEdit: false });
+    const trigger = screen.getByRole('button', { name: /^CRM discovery.*booked by the clock/ });
+    expect(trigger.querySelector('[data-mark="by-clock"]')?.textContent).toBe('By the clock');
+    const user = userEvent.setup();
+    await user.click(trigger);
+    const details = await screen.findByRole('dialog', { name: 'Atlas CRM' });
+    expect(within(details).getByText(/^Booked by the clock/)).toBeTruthy();
+  });
+
   it('opens a bar’s History for a viewer, with no Edit and no drag (question 6)', async () => {
     renderEditor({ canEdit: false });
     const user = userEvent.setup();
@@ -608,10 +915,12 @@ describe('timeline fixes before release (open questions 4–6, 2026-12-03)', () 
 });
 
 describe('selecting a time range on empty space (AC-12)', () => {
-  it('hands on 13:00–16:30 selected on a person’s summary row, on the 15-minute grid', () => {
+  it('hands on 13:00–16:30 selected on a project row, on the 15-minute grid', () => {
     const onSelect = vi.fn();
     renderEditor({ onSelect });
-    const track = rowOf('Olena Kovalenko').querySelector('[data-track]') as HTMLElement;
+    const track = subRow('Olena Kovalenko · Atlas CRM').querySelector(
+      '[data-track]',
+    ) as HTMLElement;
     pointer('down', track, xAt(13, 2));
     pointer('move', track, xAt(15));
     expect(track.querySelector('[data-selection]')?.textContent).toBe('13:00–15:00');
@@ -619,12 +928,164 @@ describe('selecting a time range on empty space (AC-12)', () => {
     pointer('up', track, xAt(16, 28));
     expect(onSelect).toHaveBeenCalledWith({
       employeeId: '01933b8e-0000-7000-8000-000000000301',
-      projectId: null,
+      projectId: ATLAS.id,
       date: TIMELINE_DAY,
       startMinute: 780,
       endMinute: 990,
     });
     expect(track.querySelector('[data-selection]')).toBeNull();
+  });
+
+  it('hands on a range reaching into the evening as any other (the form ticks «Any time», D-07)', () => {
+    const onSelect = vi.fn();
+    renderEditor({ onSelect });
+    const track = subRow('Olena Kovalenko · Atlas CRM').querySelector(
+      '[data-track]',
+    ) as HTMLElement;
+    pointer('down', track, xAt(18));
+    pointer('move', track, xAt(21));
+    pointer('up', track, xAt(21));
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ startMinute: 1080, endMinute: 1260 }),
+    );
+  });
+
+  it('takes no click or selection on the summary row: it is the day’s status (owner, 2026-12-18)', () => {
+    const onSelect = vi.fn();
+    renderEditor({ onSelect });
+    const track = rowOf('Olena Kovalenko').querySelector('[data-track]') as HTMLElement;
+    expect(track.className).not.toContain('cursor-cell');
+    pointer('move', track, xAt(13, 20));
+    expect(track.querySelector('[data-hover-cell]')).toBeNull();
+    pointer('down', track, xAt(13));
+    pointer('up', track, xAt(13));
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('gives every person an empty row to book in, after the project rows, for editors only', () => {
+    const onSelect = vi.fn();
+    renderEditor({ onSelect });
+    const olena = rowOf('Olena Kovalenko');
+    expect(within(olena).getAllByRole('rowheader').at(-1)?.getAttribute('aria-label')).toBe(
+      'Olena Kovalenko · New allocation',
+    );
+    const timeline = effortTimeline();
+    const bare = {
+      ...timeline,
+      rows: timeline.rows.map((row) => ({ ...row, projects: [] })),
+    } as unknown as TimelineByPerson;
+    cleanup();
+    renderEditor({ timeline: bare, onSelect });
+    const track = subRow('Olena Kovalenko · New allocation').querySelector(
+      '[data-track]',
+    ) as HTMLElement;
+    pointer('down', track, xAt(9));
+    pointer('up', track, xAt(9));
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: null, startMinute: 540, endMinute: 600 }),
+    );
+    cleanup();
+    renderEditor({ timeline: bare, canEdit: false });
+    expect(
+      screen.queryByRole('rowheader', { name: 'Olena Kovalenko · New allocation' }),
+    ).toBeNull();
+  });
+
+  it('takes the hour cell under a click without a drag, as a day cell’s click does', () => {
+    const onSelect = vi.fn();
+    renderEditor({ onSelect });
+    const track = subRow('Olena Kovalenko · Atlas CRM').querySelector(
+      '[data-track]',
+    ) as HTMLElement;
+    pointer('down', track, xAt(13, 20));
+    pointer('up', track, xAt(13, 20));
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: ATLAS.id, startMinute: 780, endMinute: 840 }),
+    );
+  });
+
+  it('shows the hour cell a click would take, with a plus, while hovering empty space', () => {
+    renderEditor({ onSelect: vi.fn() });
+    const track = subRow('Olena Kovalenko · Atlas CRM').querySelector(
+      '[data-track]',
+    ) as HTMLElement;
+    pointer('move', track, xAt(13, 20));
+    const cell = track.querySelector<HTMLElement>('[data-hover-cell]');
+    expect(cell).not.toBeNull();
+    expect(cell?.querySelector('svg.lucide-plus')).not.toBeNull();
+    // As tall as a booking's face, 6px in, with its corners.
+    expect(cell?.style.top).toBe('6px');
+    expect(cell?.style.height).toBe('36px');
+    expect(cell?.className).toContain('rounded-sm');
+    fireEvent.pointerLeave(track);
+    expect(track.querySelector('[data-hover-cell]')).toBeNull();
+  });
+
+  it('draws a time cursor down the whole table at the mouse, with its time on the axis', () => {
+    renderEditor({ onSelect: vi.fn() });
+    const table = screen.getByRole('table');
+    fireEvent.pointerMove(table, { clientX: xAt(13, 30), pointerType: 'mouse' });
+    expect(table.hasAttribute('data-cursor')).toBe(true);
+    expect(Number.parseFloat(table.style.getPropertyValue('--cursor-x'))).toBeCloseTo(
+      (13.5 / 24) * 100,
+      1,
+    );
+    expect(table.querySelector('[data-cursor-label]')?.textContent).toBe('13:30');
+    // A line in the axis and in every track, the summary rows' too.
+    expect(table.querySelectorAll('[data-cursor-line]').length).toBe(
+      table.querySelectorAll('[data-track]').length + 1,
+    );
+    fireEvent.pointerLeave(table);
+    expect(table.hasAttribute('data-cursor')).toBe(false);
+    // Not for touch.
+    fireEvent.pointerMove(table, { clientX: xAt(13, 30), pointerType: 'touch' });
+    expect(table.hasAttribute('data-cursor')).toBe(false);
+  });
+
+  it('shades the name column’s right edge only while the axis is scrolled under it', () => {
+    const scroller = document.createElement('div');
+    document.body.appendChild(scroller);
+    let left = 0;
+    Object.defineProperty(scroller, 'scrollLeft', {
+      get: () => left,
+      set: (v: number) => {
+        left = v;
+      },
+    });
+    const Stub = createRoutesStub([
+      { path: '/schedule/timeline', Component: () => <TimelineGrid data={fixture()} /> },
+    ]);
+    render(<Stub initialEntries={['/schedule/timeline']} />, { container: scroller });
+    const table = screen.getByRole('table');
+    left = 0;
+    fireEvent.scroll(scroller);
+    expect(table.hasAttribute('data-scrolled-x')).toBe(false);
+    left = 480;
+    fireEvent.scroll(scroller);
+    expect(table.hasAttribute('data-scrolled-x')).toBe(true);
+    const name = screen.getByRole('rowheader', { name: /^Olena Kovalenko(?! ·)/ });
+    expect(name.className).toContain('group-data-[scrolled-x]/sticky:after:block');
+    scroller.remove();
+  });
+
+  it('shows no hover on an hour cell a booking touches (owner, 2026-12-18)', () => {
+    renderEditor({ onSelect: vi.fn() });
+    const track = subRow('Olena Kovalenko · Atlas CRM').querySelector(
+      '[data-track]',
+    ) as HTMLElement;
+    const atlas = track.querySelector('[data-block]') as HTMLElement;
+    const [start, end] = [
+      Number.parseFloat(atlas.style.left),
+      Number.parseFloat(atlas.style.width),
+    ];
+    // The hour just before the booking is free: hovered.
+    const free = Math.floor((start / 100) * 24) - 1;
+    pointer('move', track, xAt(free, 20));
+    expect(track.querySelector('[data-hover-cell]')).not.toBeNull();
+    // The booking's last hour, where it may end inside the cell: no hover.
+    const last = Math.ceil(((start + end) / 100) * 24) - 1;
+    pointer('move', track, xAt(last, 50));
+    expect(track.querySelector('[data-hover-cell]')).toBeNull();
   });
 
   it('keeps a project row’s project, and selects right to left too', () => {
@@ -667,7 +1128,151 @@ describe('selecting a time range on empty space (AC-12)', () => {
     pointer('down', track, xAt(13));
     pointer('move', track, xAt(16));
     expect(track.querySelector('[data-selection]')).toBeNull();
+    expect(track.querySelector('[data-hover-cell]')).toBeNull();
     // Nor any dragging: viewers get no gesture layer.
     expect(screen.getByRole('table').querySelector('[data-gesture-bar]')).toBeNull();
+  });
+});
+
+// ---------- by project (owner, 2026-12-19) ----------
+
+/** A project's rows on the timeline by project, by the group header that names it. */
+const groupOf = (name: string) => {
+  const group = [...document.querySelectorAll<HTMLElement>('tbody[data-project]')].find((body) =>
+    body.querySelector('th')?.textContent?.startsWith(name),
+  );
+  if (!group) throw new Error(`No project group ${name}`);
+  return group;
+};
+
+describe('the timeline by project (owner, 2026-12-19)', () => {
+  it('lists each project with its people, their bars on it alone, with no day rail', () => {
+    renderAt(<TimelineProjectGrid data={fixture()} />);
+    screen.getByRole('table', { name: 'Timeline for Tue 24 Nov 2026 by project' });
+    expect(screen.getByRole('columnheader', { name: /^Projects/ }).textContent).toMatch(
+      /^Projects\d+/,
+    );
+    const atlas = groupOf('Atlas CRM');
+    const olena = within(atlas).getByRole('rowheader', { name: 'Atlas CRM · Olena Kovalenko' });
+    expect(
+      within(subRow('Atlas CRM · Olena Kovalenko')).getByRole('button', {
+        name: /^Atlas CRM, 4h, 09:00–13:00/,
+      }),
+    ).toBeTruthy();
+    expect(within(atlas).queryByRole('button', { name: /^Cobalt/ })).toBeNull();
+    // The name with the team and the day's working hours; no rail, free time or day figure.
+    expect(olena.textContent).toContain('09:00–17:00');
+    expect(marksIn(olena, 'working-hours')).toHaveLength(1);
+    expect(document.querySelector('[data-day-figure]')).toBeNull();
+    expect(marksIn(document.body, 'free')).toHaveLength(0);
+  });
+
+  it('draws on the project row when anyone works on it, joined, with its hours', () => {
+    renderAt(<TimelineProjectGrid data={fixture()} />);
+    const header = groupOf('Cobalt billing').querySelector('tr') as HTMLElement;
+    const spans = [...header.querySelectorAll('[data-project-span]')].map((s) =>
+      s.getAttribute('title'),
+    );
+    // Taras 10–12 and Iryna 11–12 join; Olena 14–16 stands apart: 5h in all.
+    expect(spans).toEqual(['10:00–12:00', '14:00–16:00']);
+    expect(header.querySelector('[data-project-figure]')?.textContent).toBe('5h');
+    expect(within(header).getByRole('cell').getAttribute('aria-label')).toBe(
+      'Cobalt billing, Tue 24 Nov 2026: 5h booked',
+    );
+  });
+
+  it('runs the project row’s track down its whole cell, so the «now» line has no break', () => {
+    renderAt(<TimelineProjectGrid data={fixture()} />);
+    const header = groupOf('Cobalt billing').querySelector('tr') as HTMLElement;
+    const track = header.querySelector('[data-track]') as HTMLElement;
+    expect(track.className.split(' ')).toEqual(expect.arrayContaining(['absolute', 'inset-0']));
+    expect(track.style.height).toBe('');
+  });
+
+  it('puts leave in its own group after the projects, its row showing who is away', () => {
+    renderAt(<TimelineProjectGrid data={fixture({ leaveReasons: true })} />);
+    const leave = subRow('Sick leave · Taras Melnyk');
+    expect(
+      within(leave).getByRole('button', { name: /^Sick leave, 8h, 09:00–17:00/ }),
+    ).toBeTruthy();
+    const header = groupOf('Sick leave').querySelector('tr') as HTMLElement;
+    expect(header.querySelector('[data-project-figure]')?.textContent).toBe('1 away');
+    const names = [...document.querySelectorAll('tbody[data-project]')].map(
+      (b) => b.querySelector('th')?.textContent ?? '',
+    );
+    expect(names.at(-1)).toContain('Sick leave');
+  });
+
+  it('folds a project, and every project from the header', async () => {
+    renderAt(<TimelineProjectGrid data={fixture()} />);
+    const user = userEvent.setup();
+    const rows = () => within(groupOf('Atlas CRM')).getAllByRole('row').length;
+    const open = rows();
+    expect(open).toBeGreaterThan(1);
+    await user.click(within(groupOf('Atlas CRM')).getByRole('button', { expanded: true }));
+    expect(rows()).toBe(1);
+    const header = screen.getByRole('columnheader', { name: /^Projects/ });
+    await user.click(within(header).getByRole('button', { name: 'Collapse all' }));
+    expect(within(groupOf('Cobalt billing')).getAllByRole('row')).toHaveLength(1);
+    await user.click(within(header).getByRole('button', { name: 'Expand all' }));
+    expect(rows()).toBe(open);
+  });
+
+  it('books on the project of the row selected, for that person; leave rows take none', () => {
+    stubTracks(24);
+    const onSelect = vi.fn();
+    renderAt(<TimelineProjectGrid data={fixture({ leaveReasons: true })} onSelect={onSelect} />);
+    const track = subRow('Atlas CRM · Olena Kovalenko').querySelector(
+      '[data-track]',
+    ) as HTMLElement;
+    pointer('down', track, xAt(14));
+    pointer('move', track, xAt(16));
+    pointer('up', track, xAt(16));
+    expect(onSelect).toHaveBeenCalledWith({
+      employeeId: '01933b8e-0000-7000-8000-000000000301',
+      projectId: ATLAS.id,
+      date: TIMELINE_DAY,
+      startMinute: 840,
+      endMinute: 960,
+    });
+    const leave = subRow('Sick leave · Taras Melnyk').querySelector('[data-track]') as HTMLElement;
+    expect(leave.className).not.toContain('cursor-cell');
+  });
+
+  it('lists a member of an open project with no work on it that day, on an empty row', () => {
+    const view = fixture();
+    const taras = view.rows.find((r) => r.employee.fullName === 'Taras Melnyk');
+    renderAt(
+      <TimelineProjectGrid
+        data={view}
+        membership={{
+          projects: [
+            { ...ATLAS, type: 'client', closeDate: null, memberIds: [taras?.employee.id ?? ''] },
+          ],
+          project: null,
+        }}
+      />,
+    );
+    const row = subRow('Atlas CRM · Taras Melnyk');
+    expect(row.querySelectorAll('[data-block]')).toHaveLength(0);
+  });
+
+  it('shows what it is given for no group at all', () => {
+    renderAt(
+      <TimelineProjectGrid
+        data={{ ...fixture(), rows: [] }}
+        empty={<p>No projects match these filters.</p>}
+      />,
+    );
+    expect(screen.getByText('No projects match these filters.')).toBeTruthy();
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+});
+
+describe('a project’s hours on the day (owner, 2026-12-19, after the first design)', () => {
+  it('shows the day’s hours in the project block, none for leave', () => {
+    renderAt(<TimelineProjectGrid data={fixture({ leaveReasons: true })} />);
+    expect(groupOf('Cobalt billing').querySelector('[data-project-total]')?.textContent).toBe('5h');
+    expect(groupOf('Sick leave').querySelector('[data-project-total]')).toBeNull();
   });
 });

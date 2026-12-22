@@ -118,6 +118,7 @@ describe('saves for one person are serialized (AC-17, BRIEF §3 «Concurrency»)
       const monday = addDays(mondayOf(day(0)), 14 + 7 * round);
       const create = (who: { token: string }, projectId: string) =>
         send('POST', '/scheduling/allocations', who.token, {
+          byClock: false,
           employeeId: ann.id,
           projectId,
           startsOn: monday,
@@ -153,6 +154,7 @@ describe('saves for one person are serialized (AC-17, BRIEF §3 «Concurrency»)
     const [a, b] = planners as [(typeof planners)[0], (typeof planners)[0]];
     const monday = addDays(mondayOf(day(0)), 14);
     const createdRes = await send('POST', '/scheduling/allocations', a.token, {
+      byClock: false,
       employeeId: ann.id,
       projectId: atlas.id,
       startsOn: monday,

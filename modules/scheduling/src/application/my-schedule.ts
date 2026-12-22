@@ -7,6 +7,7 @@ import { NotSetUpAsResource } from '../domain/errors';
 import { canEdit, type Viewer, viewerOf } from '../domain/visibility';
 import { type BoardRow, type BoardWindow, boardWindow, buildRow } from './board';
 import { buildDayViewRow, type DayViewRow, type DayWindow, dayWindow } from './day-view';
+import { withLoggedTime } from './logged-time';
 import { AllocationRepository } from './ports';
 import { buildTimelineRow, type TimelineRow, timelineDay } from './timeline';
 
@@ -156,14 +157,19 @@ export const getMyDayView = (query: MyDayViewQuery = {}) =>
     const view: MyDayView = {
       ...window,
       ...editing,
-      row: buildDayViewRow(
-        viewer,
+      row: (yield* withLoggedTime(
+        [
+          buildDayViewRow(
+            viewer,
+            window,
+            resource,
+            inWindow,
+            new Map(projectList.map((p) => [p.id, p])),
+            new Set(holidays.map((h) => h.holidayDate)),
+          ),
+        ],
         window,
-        resource,
-        inWindow,
-        new Map(projectList.map((p) => [p.id, p])),
-        new Set(holidays.map((h) => h.holidayDate)),
-      ),
+      ))[0] as DayViewRow,
     };
     return view;
   });
@@ -216,14 +222,19 @@ export const getMyTimeline = (query: MyTimelineQuery) =>
     const timeline: MyTimeline = {
       date: query.date,
       ...editing,
-      row: buildTimelineRow(
-        viewer,
-        query.date,
-        resource,
-        onDay,
-        new Map(projectList.map((p) => [p.id, p])),
-        new Set(holidays.map((h) => h.holidayDate)),
-      ),
+      row: (yield* withLoggedTime(
+        [
+          buildTimelineRow(
+            viewer,
+            query.date,
+            resource,
+            onDay,
+            new Map(projectList.map((p) => [p.id, p])),
+            new Set(holidays.map((h) => h.holidayDate)),
+          ),
+        ],
+        window,
+      ))[0] as TimelineRow,
     };
     return timeline;
   });

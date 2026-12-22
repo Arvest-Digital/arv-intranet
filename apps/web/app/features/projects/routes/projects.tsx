@@ -1,12 +1,12 @@
 import type { Project, ProjectListItem } from '@arv/contracts/projects';
-import { CircleCheckIcon, PlusIcon, XIcon } from 'lucide-react';
+import { PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 import { data, useRouteLoaderData } from 'react-router';
 import { foreignOriginResponse, isAllowedOrigin } from '~/shared/lib/origin-check.server';
 import { refusalResponse } from '~/shared/lib/refusal.server';
 import { getSessionToken } from '~/shared/lib/session.server';
-import { Alert } from '~/shared/ui/alert';
 import { Button } from '~/shared/ui/button';
+import { toast } from '~/shared/ui/toast';
 import type { loader as rootLoader } from '../../../root';
 import { ProjectCloseDialog } from '../components/project-close-dialog';
 import { ProjectCreateDialog } from '../components/project-create-dialog';
@@ -147,31 +147,23 @@ export default function Projects({ loaderData }: Route.ComponentProps) {
   const membersProject: ProjectListItem | null = projects.find((p) => p.id === membersOf) ?? null;
   const [creating, setCreating] = useState(false);
   const [closing, setClosing] = useState<Project | null>(null);
-  const [done, setDone] = useState<Done | null>(null);
+  // The project a change just touched stays marked in the list while its toast shows.
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const done = ({ projectId, message }: Done) => {
+    setHighlightId(projectId);
+    toast.done(message, {
+      onClose: () => setHighlightId((current) => (current === projectId ? null : current)),
+    });
+  };
   const nameOf = (projectId: string) => projects.find((p) => p.id === projectId)?.name;
 
   return (
     <main className="flex flex-col gap-6">
       <h1 className="text-2xl font-semibold">Projects</h1>
-      {done ? (
-        <Alert role="status" className="pr-12">
-          <CircleCheckIcon aria-hidden="true" />
-          <p>{done.message}</p>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Dismiss"
-            className="absolute top-2 right-2"
-            onClick={() => setDone(null)}
-          >
-            <XIcon aria-hidden="true" />
-          </Button>
-        </Alert>
-      ) : null}
       <ProjectList
         projects={projects}
         canManage={canManage}
-        highlightId={done?.projectId}
+        highlightId={highlightId ?? undefined}
         onClose={setClosing}
         onMembers={canSeeMembers ? (project) => setMembersOf(project.id) : undefined}
         action={
@@ -199,7 +191,7 @@ export default function Projects({ loaderData }: Route.ComponentProps) {
             open={creating}
             onOpenChange={setCreating}
             onCreated={(projectId) =>
-              setDone({ projectId, message: `Project ${nameOf(projectId) ?? ''} created.` })
+              done({ projectId, message: `Project ${nameOf(projectId) ?? ''} created.` })
             }
           />
           <ProjectCloseDialog
@@ -209,7 +201,7 @@ export default function Projects({ loaderData }: Route.ComponentProps) {
               if (!open) setClosing(null);
             }}
             onClosed={(projectId, closeDate) =>
-              setDone({
+              done({
                 projectId,
                 message: `${nameOf(projectId) ?? 'The project'} closes after ${dateText(closeDate)}.`,
               })

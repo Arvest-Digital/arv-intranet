@@ -1,14 +1,16 @@
 import type { BoardByPerson, BoardPersonRow } from '@arv/contracts/scheduling';
-import { type ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
 import { TableBody, TableCell, TableHead, TableRow } from '~/shared/ui/table';
 import {
   groupByProject,
+  hours,
   leavePlace,
   type Membership,
   type ProjectGroup,
   projectWeekTotals,
+  projectWindowMinutes,
   TYPE_LABEL,
   weekName,
   windowDays,
@@ -18,7 +20,7 @@ import { TypeChip } from './board-cell';
 import {
   BarRows,
   BoardTable,
-  ExpandToggle,
+  GroupFold,
   groupCellClass,
   groupNameClass,
   isPlaced,
@@ -27,6 +29,8 @@ import {
   rowClass,
   WorkBar,
 } from './board-grid';
+import { useFold } from './fold-all';
+import { NoMatchRow, useSearched } from './name-search';
 
 export function Swatch({ group }: { group: Pick<ProjectGroup, 'key' | 'leave'> }) {
   return group.leave ? (
@@ -49,7 +53,8 @@ export function Swatch({ group }: { group: Pick<ProjectGroup, 'key' | 'leave'> }
  * by people. A leave group's rows hold whole-day leave bars, «Away» when redacted (AC-21, AC-29).
  */
 /**
- * A project group's name cell (by project, weeks and days): the toggle, the swatch and the name
+ * A project group's name cell (by project, weeks, days and the day timeline): the whole block folds
+ * the group (owner, 2026-12-19), the swatch and the name
  * on the column's width, its type and head count beneath (T28: on one line a long name was cut to
  * «Test Pr…» at 1280 and 1920 px). The full name is its title.
  */
@@ -57,22 +62,41 @@ export function ProjectGroupName({
   group,
   open,
   onToggle,
+  minutes = null,
 }: {
   group: Pick<ProjectGroup, 'key' | 'leave' | 'name' | 'type'> & {
     readonly rows: ReadonlyArray<unknown>;
   };
   open: boolean;
   onToggle: () => void;
+  /**
+   * Its booked minutes over the period shown, at the block's right (owner, 2026-12-19, after the
+   * first design); none for leave.
+   */
+  minutes?: number | null;
 }) {
   return (
-    <div className="flex min-w-0 items-start gap-2 py-1.5 pr-3 pl-2">
-      <ExpandToggle open={open} label={`${group.name} people`} onToggle={onToggle} />
+    <GroupFold
+      open={open}
+      what={`${group.name} people`}
+      onToggle={onToggle}
+      className="items-start py-1.5 pr-3 pl-2"
+    >
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-center gap-2">
           <Swatch group={group} />
           <span className="truncate font-semibold" title={group.name}>
             {group.name}
           </span>
+          {minutes === null ? null : (
+            <span
+              data-project-total
+              title="Booked hours in view"
+              className="num ml-auto shrink-0 text-xs text-foreground"
+            >
+              {hours(minutes)}h
+            </span>
+          )}
         </span>
         <span className="flex items-center gap-2 text-xs text-muted-foreground">
           {group.type ? <TypeChip leave={group.leave}>{TYPE_LABEL[group.type]}</TypeChip> : null}
@@ -81,7 +105,7 @@ export function ProjectGroupName({
           </span>
         </span>
       </span>
-    </div>
+    </GroupFold>
   );
 }
 
@@ -94,14 +118,19 @@ function ProjectRows({
   board: BoardByPerson;
   currentMonday: string;
 }) {
-  const [open, setOpen] = useState(true);
+  const { open, onToggle } = useFold(`project:${group.key}`, group.rows.length > 0);
   const days = windowDays(board.weeks);
   const totals = projectWeekTotals(group, board.weeks);
   return (
     <TableBody className="[&_tr:last-child]:border-b-0">
       <TableRow className={rowClass}>
         <TableHead scope="rowgroup" className={cn(groupNameClass, 'font-normal')}>
-          <ProjectGroupName group={group} open={open} onToggle={() => setOpen(!open)} />
+          <ProjectGroupName
+            group={group}
+            open={open}
+            onToggle={onToggle}
+            minutes={projectWindowMinutes(group, board.weeks)}
+          />
         </TableHead>
         {totals.map((total, i) => {
           const week = board.weeks[i] ?? '';
@@ -127,7 +156,7 @@ function ProjectRows({
               <BarRows
                 key={row.employee.id}
                 label={label}
-                header={<PersonName row={row} board={board} />}
+                header={<PersonName row={row} board={board} showTeam />}
                 placed={leave
                   .map((l) => ({ item: l, place: leavePlace(days, l) }))
                   .filter(isPlaced)}
@@ -143,7 +172,7 @@ function ProjectRows({
               <BarRows
                 key={row.employee.id}
                 label={label}
-                header={<PersonName row={row} board={board} />}
+                header={<PersonName row={row} board={board} showTeam />}
                 placed={bars
                   .map((bar) => ({ item: bar, place: workPlace(days, bar) }))
                   .filter(isPlaced)}
@@ -154,6 +183,7 @@ function ProjectRows({
                 renderBar={(bar, place) => (
                   <WorkBar bar={bar} row={row} days={days} place={place} to={board.to} />
                 )}
+                outlines={{ employeeId: row.employee.id, projectId: group.key }}
               />
             );
           })
@@ -174,11 +204,13 @@ function ProjectRows({
 export function ProjectGrid({
   board,
   currentMonday,
+  today,
   membership,
   empty = null,
 }: {
   board: BoardByPerson;
   currentMonday: string;
+  today?: string | undefined;
   membership?: Omit<Membership, 'from'>;
   empty?: ReactNode;
 }) {
@@ -186,18 +218,24 @@ export function ProjectGrid({
     board.rows,
     membership ? { ...membership, from: board.from } : undefined,
   );
+  const { shown } = useSearched(groups, (group) => group.name);
   if (groups.length === 0) return empty;
   return (
     <BoardTable
       board={board}
       currentMonday={currentMonday}
+      today={today}
       label="Schedule by project, one column per week"
       title="Projects"
-      count={groups.length}
+      count={shown.length}
     >
-      {groups.map((group) => (
-        <ProjectRows key={group.key} group={group} board={board} currentMonday={currentMonday} />
-      ))}
+      {shown.length === 0 ? (
+        <NoMatchRow what="projects" colSpan={board.weeks.length + 1} />
+      ) : (
+        shown.map((group) => (
+          <ProjectRows key={group.key} group={group} board={board} currentMonday={currentMonday} />
+        ))
+      )}
     </BoardTable>
   );
 }

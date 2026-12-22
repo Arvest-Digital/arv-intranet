@@ -9,6 +9,7 @@ import {
   ALLOCATION_MESSAGE,
   type AllocationActionResult,
   clockText,
+  estimateHours,
   estimateText,
   type MoveValues,
   termsRuleErrors,
@@ -28,11 +29,28 @@ import { dayColumnAt, dayName, dayRangeName } from './day-view';
 /** A point on the company calendar: a date and minutes from midnight (OpenAPI `AllocationInstant`). */
 export type Instant = { readonly date: string; readonly minute: number };
 
-/** Where an allocation lies, from its start to its (computed) end. */
-export type Span = { readonly startsAt: Instant; readonly endsAt: Instant };
+/**
+ * Where an allocation lies, from its start to its (computed) end. `byClock`: laid out by the clock
+ * (overtime D-01, D-09) — in clock time, past 24:00 on from 00:00 of the next day; a view draws
+ * it so. A booking over midnight or several days is one allocation with a piece per day
+ * (planner-tracker D-01). On the views with hours the place decides the mode (D-12).
+ */
+export type Span = {
+  readonly startsAt: Instant;
+  readonly endsAt: Instant;
+  readonly byClock?: boolean;
+};
 
-/** `move` (start moves, estimate kept) or `end` (right edge, estimate changes); no left edge (D-14). */
-export type GestureKind = GestureStepKind;
+/** A bar's mode as a span carries it: `{ byClock: true }`, or nothing for ordinary work. */
+export const byClockOf = (bar: { readonly byClock?: boolean | undefined }): { byClock?: true } =>
+  bar.byClock === true ? { byClock: true } : {};
+
+/**
+ * `move` (start moves, estimate kept) or `end` (right edge, estimate changes; no left edge, D-14).
+ * On the views with hours both take the run of the grabbed day (planner-tracker D-11); the
+ * contract's `detach` (D-03) is not sent any more.
+ */
+export type GestureKind = Exclude<GestureStepKind, 'detach'>;
 
 /** A rectangle's horizontal extent in viewport pixels. */
 export type Extent = { readonly left: number; readonly right: number };
@@ -48,7 +66,10 @@ export type TimeScale = {
   /** The window's first day and its number of weeks, as the view read them. */
   readonly from: string;
   readonly weeks: number;
-  /** The instant under `clientX`, kept inside the window (no auto-scroll); null before layout. */
+  /**
+   * The instant under `clientX`, kept inside the window (no auto-scroll); null before layout.
+   * Every hour of the day is reachable on every view (planner-tracker D-07).
+   */
   readonly at: (clientX: number) => Instant | null;
   /** Where `span` is drawn, clipped to the window; null before layout. */
   readonly extent: (span: Span) => Extent | null;
@@ -63,8 +84,9 @@ export type TimeScale = {
 /** One step of each scale, as the keyboard help and the mode announcement say it (AC-19). */
 export const STEP_NAME: Record<GestureScale, string> = {
   week: 'one working day',
-  day: 'one working hour',
-  quarter: '15 working minutes',
+  // Every hour of the day is reachable (planner-tracker D-07), evenings and nights too.
+  day: 'one hour',
+  quarter: '15 minutes',
 };
 
 /** What a gesture drags, and from where. */
@@ -92,6 +114,19 @@ export type Gesture = {
   readonly personName: string;
   /** Run with the keys (AC-19): announced by mode, stepped with arrows, focus kept on the bar. */
   readonly keyboard?: boolean;
+  /**
+   * The hour and quarter steps (planner-tracker D-11): the grabbed day, whose run the gesture takes
+   * — the table and the drop name it. `origin` is then the run, and `estimateMinutes` its minutes.
+   */
+  readonly day?: string;
+  /**
+   * The run is a part of a booking with other runs (D-11): the save detaches it, so the bar stays
+   * where it is, dimmed, and the grid outlines the run's new place.
+   */
+  readonly runOnly?: boolean;
+  /** Whose row the bar is on, and its project: where the grids draw the step's outlines (AC-09). */
+  readonly employeeId?: string;
+  readonly projectId?: string;
 };
 
 /** What each kind is called while it runs: the preview's title, the keyboard mode announcement. */
@@ -100,15 +135,104 @@ export const GESTURE_TITLE: Record<GestureKind, string> = {
   end: 'Changing the end of',
 };
 
+/**
+ * «Moving Atlas CRM»; «Moving Tue 17 Nov of Atlas CRM» when the gesture takes one run of a booking
+ * with others (planner-tracker D-11): the preview's title, the mode's words.
+ */
+export const gestureTitle = (gesture: Gesture) =>
+  gesture.runOnly && gesture.day
+    ? `${GESTURE_TITLE[gesture.kind]} ${dayName(gesture.day)} of ${gesture.projectName}`
+    : `${GESTURE_TITLE[gesture.kind]} ${gesture.projectName}`;
+
 /** The keys of a keyboard gesture (AC-19; Enter on an idle bar opens its form). */
-export const GESTURE_KEYS: Readonly<Record<string, GestureKind>> = { m: 'move', e: 'end' };
+export const GESTURE_KEYS: Readonly<Record<string, GestureKind>> = {
+  m: 'move',
+  e: 'end',
+};
 
 /** The bar's description for keyboard users (`aria-describedby`). */
 export const gestureKeysHelp = (scale: GestureScale) =>
-  `Press M to move or E to change the end. Then the left and right arrow keys step ${STEP_NAME[scale]}, Enter saves, Escape cancels.`;
+  scale === 'week'
+    ? `Press M to move or E to change the end. Then the left and right arrow keys step ${STEP_NAME[scale]}, Enter saves, Escape cancels.`
+    : `Press M to move or E to change the end; on a booking over several days they take its first day shown, and its other days stay. Then the left and right arrow keys step ${STEP_NAME[scale]}, Enter saves, Escape cancels.`;
+
+const DAY = 86_400_000;
+const dayNumber = (date: string) => Math.round(Date.parse(`${date}T00:00:00Z`) / DAY);
 
 const isMidnightEnd = (span: Span) =>
   span.endsAt.minute === 0 && span.endsAt.date > span.startsAt.date;
+
+/**
+ * A run of a work bar (planner-tracker D-11): its pieces glued through midnight (one ends at 24:00,
+ * the next starts at 00:00 of the next day). On the views with hours a gesture takes the run of the
+ * grabbed day; a booking of one run moves whole.
+ */
+export type BarRun = {
+  /** Its days, in order: the grabbed one names it to the table and the drop (`date`, `detachDay`). */
+  readonly days: ReadonlyArray<string>;
+  /** From its first piece's start to its last piece's end. */
+  readonly span: Span;
+  /** The time it takes. */
+  readonly minutes: number;
+};
+
+/**
+ * The runs of a work bar (planner-tracker D-11), from its pieces in the view's window, each from its
+ * first piece's start to its last piece's end, as the api counts the run's steps. None without a
+ * piece in the window: a gesture then takes the whole booking. A run the window cuts is taken as
+ * far as it shows.
+ */
+export function runsOf(bar: {
+  readonly byClock?: boolean | undefined;
+  readonly pieces: ReadonlyArray<{
+    readonly date: string;
+    readonly startMinute: number;
+    readonly endMinute: number;
+  }>;
+}): ReadonlyArray<BarRun> {
+  const pieces = bar.pieces
+    .filter((p) => p.endMinute > p.startMinute)
+    .slice()
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.startMinute - b.startMinute));
+  const groups: Array<Array<(typeof pieces)[number]>> = [];
+  for (const p of pieces) {
+    const group = groups[groups.length - 1];
+    const last = group?.[group.length - 1];
+    const glued =
+      last !== undefined &&
+      last.endMinute === 1440 &&
+      p.startMinute === 0 &&
+      dayNumber(p.date) === dayNumber(last.date) + 1;
+    if (group && glued) group.push(p);
+    else groups.push([p]);
+  }
+  return groups.map((group) => {
+    const first = group[0] as (typeof pieces)[number];
+    const last = group[group.length - 1] as (typeof pieces)[number];
+    return {
+      days: [...new Set(group.map((p) => p.date))],
+      span: {
+        startsAt: { date: first.date, minute: first.startMinute },
+        endsAt: { date: last.date, minute: last.endMinute },
+        ...byClockOf(bar),
+      },
+      minutes: group.reduce((sum, p) => sum + p.endMinute - p.startMinute, 0),
+    };
+  });
+}
+
+/**
+ * The run of `runs` a press on `date` takes (planner-tracker D-11): the one with a piece that day,
+ * else the last one before it (the night or weekend after it), else the first.
+ */
+export function runAt(runs: ReadonlyArray<BarRun>, date: string): BarRun | null {
+  return (
+    runs.find((r) => r.days.includes(date)) ??
+    runs.filter((r) => (r.days[0] ?? '') <= date).at(-1) ??
+    runs[0] ??
+    null
+  );
+}
 
 /** «Wed 18 Nov – Fri 20 Nov» on a day step or for leave; «Wed 18 Nov 10:00 – Thu 19 Nov 14:00» finer. */
 export function spanName(span: Span, scale: GestureScale, leave: boolean): string {
@@ -120,7 +244,7 @@ export function spanName(span: Span, scale: GestureScale, leave: boolean): strin
 
 /** What the live region says when a keyboard mode is chosen (AC-19). */
 export const gestureModeText = (gesture: Gesture) =>
-  `${GESTURE_TITLE[gesture.kind]} ${gesture.projectName}, ${spanName(gesture.origin, gesture.scale, gesture.leave)}. Left and right arrow keys: ${STEP_NAME[gesture.scale]}. Enter saves, Escape cancels.`;
+  `${gestureTitle(gesture)}, ${spanName(gesture.origin, gesture.scale, gesture.leave)}. Left and right arrow keys: ${STEP_NAME[gesture.scale]}. Enter saves, Escape cancels.`;
 
 /**
  * Where the input points: the instant under the pointer, or a signed number of steps from the
@@ -201,6 +325,8 @@ export const gestureTableHref = (
     readonly scale: GestureScale;
     readonly from: string;
     readonly weeks: number;
+    /** The hour and quarter steps: the grabbed day, whose run the table is of (D-11). */
+    readonly date?: string | undefined;
   },
 ) =>
   `${base}?${new URLSearchParams({
@@ -209,6 +335,7 @@ export const gestureTableHref = (
     allocationId: query.allocationId,
     from: query.from,
     weeks: String(query.weeks),
+    ...(query.date ? { date: query.date } : {}),
   })}`;
 
 /** The gesture an active state belongs to, or null when idle. */
@@ -219,8 +346,6 @@ export const gestureOf = (state: GestureState): Gesture | null =>
 export const outcomeOf = (state: GestureState): GestureStepOutcome | null =>
   state.phase === 'idle' || state.phase === 'loading' ? null : state.outcome;
 
-const DAY = 86_400_000;
-const dayNumber = (date: string) => Math.round(Date.parse(`${date}T00:00:00Z`) / DAY);
 /** Minutes since the epoch on the company calendar, to compare instants. */
 export const minutesOf = (at: Instant) => dayNumber(at.date) * 1440 + at.minute;
 
@@ -249,11 +374,12 @@ export function resolveAim(
   const byDay = gesture.leave || gesture.scale === 'week';
   const value = (at: Instant) => (byDay ? dayNumber(at.date) * 1440 : minutesOf(at));
   const { origin } = gesture;
-  const field = gesture.kind === 'move' ? 'startsAt' : 'endsAt';
-  const wanted =
-    gesture.kind === 'move'
-      ? value(origin.startsAt) + value(aim.at) - value(gesture.grab ?? aim.at)
-      : value(aim.at);
+  // A run moves like a booking of its own: its start, by the grab offset (planner-tracker D-11).
+  const moves = gesture.kind === 'move';
+  const field = moves ? 'startsAt' : 'endsAt';
+  const wanted = moves
+    ? value(origin.startsAt) + value(aim.at) - value(gesture.grab ?? aim.at)
+    : value(aim.at);
   // An end at midnight belongs to the day before (its last working minute is there).
   const endValue = (span: Span) =>
     byDay && isMidnightEnd(span) ? value(span.endsAt) - 1440 : value(span.endsAt);
@@ -322,14 +448,39 @@ export function dropFields(gesture: Gesture, outcome: GestureStepOutcome): Recor
       ? { ...base, leave: 'true', startsOn: outcome.startsAt.date, endsOn: outcome.endsAt.date }
       : { ...base, leave: 'true', endsOn: outcome.endsAt.date };
   }
-  // Work: a move sends the new start (the estimate is kept), an end the new estimate (D-14).
-  return gesture.kind === 'move'
-    ? {
-        ...base,
-        startsOn: outcome.startsAt.date,
-        startsAtMinute: String(Math.round(outcome.startsAt.minute)),
-      }
-    : { ...base, estimateMinutes: String(outcome.estimateMinutes ?? gesture.estimateMinutes ?? 0) };
+  const start = {
+    startsOn: outcome.startsAt.date,
+    startsAtMinute: String(Math.round(outcome.startsAt.minute)),
+  };
+  const estimate = String(outcome.estimateMinutes ?? gesture.estimateMinutes ?? 0);
+  // The weeks board: the whole booking in its mode, a move its new start, an end its estimate.
+  if (gesture.scale === 'week') {
+    return gesture.kind === 'move' ? { ...base, ...start } : { ...base, estimateMinutes: estimate };
+  }
+  // The views with hours (planner-tracker D-11, D-12): the grabbed day's run, put where the step
+  // says, in the mode the place gives it. An end sends the run's start too: the step's start.
+  return {
+    ...base,
+    ...(gesture.day ? { detachDay: gesture.day } : {}),
+    ...start,
+    ...(gesture.kind === 'end' ? { estimateMinutes: estimate } : {}),
+    byClock: String(outcome.byClock === true),
+  };
+}
+
+/**
+ * How letting go at `outcome` changes the mode on the views with hours (planner-tracker D-12): the
+ * place decides — `clock` when ordinary work leaves the working window, `ordinary` when by-clock
+ * work comes back inside it, else null. The weeks board keeps the mode.
+ */
+export function modeChange(
+  gesture: Gesture,
+  outcome: GestureStepOutcome | null,
+): 'clock' | 'ordinary' | null {
+  if (gesture.leave || gesture.scale === 'week' || outcome === null) return null;
+  const was = gesture.origin.byClock === true;
+  const now = outcome.byClock === true;
+  return was === now ? null : now ? 'clock' : 'ordinary';
 }
 
 /** What the view says after a saved drop. */
@@ -434,6 +585,8 @@ export type Preview = {
   readonly shifted: ReadonlyArray<PreviewShift>;
   /** The drop changes time before today: it will ask to confirm (AC-06). */
   readonly touchesPast: boolean;
+  /** How the mode changes (planner-tracker D-12): «turns by the clock», «back in working hours». */
+  readonly mode: string | null;
   /** Saved anyway, marked needs attention (D-17, AC-08). */
   readonly overflow: string | null;
   readonly refusal: string | null;
@@ -461,6 +614,7 @@ export function previewOf(gesture: Gesture, outcome: GestureStepOutcome | null):
       unchanged: true,
       shifted: [],
       touchesPast: false,
+      mode: null,
       overflow: null,
       refusal: null,
       announcement: `${dates}. Where it was, nothing changes.`,
@@ -468,8 +622,9 @@ export function previewOf(gesture: Gesture, outcome: GestureStepOutcome | null):
   }
   const refusal =
     outcome.refusal === null ? null : refusalText(outcome.refusal, gesture.projectName);
+  // A run of a booking with others lists the booking's own parts too: the days that stay.
   const shifted = outcome.shifted
-    .filter((m) => m.allocationId !== gesture.allocationId)
+    .filter((m) => gesture.runOnly === true || m.allocationId !== gesture.allocationId)
     .map(
       (m, i): PreviewShift => ({
         key: m.allocationId ?? `new-${i}`,
@@ -492,9 +647,16 @@ export function previewOf(gesture: Gesture, outcome: GestureStepOutcome | null):
   const past = outcome.touchesPast
     ? 'Changes time before today: you will be asked to confirm.'
     : null;
+  const change = modeChange(gesture, outcome);
+  const mode =
+    change === 'clock'
+      ? 'Outside working hours: turns by the clock and stays where it is put.'
+      : change === 'ordinary'
+        ? 'Back in working hours: laid out over the working window again.'
+        : null;
   const announcement = [
     `${dates}.`,
-    ...(refusal ? [refusal] : [estimate ? `${estimate}.` : null, moves, past, overflow]),
+    ...(refusal ? [refusal] : [estimate ? `${estimate}.` : null, mode, moves, past, overflow]),
   ]
     .filter(Boolean)
     .join(' ');
@@ -504,10 +666,102 @@ export function previewOf(gesture: Gesture, outcome: GestureStepOutcome | null):
     unchanged: false,
     shifted,
     touchesPast: outcome.touchesPast,
+    mode,
     overflow,
     refusal,
     announcement,
   };
+}
+
+/**
+ * A start's move in words (AC-09): «+30m», «−1h», «+2.5h», whole days «+2d». Minutes under an
+ * hour, hours as the estimate says them, whole days in days.
+ */
+export function deltaText(minutes: number): string {
+  const abs = Math.abs(Math.round(minutes));
+  const sign = minutes < 0 ? '\u2212' : '+';
+  if (abs === 0) return '';
+  if (abs % 1440 === 0) return `${sign}${abs / 1440}d`;
+  if (abs < 60) return `${sign}${abs}m`;
+  return `${sign}${estimateHours(abs)}h`;
+}
+
+/**
+ * One allocation the shown step writes, as the grids outline it (planner-tracker AC-09): on its
+ * project's row, at its new place — or, gone (joined away or removed), at its old place crossed
+ * out. The bar itself stays where it is, dimmed.
+ */
+export type StepOutline = {
+  readonly key: string;
+  /** The project row it is drawn on. */
+  readonly projectId: string;
+  /** Where it is drawn: its new span, or the old one when it is gone. */
+  readonly span: Span;
+  /** «+30m», «−1h»; «new», «joined», «removed»; empty when its start stays. */
+  readonly label: string;
+  readonly gone: boolean;
+};
+
+/**
+ * Every write of the shown step as an outline (AC-09): each allocation in `shifted` but the
+ * dragged one, which the view draws itself — a kept part that grows by a join is one outline, the
+ * part it took is gone («joined»). A run of a booking with others (planner-tracker D-11) is
+ * outlined at its new place with the booking's own parts too (the days that stay), since the bar
+ * stays put. Nothing at the start or on a refused position.
+ */
+export function stepOutlines(
+  gesture: Gesture,
+  outcome: GestureStepOutcome | null,
+): ReadonlyArray<StepOutline> {
+  if (outcome === null || outcome.refusal !== null) return [];
+  const runOnly = gesture.runOnly === true;
+  const outlines: StepOutline[] = [];
+  if (runOnly && gesture.projectId) {
+    const delta =
+      gesture.kind === 'end'
+        ? minutesOf(outcome.endsAt) - minutesOf(gesture.origin.endsAt)
+        : minutesOf(outcome.startsAt) - minutesOf(gesture.origin.startsAt);
+    outlines.push({
+      key: 'run',
+      projectId: gesture.projectId,
+      span: {
+        startsAt: outcome.startsAt,
+        endsAt: outcome.endsAt,
+        ...(outcome.byClock === true ? { byClock: true } : {}),
+      },
+      label: deltaText(delta),
+      gone: false,
+    });
+  }
+  outcome.shifted.forEach((m, i) => {
+    if (!runOnly && m.allocationId === gesture.allocationId) return;
+    const key = `${m.allocationId ?? 'new'}-${i}`;
+    if (m.after === null) {
+      if (m.before === null) return;
+      const joined = outcome.shifted.some(
+        (o) => o.kind === 'joined' && o.project.id === m.project.id,
+      );
+      outlines.push({
+        key,
+        projectId: m.project.id,
+        span: { ...m.before, ...byClockOf(m) },
+        label: joined ? 'joined' : 'removed',
+        gone: true,
+      });
+      return;
+    }
+    const delta =
+      m.before === null ? null : minutesOf(m.after.startsAt) - minutesOf(m.before.startsAt);
+    outlines.push({
+      key,
+      projectId: m.project.id,
+      span: { ...m.after, ...byClockOf(m) },
+      label:
+        delta === null ? 'new' : delta === 0 && m.kind === 'joined' ? 'joined' : deltaText(delta),
+      gone: false,
+    });
+  });
+  return outlines;
 }
 
 /**

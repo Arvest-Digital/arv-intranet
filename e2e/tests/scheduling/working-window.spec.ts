@@ -12,8 +12,10 @@ import { clickToOpen, open } from '../identity/session';
 import {
   addDays,
   BOARD_TABLE,
+  bookOrdinary,
   DAY_TABLE,
   dayName,
+  dayShare,
   effortSeed,
   escapeRe,
   fullDay,
@@ -47,7 +49,7 @@ const MANAGE_EMPLOYEE_RECORDS = 'org:manage-employee-records';
 const nextTuesday = addDays(nextMonday, 1);
 const nextWednesday = addDays(nextMonday, 2);
 
-const DAY_VIEW = `/schedule?zoom=day&from=${nextMonday}`;
+const DAY_VIEW = `/schedule?from=${nextMonday}&weeks=2`;
 
 /** «Tue 1 Dec 2026», as the timeline names its day. */
 const timelineDay = (date: string) => `${dayName(date)} ${date.slice(0, 4)}`;
@@ -134,6 +136,7 @@ test('Monday 09:00 + 10 h fills Monday to 18:00 and ends Tuesday 10:00; Monday r
   await dialog.getByLabel('Start date', { exact: true }).fill(nextMonday);
   await dialog.getByLabel('Start time', { exact: true }).fill('09:00');
   await dialog.getByLabel('Estimate (hours)', { exact: true }).fill('10');
+  await bookOrdinary(dialog);
   // The end the form computes before saving: the window runs to 18:00.
   await expect(dialog.locator('[data-end-preview]')).toContainText('Ends Tue 10:00');
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
@@ -192,14 +195,14 @@ test('a day above its window is overbooked by the hours over it; the week names 
   await open(page, DAY_VIEW);
   const wednesday = dayState(page, A, nextWednesday);
   await expect(wednesday).toHaveAttribute('data-state', 'overbooked');
-  await expect(wednesday).toContainText('Overbooked');
+  await expect(wednesday).toContainText('Overtime');
   await expect(wednesday).toContainText('10/8');
   await expect(wednesday).toContainText('+1h over');
 
   // The weekly board: the week is overbooked by its Wednesday, «Wed +1h», never «+Nh over».
-  await open(page, `/schedule?from=${nextMonday}`);
+  await open(page, `/schedule?zoom=week&from=${nextMonday}`);
   const week = weekCell(page.getByRole('table', { name: BOARD_TABLE }), A, nextMonday);
-  await expect(week).toContainText('Overbooked');
+  await expect(week).toContainText('Overtime');
   await expect(week).toContainText('10/40');
   await expect(week).toContainText('Wed +1h');
   await expect(week).not.toContainText('h over');
@@ -224,7 +227,7 @@ test('leave fills the 09:00–18:00 window as one block and counts the day’s 8
     0,
   );
   // The week counts the leave day as its capacity, 8h, not its window.
-  await open(page, `/schedule?from=${nextMonday}`);
+  await open(page, `/schedule?zoom=week&from=${nextMonday}`);
   await expect(
     weekCell(page.getByRole('table', { name: BOARD_TABLE }), A, nextMonday),
   ).toContainText('8/40');
@@ -243,11 +246,10 @@ test('selecting 09:00–18:00 on the timeline offers 9 h, which lays out as exac
     personRow(timeline, new RegExp(`^${A}`)).locator('[data-mark="working-hours"]'),
   ).toContainText('09:00–18:00');
 
-  // Press at 09:00 in A's row and let go just before 18:00 (the selection snaps to the quarter).
+  // Press at 09:00 in A's empty «New allocation» row (the summary row is status only, owner
+  // 2026-12-18) and let go just before 18:00 (the selection snaps to the quarter).
   const axis = await timelineAxis(page);
-  const track = personRow(timeline, new RegExp(`^${A}`))
-    .locator('[data-track]')
-    .first();
+  const track = personRow(timeline, `${A} · New allocation`).locator('[data-track]').first();
   const trackBox = await track.boundingBox();
   if (!trackBox) throw new Error('no track');
   const y = trackBox.y + trackBox.height / 2;
@@ -264,6 +266,7 @@ test('selecting 09:00–18:00 on the timeline offers 9 h, which lays out as exac
   await expect(dialog.getByLabel('Estimate (hours)', { exact: true })).toHaveValue('9');
   await dialog.getByLabel('Project').click();
   await page.getByRole('option', { name: ALPHA }).click();
+  await bookOrdinary(dialog);
   await expect(dialog.locator('[data-end-preview]')).toContainText('Ends Tue 18:00');
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
   await expect(page.getByRole('dialog', { name: 'Allocation created' })).toBeVisible();
@@ -304,7 +307,9 @@ test('a right edge dragged to the window end gives 9 h on that day, on the day v
   await page.mouse.move(fromX, y);
   await page.mouse.down();
   await page.mouse.move(fromX + 8, y, { steps: 2 });
-  await page.mouse.move(header.x + (header.width * (17.8 - 9)) / 9, y, { steps: 8 });
+  // The one day scale (planner-tracker D-07): aim just before 18:00; the end steps by the clock now
+  // (D-12), so 18:00 is where it lands.
+  await page.mouse.move(header.x + dayShare(18 * 60 - 10) * header.width, y, { steps: 8 });
   const tuesdayToSix = spanName(nextTuesday, 9 * H, nextTuesday, 18 * H);
   await expect(gesturePreview(page)).toContainText(tuesdayToSix);
   await expect(gesturePreview(page)).toContainText('Estimate 4h → 9h');
@@ -320,9 +325,14 @@ test('a right edge dragged to the window end gives 9 h on that day, on the day v
     name: new RegExp(`^${escapeRe(ALPHA)}, 9h, 09:00–18:00\\.`),
   });
   await expect(block).toBeVisible();
-  const axis = await timelineAxis(page);
   const dragEnd = async (minute: number, expected: string) => {
     const end = page.locator('[data-gesture-bar] [data-gesture-handle="end"]').first();
+    // The timeline opens at 08:00 with 80px an hour, so 18:00 sits past the right edge: scrolled
+    // to 11:00 at the track's left (09:00–18:00 then in view), and the axis measured there.
+    await timeline.locator('xpath=..').evaluate((scroller) => {
+      scroller.scrollLeft = 11 * 80;
+    });
+    const axis = await timelineAxis(page);
     const endBox = await end.boundingBox();
     if (!endBox) throw new Error('no end handle');
     const endY = endBox.y + endBox.height / 2;

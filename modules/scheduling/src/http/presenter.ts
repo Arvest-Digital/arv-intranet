@@ -8,7 +8,10 @@ import {
   type AllocationRuleViolations,
   AllocationSaveResult as AllocationSaveResultDto,
   type AllocationSaveResultEncoded,
+  AllocationSplitParts as AllocationSplitPartsDto,
+  type AllocationSplitPartsEncoded,
   type AllocationTermsConflictDetailsEncoded,
+  type AllocationTermsRemovalQuery,
   type AllocationTermsRuleViolations,
   BoardByPerson,
   type AllocationRule as ContractAllocationRule,
@@ -26,13 +29,15 @@ import {
   MyScheduleByPerson,
   type PastChangeNeedsConfirmationEncoded,
   SchedulingErrorCodes,
+  type TimeEntryRuleViolations,
+  TimeLog as TimeLogDto,
   type ValidationIssues,
   type WindowRuleViolations,
 } from '@arv/contracts/scheduling';
 import { ConfirmationRequired, Conflict, Invalid, NotFound, Refused } from '@arv/contracts/shared';
 import type { ProjectId } from '@arv/kernel';
 import { Effect, Option, Schema } from 'effect';
-import type { AllocationRemoved } from '../application/allocations';
+import type { AllocationRemoved, RemovalScope } from '../application/allocations';
 import type {
   AllocationBar,
   Board,
@@ -52,7 +57,10 @@ import type { MySchedule, OwnEditing } from '../application/my-schedule';
 import type { Page } from '../application/page';
 import type { StoredImportRun } from '../application/ports';
 import type { ChangerRef, Refs, WithRefs } from '../application/refs';
+import type { SplitParts } from '../application/split-parts';
+import type { TimeLog } from '../application/time-entries';
 import type { Segment } from '../domain/allocation';
+import { AllocationId } from '../domain/allocation';
 import type { AllocationWrite, Allocation as EffortAllocation } from '../domain/effort-allocation';
 import type {
   AllocationNotFound,
@@ -71,6 +79,10 @@ import type {
   NotSetUpAsResource,
   ProjectClosed,
   ProjectNotFound,
+  TimeEntryNotFound,
+  TimeEntryRulesBroken,
+  TimeEntryVersionConflict,
+  TimeOnLeave,
 } from '../domain/errors';
 import type { FreeList } from '../domain/free-list';
 import type { GestureRefusal } from '../domain/gesture-outcomes';
@@ -92,7 +104,7 @@ const userRef = ({ id, name }: ChangerRef) => ({ id, name: name ?? FORMER_USER }
 /** A project as the reads carry it. */
 type ProjectInfo = AllocationBar['project'];
 
-const workProjectRef = (project: ProjectInfo) => ({
+export const workProjectRef = (project: ProjectInfo) => ({
   id: project.id,
   name: project.name,
   type: project.type,
@@ -138,6 +150,23 @@ const allocationBarDto = (refs: Refs) => (bar: AllocationBar) => ({
   startsAt: bar.startsAt,
   endsAt: bar.endsAt,
   estimateMinutes: bar.estimateMinutes,
+  byClock: bar.byClock,
+  ...(bar.follows ? { follows: true as const } : {}),
+  ...((bar.pushedMinutes ?? 0) > 0 ? { pushedMinutes: bar.pushedMinutes } : {}),
+  // Planner-tracker D-09: logged time, when any.
+  ...(bar.logged !== undefined && bar.logged.loggedMinutes > 0
+    ? { loggedMinutes: bar.logged.loggedMinutes }
+    : {}),
+  ...(bar.logged?.runningSince ? { timerStartedAt: bar.logged.runningSince } : {}),
+  ...(bar.loggedPieces !== undefined && bar.loggedPieces.length > 0
+    ? {
+        loggedPieces: bar.loggedPieces.map((p) => ({
+          date: p.date,
+          startMinute: p.startMinute,
+          endMinute: p.endMinute,
+        })),
+      }
+    : {}),
   pieces: bar.pieces.map((p) => ({
     date: p.date,
     startMinute: p.startMinute,
@@ -289,6 +318,7 @@ const allocationDetailDto = (refs: Refs, a: AllocationView) => {
         ? instant(a.startsOn, a.startsAtMinute)
         : instant(last.date, last.endsAtMinute),
     estimateMinutes: a.estimateMinutes,
+    byClock: a.byClock,
     pieces: a.pieces.map((p) => ({
       date: p.date,
       startMinute: p.startsAtMinute,
@@ -325,6 +355,7 @@ const MOVE_KIND: Record<AllocationWrite['history']['changeKind'], AllocationMove
   shifted: 'shifted',
   reflowed: 'shifted',
   trimmed: 'changed',
+  joined: 'joined',
   removed: 'removed',
 };
 
@@ -349,6 +380,7 @@ const moveDto =
       kind: MOVE_KIND[w.history.changeKind],
       project: workProjectRef(refs.project(subject.projectId)),
       title: subject.kind === 'work' ? subject.title : null,
+      ...(subject.kind === 'work' && subject.byClock ? { byClock: true } : {}),
       before: w.before === null ? null : spanOf(w.before),
       after: w.after === null ? null : spanOf(w.after),
       touchesPast: w.touchesPast,
@@ -386,6 +418,37 @@ export const presentRemovalResult = ({ value, refs }: WithRefs<AllocationRemoved
   };
   return Schema.encodeSync(AllocationRemovalResultDto)(
     Schema.decodeSync(AllocationRemovalResultDto)(encoded),
+  );
+};
+
+/**
+ * `removeAllocation` query → what the removal takes (D-21, AC-24): `scope=split` with the parts the
+ * dialog listed and their versions (ruling 2026-12-09); otherwise the one allocation.
+ */
+export const removalScopeFrom = (query: AllocationTermsRemovalQuery): RemovalScope =>
+  query.scope === 'split' && query.parts !== undefined
+    ? {
+        kind: 'split',
+        parts: query.parts.map((part) => ({
+          id: AllocationId.make(part.allocationId),
+          version: part.version,
+        })),
+      }
+    : { kind: 'allocation' };
+
+/** OpenAPI `AllocationSplitParts` (schedule-effort-allocations D-21, AC-24). */
+export const presentSplitParts = (value: SplitParts) => {
+  const encoded: AllocationSplitPartsEncoded = {
+    allocationId: value.allocationId,
+    parts: value.parts.map((part) => ({
+      allocationId: part.id,
+      version: part.version,
+      ...spanOf(part),
+      estimateMinutes: part.estimateMinutes,
+    })),
+  };
+  return Schema.encodeSync(AllocationSplitPartsDto)(
+    Schema.decodeSync(AllocationSplitPartsDto)(encoded),
   );
 };
 
@@ -432,6 +495,7 @@ export const presentAllocationHistoryPage = ({
       beforeSpan: item.beforeSpan,
       afterSpan: item.afterSpan,
       splitOf: item.splitOf,
+      joinedInto: item.joinedInto,
       changedBy: userRef(refs.user(item.changedBy)),
       createdAt: item.changedAt,
     })),
@@ -465,7 +529,11 @@ export type SchedulingError =
   | ImportFileInvalid
   | ImportProblemRows
   | ImportAlreadyCompleted
-  | ImportConfirmationRequired;
+  | ImportConfirmationRequired
+  | TimeEntryRulesBroken
+  | TimeEntryNotFound
+  | TimeEntryVersionConflict
+  | TimeOnLeave;
 
 const SCHEDULING_ERROR_TAGS: ReadonlySet<string> = new Set<SchedulingError['_tag']>([
   'BoardWindowOutOfRange',
@@ -482,6 +550,10 @@ const SCHEDULING_ERROR_TAGS: ReadonlySet<string> = new Set<SchedulingError['_tag
   'ImportProblemRows',
   'ImportAlreadyCompleted',
   'ImportConfirmationRequired',
+  'TimeEntryRulesBroken',
+  'TimeEntryNotFound',
+  'TimeEntryVersionConflict',
+  'TimeOnLeave',
 ]);
 
 /** Which code a broken rule answers with, most fundamental first when several break at once. */
@@ -564,6 +636,11 @@ const termsRuleAnswer = (
       code: SchedulingErrorCodes.invalidAllocation,
       message: 'Work cannot be booked on a leave-type project; book it as leave',
     };
+  if (has('detach_day_not_in_booking'))
+    return {
+      code: SchedulingErrorCodes.invalidAllocation,
+      message: 'Only a day of a booking that runs over several days can be detached',
+    };
   if (has('end_date_on_work'))
     return {
       code: SchedulingErrorCodes.invalidAllocation,
@@ -601,6 +678,20 @@ const allocationTermsRulesBroken = ({ rules, lastBookableDate }: AllocationTerms
     ...(lastBookableDate === null ? {} : { lastBookableDate }),
   };
   return new Invalid({ ...termsRuleAnswer(rules, lastBookableDate), details });
+};
+
+/** One sentence for the first broken time rule (planner-tracker D-09). */
+const timeEntryMessage = (rule: TimeEntryRulesBroken['rules'][number]): string => {
+  switch (rule) {
+    case 'end_not_after_start':
+      return 'The end must be after the start';
+    case 'in_the_future':
+      return 'Time cannot be logged in the future';
+    case 'overlaps_logged_time':
+      return 'This time is already logged on other work';
+    case 'not_whole_minutes':
+      return 'Time is logged in whole minutes';
+  }
 };
 
 export const isSchedulingError = (error: { readonly _tag: string }): error is SchedulingError =>
@@ -643,6 +734,30 @@ export const toSchedulingContractError = (error: SchedulingError) => {
       return allocationRulesBroken(error);
     case 'AllocationTermsRulesBroken':
       return allocationTermsRulesBroken(error);
+    case 'TimeEntryRulesBroken': {
+      const details: TimeEntryRuleViolations = { rules: error.rules };
+      return new Invalid({
+        message: timeEntryMessage(error.rules[0]),
+        code: SchedulingErrorCodes.invalidTimeEntry,
+        details,
+      });
+    }
+    case 'TimeEntryNotFound':
+      return new NotFound({
+        resource: 'Time entry',
+        id: error.timeEntryId,
+        code: SchedulingErrorCodes.timeEntryNotFound,
+      });
+    case 'TimeEntryVersionConflict':
+      return new Conflict({
+        message: 'The logged time was changed meanwhile; open it again',
+        code: SchedulingErrorCodes.versionConflict,
+      });
+    case 'TimeOnLeave':
+      return new Invalid({
+        message: 'Leave holds no work, so no time is logged on it',
+        code: SchedulingErrorCodes.timeOnLeave,
+      });
     case 'ProjectClosed':
       return new Conflict({
         message: 'The project is closed and accepts no new, changed or removed allocations',
@@ -785,6 +900,7 @@ export const presentGestureOutcomes = ({ value: table, refs }: WithRefs<GestureO
       touchesPast: position.touchesPast,
       overflow: position.overflow,
       refusal: position.refusal === null ? null : gestureRefusalDto(position.refusal),
+      ...(position.byClock ? { byClock: true as const } : {}),
     })),
   });
 };
@@ -805,6 +921,8 @@ export const presentLayoutPreview = ({ value: preview, refs }: WithRefs<LayoutPr
     })),
     touchesPast: preview.touchesPast,
     overflow: preview.overflow,
+    ...(preview.byClock ? { byClock: true as const } : {}),
+    ...(preview.laidOutFrom ? { laidOutFrom: preview.laidOutFrom } : {}),
   });
 };
 
@@ -820,3 +938,17 @@ export const mapSchedulingErrors = <A, E extends { readonly _tag: string }, R>(
       ? toSchedulingContractError(error)
       : (error as Exclude<E, SchedulingError>),
   );
+
+/** OpenAPI `TimeLog` (planner-tracker D-09): an allocation's logged time. */
+export const presentTimeLog = (log: TimeLog) =>
+  Schema.encodeSync(TimeLogDto)({
+    allocationId: log.allocationId,
+    loggedMinutes: log.loggedMinutes,
+    runningSince: log.runningSince,
+    entries: log.entries.map(({ entry }) => ({
+      id: entry.id,
+      startsAt: entry.start,
+      endsAt: entry.end,
+      version: entry.version,
+    })),
+  });

@@ -1,19 +1,13 @@
 import { SchedulingErrorCodes } from '@arv/contracts/scheduling';
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  CircleCheckIcon,
-  PlusIcon,
-  TriangleAlertIcon,
-  XIcon,
-} from 'lucide-react';
+import { ChevronLeftIcon, ChevronRightIcon, PlusIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { data, useNavigate, useRouteLoaderData } from 'react-router';
 import { refusalResponse } from '~/shared/lib/refusal.server';
 import { getSessionToken } from '~/shared/lib/session.server';
 import { PATHS } from '~/shared/paths';
-import { Alert } from '~/shared/ui/alert';
 import { Button } from '~/shared/ui/button';
+import { ScrollArea } from '~/shared/ui/scroll-area';
+import { toast } from '~/shared/ui/toast';
 import type { loader as rootLoader } from '../../../root';
 import {
   boardHref,
@@ -22,6 +16,7 @@ import {
   MAX_WEEKS,
   mondayOf,
   SEE_LEAVE_REASONS,
+  todayIn,
 } from '../board';
 import {
   AllocationDialog,
@@ -37,7 +32,14 @@ import {
 } from '../components/board-states';
 import { NavStep, ScheduleFilters, Segmented } from '../components/board-toolbar';
 import { HistoryPanel, type HistoryTarget } from '../components/history-panel';
-import { nothingOn, TimelineGrid, TimelineLegend } from '../components/timeline-grid';
+import { NameSearchProvider } from '../components/name-search';
+import { NowProvider } from '../components/now';
+import {
+  nothingOn,
+  TimelineGrid,
+  TimelineLegend,
+  TimelineProjectGrid,
+} from '../components/timeline-grid';
 import type { Notice } from '../gesture';
 import { schedulingGateway } from '../scheduling.server';
 import {
@@ -59,22 +61,22 @@ const boardOf = (params: TimelineParams, date: string | null, zoom: 'day' | 'wee
     weeks: zoom === 'day' ? DAY_WEEKS : MAX_WEEKS,
     team: params.team,
     project: params.project,
-    view: 'people',
+    view: params.view,
     zoom,
     free: null,
   })}`;
 
 /**
  * One day on a time-of-day axis (schedule-daily-view AC-21, flow 10, ADR-0001): `date` (today
- * when absent) and the board's team and project filters, one `getTimeline` call, always one row
- * per person. A date the api refuses shows the day view's explanation instead (AC-03). A viewer
+ * when absent), the board's team and project filters and its grouping (`view`), one `getTimeline`
+ * call: one row per person, or the same rows regrouped by project (owner, 2026-12-19). A date the api refuses shows the day view's explanation instead (AC-03). A viewer
  * without board permissions is offered their own day view, or told they have no schedule when they
  * are not a resource (AC-29 → AC-04).
  */
 export async function loader({ request, context }: Route.LoaderArgs) {
   const params = parseTimelineParams(new URL(request.url).searchParams);
   const gateway = schedulingGateway(context.cloudflare.env.API, await getSessionToken(request));
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIn(context.cloudflare.env.COMPANY_TIME_ZONE);
   const date = params.date ?? today;
 
   const timeline = await gateway.getTimeline({ ...params, date });
@@ -154,9 +156,6 @@ function TimelineScreen({
     navigate(timelineHref(params, patch), { preventScrollReset: true });
   const [dialog, setDialog] = useState<AllocationDialogState | null>(null);
   const [history, setHistory] = useState<HistoryTarget | null>(null);
-  const [done, setDone] = useState<string | null>(null);
-  /** Why a gesture put the allocation back (schedule-effort-allocations AC-06, AC-17). */
-  const [refused, setRefused] = useState<string | null>(null);
   // Everyone gets the board's editing context, as on the weeks board: the allocation's details with
   // History (open question 6, 2026-12-03); editors also Edit and Remove, and drag bars by 15
   // minutes and leave by whole days (schedule-effort-allocations T18, ADR-0003).
@@ -165,16 +164,13 @@ function TimelineScreen({
       canEdit,
       today,
       open: (state) => {
-        setDone(null);
-        setRefused(null);
+        toast.dismiss();
         setDialog(state);
       },
       openHistory: setHistory,
       gestures: {
-        report: (notice: Notice) => {
-          setDone(notice.tone === 'done' ? notice.text : null);
-          setRefused(notice.tone === 'refused' ? notice.text : null);
-        },
+        // How a gesture ended, or why it went back (schedule-effort-allocations AC-06, AC-17).
+        report: (notice: Notice) => toast[notice.tone](notice.text),
       },
     }),
     [canEdit, today],
@@ -184,8 +180,7 @@ function TimelineScreen({
    * with its length as the estimate; a project row's open work project is kept.
    */
   const startFromTime = (selection: TimeSelection) => {
-    setDone(null);
-    setRefused(null);
+    toast.dismiss();
     const project = projects.find(
       (p) => p.id === selection.projectId && p.status !== 'closed' && p.type !== 'leave',
     );
@@ -214,92 +209,50 @@ function TimelineScreen({
 
   return (
     <AllocationEditingContext.Provider value={editing}>
-      <main className="flex flex-col gap-4">
-        <h1 className="text-2xl font-semibold">Schedule</h1>
-        {done ? (
-          <NoticeAlert tone="done" onDismiss={() => setDone(null)}>
-            {done}
-          </NoticeAlert>
-        ) : null}
-        {refused ? (
-          <NoticeAlert tone="refused" onDismiss={() => setRefused(null)}>
-            {refused}
-          </NoticeAlert>
-        ) : null}
-        <TimelineBody
-          loaderData={loaderData}
-          nav={nav}
-          filtered={filtered}
-          canSeeLeaveReasons={canSeeLeaveReasons}
-          go={go}
-          onSelect={canEdit ? startFromTime : undefined}
-          onNew={
-            canEdit
-              ? () =>
-                  editing.open({ mode: 'create', employeeId: null, startsOn: date, endsOn: null })
-              : undefined
-          }
-        />
-        {canEdit ? (
-          <AllocationDialog
-            state={dialog}
-            resources={resources}
-            projects={projects}
-            today={today}
-            onOpenChange={(open) => {
-              if (!open) setDialog(null);
-            }}
-            onDone={setDone}
-            onHistory={({ allocation, employeeName }) => {
-              setDialog(null);
-              setHistory({ allocation, employeeName });
-            }}
-            onRemove={(target) => setDialog({ mode: 'remove', target })}
+      <NowProvider serverNow={timeline.now}>
+        {/* The page fits the window: the timeline takes the height left and scrolls inside it. */}
+        <main className="flex max-h-[calc(100dvh-var(--page-chrome))] min-h-0 flex-col gap-4">
+          <h1 className="text-2xl font-semibold">Schedule</h1>
+          <TimelineBody
+            loaderData={loaderData}
+            nav={nav}
+            filtered={filtered}
+            canSeeLeaveReasons={canSeeLeaveReasons}
+            go={go}
+            onSelect={canEdit ? startFromTime : undefined}
+            onNew={
+              canEdit
+                ? () =>
+                    editing.open({ mode: 'create', employeeId: null, startsOn: date, endsOn: null })
+                : undefined
+            }
           />
-        ) : null}
-        <HistoryPanel
-          target={history}
-          onOpenChange={(open) => {
-            if (!open) setHistory(null);
-          }}
-        />
-      </main>
+          {canEdit ? (
+            <AllocationDialog
+              state={dialog}
+              resources={resources}
+              projects={projects}
+              today={today}
+              onOpenChange={(open) => {
+                if (!open) setDialog(null);
+              }}
+              onDone={(text) => toast.done(text)}
+              onHistory={({ allocation, employeeName }) => {
+                setDialog(null);
+                setHistory({ allocation, employeeName });
+              }}
+              onRemove={(target) => setDialog({ mode: 'remove', target })}
+            />
+          ) : null}
+          <HistoryPanel
+            target={history}
+            onOpenChange={(open) => {
+              if (!open) setHistory(null);
+            }}
+          />
+        </main>
+      </NowProvider>
     </AllocationEditingContext.Provider>
-  );
-}
-
-/** Saved, or why a change went back, above the timeline. */
-function NoticeAlert({
-  tone,
-  onDismiss,
-  children,
-}: {
-  tone: 'done' | 'refused';
-  onDismiss: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <Alert
-      role={tone === 'done' ? 'status' : 'alert'}
-      variant={tone === 'done' ? 'default' : 'destructive'}
-      className="pr-12"
-    >
-      {tone === 'done' ? (
-        <CircleCheckIcon aria-hidden="true" />
-      ) : (
-        <TriangleAlertIcon aria-hidden="true" />
-      )}
-      <p>{children}</p>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Dismiss"
-        className="absolute top-2 right-2"
-        onClick={onDismiss}
-      >
-        <XIcon aria-hidden="true" />
-      </Button>
-    </Alert>
   );
 }
 
@@ -322,9 +275,37 @@ function TimelineBody({
 }) {
   const { params, timeline, teams, projects } = loaderData;
   const date = timeline.date;
+  const byProject = params.view === 'project';
+  const membership = useMemo(
+    () => ({ projects, project: params.project }),
+    [projects, params.project],
+  );
+  const noResults = (
+    <NoResults
+      clearHref={timelineHref(params, { team: null, project: null })}
+      what={byProject ? 'projects' : 'people'}
+    />
+  );
   return (
-    <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:[--namew:168px]">
+    <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:[--namew:168px]">
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+        <Segmented
+          label="Group schedule"
+          options={[
+            {
+              key: 'people',
+              label: 'By people',
+              href: timelineHref(params, { view: 'people' }),
+              active: params.view === 'people',
+            },
+            {
+              key: 'project',
+              label: 'By project',
+              href: timelineHref(params, { view: 'project' }),
+              active: params.view === 'project',
+            },
+          ]}
+        />
         <Segmented
           label="Zoom level"
           options={[
@@ -375,26 +356,39 @@ function TimelineBody({
           </>
         ) : null}
       </div>
-      {/* On a phone the axis scrolls sideways under the sticky name column. */}
-      <div className="relative max-h-[calc(100dvh-16rem)] min-h-64 overflow-auto overscroll-contain">
-        {timeline.rows.length === 0 && filtered ? (
-          <NoResults
-            clearHref={timelineHref(params, { team: null, project: null })}
-            what="people"
-          />
-        ) : (
-          <TimelineGrid data={timeline} onSelect={onSelect} />
-        )}
-        {timeline.rows.length > 0 && nothingOn(timeline) ? (
-          <p
-            role="status"
-            className="sticky left-0 w-max max-w-[calc(100vw-2rem)] px-4 py-2.5 text-sm text-muted-foreground"
-          >
-            No allocations on this day.
-          </p>
-        ) : null}
-      </div>
-      <TimelineLegend />
+      {/* The name column's search, its own for each grouping (by people, by project). */}
+      <NameSearchProvider key={params.view}>
+        {/* On a phone the axis scrolls sideways under the sticky name column. */}
+        <ScrollArea
+          orientation="both"
+          className="flex flex-col"
+          // Its content's height, shrinking to what the page leaves; never under 256px.
+          viewportClassName="h-auto min-h-64 shrink overscroll-none"
+        >
+          {timeline.rows.length === 0 && filtered ? (
+            noResults
+          ) : byProject ? (
+            // Every open project's members are listed, as on the board by project (T12, AC-15).
+            <TimelineProjectGrid
+              data={timeline}
+              onSelect={onSelect}
+              membership={membership}
+              empty={filtered ? noResults : null}
+            />
+          ) : (
+            <TimelineGrid data={timeline} onSelect={onSelect} />
+          )}
+          {timeline.rows.length > 0 && nothingOn(timeline) ? (
+            <p
+              role="status"
+              className="sticky left-0 w-max max-w-[calc(100vw-2rem)] px-4 py-2.5 text-sm text-muted-foreground"
+            >
+              No allocations on this day.
+            </p>
+          ) : null}
+        </ScrollArea>
+      </NameSearchProvider>
+      <TimelineLegend railSwitch={!byProject} />
     </div>
   );
 }

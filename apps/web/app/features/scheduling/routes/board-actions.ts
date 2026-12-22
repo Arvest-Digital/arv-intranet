@@ -1,4 +1,9 @@
-import type { AllocationSaveResult, AllocationTermsChange } from '@arv/contracts/scheduling';
+import {
+  type AllocationSaveResult,
+  type AllocationTermsChange,
+  ListedSplitParts,
+} from '@arv/contracts/scheduling';
+import { Option, Schema } from 'effect';
 import { data } from 'react-router';
 import { foreignOriginResponse, isAllowedOrigin } from '~/shared/lib/origin-check.server';
 import { refusalResponse } from '~/shared/lib/refusal.server';
@@ -10,7 +15,10 @@ import {
   type FieldErrors,
   type LayoutPreviewResult,
   moveValues,
+  parseClock,
   type SavedWork,
+  type SplitPartsResult,
+  type TimeLogResult,
   workTerms,
 } from '../allocation';
 import { allocationFailure } from '../allocation-action.server';
@@ -18,6 +26,8 @@ import { isIsoDate } from '../board';
 import { failureText, type GestureTableResult, isGestureKind, isGestureScale } from '../gesture';
 import { schedulingGateway } from '../scheduling.server';
 import type { Route } from './+types/board-actions';
+
+const decodeListedParts = Schema.decodeUnknownOption(ListedSplitParts);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -37,9 +47,16 @@ const workInput = (form: FormData) => ({
   startsAt: field(form, 'startsAt'),
   estimate: field(form, 'estimate'),
   title: String(form.get('title') ?? ''),
+  // Sent only by «Switch to…» at a now outside the working window (planner-tracker D-10); not
+  // sent, a create is ordinary and a change keeps the mode.
+  ...(form.has('byClock') ? { byClock: form.get('byClock') === 'true' } : {}),
 });
 
-/** What a work save answers the form: the computed end and every allocation it moved (D-02, D-04). */
+/**
+ * What a work save answers the form: the computed end and every allocation it moved (D-02, D-04).
+ * A booking over midnight or several days is one allocation (planner-tracker D-01): its end and
+ * estimate are the booking's own.
+ */
 const savedWork = ({ allocation, shifted }: AllocationSaveResult): SavedWork | undefined =>
   allocation.away
     ? undefined
@@ -58,20 +75,26 @@ const savedWork = ({ allocation, shifted }: AllocationSaveResult): SavedWork | u
 /**
  * Not a page. With `gesture` set it answers the gesture layer's one read at gesture start
  * (schedule-effort-allocations ADR-0003): the outcome table of `allocationId` for that kind
- * (`move` or `end`) at the view's `scale` over its window (`from`, `weeks`), as JSON, or why there
- * is none — the missing permission, the allocation gone, or the api's message.
+ * (`move` or `end`; on the views with hours of the run of the grabbed day `date`, planner-tracker
+ * D-11) at the view's `scale` over its window (`from`, `weeks`), as JSON, or why there is none —
+ * the missing permission, the allocation gone, or the api's message.
  */
 export async function loader({ request, context }: Route.LoaderArgs) {
   const query = new URL(request.url).searchParams;
+  if (query.get('time') === 'log') return timeLog(query, request, context);
   if (query.get('preview') === 'layout') return layoutPreview(query, request, context);
+  if (query.get('parts') === 'split') return splitParts(query, request, context);
   const kind = query.get('gesture');
   if (kind === null) throw data('Not found', { status: 404 });
   const scale = query.get('scale') ?? '';
   const allocationId = query.get('allocationId') ?? '';
   const from = query.get('from') ?? '';
   const weeks = Number(query.get('weeks'));
+  // The views with hours name the grabbed day (planner-tracker D-11).
+  const date = query.get('date');
   if (
     !isGestureKind(kind) ||
+    (date !== null && !isIsoDate(date)) ||
     !isGestureScale(scale) ||
     !UUID.test(allocationId) ||
     !isIsoDate(from) ||
@@ -81,7 +104,13 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     return tableAnswer({ ok: false, text: 'Could not work out where the allocation can go.' }, 400);
   }
   const gateway = schedulingGateway(context.cloudflare.env.API, await getSessionToken(request));
-  const table = await gateway.getGestureOutcomes(allocationId, { kind, scale, from, weeks });
+  const table = await gateway.getGestureOutcomes(allocationId, {
+    kind,
+    scale,
+    from,
+    weeks,
+    ...(date !== null ? { date } : {}),
+  });
   if (table.ok) return tableAnswer({ ok: true, table: table.value });
   if (table.status === 401) throw await refusalResponse(table, request);
   const refused = allocationFailure(table, {});
@@ -92,6 +121,119 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 }
 
 const previewAnswer = (body: LayoutPreviewResult) => Response.json(body);
+
+/** With `time=log`: the allocation's logged time for the time dialog (planner-tracker D-09). */
+async function timeLog(
+  query: URLSearchParams,
+  request: Request,
+  context: Route.LoaderArgs['context'],
+) {
+  const allocationId = query.get('allocationId') ?? '';
+  const answer = (body: TimeLogResult) => Response.json(body);
+  if (!UUID.test(allocationId)) return answer({ ok: false, text: ALLOCATION_MESSAGE.gone });
+  const gateway = schedulingGateway(context.cloudflare.env.API, await getSessionToken(request));
+  const result = await gateway.getTimeLog(allocationId);
+  if (result.ok) return answer({ ok: true, log: result.value });
+  if (result.status === 401) throw await refusalResponse(result, request);
+  return answer({ ok: false, text: result.message });
+}
+
+const TIME_INTENTS = new Set([
+  'timer-start',
+  'timer-stop',
+  'log-until-now',
+  'log-time',
+  'time-change',
+  'time-remove',
+]);
+
+/** «2026-11-17» + «14:30» → an instant; null when either does not read (24:00 ends a day). */
+const instantOf = (date: string, time: string) => {
+  const minute = parseClock(time);
+  return isIsoDate(date) && minute !== null && minute <= 1440 ? { date, minute } : null;
+};
+
+/**
+ * One logged time write (planner-tracker D-09) from its form fields; null when a field does not
+ * read. The api checks the rules (end after start, nothing in the future, no shared time).
+ */
+async function timeWrite(
+  gateway: ReturnType<typeof schedulingGateway>,
+  intent: string,
+  form: FormData,
+) {
+  const allocationId = field(form, 'allocationId');
+  const timeEntryId = field(form, 'timeEntryId');
+  const version = Number(field(form, 'version'));
+  const start = instantOf(field(form, 'startsOn'), field(form, 'startsAt'));
+  const endsOn = field(form, 'endsOn');
+  const end = endsOn === '' ? null : instantOf(endsOn, field(form, 'endsAt'));
+  switch (intent) {
+    case 'timer-start':
+      return UUID.test(allocationId) ? gateway.startTimer(allocationId) : null;
+    case 'timer-stop':
+      return UUID.test(allocationId) ? gateway.stopTimer(allocationId) : null;
+    case 'log-until-now': {
+      const minutes = Number(field(form, 'minutes'));
+      return UUID.test(allocationId) && Number.isInteger(minutes) && minutes > 0
+        ? gateway.logTimeUntilNow(allocationId, minutes)
+        : null;
+    }
+    case 'log-time':
+      return UUID.test(allocationId) && start !== null && end !== null
+        ? gateway.logTime(allocationId, { startsAt: start, endsAt: end })
+        : null;
+    case 'time-change':
+      return UUID.test(timeEntryId) &&
+        Number.isInteger(version) &&
+        start !== null &&
+        (endsOn === '' || end !== null)
+        ? gateway.changeTimeEntry(timeEntryId, { version, startsAt: start, endsAt: end })
+        : null;
+    case 'time-remove':
+      return UUID.test(timeEntryId) && Number.isInteger(version)
+        ? gateway.removeTimeEntry(timeEntryId, version)
+        : null;
+    default:
+      return null;
+  }
+}
+
+/**
+ * With `parts=split`: the Remove dialog's parts of the split `allocationId` belongs to
+ * (schedule-effort-allocations D-21, AC-24). Anything the api refuses answers `ok: false`: the
+ * dialog then offers the one allocation, and the removal explains; a lost session is refused as
+ * everywhere.
+ */
+async function splitParts(
+  query: URLSearchParams,
+  request: Request,
+  context: Route.LoaderArgs['context'],
+) {
+  const allocationId = query.get('allocationId') ?? '';
+  const answer = (body: SplitPartsResult) => Response.json(body);
+  if (!UUID.test(allocationId)) return answer({ ok: false });
+  const gateway = schedulingGateway(context.cloudflare.env.API, await getSessionToken(request));
+  const result = await gateway.listSplitParts(allocationId);
+  if (result.ok) {
+    return answer({
+      ok: true,
+      parts: result.value.parts.map((part) => ({
+        allocationId: part.allocationId,
+        version: part.version,
+        span: {
+          startsOn: part.startsAt.date,
+          startsAtMinute: part.startsAt.minute,
+          endsOn: part.endsAt.date,
+          endsAtMinute: part.endsAt.minute,
+        },
+        estimateMinutes: part.estimateMinutes,
+      })),
+    });
+  }
+  if (result.status === 401) throw await refusalResponse(result, request);
+  return answer({ ok: false });
+}
 
 /**
  * With `preview=layout`: the allocation form's computed end before saving (schedule-effort-
@@ -111,6 +253,7 @@ async function layoutPreview(
   const allocationId = get('allocationId');
   const employeeId = get('employeeId');
   const projectId = get('projectId');
+  const byClock = get('byClock');
   const who = UUID.test(allocationId)
     ? { allocationId }
     : UUID.test(employeeId) && UUID.test(projectId)
@@ -130,15 +273,20 @@ async function layoutPreview(
     startsOn,
     startsAtMinute,
     estimateMinutes,
+    ...(byClock === 'true' || byClock === 'false' ? { byClock: byClock === 'true' } : {}),
     ...who,
   });
   if (answer.ok) {
     return previewAnswer({
       ok: true,
+      // Where it would start (D-14): its first piece, later than asked outside working time.
+      startsOn: (answer.value.laidOutFrom ?? answer.value.startsAt).date,
+      startsAtMinute: (answer.value.laidOutFrom ?? answer.value.startsAt).minute,
       endsOn: answer.value.endsAt.date,
       endsAtMinute: answer.value.endsAt.minute,
       shifted: answer.value.shifted.map(moveValues),
       touchesPast: answer.value.touchesPast,
+      byClock: answer.value.byClock === true,
     });
   }
   if (answer.status === 401) throw await refusalResponse(answer, request);
@@ -179,11 +327,13 @@ export async function action({ request, context }: Route.ActionArgs) {
       ...(checked.ok ? {} : checked.errors),
     };
     if (Object.keys(fieldErrors).length > 0 || !checked.ok) return invalid(fieldErrors);
-    const { title, ...terms } = checked.terms;
+    const { title, byClock, ...terms } = checked.terms;
     const result = await gateway.createAllocation({
       employeeId,
       projectId,
       ...terms,
+      // Left out the api books ordinary work (planner-tracker D-10); «Switch to…» sends `true`.
+      ...(byClock === undefined ? {} : { byClock }),
       ...(title === null ? {} : { title }),
       ...(confirm ? { confirmPast: true } : {}),
     });
@@ -228,6 +378,24 @@ export async function action({ request, context }: Route.ActionArgs) {
     return refused(result);
   }
 
+  // Logged time (planner-tracker D-09): each answers the allocation's time log.
+  if (TIME_INTENTS.has(intent)) {
+    const result = await timeWrite(gateway, intent, form);
+    if (result === null) {
+      return data<AllocationActionResult>(
+        { ok: false, kind: 'error', error: 'The time could not be read: check the start and end' },
+        { status: 400 },
+      );
+    }
+    if (result.ok)
+      return { ok: true, intent: 'time', log: result.value } satisfies AllocationActionResult;
+    if (result.status === 401) throw await refusalResponse(result, request);
+    return data<AllocationActionResult>(
+      { ok: false, kind: 'error', error: result.message },
+      { status: result.status },
+    );
+  }
+
   const allocationId = field(form, 'allocationId');
   const version = Number(field(form, 'version'));
   if (!UUID.test(allocationId) || !Number.isInteger(version) || version < 1) {
@@ -262,12 +430,27 @@ export async function action({ request, context }: Route.ActionArgs) {
   if (intent === 'gesture') {
     // A drop (schedule-effort-allocations ADR-0003 «Drop»): the ordinary change with the version
     // the bar showed (AC-17). Work: a move sends the new start (the estimate is kept), an end the
-    // new estimate (D-14). Leave: whole days — a move both, an end the last one (D-11). A drop
-    // that touches days before today answers the past-change confirmation (AC-06), leave too.
+    // new estimate (D-14); on the views with hours both name the grabbed day's run (`detachDay`)
+    // and the mode the place gives it (planner-tracker D-11, D-12). Leave: whole days — a move
+    // both, an end the last one (D-11). A drop that touches days before today answers the
+    // past-change confirmation (AC-06), leave too.
     const kind = field(form, 'kind');
     if (!isGestureKind(kind)) return invalid({}, 'Unknown gesture');
     const startsOn = field(form, 'startsOn');
     const endsOn = field(form, 'endsOn');
+    const detachDay = field(form, 'detachDay');
+    const byClock = field(form, 'byClock');
+    if (
+      (detachDay && !isIsoDate(detachDay)) ||
+      (byClock && byClock !== 'true' && byClock !== 'false')
+    ) {
+      return invalid({}, 'Unknown day or mode');
+    }
+    // The run and the mode (planner-tracker D-11, D-12), sent by the views with hours only.
+    const run = {
+      ...(detachDay ? { detachDay } : {}),
+      ...(byClock ? { byClock: byClock === 'true' } : {}),
+    };
     let change: Omit<AllocationTermsChange, 'version' | 'confirmPast'>;
     if (form.get('leave') === 'true') {
       const fieldErrors: FieldErrors =
@@ -278,22 +461,31 @@ export async function action({ request, context }: Route.ActionArgs) {
             : { endsOn: [ALLOCATION_MESSAGE.date] };
       if (Object.keys(fieldErrors).length > 0) return invalid(fieldErrors);
       change = kind === 'move' ? { startsOn, endsOn } : { endsOn };
-    } else if (kind === 'move') {
+    } else {
+      // A move sends its start; an end on the views with hours sends the run's start too.
       const minute = Number(field(form, 'startsAtMinute'));
+      const start =
+        kind === 'move' || form.has('startsOn')
+          ? {
+              ...(isIsoDate(startsOn) ? {} : { startsOn: [ALLOCATION_MESSAGE.date] }),
+              ...(Number.isInteger(minute) && minute >= 0 && minute < 1440
+                ? {}
+                : { time: [ALLOCATION_MESSAGE.startTime] }),
+            }
+          : null;
+      const estimate = Number(field(form, 'estimateMinutes'));
       const fieldErrors: FieldErrors = {
-        ...(isIsoDate(startsOn) ? {} : { startsOn: [ALLOCATION_MESSAGE.date] }),
-        ...(Number.isInteger(minute) && minute >= 0 && minute < 1440
-          ? {}
-          : { time: [ALLOCATION_MESSAGE.startTime] }),
+        ...(start ?? {}),
+        ...(kind === 'end' && !(Number.isInteger(estimate) && estimate > 0)
+          ? { estimate: [ALLOCATION_MESSAGE.estimatePositive] }
+          : {}),
       };
       if (Object.keys(fieldErrors).length > 0) return invalid(fieldErrors);
-      change = { startsOn, startsAtMinute: minute };
-    } else {
-      const estimate = Number(field(form, 'estimateMinutes'));
-      if (!Number.isInteger(estimate) || estimate <= 0) {
-        return invalid({ estimate: [ALLOCATION_MESSAGE.estimatePositive] });
-      }
-      change = { estimateMinutes: estimate };
+      change = {
+        ...run,
+        ...(start === null ? {} : { startsOn, startsAtMinute: minute }),
+        ...(kind === 'end' ? { estimateMinutes: estimate } : {}),
+      };
     }
     const result = await gateway.changeAllocation(allocationId, {
       version,
@@ -311,7 +503,19 @@ export async function action({ request, context }: Route.ActionArgs) {
   }
 
   if (intent === 'remove') {
-    const result = await gateway.removeAllocation(allocationId, version, confirm);
+    // «All N parts» (D-21, AC-24), with the parts the dialog listed and their versions (ruling
+    // 2026-12-09), or the one allocation.
+    const parts =
+      form.get('scope') === 'split'
+        ? decodeListedParts(String(form.get('parts') ?? ''))
+        : Option.some(undefined);
+    if (Option.isNone(parts)) {
+      return data<AllocationActionResult>(
+        { ok: false, kind: 'error', error: 'The parts to remove are missing' },
+        { status: 400 },
+      );
+    }
+    const result = await gateway.removeAllocation(allocationId, version, confirm, parts.value);
     if (result.ok) {
       // A removal deletes the whole allocation now (schedule-effort-allocations D-09).
       return {

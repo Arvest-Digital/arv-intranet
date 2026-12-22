@@ -152,6 +152,12 @@ describe('working-day-lunch AC-04: overbooked above the working window (ADR-0001
     id: 'leave',
     segments: [{ startsOn: from, endsOn: to, startsAtMinute: null, endsAtMinute: null }],
   });
+  /** One laid-out day of start + estimate work, `from` minutes from midnight. */
+  const day = (id: string, on: string, from: number, to: number): Alloc => ({
+    id,
+    segments: [{ startsOn: on, endsOn: on, startsAtMinute: from, endsAtMinute: to }],
+  });
+
   const minutes = (id: string, on: string, length: number): Alloc => ({
     id,
     segments: [{ startsOn: on, endsOn: on, startsAtMinute: 540, endsAtMinute: 540 + length }],
@@ -224,16 +230,65 @@ describe('working-day-lunch AC-04: overbooked above the working window (ADR-0001
     ]);
   });
 
-  it('a public holiday carries no work in the figures, so it is never overbooked (AC-08)', () => {
-    // `allocatedOn` gives a public holiday nothing; the threshold there is zero all the same.
+  it('overtime AC-03: work laid out on a public holiday counts and is over; a date range skips it', () => {
+    // A laid-out day (one day, with a time) counts on any day (overtime D-03, D-04): the threshold
+    // on a public holiday is zero, so any work there is over. An older date range segment across
+    // the holiday still books nothing on it.
     const days = dailyFigures(
-      { terms: fullTime, allocations: [minutes('a', WED, 60)] },
+      {
+        terms: fullTime,
+        allocations: [minutes('a', WED, 60), work('b', 'day', 1, TUE, THU)],
+      },
       new Set([WED]),
       MON,
       SUN,
     );
-    expect(days.find((d) => d.date === WED)).toMatchObject({ allocated: h(0), reserve: h(0) });
-    expect(overbookedDays(days)).toEqual([]);
+    expect(days.find((d) => d.date === WED)).toMatchObject({ allocated: h(1), reserve: h(0) });
+    expect(overbookedDays(days).map((d) => [d.date, d.over])).toEqual([[WED, h(1)]]);
+  });
+
+  it('overtime AC-03: a Saturday with work laid out by the clock is over, and so is its week', () => {
+    const SAT = '2026-11-21';
+    const judged = overbookingOf(
+      {
+        terms: fullTime,
+        allocations: [day('o', SAT, 600, 840)],
+      },
+      NO_HOLIDAYS,
+      MON,
+      SUN,
+    );
+    expect(judged.overbookedDays.map((d) => [d.date, d.over])).toEqual([[SAT, h(4)]]);
+    expect(judged.overbookedWeeks.map((w) => [w.over, w.overbookedDays])).toEqual([[h(0), [SAT]]]);
+  });
+
+  it('overtime AC-01: Mon 09:00–18:00 plus 18:00–21:00 by the clock is 12/8, 3 h over, the week names Monday', () => {
+    const judged = overbookingOf(
+      {
+        terms: fullTime,
+        allocations: [minutes('a', MON, 9 * 60), day('o', MON, 1080, 1260)],
+      },
+      NO_HOLIDAYS,
+      MON,
+      SUN,
+    );
+    expect(judged.overbookedDays).toEqual([
+      { date: MON, capacity: h(8), allocated: h(12), over: h(3) },
+    ]);
+    expect(judged.overbookedWeeks.map((w) => w.overbookedDays)).toEqual([[MON]]);
+  });
+
+  it('overtime AC-02: a shifted day, Mon 15:00–20:00 by the clock, reads 5/8 and is not over', () => {
+    const judged = overbookingOf(
+      {
+        terms: fullTime,
+        allocations: [day('o', MON, 900, 1200)],
+      },
+      NO_HOLIDAYS,
+      MON,
+      SUN,
+    );
+    expect(judged).toEqual({ overbookedDays: [], overbookedWeeks: [] });
   });
 
   it('a 45/40 week of five 9-hour days is not overbooked and reads partly booked', () => {

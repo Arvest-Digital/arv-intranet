@@ -13,6 +13,7 @@ ticket: "TBD"
 # 0006 — Keep sign-in, sessions and access roles in one `identity` module
 
 - **Status:** Accepted
+- **Current status:** In force (checked against the code on 2026-12-21).
 - **Date:** 2026-11-03
 - **Deciders:** dmitro.b (Architect), with Claude during the architecture-design Socratic pass
 
@@ -47,10 +48,9 @@ The feature has two halves: who you are (the access list, sign-in, sessions) and
 - Splitting it later means moving tables between schemas.
 
 **Neutral**
-- «The roles/permissions feature» in CONTEXT.md and resource scheduling's SAD is this module; the term needs a `fix-term` touch (SAD §12).
+- «The roles/permissions feature» in older scheduling documents is this module; CONTEXT.md no longer uses that term.
 
 ## Links
 
-- PRD: [[../PRD.md]] AC-07, AC-14, §6
-- SAD: [[../sad.md]] §5
-- Related ADR: [[0005-check-permissions-with-one-kernel-require-permission-over-a-per-request-actor]]
+- Identity: [README](../README.md) §5, §9 (AC-07, AC-14), §10
+- Related ADR: [0005](./0005-check-permissions-with-one-kernel-require-permission-over-a-per-request-actor.md)

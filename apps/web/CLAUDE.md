@@ -16,7 +16,7 @@ This is an internal resource-planning tool that people keep open all day. The vi
   - Text: `text-foreground`, `text-muted-foreground` (secondary text).
   - Borders: `border` / `border-border` (default), `border-input` (form controls), focus: `ring-ring`.
   - Interactive: `bg-primary text-primary-foreground`, `bg-secondary`, `bg-accent` (hover/selected rows and menu items), `text-destructive`.
-- Base palette is shadcn "neutral" (pure grays, no tint). Primary is monochrome, Vercel-style: near-black in light, near-white in dark. There is no colored brand accent; project colors are the only hue in the UI.
+- Light palette is shadcn "neutral" (pure grays, no tint). Dark palette is Jira's dark theme (Atlassian design tokens: surfaces, text, borders, status colors), without Jira's brand blue (owner, 2026-12-19). `app.css` names the Atlassian token behind each dark value. Primary is monochrome, Vercel-style: near-black in light, near-white in dark. There is no colored brand accent; project colors are the only hue in the UI.
 - Status colors are separate from project colors and mean only one thing: overload = red (`bg-overload`, `text-overload`), underutilized = amber (`bg-underutilized`, `text-underutilized`), time off = gray diagonal hatch (`time-off-hatch` utility; `--time-off` is the stripe color). Each has a `-foreground` pair for text on a filled background. Don't use `destructive` for overload or vice versa.
 - Theme: light / dark / system (default), stored in the `theme` cookie and applied as `.dark` on `<html>` on the server; see `app/shared/theme/`. Toggle: `ThemeToggle`.
 - Every screen must work in both light and dark themes. Check both.

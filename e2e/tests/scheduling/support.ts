@@ -27,7 +27,7 @@ export const addDays = (date: string, days: number) =>
 const weekdayIndex = (date: string) => (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
 const mondayOf = (date: string) => addDays(date, -weekdayIndex(date));
 
-const today = iso(Date.now());
+export const today = iso(Date.now());
 export const thisMonday = mondayOf(today);
 export const nextMonday = addDays(thisMonday, 7);
 export const lastMonday = addDays(thisMonday, -7);
@@ -49,7 +49,7 @@ const STATE_LABEL: Record<string, string> = {
   free: 'Free',
   'partly-booked': 'Partly booked',
   'fully-booked': 'Fully booked',
-  overbooked: 'Overbooked',
+  overbooked: 'Overtime',
   'non-working': 'Non-working',
   'incomplete-record': 'Incomplete record',
   'needs-attention': 'Needs attention',
@@ -193,10 +193,39 @@ export const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\
 export const gesturePreview = (page: Page) => page.getByRole('region', { name: 'Change preview' });
 /** The live region that reads each step's result (AC-19). */
 export const gestureAnnouncement = (page: Page) => page.getByTestId('gesture-announcement');
+/**
+ * A toast at the bottom right with `text` (owner, 2026-12-19): how a change ended, saved or
+ * refused. Base UI hides the card from assistive tech until it is focused and announces it through
+ * its own region, so it is found by its slot, not by a role.
+ */
+export const toastWith = (page: Page, text: string | RegExp) =>
+  page.locator('[data-slot="toast"]:not([data-ending-style])').filter({ hasText: text });
+
 /** «Alpha for A now runs …»: what a view says after a saved drop. */
-export const savedNotice = (page: Page) =>
-  page.getByRole('status').filter({ hasText: ' now runs ' });
+export const savedNotice = (page: Page) => toastWith(page, ' now runs ');
 
 /** Switches the board or the own schedule between «Days» and «Weeks». */
 export const zoomTo = (page: Page, level: 'Days' | 'Weeks') =>
   page.getByRole('navigation', { name: 'Zoom level' }).getByRole('link', { name: level }).click();
+
+/**
+ * Books the form's work as ordinary: new work always is (planner-tracker D-10), and the form offers
+ * no mode to choose, so this checks that none is offered.
+ */
+export async function bookOrdinary(form: Locator) {
+  await expect(form.getByRole('checkbox', { name: /Any time/ })).toHaveCount(0);
+}
+
+/**
+ * How far into its day column `minute` lies on the day view (planner-tracker D-07): every day is
+ * 00:00–24:00 on one scale, the grid's working window (09:00–18:00 for the seeded people) taking
+ * 60 % of the column and the other 15 hours 40 %.
+ */
+export function dayShare(minute: number, windowStart = 9 * 60, windowEnd = 18 * 60): number {
+  const outside = 1440 - (windowEnd - windowStart);
+  const perOutside = 0.4 / outside;
+  const perWindow = 0.6 / (windowEnd - windowStart);
+  if (minute <= windowStart) return minute * perOutside;
+  if (minute <= windowEnd) return windowStart * perOutside + (minute - windowStart) * perWindow;
+  return windowStart * perOutside + 0.6 + (minute - windowEnd) * perOutside;
+}

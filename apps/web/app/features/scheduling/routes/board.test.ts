@@ -76,7 +76,7 @@ describe('board loader', () => {
     const fake = api();
     const result = await load(
       fake,
-      `?from=2026-11-18&weeks=4&team=${TEAM_DELIVERY.id}&project=${ATLAS.id}&view=project`,
+      `?zoom=week&from=2026-11-18&weeks=4&team=${TEAM_DELIVERY.id}&project=${ATLAS.id}&view=project`,
     );
     const boardCall = fake.requests.find((r) => new URL(r.url).pathname === '/scheduling/board');
     expect(Object.fromEntries(new URL(boardCall?.url ?? '').searchParams)).toEqual({
@@ -95,7 +95,7 @@ describe('board loader', () => {
 
   it('asks for the default 12 weeks from the current week without params (AC-01)', async () => {
     const fake = api();
-    await load(fake);
+    await load(fake, '?zoom=week&zoom=week');
     const boardCall = fake.requests.find((r) => new URL(r.url).pathname === '/scheduling/board');
     expect(Object.fromEntries(new URL(boardCall?.url ?? '').searchParams)).toEqual({ weeks: '12' });
   });
@@ -104,7 +104,7 @@ describe('board loader', () => {
     const fake = api(() =>
       apiError('Forbidden', 'platform.permission_denied', 'Missing permission', 403),
     );
-    const result = await load(fake);
+    const result = await load(fake, '?zoom=week&zoom=week');
     expect(body(result)).toEqual({ kind: 'forbidden' });
     // Nothing else is read for a viewer who may not see the board.
     expect(fake.requests.map((r) => new URL(r.url).pathname)).toEqual(['/scheduling/board']);
@@ -119,7 +119,7 @@ describe('board loader', () => {
         400,
       ),
     );
-    expect(body(await load(fake, '?from=2020-01-06'))).toEqual({
+    expect(body(await load(fake, '?zoom=week&from=2020-01-06'))).toEqual({
       kind: 'out-of-range',
       message: 'The board shows at most 12 months back and 52 weeks ahead',
     });
@@ -127,16 +127,16 @@ describe('board loader', () => {
 
   it('sends an expired session to sign-in', async () => {
     const fake = api(() => apiError('Unauthenticated', 'identity.unauthenticated', 'Sign in', 401));
-    const thrown = await load(fake, '?weeks=4').catch((e: unknown) => e);
+    const thrown = await load(fake, '?zoom=week&weeks=4').catch((e: unknown) => e);
     expect(thrown).toBeInstanceOf(Response);
     expect((thrown as Response).headers.get('Location')).toBe(
-      `/sign-in?${new URLSearchParams({ returnTo: '/schedule?weeks=4' })}`,
+      `/sign-in?${new URLSearchParams({ returnTo: '/schedule?zoom=week&weeks=4' })}`,
     );
   });
 
   it('asks who is free only when the drawer is open in the URL (AC-04)', async () => {
     const closed = api();
-    expect(body(await load(closed, '?weeks=4'))).toMatchObject({ free: null });
+    expect(body(await load(closed, '?zoom=week&weeks=4'))).toMatchObject({ free: null });
     expect(closed.requests.map((r) => new URL(r.url).pathname)).not.toContain(
       '/scheduling/free-list',
     );
@@ -144,7 +144,7 @@ describe('board loader', () => {
     const open = api();
     const result = await load(
       open,
-      `?weeks=4&team=${TEAM_DELIVERY.id}&free=1&freeWeeks=3&minFreeHours=8`,
+      `?zoom=week&weeks=4&team=${TEAM_DELIVERY.id}&free=1&freeWeeks=3&minFreeHours=8`,
     );
     const freeCall = open.requests.find((r) => new URL(r.url).pathname === '/scheduling/free-list');
     // The board's window and filters do not narrow the free list.
@@ -160,7 +160,7 @@ describe('board loader', () => {
 
   it('opens on 16 hours over 2 weeks without a query (AC-04)', async () => {
     const fake = api();
-    await load(fake, '?free=1');
+    await load(fake, '?zoom=week&free=1');
     const freeCall = fake.requests.find((r) => new URL(r.url).pathname === '/scheduling/free-list');
     expect(Object.fromEntries(new URL(freeCall?.url ?? '').searchParams)).toEqual({
       weeks: '2',
@@ -184,7 +184,7 @@ describe('board loader', () => {
         400,
       ),
     );
-    const result = await load(fake, '?free=1&freeWeeks=14&minFreeHours=16');
+    const result = await load(fake, '?zoom=week&free=1&freeWeeks=14&minFreeHours=16');
     const freeCall = fake.requests.find((r) => new URL(r.url).pathname === '/scheduling/free-list');
     expect(new URL(freeCall?.url ?? '').searchParams.get('weeks')).toBe('14');
     expect(body(result)).toMatchObject({
@@ -263,22 +263,30 @@ describe('board loader, zoom=day (schedule-daily-view ADR-0001)', () => {
     });
   });
 
-  it('asks for two weeks from the current week without a window', async () => {
+  it('opens on days for one week from the current week without a zoom or window (AC-02, S-1)', async () => {
     const fake = dayApi();
-    await load(fake, '?zoom=day');
-    expect(queryOf(fake, '/scheduling/day-view')).toEqual({ weeks: '2' });
+    expect(body(await load(fake))).toMatchObject({
+      kind: 'day',
+      params: { zoom: 'day', weeks: 1 },
+    });
+    expect(queryOf(fake, '/scheduling/day-view')).toEqual({ weeks: '1' });
+    expect(fake.requests.map(pathOf)).not.toContain('/scheduling/board');
+    // The old day link still opens days, on the same window.
+    const old = dayApi();
+    await load(old, '?zoom=day');
+    expect(queryOf(old, '/scheduling/day-view')).toEqual({ weeks: '1' });
   });
 
   it('switches back to weeks at the same first week with the same filters (AC-01)', async () => {
     setToday('2026-11-18');
     const filters = `team=${TEAM_DELIVERY.id}&project=${ATLAS.id}&view=project`;
-    await renderRoute(dayApi(), `?zoom=day&from=${W47}&${filters}`);
+    await renderRoute(dayApi(), `?from=${W47}&weeks=2&${filters}`);
     const zoom = await screen.findByRole('navigation', { name: 'Zoom level' });
     expect(within(zoom).getByRole('link', { name: 'Days' }).getAttribute('aria-current')).toBe(
       'true',
     );
     expect(within(zoom).getByRole('link', { name: 'Weeks' }).getAttribute('href')).toBe(
-      `/schedule?from=${W47}&${filters}`,
+      `/schedule?zoom=week&from=${W47}&${filters}`,
     );
     // Grouped by project, one column per day (AC-01b), under the day legend.
     expect(
@@ -303,12 +311,23 @@ describe('board loader, zoom=day (schedule-daily-view ADR-0001)', () => {
     );
   });
 
+  it('keeps «by project» on the way to a day’s timeline (owner, 2026-12-19)', async () => {
+    setToday('2026-11-18');
+    await renderRoute(dayApi(), `?zoom=day&from=${W47}&view=project`);
+    const header = await screen.findByRole('link', { name: 'Tue 24 Nov, open the timeline' });
+    expect(header.getAttribute('href')).toBe(`${PATHS.timeline}?date=2026-11-24&view=project`);
+    const zoom = screen.getByRole('navigation', { name: 'Zoom level' });
+    expect(within(zoom).getByRole('link', { name: 'Day' }).getAttribute('href')).toBe(
+      `${PATHS.timeline}?date=2026-11-18&view=project`,
+    );
+  });
+
   it('opens the day view from the weekly board at its first week, with its filters', async () => {
     setToday('2026-11-18');
-    await renderRoute(dayApi(), `?from=${W48}&weeks=4&team=${TEAM_DELIVERY.id}`);
+    await renderRoute(dayApi(), `?zoom=week&from=${W48}&weeks=4&team=${TEAM_DELIVERY.id}`);
     const zoom = await screen.findByRole('navigation', { name: 'Zoom level' });
     expect(within(zoom).getByRole('link', { name: 'Days' }).getAttribute('href')).toBe(
-      `/schedule?zoom=day&from=${W48}&team=${TEAM_DELIVERY.id}`,
+      `/schedule?from=${W48}&team=${TEAM_DELIVERY.id}`,
     );
   });
 
@@ -321,16 +340,16 @@ describe('board loader, zoom=day (schedule-daily-view ADR-0001)', () => {
         .getAllByRole('link')
         .map((a) => [a.textContent, a.getAttribute('href')]),
     ).toEqual([
-      ['1 week', `/schedule?zoom=day&from=${W47}&weeks=1`],
-      ['2 weeks', `/schedule?zoom=day&from=${W47}`],
-      ['3 weeks', `/schedule?zoom=day&from=${W47}&weeks=3`],
-      ['4 weeks', `/schedule?zoom=day&from=${W47}&weeks=4`],
+      ['1 week', `/schedule?from=${W47}`],
+      ['2 weeks', `/schedule?from=${W47}&weeks=2`],
+      ['3 weeks', `/schedule?from=${W47}&weeks=3`],
+      ['4 weeks', `/schedule?from=${W47}&weeks=4`],
     ]);
     expect(screen.getByRole('link', { name: 'Previous week' }).getAttribute('href')).toBe(
-      '/schedule?zoom=day&from=2026-11-09',
+      '/schedule?from=2026-11-09',
     );
     expect(screen.getByRole('link', { name: 'Next week' }).getAttribute('href')).toBe(
-      `/schedule?zoom=day&from=${W48}`,
+      `/schedule?from=${W48}`,
     );
     expect(screen.getByText(/^Days before today \(Wed 18 Nov\) are in the past\./)).toBeTruthy();
   });
@@ -351,7 +370,7 @@ describe('board loader, zoom=day (schedule-daily-view ADR-0001)', () => {
   it('offers no step forward at 52 weeks ahead and keeps longer windows inside it (AC-02)', async () => {
     // From the week of Mon 24 Nov 2025 a two-week window starts at most 51 weeks later, in W47 2026.
     setToday('2025-11-24');
-    await renderRoute(dayApi(), `?zoom=day&from=${W47}`);
+    await renderRoute(dayApi(), `?from=${W47}&weeks=2`);
     const next = await screen.findByRole('button', { name: 'Next week' });
     expect(next).toHaveProperty('disabled', true);
     expect(screen.queryByRole('link', { name: 'Next week' })).toBeNull();
@@ -361,7 +380,7 @@ describe('board loader, zoom=day (schedule-daily-view ADR-0001)', () => {
     // Four weeks from W47 would end past the limit: the window starts two weeks earlier instead.
     const weeks = screen.getByRole('navigation', { name: 'Number of weeks' });
     expect(within(weeks).getByRole('link', { name: '4 weeks' }).getAttribute('href')).toBe(
-      '/schedule?zoom=day&from=2026-11-02&weeks=4',
+      '/schedule?from=2026-11-02&weeks=4',
     );
   });
 
@@ -378,9 +397,9 @@ describe('board loader, zoom=day (schedule-daily-view ADR-0001)', () => {
     expect(screen.queryByRole('table')).toBeNull();
     expect(
       screen.getByRole('link', { name: 'Open the day view from today' }).getAttribute('href'),
-    ).toBe(`/schedule?zoom=day&team=${TEAM_DELIVERY.id}`);
+    ).toBe(`/schedule?team=${TEAM_DELIVERY.id}`);
     expect(screen.getByRole('link', { name: 'Back to weeks' }).getAttribute('href')).toBe(
-      `/schedule?team=${TEAM_DELIVERY.id}`,
+      `/schedule?zoom=week&team=${TEAM_DELIVERY.id}`,
     );
   });
 
@@ -563,6 +582,13 @@ describe('day view, starting a change (AC-09, AC-10, AC-11)', () => {
 
 // ---------- by project lists members (own-schedule-editing T12, AC-15) ----------
 
+/** A project or team group's header text without its hours total (checked on its own). */
+const groupName = (h: Element) => {
+  const copy = h.cloneNode(true) as Element;
+  for (const total of copy.querySelectorAll('[data-project-total]')) total.remove();
+  return copy.textContent;
+};
+
 describe('by project with nothing allocated (own-schedule-editing T12, AC-15)', () => {
   const OLENA = '01933b8e-0000-7000-8000-000000000301';
   const TARAS = '01933b8e-0000-7000-8000-000000000302';
@@ -599,7 +625,7 @@ describe('by project with nothing allocated (own-schedule-editing T12, AC-15)', 
     screen
       .getAllByRole('rowheader')
       .filter((h) => h.getAttribute('scope') === 'rowgroup')
-      .map((h) => h.textContent);
+      .map(groupName);
   const rowLabels = () =>
     screen
       .getAllByRole('rowheader')
@@ -607,7 +633,7 @@ describe('by project with nothing allocated (own-schedule-editing T12, AC-15)', 
       .map((h) => h.getAttribute('aria-label'));
 
   it("reads each project's members from the project list", async () => {
-    const result = await load(quietApi([listed(ATLAS, [TARAS, OLENA])]), '?view=project');
+    const result = await load(quietApi([listed(ATLAS, [TARAS, OLENA])]), '?zoom=week&view=project');
     expect(body(result)).toMatchObject({
       projects: [{ id: ATLAS.id, closeDate: null, memberIds: [TARAS, OLENA] }],
     });
@@ -617,7 +643,7 @@ describe('by project with nothing allocated (own-schedule-editing T12, AC-15)', 
     setToday(W47);
     await renderRoute(
       quietApi([listed(ATLAS, [TARAS, OLENA, NOT_ON_BOARD]), listed(COBALT, [])]),
-      '?view=project',
+      '?zoom=week&view=project',
     );
     await screen.findByRole('table', { name: 'Schedule by project, one column per week' });
     // A member without a board row is not drawn; Cobalt has neither members nor work.
@@ -642,14 +668,17 @@ describe('by project with nothing allocated (own-schedule-editing T12, AC-15)', 
 
   it('shows «No allocations» instead of an empty table when no project has members', async () => {
     setToday(W47);
-    await renderRoute(quietApi([listed(ATLAS, [])]), '?view=project');
+    await renderRoute(quietApi([listed(ATLAS, [])]), '?zoom=week&view=project');
     expect(await screen.findByText('No allocations in these 2 weeks.')).toBeTruthy();
     expect(screen.queryByRole('table')).toBeNull();
   });
 
   it('shows «No projects match these filters» when the filters leave no group', async () => {
     setToday(W47);
-    await renderRoute(quietApi([listed(ATLAS, [OLENA])]), `?view=project&project=${COBALT.id}`);
+    await renderRoute(
+      quietApi([listed(ATLAS, [OLENA])]),
+      `?zoom=week&view=project&project=${COBALT.id}`,
+    );
     expect(await screen.findByText('No projects match these filters.')).toBeTruthy();
     expect(screen.queryByRole('table')).toBeNull();
   });
@@ -665,7 +694,7 @@ describe('by project with nothing allocated (own-schedule-editing T12, AC-15)', 
       if (path === '/projects') return page([listed(ATLAS, [OLENA, TARAS])]);
       return json({}, 404);
     });
-    await renderRoute(fake, `?view=project&team=${TEAM_DELIVERY.id}`);
+    await renderRoute(fake, `?zoom=week&view=project&team=${TEAM_DELIVERY.id}`);
     await screen.findByRole('table');
     expect(rowLabels()).toEqual(['Atlas CRM · Olena Kovalenko']);
   });
@@ -674,7 +703,7 @@ describe('by project with nothing allocated (own-schedule-editing T12, AC-15)', 
     setToday(W47);
     await renderRoute(
       quietApi([listed(ATLAS, [OLENA]), listed(COBALT, [TARAS])]),
-      `?view=project&project=${ATLAS.id}`,
+      `?zoom=week&view=project&project=${ATLAS.id}`,
     );
     await screen.findByRole('table');
     expect(groupHeaders()).toEqual(['Atlas CRMClient1 person']);
@@ -682,7 +711,7 @@ describe('by project with nothing allocated (own-schedule-editing T12, AC-15)', 
 
   it('leaves By people as it was', async () => {
     setToday(W47);
-    await renderRoute(quietApi([listed(ATLAS, [OLENA])]), '');
+    await renderRoute(quietApi([listed(ATLAS, [OLENA])]), '?zoom=week');
     await screen.findByRole('table');
     expect(screen.queryByText('Atlas CRM')).toBeNull();
     expect(screen.getByText('No allocations in these 2 weeks.')).toBeTruthy();

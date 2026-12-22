@@ -14,7 +14,14 @@ import type { Refs, WithRefs } from '../application/refs';
 import type { Timeline, TimelineRow } from '../application/timeline';
 import type { DayWindowOutOfRange } from '../domain/errors';
 import type { TimeSpan } from '../domain/working-hours';
-import { cellDto, employeeOfRow, minutes, ownEditingDto, personRowsDto } from './presenter';
+import {
+  cellDto,
+  employeeOfRow,
+  minutes,
+  ownEditingDto,
+  personRowsDto,
+  workProjectRef,
+} from './presenter';
 
 // The day view (schedule-daily-view S1) and the timeline (S3): domain → contract DTO. Every result
 // arrives already redacted by its query (AC-05, AC-29, QG-2); this only renames and converts.
@@ -74,6 +81,7 @@ const timelineRowDto = (refs: Refs) => (row: TimelineRow) => ({
   day: dayCellDto(row.day),
   workingHours: row.workingHours === null ? null : spanDto(row.workingHours),
   freeTime: row.freeTime.map(spanDto),
+  dayWork: row.dayWork.map((w) => ({ ...spanDto(w), project: workProjectRef(w.project) })),
   ...personRowsDto(refs, row),
 });
 

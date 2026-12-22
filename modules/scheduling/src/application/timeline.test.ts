@@ -188,11 +188,39 @@ describe('getTimeline — one day at its times (AC-21)', () => {
 
     const byTeam = right(await run(getTimeline({ date: NEXT_TUESDAY, teamId: team.id })));
     expect(byTeam.rows.map((r) => r.fullName)).toEqual(['In team']);
+    // A project filter keeps everyone and narrows their project rows (planner-tracker D-15).
     const byProject = right(await run(getTimeline({ date: NEXT_TUESDAY, projectId: client.id })));
-    expect(byProject.rows.map((r) => r.fullName)).toEqual(['Out of team']);
-    // On another day the project books nobody.
-    const dayAfter = right(await run(getTimeline({ date: NEXT_WEDNESDAY, projectId: client.id })));
-    expect(dayAfter.rows).toEqual([]);
+    expect(byProject.rows.map((r) => r.fullName)).toEqual(['In team', 'Out of team']);
+    const projectsOf = (rows: typeof byProject.rows, name: string) =>
+      rows.find((r) => r.fullName === name)?.projects.map((p) => p.project.id);
+    expect(projectsOf(byProject.rows, 'Out of team')).toEqual([client.id]);
+    expect(projectsOf(byProject.rows, 'In team')).toEqual([]);
+  });
+
+  it("keeps the whole day's work for the day rail under a project filter (planner-tracker D-15)", async () => {
+    const author = fakes.user([EDIT_ALLOCATIONS]);
+    const person = fakes.seedResource({ fullName: 'Busy' });
+    const client = fakes.seedProject();
+    const other = fakes.seedProject();
+    fakes.seedAllocation(
+      person.employeeId,
+      client.id,
+      [at(NEXT_TUESDAY, NEXT_TUESDAY, 540, 600)],
+      idOf(author),
+    );
+    fakes.seedAllocation(
+      person.employeeId,
+      other.id,
+      [at(NEXT_TUESDAY, NEXT_TUESDAY, 600, 1080)],
+      idOf(author),
+    );
+
+    const [row] = right(await run(getTimeline({ date: NEXT_TUESDAY, projectId: client.id }))).rows;
+    expect(row?.projects.map((p) => p.project.id)).toEqual([client.id]);
+    expect(row?.dayWork.map((w) => [w.startMinute, w.endMinute, w.project.id])).toEqual([
+      [540, 600, client.id],
+      [600, 1080, other.id],
+    ]);
   });
 });
 

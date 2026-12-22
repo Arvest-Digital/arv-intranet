@@ -48,6 +48,7 @@ const work = async (startsOn: string, estimateMinutes: number, startsAtMinute = 
         startsAtMinute,
         estimateMinutes,
         title: null,
+        byClock: false,
       }),
     ),
   ).stored.allocation as WorkAllocation;
@@ -63,7 +64,7 @@ const preview = ({ allocationId, employeeId = ann, ...terms }: PreviewInput = {}
   const base = { startsOn: MON, startsAtMinute: 10 * H, estimateMinutes: 20 * H, ...terms };
   return previewLayout(
     (allocationId === undefined
-      ? { ...base, employeeId, projectId: atlas }
+      ? { ...base, employeeId, projectId: atlas, byClock: false }
       : { ...base, allocationId }) as LayoutPreviewInput,
   );
 };
@@ -79,6 +80,30 @@ describe('previewLayout (AC-01, open question 13)', () => {
   it('needs edit-allocations', async () => {
     const error = left(await run(preview(), fakes.user([VIEW_WHOLE_BOARD])));
     expect(error).toBeInstanceOf(PermissionDenied);
+  });
+
+  it('starts ordinary work asked for outside working time where the layout starts it (D-14)', async () => {
+    // Mon 20:00 + 3 h, ordinary: laid out from Tue 09:00; the form asks on save from this.
+    const answer = right(await run(preview({ startsAtMinute: 20 * H, estimateMinutes: 3 * H })));
+    expect(answer).toMatchObject({
+      start: { date: MON, minute: 20 * H },
+      laidOutFrom: { date: TUE, minute: 9 * H },
+      end: { date: TUE, minute: 12 * H },
+    });
+    // By the clock it starts as asked.
+    const clock = right(
+      await run(
+        previewLayout({
+          employeeId: ann,
+          projectId: atlas,
+          startsOn: MON,
+          startsAtMinute: 20 * H,
+          estimateMinutes: 3 * H,
+          byClock: true,
+        } as LayoutPreviewInput),
+      ),
+    );
+    expect(clock.laidOutFrom).toEqual({ date: MON, minute: 20 * H });
   });
 
   it('shows the end Monday 10:00 + 20 h computes, and saving lands exactly there (AC-01)', async () => {
@@ -162,6 +187,7 @@ describe('previewLayout for an owner (own-schedule-editing AC-04, AC-07)', () =>
           startsAtMinute: 9 * H,
           estimateMinutes: 8 * H,
           title: null,
+          byClock: false,
         }),
       ),
     ).stored.allocation as WorkAllocation;

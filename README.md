@@ -57,7 +57,10 @@ arv-intranet/
 │       ├── src/          #   entry point, composition root, middleware
 │       └── test/         #   integration tests per module (workerd + Postgres)
 ├── modules/
-│   ├── identity/         # Users; resolves the actor of each request
+│   ├── identity/         # Sign-in, sessions, access list, access roles; resolves the actor
+│   ├── org/              # Employee records, teams, public holidays
+│   ├── projects/         # Projects, close dates, project members
+│   ├── scheduling/       # Allocations, queue and layout, board reads, logged time
 │   └── _template/        # Copied by `pnpm new:module <name>`
 ├── packages/
 │   ├── contracts/        # Effect schemas + errors shared by api and web
@@ -68,7 +71,7 @@ arv-intranet/
 │   └── tsconfig/         # Shared TypeScript config
 ├── e2e/                  # Playwright browser tests
 ├── scripts/              # new-module, check-module-graph
-├── docs/adr/             # Architecture decision records
+├── docs/                 # ADRs, feature docs, runbooks (index: docs/README.md)
 ├── ARCHITECTURE.md       # How the code is structured, and why
 ├── docker-compose.yml    # Local Postgres 18 (arv + arv_test)
 └── .github/              # CI, CODEOWNERS
@@ -151,17 +154,19 @@ A Hono app on a private Worker. It holds **no business logic**: it authenticates
 | `src/composition.ts` | The only place that knows every module: stacks module Layers in dependency order; `makeAppLayer(env, actor, database)` |
 | `src/middleware/authenticate.ts` | Resolves the actor through `IdentityApi.resolveActor` |
 | `src/middleware/provide-app-layer.ts` | Puts the app Layer on the Hono context, where `runEffect` reads it |
-| `src/env.ts` | Bindings (`HYPERDRIVE`), declared by hand because web type-imports this app and has its own global `Env`. Keep in sync with `wrangler.jsonc`. |
+| `src/env.ts` | Bindings and vars (`HYPERDRIVE`, Google sign-in, company domain, first admin, time zone, …), declared by hand because web type-imports this app and has its own global `Env`. Keep in sync with `wrangler.jsonc`. |
 
-**Authentication** is not decided yet (see `docs/adr/0001-modular-monolith.md`). Every request currently gets an anonymous actor.
+**Authentication**: Google sign-in with server-side sessions; every request outside the public routes needs a session and answers 401 without one. See "Authentication and permissions" in [ARCHITECTURE.md](ARCHITECTURE.md) and the [identity runbook](docs/runbooks/identity.md).
 
-**Error responses** all have the same shape, `{ error: { _tag, message } }` (`ApiErrorBody`):
+**Error responses** all have the same shape, `{ error: { _tag, code, message, details? } }` (`ApiErrorBody`):
 
 | Error | Status |
 |---|---|
-| `ValidationError` (from `validate`) | 400 |
+| `ValidationError` (from `validate`, or a broken domain rule) | 400 |
+| `Unauthenticated` | 401 |
+| `Forbidden` (missing permission, or a module rule) | 403 |
 | `NotFound` | 404 |
-| `Conflict` | 409 |
+| `Conflict`, `ConfirmationRequired` (re-send with confirmation) | 409 |
 | Defects (database failures, bugs), uncaught exceptions | 500, details logged and never sent to the client |
 
 Modules map their own domain errors (e.g. `EmailTaken`) to these contract errors in their `http/presenter.ts`.
@@ -184,7 +189,7 @@ A module exports only `.` (facade), `./http` (router + route type) and `./layer`
 
 The single source of truth for data that crosses the api ↔ web boundary. It ships as TypeScript source with no build step.
 
-- **Subpaths:** `@arv/contracts/shared` (`NotFound`, `Conflict`, `ApiErrorBody`) and one per module, e.g. `@arv/contracts/identity` (`User`, `CreateUserInput`, `UserIdParam`).
+- **Subpaths:** `@arv/contracts/shared` (`NotFound`, `Conflict`, `ConfirmationRequired`, `Unauthenticated`, `ApiErrorBody`, …) and one per module (`identity`, `org`, `projects`, `scheduling`), e.g. `@arv/contracts/identity` (`UserWithAccessRoles`, `UserCreate`, `UserIdPath`).
 - **Schemas** (`Schema.Struct`) describe both the runtime validation and the TypeScript type. `typeof User.Type` is the decoded value (e.g. `createdAt: Date`); `typeof User.Encoded` is the JSON on the wire (`createdAt: string`).
 - **The API** uses them to validate requests and encode responses. **The web app** uses them to decode responses.
 
@@ -257,7 +262,7 @@ There are four kinds of tests. Faster tests should catch most bugs; slower tests
 | Module unit | `modules/*/src/**/*.test.ts` | Node | No (in-memory ports) | ms | `pnpm test` |
 | Web | `apps/web/app/**/*.test.tsx` | jsdom | No (fake API) | ms | `pnpm test` |
 | API integration | `apps/api/test/integration/<module>/*.test.ts` | workerd | `arv_test` | seconds | `pnpm test:integration` |
-| E2E | `e2e/tests/*.spec.ts` | Chromium | `arv_test` | ~10 s | `pnpm test:e2e` |
+| E2E | `e2e/tests/{identity,scheduling}/*.spec.ts` | Chromium | `arv_test` | ~10 s | `pnpm test:e2e` |
 
 ### Which test should I write?
 
@@ -302,7 +307,7 @@ pnpm --filter @arv/contracts exec vitest
 **Pattern** (see `modules/identity/src/application/users.test.ts`):
 
 ```ts
-const result = await run(createUser({ email: ann.email, name: 'Ann 2' }));
+const result = await run(addUser({ email: 'Anna@Arvest.Digital', name: name('Anna 2'), accessRoleIds: [] }), fakes.layer, adminActor(ann.id));
 expect(Either.isLeft(result) && result.left._tag).toBe('EmailTaken');
 ```
 
@@ -359,8 +364,8 @@ pnpm --filter @arv/web exec vitest
 **Pattern:**
 
 ```ts
-await withDb((db) => seedUsers(db, [makeUser(), makeUser({ email: 'ann@arvest.digital' })]));
-const res = await postJson('/users', { email: 'ann@arvest.digital', name: 'Ann' });
+const { admin, member } = await setup(); // seeds an admin and a member, each with a session
+const res = await add(admin.token, { email: member.email.toUpperCase(), name: 'Twin', accessRoleIds: [] });
 expect(res.status).toBe(409);
 ```
 
@@ -449,7 +454,7 @@ Run `pnpm format` before committing; CI runs `pnpm lint`. Non-null assertions (`
    DATABASE_URL=<neon direct url> pnpm db:status
    ```
 
-4. Run `pnpm deploy`. Turbo deploys the api before web, because web's service binding needs `arv-api` to exist.
+4. Set the secrets and vars listed in the [identity runbook](docs/runbooks/identity.md) (Google client, first admin), then run `pnpm deploy`. Turbo deploys the api before web, because web's service binding needs `arv-api` to exist.
 
 For a breaking contract change, deploy an API that accepts both the old and new shapes first, then deploy web.
 

@@ -1,4 +1,5 @@
 import {
+  AllocationTermsRemovalQuery,
   BoardCell as BoardCellDto,
   PastChangeNeedsConfirmation as PastChangeDto,
 } from '@arv/contracts/scheduling';
@@ -12,7 +13,13 @@ import { AllocationId } from '../domain/allocation';
 import { type AllocationWrite, HistoryEntry, WorkAllocation } from '../domain/effort-allocation';
 import { AllocationTermsRulesBroken } from '../domain/errors';
 import { hoursToTicks } from '../domain/ticks';
-import { cellDto, pastChangeNeedsConfirmation, toSchedulingContractError } from './presenter';
+import {
+  cellDto,
+  pastChangeNeedsConfirmation,
+  presentSplitParts,
+  removalScopeFrom,
+  toSchedulingContractError,
+} from './presenter';
 
 const h = hoursToTicks;
 const MON = '2026-11-30';
@@ -120,6 +127,39 @@ describe('pastChangeNeedsConfirmation (schedule-effort-allocations D-09, AC-06)'
       ],
     });
   });
+
+  it('lists a join (D-20, AC-23): the kept part `joined`, the part it took `removed`', () => {
+    const later = work('01933b8e-0000-7000-8000-000000000602', 1, '2026-11-25', [
+      { date: '2026-11-25', startsAtMinute: 540, endsAtMinute: 1020 },
+    ]);
+    const joined: AllocationWrite = {
+      ...write,
+      history: new HistoryEntry({ changeKind: 'joined', before: null, after: null, splitOf: null }),
+    };
+    const removed: AllocationWrite = {
+      allocationId: later.id,
+      before: later,
+      after: null,
+      history: new HistoryEntry({
+        changeKind: 'removed',
+        before: null,
+        after: null,
+        splitOf: null,
+        joinedInto: before.id,
+      }),
+      touchesPast: true,
+      overflow: { pastEmploymentEnd: false, pastProjectClose: false },
+    };
+    const error = pastChangeNeedsConfirmation({
+      value: new PastChangeNeedsConfirmation({ affected: [joined, removed] }),
+      refs,
+    });
+    const details = Schema.decodeUnknownSync(PastChangeDto)(error.details);
+    expect(details.affected.map((m) => [m.allocationId, m.kind, m.after])).toEqual([
+      [before.id, 'joined', expect.anything()],
+      [later.id, 'removed', null],
+    ]);
+  });
 });
 
 describe('AllocationTermsRulesBroken (schedule-effort-allocations ADR-0001)', () => {
@@ -165,6 +205,83 @@ describe('AllocationTermsRulesBroken (schedule-effort-allocations ADR-0001)', ()
     ).toMatchObject({
       code: 'scheduling.outside_employment_period',
       details: { rules: ['outside_employment_period'], lastBookableDate: '2026-12-31' },
+    });
+  });
+});
+
+describe('presentSplitParts (schedule-effort-allocations D-21, AC-24)', () => {
+  const part = (id: string, version: number, pieces: WorkAllocation['pieces']) =>
+    new WorkAllocation({
+      id: AllocationId.make(id),
+      employeeId: EmployeeId.make('01933b8e-0000-7000-8000-000000000701'),
+      projectId: ProjectId.make('01933b8e-0000-7000-8000-000000000501'),
+      version,
+      startsOn: pieces[0]?.date ?? '2026-12-07',
+      startsAtMinute: pieces[0]?.startsAtMinute ?? 540,
+      estimateMinutes: 480,
+      title: 'Spec',
+      pieces,
+    });
+
+  it('lists each part by id, version, start, computed end and estimate, in the given order', () => {
+    const a1 = part('01933b8e-0000-7000-8000-000000000610', 2, [
+      { date: '2026-12-07', startsAtMinute: 540, endsAtMinute: 1020 },
+    ]);
+    const a2 = part('01933b8e-0000-7000-8000-000000000611', 1, [
+      { date: '2026-12-08', startsAtMinute: 780, endsAtMinute: 1080 },
+      { date: '2026-12-09', startsAtMinute: 540, endsAtMinute: 720 },
+    ]);
+    expect(presentSplitParts({ allocationId: a2.id, parts: [a1, a2] })).toEqual({
+      allocationId: a2.id,
+      parts: [
+        {
+          allocationId: a1.id,
+          version: 2,
+          startsAt: { date: '2026-12-07', minute: 540 },
+          endsAt: { date: '2026-12-07', minute: 1020 },
+          estimateMinutes: 480,
+        },
+        {
+          allocationId: a2.id,
+          version: 1,
+          startsAt: { date: '2026-12-08', minute: 780 },
+          endsAt: { date: '2026-12-09', minute: 720 },
+          estimateMinutes: 480,
+        },
+      ],
+    });
+  });
+
+  it('answers no parts for leave', () => {
+    const id = AllocationId.make('01933b8e-0000-7000-8000-000000000612');
+    expect(presentSplitParts({ allocationId: id, parts: [] })).toEqual({
+      allocationId: id,
+      parts: [],
+    });
+  });
+});
+
+describe('removalScopeFrom (schedule-effort-allocations D-21, ruling 2026-12-09)', () => {
+  const decode = Schema.decodeUnknownSync(AllocationTermsRemovalQuery);
+  const p1 = '01933b8e-0000-7000-8000-000000000601';
+  const p2 = '01933b8e-0000-7000-8000-000000000602';
+
+  it('scope=split carries the listed parts with their versions, in the order sent', () => {
+    expect(
+      removalScopeFrom(decode({ version: '2', scope: 'split', parts: `${p2}:4,${p1}:2` })),
+    ).toEqual({
+      kind: 'split',
+      parts: [
+        { id: AllocationId.make(p2), version: 4 },
+        { id: AllocationId.make(p1), version: 2 },
+      ],
+    });
+  });
+
+  it('no scope, or scope=allocation, removes the one allocation', () => {
+    expect(removalScopeFrom(decode({ version: '2' }))).toEqual({ kind: 'allocation' });
+    expect(removalScopeFrom(decode({ version: '2', scope: 'allocation' }))).toEqual({
+      kind: 'allocation',
     });
   });
 });

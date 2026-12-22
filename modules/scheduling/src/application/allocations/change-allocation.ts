@@ -14,6 +14,7 @@ import { changedBy, loadProject } from './context';
 import {
   type AllocationSaved,
   inUnitOfWork,
+  keptIdOf,
   loadQueue,
   requirePastConfirmation,
   reread,
@@ -35,6 +36,12 @@ export interface AllocationChangeInput {
   readonly estimateMinutes?: number;
   /** `null` clears the title. */
   readonly title?: string | null;
+  /** Work only: switches the layout mode (overtime D-01); left out keeps it. */
+  readonly byClock?: boolean;
+  /** Work only: detach the piece on this day to the new start (planner-tracker D-03). */
+  readonly detachDay?: IsoDate;
+  /** Work only: follow the allocation before it, or anchor at the current start (planner-tracker D-05). */
+  readonly follows?: boolean;
   /** The user saw what a change touching days before today moves, and confirms it (AC-06). */
   readonly confirmPast?: boolean;
 }
@@ -99,20 +106,26 @@ export const changeAllocation = (id: AllocationId, input: AllocationChangeInput)
                 ? {}
                 : { estimateMinutes: input.estimateMinutes }),
               ...(input.title === undefined ? {} : { title: input.title }),
+              ...(input.byClock === undefined ? {} : { byClock: input.byClock }),
+              ...(input.detachDay === undefined ? {} : { detachDay: input.detachDay }),
+              ...(input.follows === undefined ? {} : { follows: input.follows }),
             },
             queue.context(),
           );
           yield* requirePastConfirmation(update, input.confirmPast);
           yield* storeWrites(queue, update.writes, actor);
-          const shifted = update.writes.filter((w) => w.allocationId !== id);
-          const saved: AllocationSaved = { stored: yield* reread(id), shifted };
+          // Joined into the part before it (D-20): the answer is that part, this one went.
+          const kept = keptIdOf(update.writes, id);
+          const shifted = update.writes.filter((w) => w.allocationId !== kept);
+          const saved: AllocationSaved = { stored: yield* reread(kept), shifted };
           return saved;
         }
 
         if (
           input.startsAtMinute !== undefined ||
           input.estimateMinutes !== undefined ||
-          input.title !== undefined
+          input.title !== undefined ||
+          input.byClock === true
         ) {
           return yield* new AllocationRulesBroken({
             rules: ['interval_on_leave'],

@@ -43,6 +43,9 @@ import { withDb } from '../../helpers';
  *   a body is always someone else's leave type (AC-29).
  *
  * Each allocation also has a `created` history entry, as the use cases write one.
+ *
+ * The other resource is the one member of Atlas (own-schedule-editing AC-11), added by the planner;
+ * no viewer's own resource is a member of anything, so their own reads offer them no project.
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -110,6 +113,8 @@ export interface Fixture {
   readonly sick: { readonly id: string; readonly name: string };
   readonly parental: { readonly id: string; readonly name: string };
   readonly teamId: string;
+  /** The user who added the other resource to Atlas. */
+  readonly plannerId: string;
 }
 
 /** The public holiday every resource has off (inside `late`). */
@@ -289,6 +294,12 @@ export const seedFixture = (): Promise<Fixture> =>
     }
 
     const [other, ...own] = resources;
+    // Straight into the table, as `scheduling/own-writes.test.ts` does: @arv/db/testing has no
+    // seeder for members, and the members routes are covered in `projects/members.test.ts`.
+    await db.execute(
+      `INSERT INTO projects.project_members (project_id, employee_id, added_by)
+       VALUES ('${atlas!.id}', '${other!.id}', '${changedBy}')`,
+    );
     return {
       viewers: COMBOS.map((combo, i) => ({ ...combo, token: sessions[i]!.token, own: own[i]! })),
       other: other!,
@@ -296,5 +307,6 @@ export const seedFixture = (): Promise<Fixture> =>
       sick: { id: sick!.id, name: sick!.name },
       parental: { id: parental!.id, name: parental!.name },
       teamId: team!.id,
+      plannerId: changedBy,
     };
   });

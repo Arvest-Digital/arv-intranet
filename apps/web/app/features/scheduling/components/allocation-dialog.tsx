@@ -7,7 +7,7 @@ import {
   SquareCheckIcon,
   Trash2Icon,
 } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useFetcher } from 'react-router';
 import { projectColorStyle } from '~/shared/lib/project-color';
 import { cn } from '~/shared/lib/utils';
@@ -51,19 +51,27 @@ import {
   instantText,
   type LayoutPreviewResult,
   layoutPreviewHref,
+  listedPartsParam,
   longDate,
   type MoveValues,
   parseClock,
   type SavedWork,
+  type SplitPartsResult,
+  type SplitPartValues,
   START_TIMES,
   spanText,
+  splitPartsHref,
   TITLE_MAX,
   timeText,
   weekdayDate,
   workTerms,
 } from '../allocation';
+import { durationText } from '../anchor';
 import { allocationName, dayMonth, type FilterOption, isIsoDate, TYPE_LABEL } from '../board';
+import { hasFact, loggedNow } from '../now';
 import { Avatar } from './board-grid';
+import { useNow } from './now';
+import { FactBody, type FactOperation, TimeBody } from './time-dialog';
 
 /** Where the dialog's fetcher posts (ADR-0002: edits are route actions). */
 export const ALLOCATION_ACTION = PATHS.allocations;
@@ -87,9 +95,33 @@ export type AllocationDialogState =
       readonly projectId?: string | null;
       /** Opened from days selected on the day view (schedule-daily-view AC-09). */
       readonly fromSelection?: boolean;
+      /**
+       * Booked by the clock: «Switch to…» at a now outside the person's working window
+       * (planner-tracker D-10). Left out, new work is ordinary; the form offers no mode.
+       */
+      readonly byClock?: boolean;
     }
   | { readonly mode: 'edit'; readonly target: AllocationTarget }
-  | { readonly mode: 'remove'; readonly target: AllocationTarget };
+  | { readonly mode: 'remove'; readonly target: AllocationTarget }
+  /**
+   * A quick action on the booking under «now» (planner-tracker D-08): «Done now» or «+30m / +1h»
+   * as a new estimate, sent as the dialog opens. `action` names it in the messages.
+   */
+  | {
+      readonly mode: 'estimate';
+      readonly target: AllocationTarget;
+      readonly estimateMinutes: number;
+      readonly action: string;
+    }
+  /** A quick fact action (planner-tracker D-09): start / stop a timer, «+30m / +1h» ending now. */
+  | {
+      readonly mode: 'fact';
+      readonly target: AllocationTarget;
+      readonly operation: FactOperation;
+      readonly action: string;
+    }
+  /** The allocation's logged time (planner-tracker D-09); editors add and remove spans. */
+  | { readonly mode: 'time'; readonly target: AllocationTarget; readonly canEdit: boolean };
 
 const PROJECT_GROUPS = ['client', 'internal', 'bench', 'training'] as const;
 
@@ -146,9 +178,25 @@ export function AllocationDialog({
   };
   return (
     <Dialog open={state !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-[560px]">
+      <DialogContent className="sm:max-w-[560px]">
         {state?.mode === 'remove' ? (
           <RemoveBody target={state.target} projects={projects} today={today} onDone={done} />
+        ) : state?.mode === 'fact' ? (
+          <FactBody
+            target={state.target}
+            operation={state.operation}
+            action={state.action}
+            onDone={done}
+          />
+        ) : state?.mode === 'time' ? (
+          <TimeBody target={state.target} canEdit={state.canEdit} today={today} />
+        ) : state?.mode === 'estimate' ? (
+          <QuickEstimateBody
+            target={state.target}
+            estimateMinutes={state.estimateMinutes}
+            action={state.action}
+            onDone={done}
+          />
         ) : state ? (
           <FormBody
             state={state}
@@ -196,7 +244,7 @@ type FormValues = {
 };
 
 function initialValues(
-  state: Exclude<AllocationDialogState, { mode: 'remove' }>,
+  state: Extract<AllocationDialogState, { mode: 'create' | 'edit' }>,
   today: string,
   person: Resource | undefined,
 ): FormValues {
@@ -235,7 +283,7 @@ function FormBody({
   onHistory,
   onRemove,
 }: {
-  state: Exclude<AllocationDialogState, { mode: 'remove' }>;
+  state: Extract<AllocationDialogState, { mode: 'create' | 'edit' }>;
   resources: ReadonlyArray<Resource>;
   person?: Resource | undefined;
   projects: ReadonlyArray<FilterOption>;
@@ -247,15 +295,19 @@ function FormBody({
   const fetcher = useFetcher<AllocationActionResult>();
   const editing = state.mode === 'edit' ? state.target : null;
   const effort = editing ? effortOf(editing.allocation) : null;
+  const createByClock = state.mode === 'create' && state.byClock === true;
   const [values, setValues] = useState<FormValues>(() => initialValues(state, today, person));
   const [version, setVersion] = useState(editing?.allocation.version ?? 0);
-  const [view, setView] = useState<'form' | 'confirm' | 'conflict' | 'saved'>('form');
+  const [view, setView] = useState<'form' | 'place' | 'confirm' | 'conflict' | 'saved'>('form');
+  // A create outside working time, booked where asked by the clock or moved (owner, 2026-12-17).
+  const [placeByClock, setPlaceByClock] = useState<boolean | null>(null);
   const [checked, setChecked] = useState<FieldErrors | null>(null);
   const id = useId();
 
   const set = (patch: Partial<FormValues>) => {
     setValues((v) => ({ ...v, ...patch }));
     setChecked(null);
+    setPlaceByClock(null);
   };
 
   // Open work projects; one closing before the start date is not offered (own-schedule-editing
@@ -286,6 +338,7 @@ function FormBody({
             startsOn: typed.terms.startsOn,
             startsAtMinute: typed.terms.startsAtMinute,
             estimateMinutes: typed.terms.estimateMinutes,
+            ...(createByClock ? { byClock: true } : {}),
           }
         : null;
   const preview = useLayoutPreview(
@@ -293,6 +346,38 @@ function FormBody({
       ? layoutPreviewHref(ALLOCATION_ACTION, previewQuery)
       : null,
   );
+  // Outside working time (owner, 2026-12-17): an ordinary create the layout would start later
+  // than asked — a weekend, a holiday, an evening. Saving then asks: book it where asked, by the
+  // clock, or move it to the next working time. Asked only when the clock booking does start
+  // there (not on leave, which the clock skips too).
+  const asked = typed.ok ? typed.terms : null;
+  const startsAsAsked = (p: LayoutPreviewResult | null) =>
+    p?.ok === true &&
+    asked !== null &&
+    p.startsOn === asked.startsOn &&
+    p.startsAtMinute === asked.startsAtMinute;
+  const moved =
+    !editing && !createByClock && preview?.ok && !startsAsAsked(preview) ? preview : null;
+  const herePreview = useLayoutPreview(
+    moved && previewQuery
+      ? layoutPreviewHref(ALLOCATION_ACTION, { ...previewQuery, byClock: true })
+      : null,
+  );
+  const here = startsAsAsked(herePreview) && herePreview?.ok ? herePreview : null;
+  // The form has no mode (planner-tracker D-10): a change keeps the allocation's, a create books
+  // ordinary work unless «Switch to…» opened it at a now outside the working window, or the user
+  // chose to book it outside working time where asked.
+  const createsByClock = placeByClock ?? createByClock;
+  // A create saved before its previews answered waits for them, so the question outside working
+  // time is never skipped (owner, 2026-12-17).
+  const previewPending =
+    !editing &&
+    !createByClock &&
+    placeByClock === null &&
+    previewQuery !== null &&
+    (preview === null || (moved !== null && herePreview === null));
+  const [waiting, setWaiting] = useState(false);
+  const byClock = editing ? effort?.byClock === true : createsByClock;
 
   const result = fetcher.state === 'idle' ? fetcher.data : undefined;
   const failure = result && !result.ok ? result : null;
@@ -324,12 +409,15 @@ function FormBody({
     else setView('form');
   }, [result]);
 
-  const send = (confirm: boolean, atVersion = version) => {
+  const send = (confirm: boolean, atVersion = version, clock = createsByClock) => {
     const common = {
       startsOn: values.startsOn,
       startsAt: values.startsAt,
       estimate: values.estimate,
       title: values.title,
+      // A create is ordinary unless «Switch to…» or the choice outside working time books it by
+      // the clock (D-10); a change keeps it.
+      ...(!editing && clock ? { byClock: 'true' } : {}),
       projectName,
       ...(confirm ? { confirm: 'true' } : {}),
     };
@@ -364,8 +452,25 @@ function FormBody({
       return;
     }
     setChecked(null);
+    if (previewPending) {
+      setWaiting(true);
+      return;
+    }
+    // Outside working time: ask where it goes first (owner, 2026-12-17).
+    if (moved && here && placeByClock === null) {
+      setView('place');
+      return;
+    }
     send(false);
   };
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: save once the previews answer
+  useEffect(() => {
+    if (waiting && !previewPending) {
+      setWaiting(false);
+      submit();
+    }
+  }, [waiting, previewPending]);
 
   if (view === 'saved' && result?.ok && 'saved' in result && result.saved) {
     return (
@@ -376,6 +481,23 @@ function FormBody({
         projectName={projectName}
         saved={result.saved}
         onDone={() => onDone(doneMessage())}
+      />
+    );
+  }
+
+  if (view === 'place' && moved && here && asked) {
+    return (
+      <OutsideWorkingTimeView
+        personName={personName}
+        asked={asked}
+        here={here}
+        moved={moved}
+        submitting={submitting}
+        onBack={() => setView('form')}
+        onChoose={(clock) => {
+          setPlaceByClock(clock);
+          send(false, version, clock);
+        }}
       />
     );
   }
@@ -429,8 +551,9 @@ function FormBody({
     );
   }
 
-  const errors: FieldErrors =
+  const shownErrors: FieldErrors =
     checked ?? (failure?.kind === 'invalid' && view === 'form' ? failure.fieldErrors : {});
+  const errors: FieldErrors = shownErrors;
   const alertError =
     view === 'form' && failure
       ? failure.kind === 'error'
@@ -644,7 +767,11 @@ function FormBody({
         htmlFor={fid('estimate')}
         messageId={`${fid('estimate')}-message`}
         errors={errors.estimate}
-        hint="0.25h steps · laid out over the person’s working hours"
+        hint={
+          byClock
+            ? '0.25h steps · laid out by the clock from the start; past 24:00 it goes on from 00:00 of the next day'
+            : '0.25h steps · laid out over the person’s working hours'
+        }
       >
         <Input
           id={fid('estimate')}
@@ -675,6 +802,16 @@ function FormBody({
       </FieldShell>
 
       <EndPreview preview={preview} current={effort} />
+      {moved && here ? (
+        <p data-outside-preview="" className="text-[13px] text-muted-foreground">
+          Outside {personName}’s working time: on save, book it at{' '}
+          <span className="num">
+            {instantText(asked?.startsOn ?? '', asked?.startsAtMinute ?? 0)}
+          </span>{' '}
+          or move it to{' '}
+          <span className="num">{instantText(moved.startsOn, moved.startsAtMinute)}</span>.
+        </p>
+      ) : null}
 
       {editing ? (
         <p className="text-xs text-muted-foreground">
@@ -711,22 +848,29 @@ function FormBody({
           </div>
         ) : null}
         <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
-        <Button type="submit" disabled={submitting || closed !== null}>
-          {submitting ? 'Saving…' : editing ? 'Save changes' : 'Create allocation'}
+        <Button type="submit" disabled={submitting || waiting || closed !== null}>
+          {submitting || waiting ? 'Saving…' : editing ? 'Save changes' : 'Create allocation'}
         </Button>
       </DialogFooter>
     </form>
   );
 }
 
-/** «Mon 16 Nov, 10:00 – Wed 18 Nov, 14:00 → Tue 17 Nov, 10:00 – Thu 19 Nov, 14:00». */
+/**
+ * «Mon 16 Nov, 10:00 – Wed 18 Nov, 14:00 → Tue 17 Nov, 10:00 – Thu 19 Nov, 14:00», old above new so
+ * the column stays one span wide.
+ */
 function MoveSpan({ move }: { move: MoveValues }) {
   return (
     <>
-      {move.before ? <span className="num">{spanText(move.before)}</span> : 'New'}
-      <span aria-hidden="true"> → </span>
-      <span className="sr-only"> to </span>
-      {move.after ? <span className="num">{spanText(move.after)}</span> : 'Removed'}
+      <span className="block text-muted-foreground">
+        {move.before ? <span className="num">{spanText(move.before)}</span> : 'New'}
+      </span>
+      <span className="block">
+        <span aria-hidden="true"> → </span>
+        <span className="sr-only"> to </span>
+        {move.after ? <span className="num">{spanText(move.after)}</span> : 'Removed'}
+      </span>
     </>
   );
 }
@@ -737,22 +881,17 @@ const moveKey = (move: MoveValues) =>
     '-',
   );
 
-/** The allocations a save moves: person, project (and title), old → new span (D-09, D-16). */
-function MovesTable({
-  label,
-  personName,
-  moves,
-}: {
-  label: string;
-  personName: string;
-  moves: ReadonlyArray<MoveValues>;
-}) {
+/**
+ * The allocations a save moves: project (and title), old → new span (D-09, D-16). Every row is the
+ * same person, so the person is named once, in the view's description, not in a column. `min-w-0`
+ * keeps the table inside the dialog's grid: long titles wrap instead of widening the dialog.
+ */
+function MovesTable({ label, moves }: { label: string; moves: ReadonlyArray<MoveValues> }) {
   return (
-    <div className="overflow-auto rounded-lg border border-border">
+    <div className="min-w-0 overflow-hidden rounded-lg border border-border">
       <Table aria-label={label}>
         <TableHeader>
           <TableRow className="hover:bg-transparent">
-            <TableHead>Person</TableHead>
             <TableHead>Project</TableHead>
             <TableHead>Old → new</TableHead>
           </TableRow>
@@ -760,11 +899,12 @@ function MovesTable({
         <TableBody>
           {moves.map((move) => (
             <TableRow key={moveKey(move)}>
-              <TableCell>{personName}</TableCell>
-              <TableCell>
-                <span className="flex items-center gap-2">
-                  <ProjectSwatch projectId={move.projectId} />
-                  <span className="min-w-0">
+              <TableCell className="whitespace-normal">
+                <span className="flex items-start gap-2">
+                  <span className="flex h-5 items-center">
+                    <ProjectSwatch projectId={move.projectId} />
+                  </span>
+                  <span className="min-w-0 break-words">
                     {move.projectName}
                     {move.title ? (
                       <span className="text-muted-foreground"> · {move.title}</span>
@@ -819,11 +959,11 @@ export function PastChangeView({
       <DialogHeader>
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription id={descId}>
-          This change touches days before today and moves {count(affected.length, 'allocation')}.
-          Nothing is saved until you confirm.
+          This change touches days before today and moves {count(affected.length, 'allocation')} of{' '}
+          {personName}. Nothing is saved until you confirm.
         </DialogDescription>
       </DialogHeader>
-      <MovesTable label="Allocations that move" personName={personName} moves={affected} />
+      <MovesTable label="Allocations that move" moves={affected} />
       <DialogFooter>
         <Button variant="outline" onClick={onBack}>
           {backLabel}
@@ -842,6 +982,74 @@ export function PastChangeView({
  * 14:00», and every other allocation the person's queue moved. The board behind has already
  * reloaded.
  */
+/**
+ * A create outside working time (owner, 2026-12-17): where asked, by the clock (weekend, holiday
+ * or evening work), or moved to the next working time as ordinary work. Each says where it ends.
+ */
+function OutsideWorkingTimeView({
+  personName,
+  asked,
+  here,
+  moved,
+  submitting,
+  onBack,
+  onChoose,
+}: {
+  personName: string;
+  asked: { readonly startsOn: string; readonly startsAtMinute: number };
+  here: Extract<LayoutPreviewResult, { ok: true }>;
+  moved: Extract<LayoutPreviewResult, { ok: true }>;
+  submitting: boolean;
+  onBack: () => void;
+  onChoose: (byClock: boolean) => void;
+}) {
+  const at = (date: string, minute: number) => `${weekdayDate(date)}, ${clockText(minute)}`;
+  return (
+    <div role="alertdialog" aria-label="Outside working time" className="flex flex-col gap-4">
+      <DialogHeader>
+        <DialogTitle>Outside working time</DialogTitle>
+        <DialogDescription>
+          {at(asked.startsOn, asked.startsAtMinute)} is outside {personName}’s working time.
+        </DialogDescription>
+      </DialogHeader>
+      <div className="flex flex-col gap-2">
+        <Button
+          variant="outline"
+          className="h-auto justify-start py-2 text-left"
+          disabled={submitting}
+          onClick={() => onChoose(true)}
+        >
+          <span className="flex flex-col items-start gap-0.5">
+            <span>Book at {at(asked.startsOn, asked.startsAtMinute)}</span>
+            <span className="text-xs font-normal text-muted-foreground">
+              By the clock, ends <span className="num">{at(here.endsOn, here.endsAtMinute)}</span>
+            </span>
+          </span>
+        </Button>
+        <Button
+          variant="outline"
+          className="h-auto justify-start py-2 text-left"
+          disabled={submitting}
+          onClick={() => onChoose(false)}
+        >
+          <span className="flex flex-col items-start gap-0.5">
+            <span>Move to {at(moved.startsOn, moved.startsAtMinute)}</span>
+            <span className="text-xs font-normal text-muted-foreground">
+              In working hours, ends{' '}
+              <span className="num">{at(moved.endsOn, moved.endsAtMinute)}</span>
+            </span>
+          </span>
+        </Button>
+      </div>
+      <DialogFooter>
+        <Button variant="ghost" disabled={submitting} onClick={onBack}>
+          Back
+        </Button>
+      </DialogFooter>
+    </div>
+  );
+}
+
 function SavedView({
   title,
   personName,
@@ -887,7 +1095,7 @@ function SavedView({
           <p className="text-[13px]">
             {count(saved.shifted.length, 'other allocation')} moved to make room:
           </p>
-          <MovesTable label="Moved allocations" personName={personName} moves={saved.shifted} />
+          <MovesTable label="Moved allocations" moves={saved.shifted} />
         </div>
       ) : (
         <p className="text-[13px] text-muted-foreground">No other allocation moved.</p>
@@ -1034,7 +1242,7 @@ function ConflictView({
           {who} changed this allocation at {time} while you were editing.
         </p>
       </Alert>
-      <div className="overflow-auto rounded-lg border border-border">
+      <div className="overflow-hidden rounded-lg border border-border">
         <Table aria-label="Compare versions">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
@@ -1100,8 +1308,216 @@ function ConflictView({
 }
 
 /**
+ * A quick action on the booking under «now» (planner-tracker D-08): the new estimate is sent once
+ * as it opens, at the version the bar showed, as a right-edge drop is. A change before today lists
+ * what moves and is resent with `confirm` (AC-06); a version conflict offers to keep the
+ * allocation or send again at the current version (AC-17).
+ */
+function QuickEstimateBody({
+  target,
+  estimateMinutes,
+  action,
+  onDone,
+}: {
+  target: AllocationTarget;
+  estimateMinutes: number;
+  action: string;
+  onDone: (message: string) => void;
+}) {
+  const fetcher = useFetcher<AllocationActionResult>();
+  const [version, setVersion] = useState(target.allocation.version);
+  const name = allocationName(target.allocation);
+  const who = `${name} for ${target.employeeName}`;
+  const result = fetcher.state === 'idle' ? fetcher.data : undefined;
+  const failure = result && !result.ok ? result : null;
+  const submitting = fetcher.state !== 'idle';
+
+  const send = (atVersion: number, confirm = false) =>
+    fetcher.submit(
+      {
+        intent: 'gesture',
+        kind: 'end',
+        allocationId: target.allocation.id,
+        version: String(atVersion),
+        projectName: name,
+        estimateMinutes: String(estimateMinutes),
+        ...(confirm ? { confirm: 'true' } : {}),
+      },
+      { method: 'post', action: ALLOCATION_ACTION },
+    );
+
+  // Sent once as the dialog opens; the ref holds through a strict-mode remount of the effect.
+  const sent = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one send per opened dialog
+  useEffect(() => {
+    if (sent.current) return;
+    sent.current = true;
+    send(version);
+  }, []);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: run once per answer, not per render
+  useEffect(() => {
+    if (!result?.ok) return;
+    onDone(`${action}: ${who} now has an estimate of ${estimateText(estimateMinutes)}.`);
+  }, [result]);
+
+  const kept = () => onDone(`${who} kept as it was.`);
+
+  if (failure?.kind === 'confirm-past') {
+    return (
+      <PastChangeView
+        personName={target.employeeName}
+        affected={failure.affected}
+        confirmLabel={action}
+        backLabel="Keep it"
+        submitting={submitting}
+        onBack={kept}
+        onConfirm={() => send(version, true)}
+      />
+    );
+  }
+
+  if (failure?.kind === 'conflict') {
+    return (
+      <ConflictView
+        personName={target.employeeName}
+        conflict={failure}
+        yours={null}
+        title="The allocation changed meanwhile"
+        useCurrentLabel="Keep it"
+        reapplyLabel={`${action} anyway`}
+        submitting={submitting}
+        onUseCurrent={kept}
+        onReapply={() => {
+          setVersion(failure.version);
+          send(failure.version);
+        }}
+      />
+    );
+  }
+
+  const error =
+    failure?.kind === 'error'
+      ? failure.error
+      : failure?.kind === 'invalid'
+        ? (failure.error ?? Object.values(failure.fieldErrors).flat()[0] ?? 'Nothing was changed.')
+        : null;
+  return (
+    <div role={error ? 'alertdialog' : 'status'} className="flex flex-col gap-4">
+      <DialogHeader>
+        <DialogTitle>{action}</DialogTitle>
+        <DialogDescription>
+          {target.employeeName} · {name}
+        </DialogDescription>
+      </DialogHeader>
+      {error ? (
+        <Alert variant="destructive">
+          <CircleAlertIcon aria-hidden="true" />
+          <p>{error}</p>
+        </Alert>
+      ) : (
+        <p className="text-[13px] text-muted-foreground">Saving…</p>
+      )}
+      {error ? (
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" />}>Close</DialogClose>
+        </DialogFooter>
+      ) : null}
+    </div>
+  );
+}
+
+/** What the Remove dialog removes (schedule-effort-allocations D-21). */
+type RemoveScope = 'split' | 'allocation';
+
+/**
+ * The Remove dialog's parts read (D-21): `undefined` until it answers, `null` when there is
+ * nothing to read (leave). A failed read offers the one allocation. A new `round` reads again
+ * (after the parts changed meanwhile, ruling 2026-12-09).
+ */
+function useSplitParts(href: string | null, round = 0): SplitPartsResult | null | undefined {
+  const [answer, setAnswer] = useState<{ key: string; result: SplitPartsResult } | null>(null);
+  const key = `${round}:${href}`;
+  useEffect(() => {
+    if (href === null) return;
+    const abort = new AbortController();
+    fetch(href, { signal: abort.signal, headers: { Accept: 'application/json' } })
+      .then((res) => res.json() as Promise<SplitPartsResult>)
+      .then((result) => setAnswer({ key, result }))
+      .catch(() => {
+        if (!abort.signal.aborted) setAnswer({ key, result: { ok: false } });
+      });
+    return () => abort.abort();
+  }, [href, key]);
+  if (href === null) return null;
+  return answer?.key === key ? answer.result : undefined;
+}
+
+/**
+ * «All N parts (X h)» or «Only this part» (schedule-effort-allocations D-21, AC-24): offered for a
+ * part whose split still has other parts, each listed with its day and time.
+ */
+function SplitChoice({
+  allocationId,
+  parts,
+  scope,
+  onChange,
+}: {
+  allocationId: string;
+  parts: ReadonlyArray<SplitPartValues>;
+  scope: RemoveScope;
+  onChange: (scope: RemoveScope) => void;
+}) {
+  const name = useId();
+  const total = parts.reduce((sum, part) => sum + part.estimateMinutes, 0);
+  const option = (value: RemoveScope, label: string, children?: React.ReactNode) => (
+    <label
+      className={cn(
+        'flex cursor-pointer items-start gap-2.5 rounded-md border border-border p-3',
+        scope === value && 'border-ring bg-accent',
+      )}
+    >
+      <input
+        type="radio"
+        name={name}
+        value={value}
+        checked={scope === value}
+        onChange={() => onChange(value)}
+        className="mt-0.5 size-4 shrink-0 accent-primary"
+      />
+      <span className="flex min-w-0 flex-col gap-1.5">
+        <span className="font-medium">{label}</span>
+        {children}
+      </span>
+    </label>
+  );
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend className="sr-only">What to remove</legend>
+      {option(
+        'split',
+        `All ${parts.length} parts (${estimateText(total)})`,
+        <ul aria-label="Parts" className="flex flex-col gap-0.5 text-xs text-muted-foreground">
+          {parts.map((part) => (
+            <li key={part.allocationId} className="num">
+              {spanText(part.span)} · {estimateText(part.estimateMinutes)}
+              {part.allocationId === allocationId ? ' (this part)' : ''}
+            </li>
+          ))}
+        </ul>,
+      )}
+      {option('allocation', 'Only this part')}
+    </fieldset>
+  );
+}
+
+/**
  * Remove an allocation whole, past days included (schedule-effort-allocations AC-05, AC-06). One
  * that ran before today asks to confirm what moves (D-09). Either way it stays in the history.
+ * A part of a split whose other parts still exist offers «All N parts», chosen by default, or
+ * «Only this part» (D-21, AC-24); the parts are read when the dialog opens. «All N parts» sends
+ * the parts listed with their versions; when they changed meanwhile the api refuses, and the
+ * dialog reads and shows the current parts to confirm again (ruling 2026-12-09).
  */
 function RemoveBody({
   target,
@@ -1119,10 +1535,29 @@ function RemoveBody({
   const terms = allocationTerms(target.allocation, today);
   const closed = closedProject(target, projects);
   const name = allocationName(target.allocation);
+  // Its logged time goes with it (owner, 2026-12-17): say how much, a running timer too.
+  const now = useNow();
+  const effort = target.allocation.away ? null : effortOf(target.allocation);
+  const logged = effort && hasFact(effort) ? loggedNow(effort, now) : null;
 
   const result = fetcher.state === 'idle' ? fetcher.data : undefined;
   const failure = result && !result.ok ? result : null;
   const submitting = fetcher.state !== 'idle';
+
+  // The parts of its split (D-21): leave is never split. Read again after the api refused the
+  // listed parts as changed meanwhile (`round`).
+  const [round, setRound] = useState(0);
+  const partsAnswer = useSplitParts(
+    target.allocation.away ? null : splitPartsHref(ALLOCATION_ACTION, target.allocation.id),
+    round,
+  );
+  const loadingParts = partsAnswer === undefined;
+  const parts = partsAnswer?.ok && partsAnswer.parts.length > 1 ? partsAnswer.parts : null;
+  const [chosen, setChosen] = useState<RemoveScope>('split');
+  const scope: RemoveScope = parts ? chosen : 'allocation';
+  // What the last save sent: a conflict on «All N parts» means the parts changed meanwhile.
+  const [sentSplit, setSentSplit] = useState(false);
+  const partsChanged = failure?.kind === 'conflict' && sentSplit;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: run once per answer, not per render
   useEffect(() => {
@@ -1130,22 +1565,34 @@ function RemoveBody({
       onDone(
         result.outcome === 'ended' && result.endsOn
           ? `${name} for ${target.employeeName} ends on ${longDate(result.endsOn)}.`
-          : `${name} for ${target.employeeName} removed.`,
+          : scope === 'split' && parts
+            ? `All ${parts.length} parts of ${name} for ${target.employeeName} removed.`
+            : `${name} for ${target.employeeName} removed.`,
       );
+    }
+    // The parts changed meanwhile (ruling 2026-12-09): show the current ones, to confirm again.
+    if (result?.ok === false && result.kind === 'conflict' && sentSplit) {
+      setVersion(result.version);
+      setRound((n) => n + 1);
     }
   }, [result]);
 
-  const send = (atVersion: number, confirm = false) =>
+  // «All N parts» carries the parts listed, also when re-sent after the past confirmation.
+  const send = (atVersion: number, confirm = false) => {
+    const split = scope === 'split' && parts !== null;
+    setSentSplit(split);
     fetcher.submit(
       {
         intent: 'remove',
         allocationId: target.allocation.id,
         version: String(atVersion),
         projectName: name,
+        ...(split ? { scope: 'split', parts: listedPartsParam(parts) } : {}),
         ...(confirm ? { confirm: 'true' } : {}),
       },
       { method: 'post', action: ALLOCATION_ACTION },
     );
+  };
 
   // Removing time before today pulls the chain back in the past too (D-05, D-09, D-10, AC-06).
   if (failure?.kind === 'confirm-past') {
@@ -1162,7 +1609,7 @@ function RemoveBody({
     );
   }
 
-  if (failure?.kind === 'conflict') {
+  if (failure?.kind === 'conflict' && !partsChanged) {
     return (
       <ConflictView
         personName={target.employeeName}
@@ -1217,19 +1664,48 @@ function RemoveBody({
           <p>{error}</p>
         </Alert>
       ) : null}
+      {partsChanged ? (
+        <Alert>
+          <CircleAlertIcon aria-hidden="true" />
+          <p>{ALLOCATION_MESSAGE.partsChanged}</p>
+        </Alert>
+      ) : null}
+      {parts ? (
+        <SplitChoice
+          allocationId={target.allocation.id}
+          parts={parts}
+          scope={chosen}
+          onChange={setChosen}
+        />
+      ) : null}
       <div className="flex flex-col gap-1">
         <p id={`remove-${target.allocation.id}`}>
-          {terms.started
-            ? 'The allocation will be deleted, days before today included. You’ll confirm what moves.'
-            : 'The allocation will be deleted.'}
+          {scope === 'split' && parts
+            ? 'Every part will be deleted, days before today included. If any part or anything that moves lies before today, you’ll confirm what moves.'
+            : terms.started
+              ? 'The allocation will be deleted, days before today included. You’ll confirm what moves.'
+              : 'The allocation will be deleted.'}
         </p>
+        {logged === null ? null : logged > 0 ? (
+          <p>
+            Its logged time, <span className="num">{durationText(logged)}</span>
+            {effort?.timerStartedAt ? ' with the running timer' : ''}, will be deleted too.
+          </p>
+        ) : (
+          <p>Its running timer will be deleted too.</p>
+        )}
+        {scope === 'split' && parts ? (
+          <p className="text-xs text-muted-foreground">
+            Logged time on every part is deleted with it.
+          </p>
+        ) : null}
         <p className="text-xs text-muted-foreground">It stays in the allocation history.</p>
       </div>
       <DialogFooter>
         <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
         <Button
           variant="destructive"
-          disabled={submitting || closed !== null}
+          disabled={submitting || loadingParts || closed !== null}
           onClick={() => send(version)}
         >
           <Trash2Icon aria-hidden="true" />

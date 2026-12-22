@@ -17,6 +17,7 @@ import { clickToOpen, open } from '../identity/session';
 import {
   addDays,
   BOARD_TABLE,
+  bookOrdinary,
   DAY_TABLE,
   dayName,
   effortSeed,
@@ -29,6 +30,7 @@ import {
   resetWithSignedInUser,
   signIn,
   thisMonday,
+  toastWith,
   VIEW_WHOLE_BOARD,
   weekCell,
   weekName,
@@ -171,8 +173,8 @@ test('a viewer switches the board to the day view and back, keeping the filters 
 }) => {
   await signIn(page, baseURL, await seedDayView([VIEW_WHOLE_BOARD]));
 
-  // The weekly board, narrowed to one team.
-  await open(page, '/schedule');
+  // The weekly board, narrowed to one team (the board opens on days: T35, S-1).
+  await open(page, '/schedule?zoom=week');
   await expect(page.getByRole('table', { name: BOARD_TABLE })).toBeVisible();
   await page.getByRole('button', { name: /^Team / }).click();
   await page.getByRole('menuitemradio', { name: 'Test Team Core' }).click();
@@ -183,12 +185,20 @@ test('a viewer switches the board to the day view and back, keeping the filters 
   const team = new URL(page.url()).searchParams.get('team');
   await expect(page.getByRole('table', { name: BOARD_TABLE })).not.toContainText('Test Resource B');
 
-  // Days: two weeks from the first week the board showed (this week), one column per day.
+  // Days: one week from the first week the board showed (this week), one column per day; the
+  // default zoom and window stay out of the URL (AC-02 as amended, T35 S-1).
   await zoomTo(page, 'Days');
   const days = page.getByRole('table', { name: DAY_TABLE });
   await expect(days).toBeVisible();
-  await expect(page).toHaveURL(/[?&]zoom=day/);
+  await expect(page).not.toHaveURL(/[?&]zoom=/);
   expect(new URL(page.url()).searchParams.get('team')).toBe(team);
+  await expect(days.getByRole('columnheader')).toHaveCount(1 + 7);
+  // Two weeks, to see next week's holiday and leave too.
+  await page
+    .getByRole('navigation', { name: 'Number of weeks' })
+    .getByRole('link', { name: '2 weeks' })
+    .click();
+  await expect(page).toHaveURL(/[?&]weeks=2/);
   // The zoom also offers «Day», the one-day timeline (stage 3, AC-21), keeping the filter.
   await expect(
     page
@@ -251,7 +261,7 @@ test('a viewer switches the board to the day view and back, keeping the filters 
   await zoomTo(page, 'Weeks');
   const board = page.getByRole('table', { name: BOARD_TABLE });
   await expect(board).toBeVisible();
-  expect(new URL(page.url()).searchParams.get('zoom')).not.toBe('day');
+  expect(new URL(page.url()).searchParams.get('zoom')).toBe('week');
   expect(new URL(page.url()).searchParams.get('team')).toBe(team);
   const firstWeek = board.getByRole('cell', { name: /^Test Resource A, W\d+ \d{4}: / }).first();
   await expect(firstWeek).toHaveAttribute(
@@ -266,7 +276,7 @@ test('a planner books selected days over booked time: no overbooking question, t
   baseURL,
 }) => {
   await signIn(page, baseURL, await seedPlanner());
-  await open(page, `/schedule?zoom=day&from=${nextMonday}`);
+  await open(page, `/schedule?from=${nextMonday}&weeks=2`);
   const days = page.getByRole('table', { name: DAY_TABLE });
   await expect(days).toBeVisible();
   const a = 'Test Resource A';
@@ -289,6 +299,7 @@ test('a planner books selected days over booked time: no overbooking question, t
   await expect(dialog.getByLabel('Estimate (hours)', { exact: true })).toHaveValue('16');
   await dialog.getByLabel('Project').click();
   await page.getByRole('option', { name: 'Test Project Beta' }).click();
+  await bookOrdinary(dialog);
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
 
   // Saved with no overbooking question (AC-18): Alpha's Wednesday part moved behind Beta, which
@@ -300,7 +311,7 @@ test('a planner books selected days over booked time: no overbooking question, t
     'Test Project Alpha',
   );
   await page.getByRole('button', { name: 'Done' }).click();
-  await expect(page.getByRole('status').filter({ hasText: `Allocated ${a}` })).toHaveText(
+  await expect(toastWith(page, `Allocated ${a}`)).toHaveText(
     `Allocated ${a} to Test Project Beta.`,
   );
   await expect(dialog).toBeHidden();
@@ -309,18 +320,20 @@ test('a planner books selected days over booked time: no overbooking question, t
   // to Friday 13:00: Monday to Thursday hold their 9 h window, none over (AC-03; working-day-lunch
   // AC-04).
   const at = (date: string, time: string) => `${dayName(date)} ${time}`;
-  const bar = (project: string, hours: number, from: string, to: string) =>
+  // Beta follows Alpha, and Alpha's rest follows Beta (planner-tracker D-05).
+  const follows = ', follows the previous allocation';
+  const bar = (project: string, hours: number, from: string, to: string, marks = '') =>
     days.getByRole('button', {
-      name: `${project} ${hours}h estimate, ${from} – ${to}. Open details`,
+      name: `${project} ${hours}h estimate, ${from} – ${to}${marks}. Open details`,
     });
   await expect(
     bar('Test Project Alpha', 18, at(nextMonday, '09:00'), at(nextTuesday, '18:00')),
   ).toBeVisible();
   await expect(
-    bar('Test Project Beta', 16, at(nextWednesday, '09:00'), at(nextThursday, '16:00')),
+    bar('Test Project Beta', 16, at(nextWednesday, '09:00'), at(nextThursday, '16:00'), follows),
   ).toBeVisible();
   await expect(
-    bar('Test Project Alpha', 6, at(nextThursday, '16:00'), at(nextFriday, '13:00')),
+    bar('Test Project Alpha', 6, at(nextThursday, '16:00'), at(nextFriday, '13:00'), follows),
   ).toBeVisible();
   for (const date of [nextMonday, nextTuesday, nextWednesday, nextThursday]) {
     await expect(stateOf(dayCell(days, a, date))).toContainText('Fully booked');
@@ -342,7 +355,7 @@ test('a planner selects days to open the allocation form filled in, and saves it
   baseURL,
 }) => {
   await signIn(page, baseURL, await seedPlanner());
-  await open(page, `/schedule?zoom=day&from=${nextMonday}`);
+  await open(page, `/schedule?from=${nextMonday}&weeks=2`);
   const days = page.getByRole('table', { name: DAY_TABLE });
   await expect(days).toBeVisible();
   const c = 'Test Resource C';
@@ -372,13 +385,14 @@ test('a planner selects days to open the allocation form filled in, and saves it
   await expect(dialog.getByLabel('Estimate (hours)', { exact: true })).toHaveValue('24');
   await dialog.getByLabel('Project').click();
   await page.getByRole('option', { name: 'Test Project Beta' }).click();
+  await bookOrdinary(dialog);
   await dialog.getByRole('button', { name: 'Create allocation' }).click();
 
   // Saved: the form shows where it runs, and the bar sits on C's Beta row: 24 h over 09:00–18:00
   // days end Thursday 15:00.
   await expect(page.getByRole('dialog', { name: 'Allocation created' })).toBeVisible();
   await page.getByRole('button', { name: 'Done' }).click();
-  await expect(page.getByRole('status').filter({ hasText: `Allocated ${c}` })).toHaveText(
+  await expect(toastWith(page, `Allocated ${c}`)).toHaveText(
     `Allocated ${c} to Test Project Beta.`,
   );
   await expect(
@@ -400,7 +414,7 @@ test('a viewer without edit-allocations gets the day view read only (AC-11)', as
   baseURL,
 }) => {
   await signIn(page, baseURL, await seedDayView([VIEW_WHOLE_BOARD]));
-  await open(page, `/schedule?zoom=day&from=${thisMonday}`);
+  await open(page, `/schedule?from=${thisMonday}&weeks=2`);
   const days = page.getByRole('table', { name: DAY_TABLE });
   await expect(days).toBeVisible();
   const a = 'Test Resource A';
@@ -433,7 +447,7 @@ test('a viewer without edit-allocations gets the day view read only (AC-11)', as
   // Trying to drag the bar moves nothing: after a reload the plan is the same.
   await bar.dragTo(dayCell(days, a, addDays(nextMonday, 4)));
   await expect(page.getByRole('dialog', { name: /allocation/i })).toHaveCount(0);
-  await open(page, `/schedule?zoom=day&from=${thisMonday}`);
+  await open(page, `/schedule?from=${thisMonday}&weeks=2`);
   await expect(bar).toBeVisible();
   await expect(stateOf(dayCell(days, a, addDays(thisMonday, 2)))).toContainText('2/8');
 });
@@ -449,7 +463,15 @@ test('a resource sees their own day view in project rows with titles and their l
   await expect(days).toBeVisible();
   await expect(page).toHaveURL(/[?&]zoom=day/);
 
-  // Two weeks by default on a desktop, day by day.
+  // One week by default, day by day, on every device (AC-12 as amended 2026-12-09); the default
+  // stays out of the URL. Two weeks, to see next week's work and leave.
+  await expect(days.getByRole('columnheader')).toHaveCount(1 + 7);
+  await expect(page).not.toHaveURL(/[?&]weeks=/);
+  await page
+    .getByRole('navigation', { name: 'Zoom: number of week columns' })
+    .getByRole('link', { name: '2 weeks' })
+    .click();
+  await expect(page).toHaveURL(/[?&]weeks=2/);
   await expect(days.getByRole('columnheader')).toHaveCount(1 + 14);
   const me = 'Test Resource Own';
   // Their days full, their own leave type, and one row per project with the bars' titles and
@@ -515,7 +537,7 @@ test('the day view passes the accessibility audit in light and dark (QS-7)', asy
   await signIn(page, baseURL, await seedDayView(PLANNER_PERMISSIONS));
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
-    await open(page, `/schedule?zoom=day&from=${thisMonday}`);
+    await open(page, `/schedule?from=${thisMonday}&weeks=2`);
     const days = page.getByRole('table', { name: DAY_TABLE });
     await expect(days).toBeVisible();
     // Audited with the states the day view draws in colour: full, partly booked, free,
@@ -538,7 +560,7 @@ test('the day view passes the accessibility audit in light and dark (QS-7)', asy
   const menu = page.getByRole('dialog', { name: 'Selected days' });
   await clickToOpen(selectDay(page, 'Test Resource B', nextTuesday), menu);
   await expectNoAxeViolations(page);
-  await open(page, `/schedule?zoom=day&from=${thisMonday}&view=project`);
+  await open(page, `/schedule?from=${thisMonday}&weeks=2&view=project`);
   await expect(
     page.getByRole('table', { name: 'Schedule by project, one column per day' }),
   ).toBeVisible();

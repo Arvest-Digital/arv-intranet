@@ -25,12 +25,23 @@ import { DAY_VIEW_MAX_WEEKS, DAY_VIEW_WEEKS, dayWindow } from './day-view';
 import { AllocationRepository } from './ports';
 import { requireAllocationWriter, requireOwnWork, writerSeesUntil } from './viewer';
 
+/**
+ * The gesture as the contract names it (`GestureStepKind`): `detach` (planner-tracker D-03) is now
+ * a move of the run of `date` (D-11), kept so no client breaks.
+ */
+export type GestureQueryKind = GestureKind | 'detach';
+
 /** The gesture, the view's scale and its window (contract `GestureStepsQuery`). */
 export interface GestureOutcomesQuery {
-  readonly kind: GestureKind;
+  readonly kind: GestureQueryKind;
   readonly scale: Scale;
   readonly from?: IsoDate;
   readonly weeks?: number;
+  /**
+   * The hour and quarter steps: the day of the bar grabbed, whose run the gesture takes
+   * (planner-tracker D-11). Left out: the first run for a move, the last for a resize.
+   */
+  readonly date?: IsoDate;
 }
 
 /** The outcome table of one gesture (contract `GestureStepTable`). */
@@ -38,7 +49,7 @@ export interface GestureOutcomeTable {
   readonly allocationId: AllocationId;
   /** Informational: the drop sends the version the bar showed (AC-17). */
   readonly version: number;
-  readonly kind: GestureKind;
+  readonly kind: GestureQueryKind;
   readonly scale: Scale;
   readonly from: IsoDate;
   readonly to: IsoDate;
@@ -127,10 +138,11 @@ export const getGestureOutcomes = (id: AllocationId, query: GestureOutcomesQuery
       positions = workGestureOutcomes({
         queue: queue.work,
         allocation: current,
-        kind: query.kind,
+        kind: query.kind === 'detach' ? 'move' : query.kind,
         scale: query.scale,
         window,
         ctx: queue.context(),
+        ...(query.date === undefined ? {} : { day: query.date }),
       });
     } else {
       const project = queue.projects.get(current.projectId);
@@ -138,7 +150,11 @@ export const getGestureOutcomes = (id: AllocationId, query: GestureOutcomesQuery
       if (project === undefined) return yield* Effect.dieMessage(`project of ${id} not read`);
       const ctx = queue.leaveContext(project);
       served = leaveWindow;
-      positions = leavePositions(current, query.kind, served, queue.calendar).map((position) => {
+      // Leave is whole days with no run to detach (D-11, D-03).
+      const leaveKind = query.kind === 'detach' ? null : query.kind;
+      const reachable =
+        leaveKind === null ? [] : leavePositions(current, leaveKind, served, queue.calendar);
+      positions = reachable.map((position) => {
         const changed = changeLeave(
           current,
           current.version,

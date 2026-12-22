@@ -6,6 +6,7 @@ import { cn } from '~/shared/lib/utils';
 import { Badge } from '~/shared/ui/badge';
 import { Button } from '~/shared/ui/button';
 import { Input } from '~/shared/ui/input';
+import { SegmentedFilter } from '~/shared/ui/segmented-filter';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import { dateText, PROJECT_MESSAGE, PROJECT_TYPES, TYPE_LABEL } from '../project';
 
@@ -63,8 +64,13 @@ export function ProjectList({
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
-        <Segmented label="Type" choices={TYPE_CHOICES} value={type} onChange={setType} />
-        <Segmented label="Status" choices={STATUS_CHOICES} value={status} onChange={setStatus} />
+        <SegmentedFilter label="Type" choices={TYPE_CHOICES} value={type} onChange={setType} />
+        <SegmentedFilter
+          label="Status"
+          choices={STATUS_CHOICES}
+          value={status}
+          onChange={setStatus}
+        />
         <div className="relative w-52 max-sm:w-full">
           <SearchIcon
             aria-hidden="true"
@@ -87,7 +93,7 @@ export function ProjectList({
       ) : groups.length === 0 ? (
         <p className="text-muted-foreground">No projects match these filters.</p>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-border">
+        <div className="overflow-hidden rounded-lg border border-border">
           <Table aria-label="Projects">
             <TableHeader className="bg-muted/50">
               <TableRow className="hover:bg-transparent">
@@ -243,34 +249,5 @@ function Swatch({ project }: { project: Project }) {
       className="project-block size-3 shrink-0 rounded-[2px]"
       style={projectColorStyle(project.id)}
     />
-  );
-}
-
-function Segmented<V extends string>({
-  label,
-  choices,
-  value,
-  onChange,
-}: {
-  label: string;
-  choices: ReadonlyArray<readonly [V, string]>;
-  value: V;
-  onChange: (value: V) => void;
-}) {
-  return (
-    <fieldset className="inline-flex h-8 flex-wrap items-center gap-0.5 rounded-md border border-border bg-input/50 p-0.5">
-      <legend className="sr-only">{label}</legend>
-      {choices.map(([choice, text]) => (
-        <button
-          key={choice}
-          type="button"
-          aria-pressed={value === choice}
-          onClick={() => onChange(choice)}
-          className="h-6.5 cursor-pointer rounded-sm px-2.5 text-[13px] font-medium text-muted-foreground outline-none transition-colors duration-150 ease-out hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/30 aria-pressed:bg-secondary aria-pressed:text-foreground"
-        >
-          {text}
-        </button>
-      ))}
-    </fieldset>
   );
 }

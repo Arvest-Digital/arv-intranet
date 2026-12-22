@@ -5,7 +5,7 @@ import { createRoutesStub, data } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PATHS } from '~/shared/paths';
 import { STATE_LABEL, type StateKind } from '../board';
-import { dayCellView } from '../day-view';
+import { dayCellView, dayShareOf, USUAL_DAY_SCALE } from '../day-view';
 import {
   ATLAS,
   DAYS,
@@ -20,6 +20,7 @@ import { BoardLegend } from './board-legend';
 import { DayCellContent } from './day-cell';
 import { PeopleDayGrid, ProjectDayGrid } from './day-grid';
 import { at, step, stubLayout } from './gesture-test-kit';
+import { NowProvider } from './now';
 
 afterEach(cleanup);
 
@@ -66,7 +67,7 @@ describe('day view by people (AC-01)', () => {
     expect(workOnLeave.querySelector('[data-state]')?.getAttribute('data-state')).toBe(
       'overbooked',
     );
-    expect(workOnLeave.textContent).toContain('Overbooked');
+    expect(workOnLeave.textContent).toContain('Overtime');
     expect(workOnLeave.textContent).toContain('Away · 4h');
     expect(workOnLeave.textContent).toContain('+4h over');
 
@@ -74,7 +75,7 @@ describe('day view by people (AC-01)', () => {
     expect(overbooked.textContent).toContain('16/8');
     // Over its 09:00–18:00 window, not its capacity (working-day-lunch C2).
     expect(overbooked.textContent).toContain('+7h over');
-    expect(within(overbooked).getByText('Overbooked')).toBeTruthy();
+    expect(within(overbooked).getByText('Overtime')).toBeTruthy();
   });
 
   it('gives every state a text label and a lucide icon', () => {
@@ -141,6 +142,37 @@ describe('day view by people (AC-01)', () => {
   });
 });
 
+describe('owner findings of 2026-12-04 (schedule-daily-view T35)', () => {
+  it('draws a person’s leave row only when they have leave in the window (S-4)', () => {
+    renderAt(<PeopleDayGrid data={dayViewByPerson(dayViewFixture())} today={TODAY} />);
+    expect(screen.getByRole('rowheader', { name: 'Olena Kovalenko · Leave' })).toBeTruthy();
+    expect(screen.getByRole('rowheader', { name: 'Taras Melnyk · Leave' })).toBeTruthy();
+    // Iryna has no leave: no empty Leave row under her projects.
+    expect(screen.getByRole('rowheader', { name: 'Iryna Bondar · Atlas CRM' })).toBeTruthy();
+    expect(screen.queryByRole('rowheader', { name: 'Iryna Bondar · Leave' })).toBeNull();
+  });
+
+  it('keeps day columns 160px wide at any window, so weeks scroll sideways (S-2, planner-tracker D-07)', () => {
+    const data = dayViewByPerson(dayViewFixture());
+    renderAt(<PeopleDayGrid data={data} today={TODAY} />);
+    expect(screen.getByRole('table').style.minWidth).toBe('calc(var(--namew) + 2240px)');
+    cleanup();
+    // Four weeks: 28 columns, still 160px each.
+    const days = Array.from({ length: 28 }, (_, i) =>
+      new Date(Date.UTC(2026, 10, 16 + i)).toISOString().slice(0, 10),
+    );
+    renderAt(<PeopleDayGrid data={{ ...data, days, to: days[27] ?? '' }} today={TODAY} />);
+    expect(screen.getByRole('table').style.minWidth).toBe('calc(var(--namew) + 4480px)');
+  });
+});
+
+/** A project or team group's header text without its hours total (checked on its own). */
+const groupName = (h: Element) => {
+  const copy = h.cloneNode(true) as Element;
+  for (const total of copy.querySelectorAll('[data-project-total]')) total.remove();
+  return copy.textContent;
+};
+
 describe('day view by project (AC-01b; schedule-effort-allocations T19)', () => {
   const groupRow = (name: RegExp) =>
     screen
@@ -155,7 +187,7 @@ describe('day view by project (AC-01b; schedule-effort-allocations T19)', () => 
     screen
       .getAllByRole('rowheader')
       .filter((h) => h.getAttribute('scope') === 'rowgroup')
-      .map((h) => h.textContent);
+      .map(groupName);
   /** The week view with its leave redacted, as a viewer without see-leave-reasons gets it. */
   const redacted = () => {
     const view = weekDayView();
@@ -180,11 +212,11 @@ describe('day view by project (AC-01b; schedule-effort-allocations T19)', () => 
     expect(totalsOf(/^Annual leave/)).toEqual(['', '', '', '', '1 away', '', '']);
     const atlasRow = document.querySelector('[data-row="Atlas CRM · Olena Kovalenko"]');
     expect(atlasRow?.querySelectorAll('[data-bar]')).toHaveLength(1);
-    // Placed as on the day view by people: Mon 09:00 to 5/9 into Tuesday's 09:00–18:00.
+    // Placed as on the day view by people, on the grid's one day scale (planner-tracker D-07).
     const bar = screen.getByTitle(
       'CRM discovery 13h estimate, Atlas CRM, Mon 16 Nov 09:00 – Tue 17 Nov 14:00',
     );
-    expect(bar.closest<HTMLElement>('[data-place]')?.dataset.place).toBe('0.000+1.556');
+    expect(bar.closest<HTMLElement>('[data-place]')?.dataset.place).toBe('0.240+1.333');
     expect(bar.closest('[data-row]')?.getAttribute('data-row')).toBe('Atlas CRM · Olena Kovalenko');
   });
 
@@ -259,7 +291,7 @@ describe('legend', () => {
       'Free',
       'Partly booked',
       'Fully booked',
-      'Overbooked',
+      'Overtime',
       'Away',
       'Non-working',
     ]) {
@@ -331,23 +363,125 @@ describe('week view project rows (D-15, AC-14)', () => {
     expect(rowOf('Olena Kovalenko · Leave')?.querySelector('[data-bar="leave"]')).toBeTruthy();
   });
 
-  it('draws a bar ending at 14:00 to that hour of its day cell (a cell = the working hours)', () => {
+  it('draws a bar ending at 14:00 to that hour of its day on the one day scale (planner-tracker D-07)', () => {
     renderAt(<PeopleDayGrid data={weekDayView()} today={TODAY} />);
     const bar = screen.getByTitle(
       'CRM discovery 13h estimate, Atlas CRM, Mon 16 Nov 09:00 – Tue 17 Nov 14:00',
     );
     const place = bar.closest<HTMLElement>('[data-place]');
-    // A cell is the day's window from the api, 09:00–18:00 (working-day-lunch ADR-0001 D1): Mon
-    // 09:00 is the left edge of day 0; Tue 14:00 is 5/9 into day 1 of 7.
-    expect(place?.dataset.place).toBe('0.000+1.556');
-    expect(place?.style.left).toBe('0%');
-    expect(place?.style.width).toBe(`${((1 + 5 / 9) / 7) * 100}%`);
-    // An 8 h piece laid out before the reserve hour leaves the last ninth free: Thu 19
-    // 09:00–17:00 is 8/9 of day 3.
+    // Every day is 00:00–24:00; the grid's window, 09:00–18:00, takes 60 % of a column and the
+    // other 15 hours 40 %: Mon 09:00 lies at 0.24 of day 0, Tue 14:00 at 0.24 + 0.6 · 5/9 of day 1.
+    expect(place?.dataset.place).toBe('0.240+1.333');
+    expect(place?.style.left).toBe(`${(0.24 / 7) * 100}%`);
+    // An 8 h piece laid out before the reserve hour: Thu 19 09:00–17:00 is 0.6 · 8/9 of day 3.
     const cobalt = screen.getByTitle(
       'Cobalt billing 8h estimate, Thu 19 Nov 09:00 – Thu 19 Nov 17:00',
     );
-    expect(cobalt.closest<HTMLElement>('[data-place]')?.dataset.place).toBe('3.000+0.889');
+    expect(cobalt.closest<HTMLElement>('[data-place]')?.dataset.place).toBe('3.240+0.533');
+  });
+});
+
+/** The bars with `loggedPieces` (planner-tracker D-09), keeping the row's non-empty list. */
+const withLogged = <B extends object>(
+  [first, ...rest]: readonly [B, ...B[]],
+  loggedPieces: ReadonlyArray<{ date: string; startMinute: number; endMinute: number }>,
+): readonly [B, ...B[]] => [
+  { ...first, loggedPieces },
+  ...rest.map((bar) => ({ ...bar, loggedPieces })),
+];
+
+describe('the load plaque in a person’s day cells (2026-12-17, after Float)', () => {
+  it('gives a booked day its share and hours on a plaque: neutral within capacity, red over it', () => {
+    renderAt(<PeopleDayGrid data={dayViewByPerson(dayViewFixture())} today={TODAY} />);
+    const cells = [...document.querySelectorAll<HTMLElement>('[data-state]')];
+    const over = cells.find((c) => c.dataset.state === 'overbooked');
+    expect(over?.querySelector('[data-plaque]')?.className).toContain('bg-overload');
+    expect(over?.textContent).toMatch(/\d+%/);
+    const booked = cells.find(
+      (c) => c.dataset.state === 'partly-booked' || c.dataset.state === 'fully-booked',
+    );
+    expect(booked?.querySelector('[data-plaque]')?.className).toMatch(/bg-primary/);
+    // A free day is a quiet plaque, «0%» over its hours (owner, 2026-12-19), as on the weeks.
+    const free = cells.find((c) => c.dataset.state === 'free');
+    expect(free?.querySelector('[data-plaque]')?.className).toContain('bg-muted/50');
+    expect(free?.textContent).toMatch(/0%0\/\d+/);
+    // No plaque where there is no capacity.
+    for (const quiet of cells.filter((c) =>
+      ['non-working', 'incomplete-record'].includes(c.dataset.state ?? ''),
+    )) {
+      expect(quiet.querySelector('[data-plaque]')).toBeNull();
+    }
+  });
+});
+
+describe('folding a person’s rows (2026-12-17, after Float)', () => {
+  it('hides and shows the project and leave rows under the name; the summary stays', async () => {
+    renderAt(<PeopleDayGrid data={weekDayView()} today={TODAY} />);
+    const user = userEvent.setup();
+    const rowsOf = () =>
+      [...document.querySelectorAll('[data-row^="Olena Kovalenko · "]')].map((r) =>
+        r.getAttribute('data-row'),
+      );
+    expect(rowsOf()).toContain('Olena Kovalenko · Atlas CRM');
+    // The whole name block is the button.
+    const fold = screen.getByRole('button', { name: /^Olena Kovalenko/, expanded: true });
+    await user.click(fold);
+    expect(rowsOf()).toEqual([]);
+    expect(screen.getByRole('cell', { name: /^Olena Kovalenko, Mon 16 Nov:/ })).toBeTruthy();
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+    await user.click(fold);
+    expect(rowsOf()).toContain('Olena Kovalenko · Atlas CRM');
+  });
+});
+
+describe('the team under a person’s name', () => {
+  const personHeader = () =>
+    screen.getAllByRole('rowheader').find((h) => h.textContent?.startsWith('OK'));
+
+  it('is left out by people: the rows are grouped by team already', () => {
+    renderAt(<PeopleDayGrid data={weekDayView()} today={TODAY} />);
+    expect(personHeader()?.textContent).not.toContain('Delivery');
+  });
+
+  it('stays by project, where people of several teams share a project', () => {
+    renderAt(<ProjectDayGrid data={weekDayView()} today={TODAY} />);
+    expect(personHeader()?.textContent).toContain('Delivery');
+  });
+});
+
+describe('logged time next to the plan (planner-tracker D-09)', () => {
+  it('draws a bar’s logged time as a strip under it, at the hours it was logged', () => {
+    const view = weekDayView();
+    const withFact = {
+      ...view,
+      rows: view.rows.map((row, r) =>
+        r > 0
+          ? row
+          : {
+              ...row,
+              projects: row.projects.map((p, i) =>
+                i > 0
+                  ? p
+                  : {
+                      ...p,
+                      allocations: withLogged(p.allocations, [
+                        { date: '2026-11-16', startMinute: 540, endMinute: 600 },
+                      ]),
+                    },
+              ),
+            },
+      ),
+    };
+    renderAt(<PeopleDayGrid data={withFact} today={TODAY} />);
+    const rowOf = (label: string) => document.querySelector(`[data-row="${label}"]`);
+    const facts = rowOf('Olena Kovalenko · Atlas CRM')?.querySelectorAll<HTMLElement>(
+      '[data-fact]',
+    );
+    expect(facts).toHaveLength(1);
+    // Mon 09:00 lies at 0.24 of day 0 on the one day scale, as the bar's start.
+    expect(facts?.[0]?.style.left).toBe(`${(0.24 / 7) * 100}%`);
+    expect(facts?.[0]?.getAttribute('aria-hidden')).toBe('true');
+    expect(rowOf('Olena Kovalenko · Cobalt billing')?.querySelector('[data-fact]')).toBeNull();
   });
 });
 
@@ -376,7 +510,9 @@ describe.each([
     });
 
     /** The pointer at `minute` of day `day` (counted from Mon 16 Nov) of an 09:00–18:00 cell. */
-    const xAt = (day: number, minute: number) => day * 100 + ((minute - 540) / 540) * 100;
+    // The grid's one day scale (planner-tracker D-07): 09:00–18:00 takes 60 % of a column.
+    const xAt = (day: number, minute: number) =>
+      day * 100 + dayShareOf(USUAL_DAY_SCALE, minute) * 100;
     const pointer = { pointerId: 1, button: 0, isPrimary: true };
 
     const table = (
@@ -393,13 +529,18 @@ describe.each([
       positions,
     });
     const TABLES: Record<string, GestureStepTable> = {
+      // Atlas runs Mon 09–17 and Tue 09–14: two runs (planner-tracker D-11). The tables are of the
+      // grabbed day's run: Monday for the move, Tuesday for the end.
       [`${WEEK_ATLAS}:move`]: table(WEEK_ATLAS, 'move', [
-        step(1, at('2026-11-16', 600), at('2026-11-17', 900), { estimateMinutes: 780 }),
-        step(2, at('2026-11-16', 660), at('2026-11-17', 960), { estimateMinutes: 780 }),
+        step(1, at('2026-11-16', 600), at('2026-11-16', 1080), { estimateMinutes: 480 }),
+        step(2, at('2026-11-16', 660), at('2026-11-16', 1140), {
+          estimateMinutes: 480,
+          byClock: true,
+        }),
       ]),
       [`${WEEK_ATLAS}:end`]: table(WEEK_ATLAS, 'end', [
-        step(-1, at('2026-11-16', 540), at('2026-11-17', 780), { estimateMinutes: 720 }),
-        step(1, at('2026-11-16', 540), at('2026-11-17', 900), { estimateMinutes: 840 }),
+        step(-1, at('2026-11-17', 540), at('2026-11-17', 780), { estimateMinutes: 240 }),
+        step(1, at('2026-11-17', 540), at('2026-11-17', 900), { estimateMinutes: 360 }),
       ]),
     };
 
@@ -452,7 +593,7 @@ describe.each([
       return { bar, fetchTable, sent, report };
     }
 
-    it('drags a bar by the hour: the table is read at the hour step and the drop sends the new start (AC-09)', async () => {
+    it('drags the day pressed by the hour: the table is read for its run and the drop sends its day, start and mode (AC-09, planner-tracker D-11)', async () => {
       const { bar, fetchTable, sent, report } = setup();
       // Grab it at Mon 12:00 and let go at Mon 13:00: one working hour later.
       fireEvent.pointerDown(bar, { ...pointer, clientX: xAt(0, 720) });
@@ -462,9 +603,11 @@ describe.each([
       );
       await waitFor(() =>
         expect(screen.getByRole('region', { name: 'Change preview' }).textContent).toContain(
-          'Mon 16 Nov 10:00 – Tue 17 Nov 15:00',
+          'Mon 16 Nov 10:00 – Mon 16 Nov 18:00',
         ),
       );
+      // Its other day stays: the bar does not move, the grid outlines where Monday goes.
+      expect(bar.querySelector('[style*="translateX"]')).toBeNull();
       const href = String(fetchTable.mock.calls[0]?.[0]);
       expect(Object.fromEntries(new URL(href, 'http://web.test').searchParams)).toEqual({
         gesture: 'move',
@@ -472,6 +615,7 @@ describe.each([
         allocationId: WEEK_ATLAS,
         from: '2026-11-16',
         weeks: '1',
+        date: '2026-11-16',
       });
       fireEvent.pointerUp(bar, { ...pointer, clientX: xAt(0, 780) });
       await waitFor(() =>
@@ -484,32 +628,45 @@ describe.each([
           allocationId: WEEK_ATLAS,
           version: '3',
           projectName: 'Atlas CRM',
+          detachDay: '2026-11-16',
           startsOn: '2026-11-16',
           startsAtMinute: '600',
+          byClock: 'false',
         },
       ]);
     });
 
-    it('drags the right edge an hour to change the estimate (AC-10)', async () => {
-      const { bar, sent, report } = setup();
-      const handle = bar.querySelector('[data-gesture-handle="end"]');
-      if (!handle) throw new Error('no right-edge handle');
-      // No left-edge handle (D-14).
-      expect(bar.querySelectorAll('[data-gesture-handle]')).toHaveLength(1);
+    it('drags the right edge of a day an hour to change its estimate: each run has a handle (AC-10, planner-tracker D-11)', async () => {
+      const { bar, fetchTable, sent, report } = setup();
+      // One right-edge handle per run, at its end; no left-edge handle (D-14).
+      const handles = bar.querySelectorAll<HTMLElement>('[data-gesture-handle]');
+      expect([...handles].map((h) => h.dataset.run)).toEqual(['2026-11-16', '2026-11-17']);
+      const handle = bar.querySelector('[data-gesture-handle="end"][data-run="2026-11-17"]');
+      if (!handle) throw new Error('no right-edge handle on Tuesday');
       // From Tue 14:00 to Tue 15:00.
       fireEvent.pointerDown(handle, { ...pointer, clientX: xAt(1, 840) });
       fireEvent.pointerMove(bar, { ...pointer, clientX: xAt(1, 900) });
       await waitFor(() =>
         expect(screen.getByRole('region', { name: 'Change preview' }).textContent).toContain(
-          'Estimate 13h → 14h',
+          'Estimate 5h → 6h',
         ),
       );
+      const href = String(fetchTable.mock.calls[0]?.[0]);
+      expect(new URL(href, 'http://web.test').searchParams.get('date')).toBe('2026-11-17');
       fireEvent.pointerUp(bar, { ...pointer, clientX: xAt(1, 900) });
       await waitFor(() =>
         expect(report).toHaveBeenCalledWith(expect.objectContaining({ tone: 'done' })),
       );
       expect(sent).toEqual([
-        expect.objectContaining({ kind: 'end', allocationId: WEEK_ATLAS, estimateMinutes: '840' }),
+        expect.objectContaining({
+          kind: 'end',
+          allocationId: WEEK_ATLAS,
+          detachDay: '2026-11-17',
+          startsOn: '2026-11-17',
+          startsAtMinute: '540',
+          estimateMinutes: '360',
+          byClock: 'false',
+        }),
       ]);
     });
 
@@ -550,7 +707,7 @@ describe.each([
       fireEvent.pointerMove(bar, { ...pointer, clientX: xAt(0, 780) });
       await waitFor(() =>
         expect(screen.getByRole('region', { name: 'Change preview' }).textContent).toContain(
-          'Mon 16 Nov 10:00 – Tue 17 Nov 15:00',
+          'Mon 16 Nov 10:00 – Mon 16 Nov 18:00',
         ),
       );
       fireEvent.pointerUp(bar, { ...pointer, clientX: xAt(0, 780) });
@@ -565,3 +722,143 @@ describe.each([
     });
   },
 );
+
+// ---------- what the day timeline had first (owner, 2026-12-19) ----------
+
+describe('folding everyone from the header (owner, 2026-12-19)', () => {
+  const rows = () => document.querySelectorAll('[data-row]').length;
+
+  it('folds every person and unfolds them again, the count beside the label', async () => {
+    renderAt(<PeopleDayGrid data={weekDayView()} today={TODAY} />);
+    const user = userEvent.setup();
+    const header = screen.getByRole('columnheader', { name: /^People/ });
+    expect(header.textContent).toMatch(/^People\d+$/);
+    const open = rows();
+    expect(open).toBeGreaterThan(0);
+    await user.click(within(header).getByRole('button', { name: 'Collapse all' }));
+    expect(rows()).toBe(0);
+    // One person unfolded: the button still folds everyone.
+    await user.click(screen.getByRole('button', { name: /^Olena Kovalenko/, expanded: false }));
+    expect(rows()).toBeGreaterThan(0);
+    await user.click(within(header).getByRole('button', { name: 'Collapse all' }));
+    expect(rows()).toBe(0);
+    await user.click(within(header).getByRole('button', { name: 'Expand all' }));
+    expect(rows()).toBe(open);
+  });
+
+  it('folds every project by project', async () => {
+    renderAt(<ProjectDayGrid data={weekDayView()} today={TODAY} />);
+    const user = userEvent.setup();
+    const header = screen.getByRole('columnheader', { name: /^Projects/ });
+    expect(rows()).toBeGreaterThan(0);
+    await user.click(within(header).getByRole('button', { name: 'Collapse all' }));
+    expect(rows()).toBe(0);
+    expect(screen.getAllByRole('button', { expanded: false }).length).toBeGreaterThan(1);
+  });
+});
+
+describe('the «now» line down the days (owner, 2026-12-19)', () => {
+  it('runs through every row on today: summaries, team totals and bar rows, over their borders', () => {
+    renderAt(
+      <NowProvider serverNow={{ date: '2026-11-17', minute: 12 * 60 }}>
+        <PeopleDayGrid data={weekDayView()} today="2026-11-17" />
+      </NowProvider>,
+    );
+    const lines = [...document.querySelectorAll<HTMLElement>('[data-now-line]')];
+    const summary = screen.getByRole('cell', { name: /^Olena Kovalenko, Tue 17 Nov:/ });
+    expect(summary.querySelector('[data-now-line]')).not.toBeNull();
+    const team = screen
+      .getAllByRole('rowheader')
+      .find((h) => h.getAttribute('scope') === 'rowgroup')
+      ?.closest('tr') as HTMLElement;
+    expect(team.querySelectorAll('[data-now-line]')).toHaveLength(1);
+    expect(
+      document.querySelector('[data-row="Olena Kovalenko · Atlas CRM"] [data-now-line]'),
+    ).not.toBeNull();
+    for (const line of lines) expect(line.className).toContain('-bottom-px');
+    // Each in today's own box, a day cell or a day's strip in a bar row, never placed across the
+    // row: there the cells' 1px borders added up, a few px off by the week's end.
+    const todayIndex = weekDayView().days.indexOf('2026-11-17');
+    for (const line of lines) {
+      const box = line.parentElement as HTMLElement;
+      const index =
+        box instanceof HTMLTableCellElement
+          ? box.cellIndex - 1
+          : [...(box.parentElement?.children ?? [])].indexOf(box);
+      expect(index).toBe(todayIndex);
+    }
+    // Only on today: no other day's cell has one.
+    const monday = screen.getByRole('cell', { name: /^Olena Kovalenko, Mon 16 Nov:/ });
+    expect(monday.querySelector('[data-now-line]')).toBeNull();
+  });
+});
+
+describe('bars as tall as on the day timeline (owner, 2026-12-19)', () => {
+  it('draws a 36px face in a 48px lane, the row label level with it', () => {
+    renderAt(<PeopleDayGrid data={weekDayView()} today={TODAY} />);
+    const row = document.querySelector('[data-row="Olena Kovalenko · Atlas CRM"]') as HTMLElement;
+    const face = row.querySelector('[data-bar="work"]') as HTMLElement;
+    expect(face.className.split(' ')).toContain('h-9');
+    expect((face.closest('[data-place]') as HTMLElement).className.split(' ')).toContain('h-12');
+    const label = within(row).getByRole('rowheader').firstElementChild as HTMLElement;
+    expect(label.className.split(' ')).toEqual(expect.arrayContaining(['min-h-12', 'py-1.5']));
+  });
+});
+
+describe('a team’s and a project’s whole block folds it, as a person’s does (owner, 2026-12-19)', () => {
+  const groupHeader = () =>
+    screen
+      .getAllByRole('rowheader')
+      .find((h) => h.getAttribute('scope') === 'rowgroup') as HTMLElement;
+  const rows = () => document.querySelectorAll('[data-row]').length;
+
+  it('folds a team from a click on its name', async () => {
+    renderAt(<PeopleDayGrid data={weekDayView()} today={TODAY} />);
+    const user = userEvent.setup();
+    const header = groupHeader();
+    const block = within(header).getByRole('button', { expanded: true });
+    expect(block.textContent).toMatch(/people|person/);
+    expect(block.getAttribute('title')).toMatch(/^Hide team /);
+    expect(rows()).toBeGreaterThan(0);
+    await user.click(within(block).getByText(/people|person/));
+    expect(block.getAttribute('aria-expanded')).toBe('false');
+    expect(block.getAttribute('title')).toMatch(/^Show team /);
+    expect(screen.queryByRole('cell', { name: /^Olena Kovalenko, Mon 16 Nov:/ })).toBeNull();
+  });
+
+  it('folds a project from a click on its name', async () => {
+    renderAt(<ProjectDayGrid data={weekDayView()} today={TODAY} />);
+    const user = userEvent.setup();
+    const block = within(groupHeader()).getByRole('button', { expanded: true });
+    const before = rows();
+    await user.click(within(block).getByText('Atlas CRM'));
+    expect(block.getAttribute('aria-expanded')).toBe('false');
+    expect(rows()).toBeLessThan(before);
+  });
+});
+
+describe('today in the days’ header (owner, 2026-12-19)', () => {
+  it('highlights today’s date instead of a «Today» label', () => {
+    renderAt(<PeopleDayGrid data={weekDayView()} today={TODAY} />);
+    const head = screen
+      .getAllByRole('columnheader')
+      .find((h) => h.title.includes('Today')) as HTMLElement;
+    expect(head.textContent).not.toContain('Today');
+    const date = head.querySelector('[aria-current="date"]') as HTMLElement;
+    expect(date.className).toContain('bg-primary');
+  });
+});
+
+describe('a project’s hours over the days shown (owner, 2026-12-19, after the first design)', () => {
+  it('sums its days into the project block', () => {
+    renderAt(<ProjectDayGrid data={weekDayView()} today={TODAY} />);
+    const head = screen
+      .getAllByRole('rowheader')
+      .find((h) => h.getAttribute('scope') === 'rowgroup' && h.textContent?.startsWith('Atlas CRM'))
+      ?.closest('tr') as HTMLElement;
+    const daily = [...head.querySelectorAll('td')]
+      .map((c) => Number(c.getAttribute('data-total') || 0))
+      .reduce((a, b) => a + b, 0);
+    expect(head.querySelector('[data-project-total]')?.textContent).toBe(`${daily}h`);
+  });
+});

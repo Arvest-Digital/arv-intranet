@@ -149,6 +149,8 @@ const workRuleProblem = (
       };
     case 'end_date_on_work':
       return { reason: 'invalid_allocation', message: 'Work takes no end date' };
+    case 'detach_day_not_in_booking':
+      return { reason: 'invalid_allocation', message: 'A row cannot detach a day' };
   }
 };
 

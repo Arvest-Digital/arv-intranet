@@ -19,8 +19,10 @@ import {
   DropdownMenuTrigger,
 } from '~/shared/ui/dropdown-menu';
 import { Input } from '~/shared/ui/input';
+import { ScrollArea } from '~/shared/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~/shared/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
+import { toast } from '~/shared/ui/toast';
 
 // No `./+types/dev.ui`: typegen runs with NODE_ENV=production, where this route is not registered.
 export const meta: MetaFunction = () => [{ title: 'UI showcase · ARV Intranet' }];
@@ -126,6 +128,44 @@ export default function DevUi() {
               </DialogFooter>
             </DialogContent>
           </Dialog>
+        </div>
+      </Section>
+
+      <Section title="Scroll area">
+        <ScrollArea
+          orientation="both"
+          className="w-80 overflow-hidden rounded-lg border border-border"
+          viewportClassName="max-h-40"
+        >
+          <div className="grid w-[640px] grid-cols-8 gap-2 p-3">
+            {Array.from({ length: 64 }, (_, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: a static showcase grid
+              <span key={i} className="num rounded-sm bg-muted p-2 text-center text-xs">
+                {i + 1}
+              </span>
+            ))}
+          </div>
+        </ScrollArea>
+      </Section>
+
+      <Section title="Toast">
+        <div className="flex gap-2">
+          <Button
+            variant="outline"
+            onClick={() =>
+              toast.done('Atlas CRM for Olena Kovalenko now runs Mon 16 Nov 10:00 – 14:00.')
+            }
+          >
+            Saved
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() =>
+              toast.refused('Someone else changed this allocation. It was put back where it was.')
+            }
+          >
+            Refused
+          </Button>
         </div>
       </Section>
 

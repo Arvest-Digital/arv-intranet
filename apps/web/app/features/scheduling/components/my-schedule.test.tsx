@@ -105,7 +105,7 @@ describe('own day grid, desktop (AC-12)', () => {
     expect(day('Taras Melnyk, Mon 16 Nov').textContent).toContain('4/8');
     const over = day('Taras Melnyk, Fri 20 Nov');
     expect(over.querySelector('[data-state]')?.getAttribute('data-state')).toBe('overbooked');
-    expect(over.textContent).toContain('Overbooked');
+    expect(over.textContent).toContain('Overtime');
     expect(over.textContent).toContain('Away · 4h');
     expect(over.textContent).toContain('+4h over');
 
@@ -205,7 +205,7 @@ describe('own day cards, phone (AC-12, sad §8)', () => {
 
     const friday = within(list).getByRole('listitem', { name: /^Fri 20 Nov:/ });
     expect(friday.getAttribute('data-state')).toBe('overbooked');
-    expect(friday.textContent).toContain('Overbooked');
+    expect(friday.textContent).toContain('Overtime');
     expect(friday.textContent).toContain('+4h over');
     expect(friday.textContent).toContain('Away · Sick leave');
     expect(friday.getAttribute('aria-label')).toContain('Sick leave');
@@ -262,9 +262,9 @@ describe('my schedule page, day zoom', () => {
     page({
       kind: 'days',
       params: { from: null, weeks: null },
-      weeks: 2,
+      weeks: 1,
       today: TODAY,
-      view: myDayView(2),
+      view: myDayView(1),
     });
     const zoom = screen.getByRole('navigation', { name: 'Zoom level' });
     expect(within(zoom).getByRole('link', { name: 'Days' }).getAttribute('aria-current')).toBe(
@@ -277,16 +277,16 @@ describe('my schedule page, day zoom', () => {
     const picker = screen.getByRole('navigation', { name: 'Zoom: number of week columns' });
     const sizes = within(picker).getAllByRole('link');
     expect(sizes.map((l) => l.textContent)).toEqual(['1 week', '2 weeks', '3 weeks', '4 weeks']);
-    expect(sizes.map((l) => l.getAttribute('aria-current'))).toEqual([null, 'true', null, null]);
+    expect(sizes.map((l) => l.getAttribute('aria-current'))).toEqual(['true', null, null, null]);
     expect(sizes[3]?.getAttribute('href')).toBe('/schedule/mine?zoom=day&weeks=4');
 
-    // The default size stays out of the URL, so a phone keeps its one-week default.
+    // The default size (one week) stays out of the URL.
     expect(screen.getByRole('link', { name: 'Next week' }).getAttribute('href')).toBe(
       '/schedule/mine?zoom=day&from=2026-11-23',
     );
 
     screen.getByRole('table', { name: 'My schedule, one column per day' });
-    screen.getByRole('list', { name: 'My days, in date order' });
+    screen.getByRole('list', { name: 'My days, Monday to Sunday' });
     for (const name of [/edit/i, /remove/i, /new allocation/i, /book leave/i]) {
       expect(screen.queryByRole('button', { name })).toBeNull();
     }
@@ -346,7 +346,7 @@ describe('my schedule page, own timeline (AC-30)', () => {
       within(desktop).getByRole('button', { name: /^Sick leave, 8h, 09:00–17:00/ }),
     ).toBeTruthy();
     expect(
-      within(desktop).getByRole('button', { name: /^Cobalt billing, 2h, 10:00–12:00, overbooked/ }),
+      within(desktop).getByRole('button', { name: /^Cobalt billing, 2h, 10:00–12:00, overtime/ }),
     ).toBeTruthy();
   });
 
@@ -495,5 +495,30 @@ describe('my allocations table (AC-15, AC-16)', () => {
     expect(sick.textContent).toContain('Wed 25 Nov');
     expect(sick.textContent).toContain('Full working days');
     expectReadOnly(table);
+  });
+});
+
+describe('own schedule without leave (schedule-daily-view T35, S-4)', () => {
+  const rowHeaders = (name: string) =>
+    within(screen.getByRole('table', { name }))
+      .getAllByRole('rowheader')
+      .map((th) => th.textContent);
+
+  it('draws no leave row on the own days when there is no leave in the window', () => {
+    const view = myDayView();
+    renderAt(<MyDayGrid view={{ ...view, row: { ...view.row, leave: [] } }} today={TODAY} />);
+    expect(rowHeaders('My schedule, one column per day')).toEqual([
+      expect.stringContaining('Taras Melnyk'),
+      'Cobalt billing',
+    ]);
+  });
+
+  it('draws no leave row on the own weeks when there is no leave in the window', () => {
+    renderAt(<MyWeekStrip schedule={{ ...mySchedule(), leave: [] }} currentMonday={W47} />);
+    expect(rowHeaders('My schedule, one column per week')).toEqual([
+      expect.stringContaining('Olena Kovalenko'),
+      'Atlas CRM',
+      'Cobalt billing',
+    ]);
   });
 });

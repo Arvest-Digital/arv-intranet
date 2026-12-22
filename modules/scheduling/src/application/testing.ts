@@ -14,7 +14,13 @@ import { isOpenOn, type ProjectInfo, ProjectsApi, type ProjectType } from '@arv/
 import { Effect, Exit, Layer, Option } from 'effect';
 import { Allocation, AllocationId, Segment } from '../domain/allocation';
 import { type LayoutPiece, LeaveAllocation, WorkAllocation } from '../domain/effort-allocation';
-import { AllocationNotFound, AllocationVersionConflict } from '../domain/errors';
+import {
+  AllocationNotFound,
+  AllocationVersionConflict,
+  TimeEntryNotFound,
+  TimeEntryVersionConflict,
+} from '../domain/errors';
+import { summaryOf, TimeEntryId } from '../domain/time-entry';
 import {
   AllocationHistoryRepository,
   type AllocationInWindow,
@@ -28,6 +34,8 @@ import {
   type StoredHistoryEntry,
   type StoredImportRun,
   type StoredTermsHistoryEntry,
+  type StoredTimeEntry,
+  TimeEntryRepository,
 } from './ports';
 
 /**
@@ -54,6 +62,8 @@ interface Store {
   teams: Map<TeamId, TeamRef>;
   userNames: Map<UserId, string>;
   importRun: StoredImportRun | null;
+  /** Logged time (planner-tracker D-09), by entry id. */
+  timeEntries: Map<string, StoredTimeEntry>;
 }
 
 const cloneStore = (store: Store): Store => ({
@@ -67,6 +77,7 @@ const cloneStore = (store: Store): Store => ({
   teams: new Map(store.teams),
   userNames: new Map(store.userNames),
   importRun: store.importRun,
+  timeEntries: new Map(store.timeEntries),
 });
 
 /** A start + estimate allocation as `listInWindow` returns it (T12). */
@@ -107,6 +118,9 @@ const effortInWindow =
               startsAtMinute: a.startsAtMinute,
               estimateMinutes: a.estimateMinutes,
               title: a.title,
+              byClock: a.byClock,
+              anchor: a.anchor,
+              follows: a.follows ?? null,
               layout: a.pieces,
             },
           }
@@ -126,10 +140,12 @@ export const makeSchedulingFakes = () => {
     teams: new Map(),
     userNames: new Map(),
     importRun: null,
+    timeEntries: new Map(),
   };
   let sequence = 0;
   const nextUuid = () => `00000000-0000-7000-8000-${String(++sequence).padStart(12, '0')}`;
-  const clock = { today: TODAY };
+  // The «now» line's minute (planner-tracker D-08): noon unless a test moves it.
+  const clock = { today: TODAY, minute: 12 * 60 };
   /** Project memberships as `projectId:employeeId` (own-schedule-editing D-04). */
   const members = new Set<string>();
   /** Every person a save locked, in order (BRIEF §3 «Concurrency»). */
@@ -362,6 +378,77 @@ export const makeSchedulingFakes = () => {
       }),
   };
 
+  const byStart = (a: StoredTimeEntry, b: StoredTimeEntry) =>
+    a.entry.start.date.localeCompare(b.entry.start.date) ||
+    a.entry.start.minute - b.entry.start.minute;
+  const entriesWhere = (keep: (s: StoredTimeEntry) => boolean) =>
+    [...store.timeEntries.values()].filter(keep).sort(byStart);
+  const guarded = (
+    id: string,
+    expectedVersion: number,
+  ): Effect.Effect<StoredTimeEntry, TimeEntryNotFound | TimeEntryVersionConflict> => {
+    const found = store.timeEntries.get(id);
+    if (found === undefined) return Effect.fail(new TimeEntryNotFound({ timeEntryId: id }));
+    if (found.entry.version !== expectedVersion) {
+      return Effect.fail(
+        new TimeEntryVersionConflict({
+          timeEntryId: id,
+          expectedVersion,
+          currentVersion: found.entry.version,
+        }),
+      );
+    }
+    return Effect.succeed(found);
+  };
+  const timeEntries: TimeEntryRepository['Type'] = {
+    listForEmployee: (employeeId) =>
+      Effect.sync(() => entriesWhere((s) => s.entry.employeeId === employeeId).map((s) => s.entry)),
+    listForAllocation: (allocationId) =>
+      Effect.sync(() => entriesWhere((s) => s.entry.allocationId === allocationId)),
+    find: (id) =>
+      Effect.sync(() => Option.map(Option.fromNullable(store.timeEntries.get(id)), (s) => s.entry)),
+    summaries: (ids) =>
+      Effect.sync(() => {
+        const out = new Map<string, ReturnType<typeof summaryOf>>();
+        for (const id of ids) {
+          const list = entriesWhere((s) => s.entry.allocationId === id).map((s) => s.entry);
+          if (list.length > 0) out.set(id, summaryOf(list));
+        }
+        return out;
+      }),
+    insert: (input, changedBy) =>
+      Effect.sync(() => {
+        const entry = { ...input, id: TimeEntryId.make(nextUuid()), version: 1 };
+        store.timeEntries.set(entry.id, { entry, lastChangedBy: changedBy, lastChangedAt: NOW });
+        return entry;
+      }),
+    update: (id, expectedVersion, span, changedBy) =>
+      Effect.map(guarded(id, expectedVersion), (found) => {
+        const entry = { ...found.entry, ...span, version: found.entry.version + 1 };
+        store.timeEntries.set(id, { entry, lastChangedBy: changedBy, lastChangedAt: NOW });
+        return entry;
+      }),
+    delete: (id, expectedVersion) =>
+      Effect.map(guarded(id, expectedVersion), () => {
+        store.timeEntries.delete(id);
+      }),
+    reassign: (from, to) =>
+      Effect.sync(() => {
+        for (const [id, s] of store.timeEntries) {
+          if (s.entry.allocationId === from) {
+            store.timeEntries.set(id, { ...s, entry: { ...s.entry, allocationId: to } });
+          }
+        }
+      }),
+    deleteForAllocations: (allocationIds) =>
+      Effect.sync(() => {
+        const gone = new Set<string>(allocationIds);
+        for (const [id, s] of store.timeEntries) {
+          if (gone.has(s.entry.allocationId)) store.timeEntries.delete(id);
+        }
+      }),
+  };
+
   const org: OrgApi['Type'] = {
     employmentTerms: (employeeIds, window) =>
       Effect.sync(() => ({
@@ -517,16 +604,22 @@ export const makeSchedulingFakes = () => {
     Layer.succeed(AllocationRepository, allocations),
     Layer.succeed(AllocationHistoryRepository, history),
     Layer.succeed(ImportRunRepository, importRuns),
+    Layer.succeed(TimeEntryRepository, timeEntries),
     Layer.succeed(IdentityApi, identity),
     Layer.succeed(OrgApi, org),
     Layer.succeed(ProjectsApi, projects),
-    Layer.succeed(Today, { date: Effect.sync(() => clock.today) }),
+    Layer.succeed(Today, {
+      date: Effect.sync(() => clock.today),
+      now: Effect.sync(() => ({ date: clock.today, minute: clock.minute })),
+    }),
     Layer.succeed(UnitOfWork, unitOfWork),
   );
 
   return {
     layer,
     clock,
+    /** Logged time as stored (planner-tracker D-09). */
+    timeEntries: () => [...store.timeEntries.values()].sort(byStart),
     hooks,
     /** A signed-in user holding `permissions`. */
     user: (permissions: ReadonlyArray<Permission>, id = UserId.make(nextUuid())) =>

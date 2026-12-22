@@ -4,6 +4,7 @@ import { useRef } from 'react';
 import { Form, Link, useNavigate } from 'react-router';
 import { Button, buttonVariants } from '~/shared/ui/button';
 import { Input } from '~/shared/ui/input';
+import { ScrollArea } from '~/shared/ui/scroll-area';
 import { Sheet, SheetClose, SheetContent, SheetTitle } from '~/shared/ui/sheet';
 import { type BoardParams, boardHref, type FreeParams, MAX_WEEKS } from '../board';
 import {
@@ -83,67 +84,69 @@ export function FreeListDrawer({
             <XIcon aria-hidden="true" />
           </SheetClose>
         </div>
-        <div className="flex-1 overflow-auto p-4">
-          <Form
-            // Re-mount on a new query so the fields show what the URL holds.
-            key={`${free.weeks}|${free.minFreeHours}`}
-            method="get"
-            role="search"
-            aria-label="Find people with free hours"
-            // The api judges the values: a bad one gets AC-05's message, not the browser's.
-            noValidate
-            preventScrollReset
-            className="flex flex-wrap items-center gap-1.5 text-[13px] leading-5"
-          >
-            {kept.map(([name, value]) => (
-              <input key={name} type="hidden" name={name} value={value} />
-            ))}
-            <input type="hidden" name="free" value="1" />
-            <label htmlFor="free-hours">At least</label>
-            <Input
-              ref={hoursInput}
-              id="free-hours"
-              name="minFreeHours"
-              type="number"
-              inputMode="decimal"
-              min={0}
-              step={0.5}
-              defaultValue={free.minFreeHours}
-              aria-invalid={badField('minFreeHours') || undefined}
-              className="num h-8 w-16 px-2 text-right max-sm:h-11"
-            />
-            <label htmlFor="free-weeks">free hours over the next</label>
-            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <Input
-                id="free-weeks"
-                name="freeWeeks"
-                type="number"
-                inputMode="numeric"
-                min={1}
-                max={MAX_WEEKS}
-                step={1}
-                defaultValue={free.weeks}
-                aria-invalid={badField('weeks') || undefined}
-                className="num h-8 w-14 px-2 text-right max-sm:h-11"
-              />
-              <span>weeks</span>
-              <Button type="submit" size="sm" className="max-sm:h-11">
-                Find
-              </Button>
-            </span>
-          </Form>
-          {result.kind === 'list' ? (
-            <FreeListResults params={params} free={free} list={result.list} canEdit={canEdit} />
-          ) : (
-            <p
-              role="alert"
-              className="mt-2 flex items-start gap-1.5 text-[13px] leading-5 font-medium text-destructive"
+        <ScrollArea className="flex-1">
+          <div className="p-4">
+            <Form
+              // Re-mount on a new query so the fields show what the URL holds.
+              key={`${free.weeks}|${free.minFreeHours}`}
+              method="get"
+              role="search"
+              aria-label="Find people with free hours"
+              // The api judges the values: a bad one gets AC-05's message, not the browser's.
+              noValidate
+              preventScrollReset
+              className="flex flex-wrap items-center gap-1.5 text-[13px] leading-5"
             >
-              <CircleAlertIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-              {result.message}
-            </p>
-          )}
-        </div>
+              {kept.map(([name, value]) => (
+                <input key={name} type="hidden" name={name} value={value} />
+              ))}
+              <input type="hidden" name="free" value="1" />
+              <label htmlFor="free-hours">At least</label>
+              <Input
+                ref={hoursInput}
+                id="free-hours"
+                name="minFreeHours"
+                type="number"
+                inputMode="decimal"
+                min={0}
+                step={0.5}
+                defaultValue={free.minFreeHours}
+                aria-invalid={badField('minFreeHours') || undefined}
+                className="num h-8 w-16 px-2 text-right max-sm:h-11"
+              />
+              <label htmlFor="free-weeks">free hours over the next</label>
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <Input
+                  id="free-weeks"
+                  name="freeWeeks"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={MAX_WEEKS}
+                  step={1}
+                  defaultValue={free.weeks}
+                  aria-invalid={badField('weeks') || undefined}
+                  className="num h-8 w-14 px-2 text-right max-sm:h-11"
+                />
+                <span>weeks</span>
+                <Button type="submit" size="sm" className="max-sm:h-11">
+                  Find
+                </Button>
+              </span>
+            </Form>
+            {result.kind === 'list' ? (
+              <FreeListResults params={params} free={free} list={result.list} canEdit={canEdit} />
+            ) : (
+              <p
+                role="alert"
+                className="mt-2 flex items-start gap-1.5 text-[13px] leading-5 font-medium text-destructive"
+              >
+                <CircleAlertIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                {result.message}
+              </p>
+            )}
+          </div>
+        </ScrollArea>
       </SheetContent>
     </Sheet>
   );

@@ -1,14 +1,16 @@
 import {
+  EmployeeDirectory,
   EmployeeRecord,
   EmployeeRecordPage,
   PublicHolidayPage,
   TeamPage,
 } from '@arv/contracts/org';
-import { ProjectPage } from '@arv/contracts/projects';
+import { ProjectMemberList, ProjectPage } from '@arv/contracts/projects';
 import {
   AllocationDetail,
   AllocationHistoryPage,
   AllocationSaveResult,
+  AllocationSplitParts,
   BoardByPerson as Board,
   type BoardPersonRow,
   DayViewByPerson as DayView,
@@ -19,17 +21,14 @@ import {
   MyDayViewByPerson as MyDayView,
   MyScheduleByPerson as MySchedule,
   MyTimelineByPerson as MyTimeline,
+  TimeLog,
   TimelineByPerson as Timeline,
 } from '@arv/contracts/scheduling';
 import { ApiErrorBody } from '@arv/contracts/shared';
 import { Schema } from 'effect';
 import { beforeAll, describe, expect, it } from 'vitest';
-import openapi from '../../../../../docs/features/resource-scheduling/contracts/openapi.yaml?raw';
-// The schedule-daily-view delta still holds the stage 2 read `getGestureOutcomes` (T30), which the
-// base contract gets only once stage 2 ships (T27 folded stages 1 and 3). Reading both keeps every
-// read enumerated.
-import dailyViewOpenapi from '../../../../../docs/features/schedule-daily-view/contracts/openapi.yaml?raw';
-import { api, resetDb } from '../../helpers';
+import openapi from '../../../../../docs/features/scheduling/contracts/openapi.yaml?raw';
+import { api, resetDb, withDb } from '../../helpers';
 import {
   addDays,
   COMBOS,
@@ -91,6 +90,10 @@ const mayListLeaveProjects = (v: Viewer) => holds(v, 'L') || holds(v, 'E') || ho
 const mayListTeams = (v: Viewer) => holds(v, 'V') || holds(v, 'E') || holds(v, 'M');
 /** `listEmployeeRecords`, `getEmployeeRecord`. */
 const mayReadRecords = (v: Viewer) => holds(v, 'M');
+/** `listProjectMembers` (own-schedule-editing AC-11; read-only for planners, its open question 1). */
+const mayListMembers = (v: Viewer) => holds(v, 'P') || holds(v, 'E');
+/** `listEmployeeDirectory` (own-schedule-editing open question 8, ruling (a)). */
+const mayReadDirectory = (v: Viewer) => holds(v, 'M') || holds(v, 'P') || holds(v, 'E');
 
 // ── request and assertion helpers ───────────────────────────────────────────────────────────
 
@@ -105,12 +108,16 @@ const decode = <S extends Schema.Schema.AnyNoContext>(schema: S, text: string) =
 const expectStatus = (res: { status: number; text: string }, status: number) =>
   expect(res.status, res.text).toBe(status);
 
-const expectForbidden = (res: { status: number; text: string }, module: string) => {
+const expectForbidden = (
+  res: { status: number; text: string },
+  module: string,
+  /** The permission the refusal names, where the contract says which. */
+  names?: string,
+) => {
   expectStatus(res, 403);
-  expect(decode(ApiErrorBody, res.text).error).toMatchObject({
-    _tag: 'Forbidden',
-    code: `${module}.missing_permission`,
-  });
+  const { error } = decode(ApiErrorBody, res.text);
+  expect(error).toMatchObject({ _tag: 'Forbidden', code: `${module}.missing_permission` });
+  if (names) expect(error.details?.missingPermissions).toContain(names);
 };
 
 /**
@@ -450,6 +457,33 @@ const expectTimelineAfterEnd = (v: Viewer, r: ResourceFixture, row: TimelineRowL
   }
 };
 
+/**
+ * A read narrowed to the sick-leave project (planner-tracker D-15, AC-29). With see-leave-reasons
+ * the filter keeps every person and narrows their bookings: no work row anywhere, and leave only
+ * where it is that sick leave, which only `other` holds. Without it the filter narrows to nothing,
+ * so whether anyone is on sick leave does not leak through who is listed.
+ */
+const expectNarrowedToSick = (
+  v: Viewer,
+  rows: ReadonlyArray<{
+    readonly employee: { readonly id: string };
+    readonly projects: ReadonlyArray<unknown>;
+    readonly leave: ReadonlyArray<{ readonly project?: { readonly id: string } | null }>;
+  }>,
+) => {
+  if (!holds(v, 'L')) return expect(rows).toEqual([]);
+  const ids = rows.map((row) => row.employee.id);
+  expect(ids).toContain(v.own.id);
+  expect(ids).toContain(f.other.id);
+  for (const row of rows) {
+    expect(row.projects).toEqual([]);
+    for (const leave of row.leave) expect(leave.project?.id).toBe(f.sick.id);
+  }
+  expect(rows.filter((row) => row.leave.length > 0).map((row) => row.employee.id)).toEqual([
+    f.other.id,
+  ]);
+};
+
 // ── the matrix: one check per read operation of openapi.yaml ────────────────────────────────
 
 type ReadCheck = (v: Viewer) => Promise<void>;
@@ -472,13 +506,11 @@ const MATRIX: Record<string, ReadCheck> = {
       expectSchedule(v, r!, row);
     }
 
-    // Narrowing by a leave project only works with see-leave-reasons (AC-29).
+    // Narrowing by a leave project only works with see-leave-reasons (AC-29, PT D-15).
     const narrowed = await get(`/scheduling/board?projectId=${f.sick.id}`, v);
     expectStatus(narrowed, 200);
     expectNoSickLeave(v, narrowed.text);
-    expect(decode(Board, narrowed.text).rows.map((row) => row.employee.id)).toEqual(
-      holds(v, 'L') ? [f.other.id] : [],
-    );
+    expectNarrowedToSick(v, decode(Board, narrowed.text).rows);
   },
 
   async getFreeList(v) {
@@ -539,16 +571,14 @@ const MATRIX: Record<string, ReadCheck> = {
       }
     }
 
-    // Narrowing by a leave project only works with see-leave-reasons (AC-01b, AC-29).
+    // Narrowing by a leave project only works with see-leave-reasons (AC-01b, AC-29, PT D-15).
     const narrowed = await get(
       `/scheduling/day-view?from=${LEAVE_MONDAY}&weeks=1&projectId=${f.sick.id}`,
       v,
     );
     expectStatus(narrowed, 200);
     expectNoSickLeave(v, narrowed.text);
-    expect(decode(DayView, narrowed.text).rows.map((row) => row.employee.id)).toEqual(
-      holds(v, 'L') ? [f.other.id] : [],
-    );
+    expectNarrowedToSick(v, decode(DayView, narrowed.text).rows);
   },
 
   // schedule-daily-view AC-04, AC-12: any resource, own row only, own leave type always shown.
@@ -590,16 +620,14 @@ const MATRIX: Record<string, ReadCheck> = {
     expect(decode(Timeline, after.text).rows).toEqual([]);
     for (const r of [v.own, f.other]) expect(after.text).not.toContain(r.late);
 
-    // Narrowing by a leave project only works with see-leave-reasons (AC-21, AC-29).
+    // Narrowing by a leave project only works with see-leave-reasons (AC-21, AC-29, PT D-15).
     const narrowed = await get(
       `/scheduling/timeline?date=${LEAVE_MONDAY}&projectId=${f.sick.id}`,
       v,
     );
     expectStatus(narrowed, 200);
     expectNoSickLeave(v, narrowed.text);
-    expect(decode(Timeline, narrowed.text).rows.map((row) => row.employee.id)).toEqual(
-      holds(v, 'L') ? [f.other.id] : [],
-    );
+    expectNarrowedToSick(v, decode(Timeline, narrowed.text).rows);
   },
 
   // schedule-daily-view AC-29, AC-30: any resource, own row only, own leave type always shown.
@@ -663,6 +691,31 @@ const MATRIX: Record<string, ReadCheck> = {
     }
   },
 
+  // planner-tracker D-09: an allocation's logged time, under `getAllocation`'s check and redaction.
+  async getTimeLog(v) {
+    for (const r of [v.own, f.other]) {
+      for (const id of [r.work, r.late, r.leave]) {
+        const res = await get(`/scheduling/allocations/${id}/time-entries`, v);
+        expectNoSickLeave(v, res.text);
+        if (!mayReadAllocation(v, r)) {
+          expectForbidden(res, 'scheduling');
+          continue;
+        }
+        if (id === r.late && !maySeeEnd(v) && !mayViewBoard(v)) {
+          expectForbidden(res, 'scheduling');
+          continue;
+        }
+        if (id === r.late && !maySeeEnd(v)) {
+          expectStatus(res, 404);
+          expect(decode(ApiErrorBody, res.text).error.code).toBe('scheduling.allocation_not_found');
+          continue;
+        }
+        expectStatus(res, 200);
+        expect(decode(TimeLog, res.text)).toMatchObject({ allocationId: id, entries: [] });
+      }
+    }
+  },
+
   // schedule-effort-allocations ADR-0003 (T10): edit-allocations, which sees employment ends, or the
   // owner of the work (own-schedule-editing T05), who sees nothing past an end hidden from them
   // (AC-10, T06). A leave type never shows: the steps name only the work they move (AC-21).
@@ -721,6 +774,48 @@ const MATRIX: Record<string, ReadCheck> = {
         const preview = decode(LayoutPreview, res.text);
         for (const moved of preview.shifted) expect(moved.project.type).not.toBe('leave');
       }
+    }
+  },
+
+  // schedule-effort-allocations T31 (D-21, AC-24): the Remove dialog's parts, under the write
+  // policy (edit-allocations, or the owner of the work, own-schedule-editing T05). `late` is made a
+  // part of `work`'s split for this check only: a part wholly after an end the viewer may not see
+  // is never named, and no part shows a day past it (AC-22, AC-10). Leave has no parts.
+  async listSplitParts(v) {
+    const lineage = (root: (r: ResourceFixture) => string | null) =>
+      withDb(async (db) => {
+        for (const r of [f.other, ...f.viewers.map((viewer) => viewer.own)]) {
+          const value = root(r);
+          await db.execute(
+            `UPDATE scheduling.allocations SET split_root = ${value === null ? 'NULL' : `'${value}'`}
+             WHERE id = '${r.late}'`,
+          );
+        }
+      });
+    await lineage((r) => r.work);
+    try {
+      for (const r of [v.own, f.other]) {
+        for (const id of [r.work, r.late, r.leave]) {
+          const res = await get(`/scheduling/allocations/${id}/split-parts`, v);
+          expectNoSickLeave(v, res.text);
+          if (!mayWrite(v, r, id)) {
+            expectForbidden(res, 'scheduling');
+            continue;
+          }
+          expectStatus(res, 200);
+          expectNothingPastEnd(v, res.text);
+          const { allocationId, parts } = decode(AllocationSplitParts, res.text);
+          expect(allocationId).toBe(id);
+          expect(parts.map((p) => p.allocationId)).toEqual(
+            id === r.leave ? [] : maySeeEnd(v) ? [r.work, r.late] : [r.work],
+          );
+          if (id === r.work) {
+            expect(parts[0]?.endsAt.date).toBe(lastWorkdayFrom(maySeeEnd(v) ? WORK_END : END));
+          }
+        }
+      }
+    } finally {
+      await lineage(() => null);
     }
   },
 
@@ -805,6 +900,70 @@ const MATRIX: Record<string, ReadCheck> = {
         : [f.atlas.name],
     );
     if (!mayListLeaveProjects(v)) expectNoSickLeave(v, res.text);
+    // Members are not redacted: every reader sees who is on a project, leave projects carry none
+    // (owner ruling 2026-12-09).
+    const members = Object.fromEntries(
+      decode(ProjectPage, res.text).items.map((project) => [project.name, project.memberIds]),
+    );
+    expect(members[f.atlas.name]).toEqual([f.other.id]);
+    for (const leave of [f.parental.name, f.sick.name]) {
+      if (leave in members) expect(members[leave]).toEqual([]);
+    }
+  },
+
+  // own-schedule-editing AC-11: ids and who added them, nothing of anyone's schedule, employment or
+  // leave. Readers get the list (the other resource, on Atlas; none on a leave project) or a 404 for
+  // an unknown project; everyone else 403 naming manage-projects, whether the project exists or not.
+  async listProjectMembers(v) {
+    const unknown = '01933b8e-0000-7000-8000-00000000dead';
+    for (const project of [f.atlas.id, f.sick.id, unknown]) {
+      const res = await get(`/projects/${project}/members`, v);
+      expectNoSickLeave(v, res.text);
+      expect(res.text).not.toContain(END);
+      if (!mayListMembers(v)) {
+        expectForbidden(res, 'projects', 'projects:manage-projects');
+        continue;
+      }
+      if (project === unknown) {
+        expectStatus(res, 404);
+        expect(decode(ApiErrorBody, res.text).error.code).toBe('projects.project_not_found');
+        continue;
+      }
+      expectStatus(res, 200);
+      const { items } = decode(ProjectMemberList, res.text);
+      expect(items.map(({ employeeId, addedBy }) => ({ employeeId, addedBy }))).toEqual(
+        project === f.atlas.id ? [{ employeeId: f.other.id, addedBy: f.plannerId }] : [],
+      );
+      // Only the contract's fields: an employee id, when and by whom.
+      for (const member of JSON.parse(res.text).items) {
+        expect(Object.keys(member).sort()).toEqual(['addedAt', 'addedBy', 'employeeId']);
+      }
+    }
+  },
+
+  // own-schedule-editing T07 (open question 8): every employee as id, name and team; no employment
+  // dates, contract or login, so nothing to redact — and nothing else may appear (AC-22).
+  async listEmployeeDirectory(v) {
+    const res = await get('/org/employee-directory', v);
+    expectNoSickLeave(v, res.text);
+    if (!mayReadDirectory(v)) return expectForbidden(res, 'org', 'org:manage-employee-records');
+    expectStatus(res, 200);
+    expect(res.text).not.toContain(END);
+    expect(res.text).not.toContain('employmentEnd');
+    const { items } = decode(EmployeeDirectory, res.text);
+    const all = [f.other, ...f.viewers.map((viewer) => viewer.own)];
+    expect(items.map((ref) => ref.id).sort()).toEqual(all.map((r) => r.id).sort());
+    for (const r of all) {
+      expect(items.find((ref) => ref.id === r.id)).toEqual({
+        id: r.id,
+        fullName: r.fullName,
+        team: { id: f.teamId, name: 'Platform' },
+      });
+    }
+    for (const ref of JSON.parse(res.text).items) {
+      expect(Object.keys(ref).sort()).toEqual(['fullName', 'id', 'team']);
+      expect(Object.keys(ref.team).sort()).toEqual(['id', 'name']);
+    }
   },
 
   // AC-32: edit-allocations only; names nobody's schedule, so nothing to redact.
@@ -842,7 +1001,7 @@ describe('the matrix covers every read operation of openapi.yaml', () => {
     const base = readOperations(openapi);
     expect(base).toContain('getBoard');
     expect(new Set(base).size).toBe(base.length);
-    const inContract = [...new Set([...base, ...readOperations(dailyViewOpenapi)])].sort();
+    const inContract = [...base].sort();
     expect([...Object.keys(MATRIX), ...Object.keys(NOT_YET_MOUNTED)].sort()).toEqual(inContract);
   });
 

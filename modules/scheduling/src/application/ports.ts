@@ -13,7 +13,14 @@ import type {
   LayoutPiece,
   HistoryEntry as TermsHistoryEntry,
 } from '../domain/effort-allocation';
-import type { AllocationNotFound, AllocationVersionConflict } from '../domain/errors';
+import type {
+  AllocationNotFound,
+  AllocationVersionConflict,
+  TimeEntryNotFound,
+  TimeEntryVersionConflict,
+} from '../domain/errors';
+import type { Instant } from '../domain/layout';
+import type { LoggedSummary, TimeEntry, TimeEntryId } from '../domain/time-entry';
 
 // Outbound ports (`Context.Tag`s) the use cases need. Adapters live in `infrastructure/`. Ports
 // have no database error channel: adapters turn DB failures into defects (`Effect.orDie`). Every
@@ -85,6 +92,12 @@ export interface WorkInWindow {
   readonly startsAtMinute: number;
   readonly estimateMinutes: number;
   readonly title: string | null;
+  /** Laid out by the clock (overtime D-01). */
+  readonly byClock: boolean;
+  /** Where it was put (planner-tracker D-04); null for work stored before anchors. */
+  readonly anchor: { readonly date: IsoDate; readonly minute: number } | null;
+  /** Follows the allocation before it (planner-tracker D-05); null for work stored before anchors. */
+  readonly follows: boolean | null;
   /** Every laid-out day, in date order; never empty. */
   readonly layout: ReadonlyArray<LayoutPiece>;
 }
@@ -276,5 +289,62 @@ export class ImportRunRepository extends Context.Tag('scheduling/ImportRunReposi
     readonly findCompleted: () => Effect.Effect<Option.Option<StoredImportRun>>;
     /** Records the completed run; a second one is a defect (the one-time unique index). */
     readonly insert: (input: ImportRunInput) => Effect.Effect<StoredImportRun>;
+  }
+>() {}
+
+/** A time entry as stored, with who changed it last and when (planner-tracker D-09). */
+export interface StoredTimeEntry {
+  readonly entry: TimeEntry;
+  readonly lastChangedBy: UserId;
+  readonly lastChangedAt: Date;
+}
+
+/**
+ * Logged time, the fact (planner-tracker D-09). Writes run inside the caller's unit of work, under
+ * the person's lock (`AllocationRepository.lockEmployee`): the person's entries never share time
+ * and hold one running timer at most, which the domain checks on what `listForEmployee` read.
+ */
+export class TimeEntryRepository extends Context.Tag('scheduling/TimeEntryRepository')<
+  TimeEntryRepository,
+  {
+    /** The person's entries, by start. */
+    readonly listForEmployee: (employeeId: EmployeeId) => Effect.Effect<ReadonlyArray<TimeEntry>>;
+    /** One allocation's entries, by start, with who changed each last. */
+    readonly listForAllocation: (
+      allocationId: AllocationId,
+    ) => Effect.Effect<ReadonlyArray<StoredTimeEntry>>;
+    readonly find: (id: TimeEntryId) => Effect.Effect<Option.Option<TimeEntry>>;
+    /** Logged time per allocation, for those with any: closed minutes and a running timer. */
+    readonly summaries: (
+      allocationIds: ReadonlyArray<AllocationId>,
+    ) => Effect.Effect<ReadonlyMap<string, LoggedSummary>>;
+    /** Stores a new entry at version 1; `end` null starts a timer. */
+    readonly insert: (
+      input: {
+        readonly allocationId: AllocationId;
+        readonly employeeId: EmployeeId;
+        readonly start: Instant;
+        readonly end: Instant | null;
+      },
+      changedBy: UserId,
+    ) => Effect.Effect<TimeEntry>;
+    /** Sets the span while the entry is still at `expectedVersion`, and bumps the version. */
+    readonly update: (
+      id: TimeEntryId,
+      expectedVersion: number,
+      span: { readonly start: Instant; readonly end: Instant | null },
+      changedBy: UserId,
+    ) => Effect.Effect<TimeEntry, TimeEntryVersionConflict | TimeEntryNotFound>;
+    /** Deletes the entry while it is still at `expectedVersion`. */
+    readonly delete: (
+      id: TimeEntryId,
+      expectedVersion: number,
+    ) => Effect.Effect<void, TimeEntryVersionConflict | TimeEntryNotFound>;
+    /** Moves every entry of `from` to `to`: a join keeps the fact on the part that stays (D-02). */
+    readonly reassign: (from: AllocationId, to: AllocationId) => Effect.Effect<void>;
+    /** Deletes every entry of `allocationIds`, a running timer too: their work is removed. */
+    readonly deleteForAllocations: (
+      allocationIds: ReadonlyArray<AllocationId>,
+    ) => Effect.Effect<void>;
   }
 >() {}

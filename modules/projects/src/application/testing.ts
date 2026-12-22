@@ -163,7 +163,10 @@ export const makeProjectsFakes = () => {
     Layer.succeed(ProjectMemberRepository, members),
     Layer.succeed(ProjectClosingHook, closingHook),
     Layer.succeed(UnitOfWork, unitOfWork),
-    Layer.succeed(Today, { date: Effect.succeed(TODAY) }),
+    Layer.succeed(Today, {
+      date: Effect.succeed(TODAY),
+      now: Effect.succeed({ date: TODAY, minute: 12 * 60 }),
+    }),
   );
 
   return {

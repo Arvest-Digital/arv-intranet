@@ -6,6 +6,7 @@ import { refusalResponse } from '~/shared/lib/refusal.server';
 import { getSessionToken } from '~/shared/lib/session.server';
 import { PATHS } from '~/shared/paths';
 import { Button, buttonVariants } from '~/shared/ui/button';
+import { ScrollArea } from '~/shared/ui/scroll-area';
 import {
   addDays,
   clampFrom,
@@ -13,7 +14,8 @@ import {
   MAX_WEEKS,
   mondayOf,
   myScheduleHref,
-  parseBoardParams,
+  parseWeekWindow,
+  todayIn,
   windowLabel,
   windowNav,
 } from '../board';
@@ -30,6 +32,7 @@ import {
   READ_ONLY_NOTE,
 } from '../components/my-schedule';
 import { MyTimelineList } from '../components/my-timeline-list';
+import { NowProvider } from '../components/now';
 import { NewOwnAllocationButton, OwnScheduleEditing } from '../components/own-schedule-editing';
 import { nothingOn, TimelineGrid, TimelineLegend } from '../components/timeline-grid';
 import { getMyDayView, getMyTimeline, schedulingGateway } from '../scheduling.server';
@@ -40,13 +43,15 @@ export const meta: Route.MetaFunction = () => [{ title: 'My schedule · ARV Intr
 
 /** The own day view's longest window, in weeks (schedule-daily-view AC-12). */
 const MAX_DAY_WEEKS = 4;
-/** The own day view's default window: two weeks, one on a phone (AC-12). */
-const DAY_WEEKS_DEFAULT = 2;
-const DAY_WEEKS_PHONE = 1;
+/**
+ * The own day view's default window: one week on every device (AC-12 as amended 2026-12-09, as the
+ * board's day zoom; it was two weeks, one on a phone).
+ */
+const DAY_WEEKS_DEFAULT = 1;
 
 /**
  * The day zoom's window as the URL carries it (ADR-0001): `zoom=day`, `from` and `weeks`. `weeks`
- * is null when the URL leaves it out, so the default (two weeks, one on a phone) applies and links
+ * is null when the URL leaves it out, so the default (one week) applies and links
  * keep leaving it out. A whole number goes to the api as given: one outside 1–4 answers
  * `window_out_of_range` (as AC-03 on the board) rather than being clamped.
  */
@@ -70,19 +75,6 @@ function myDayHref(window: DayParams): string {
   return `?${search.toString()}`;
 }
 
-/**
- * Whether the request comes from a phone, for the day zoom's one-week default (AC-12, sad §8).
- * Decided on the server from the request, so the SSR page and the api read agree on one window and
- * nothing re-fetches after hydration: Chromium's low-entropy client hint `Sec-CH-UA-Mobile` when
- * sent, otherwise «Mobi» in the user agent (iPhone and Android phones carry it, tablets do not).
- * Layout stays on CSS breakpoints, as elsewhere in the app; this only picks the default window.
- */
-function isPhone(headers: Headers): boolean {
-  const hint = headers.get('sec-ch-ua-mobile');
-  if (hint !== null) return hint.trim() === '?1';
-  return /Mobi/i.test(headers.get('user-agent') ?? '');
-}
-
 /** Maps a failed own-schedule read: not a resource (AC-18, AC-04), out of range, or refused. */
 async function failed(result: Extract<ApiResult<unknown>, { ok: false }>, request: Request) {
   if (result.code === SchedulingErrorCodes.notAResource) {
@@ -98,8 +90,8 @@ async function failed(result: Extract<ApiResult<unknown>, { ok: false }>, reques
 
 /**
  * The signed-in user's own schedule, read-only (US-06, AC-17), for the window in the URL. Week by
- * week by default (`from`, `weeks`); with `zoom=day` day by day over 1–4 weeks, two by default and
- * one on a phone (schedule-daily-view AC-12, flow 8). A login not linked to an employee record gets
+ * week by default (`from`, `weeks`); with `zoom=day` day by day over 1–4 weeks, one by default
+ * (schedule-daily-view AC-12, flow 8). A login not linked to an employee record gets
  * AC-18's explanation, in every zoom (AC-04). With `zoom=timeline` one day (`date`, today when
  * absent) on the own timeline (AC-30, flow 10 own branch), editable with `canEdit`
  * (own-schedule-editing AC-01); a day the api refuses as out
@@ -109,7 +101,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const search = new URL(request.url).searchParams;
   const api = context.cloudflare.env.API;
   const token = await getSessionToken(request);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIn(context.cloudflare.env.COMPANY_TIME_ZONE);
 
   if (search.get('zoom') === 'timeline') {
     const raw = search.get('date') ?? '';
@@ -129,13 +121,13 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 
   if (search.get('zoom') === 'day') {
     const params = parseDayParams(search);
-    const weeks = params.weeks ?? (isPhone(request.headers) ? DAY_WEEKS_PHONE : DAY_WEEKS_DEFAULT);
+    const weeks = params.weeks ?? DAY_WEEKS_DEFAULT;
     const view = await getMyDayView(api, token, { from: params.from, weeks });
     if (!view.ok) return failed(view, request);
     return { kind: 'days' as const, params, weeks, today, view: view.value };
   }
 
-  const { from, weeks } = parseBoardParams(search);
+  const { from, weeks } = parseWeekWindow(search);
   const schedule = await schedulingGateway(api, token).getMySchedule({ from, weeks });
   if (!schedule.ok) return failed(schedule, request);
   return { kind: 'schedule' as const, weeks, today, schedule: schedule.value };
@@ -173,8 +165,7 @@ function Step({
 /**
  * Weeks | Days | Day: switching keeps the first week (AC-01); each zoom opens on its default size.
  * Near the 52-weeks-ahead limit the first week moves back so the larger window still fits (AC-03),
- * as on the board. The day zoom is clamped for its two-week desktop default, which also fits a
- * phone's one. «Day» opens the own timeline (AC-30) on `day`, as the board's zoom does (AC-21).
+ * as on the board. The day zoom is clamped for its one-week default. «Day» opens the own timeline (AC-30) on `day`, as the board's zoom does (AC-21).
  */
 function ZoomSwitch({
   zoom,
@@ -295,75 +286,80 @@ export default function MyScheduleRoute({ loaderData }: Route.ComponentProps) {
     const nav = windowNav(today, view.from, weeks);
     const team = view.row.employee.team?.name ?? 'No team';
     return (
-      <OwnScheduleEditing
-        canEdit={view.canEdit}
-        employee={view.row.employee}
-        projectOptions={view.projectOptions}
-        today={today}
-      >
-        {(notice) => (
-          <main className="flex flex-col gap-4">
-            <Heading>
-              {view.row.employee.fullName} · {team}
-              <span className="sm:hidden"> · read-only</span>
-            </Heading>
-            {notice}
-            <div className="flex flex-wrap items-center gap-1">
-              <ZoomSwitch
-                zoom="day"
-                from={view.from}
-                today={today}
-                day={timelineDayOf(today, view.from, view.weeks.length)}
-              />
-              <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />
-              <WindowSteps
-                nav={nav}
-                href={(from) => myDayHref({ from, weeks: params.weeks })}
-                label={windowLabel(view.weeks)}
-              />
-              <Segmented
-                label="Zoom: number of week columns"
-                className="ml-2 max-sm:hidden"
-                options={Array.from({ length: MAX_DAY_WEEKS }, (_, i) => i + 1).map((n) => ({
-                  key: String(n),
-                  label: n === 1 ? '1 week' : `${n} weeks`,
-                  href: myDayHref({
-                    from: params.from === null ? null : clampFrom(today, params.from, n),
-                    weeks: n,
-                  }),
-                  active: weeks === n,
-                }))}
-              />
-              <NewOwnAllocationButton className="ml-auto max-sm:hidden" />
-            </div>
-            <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:hidden">
-              {/* Read only, nothing inside takes the focus: the region itself is the tab stop that
+      <NowProvider serverNow={view.now}>
+        <OwnScheduleEditing
+          canEdit={view.canEdit}
+          employee={view.row.employee}
+          projectOptions={view.projectOptions}
+          today={today}
+        >
+          {() => (
+            <main className="flex flex-col gap-4">
+              <Heading>
+                {view.row.employee.fullName} · {team}
+                <span className="sm:hidden"> · read-only</span>
+              </Heading>
+              <div className="flex flex-wrap items-center gap-1">
+                <ZoomSwitch
+                  zoom="day"
+                  from={view.from}
+                  today={today}
+                  day={timelineDayOf(today, view.from, view.weeks.length)}
+                />
+                <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />
+                <WindowSteps
+                  nav={nav}
+                  href={(from) => myDayHref({ from, weeks: params.weeks })}
+                  label={windowLabel(view.weeks)}
+                />
+                <Segmented
+                  label="Zoom: number of week columns"
+                  className="ml-2 max-sm:hidden"
+                  options={Array.from({ length: MAX_DAY_WEEKS }, (_, i) => i + 1).map((n) => ({
+                    key: String(n),
+                    label: n === 1 ? '1 week' : `${n} weeks`,
+                    href: myDayHref({
+                      from: params.from === null ? null : clampFrom(today, params.from, n),
+                      weeks: n,
+                    }),
+                    active: weeks === n,
+                  }))}
+                />
+                <NewOwnAllocationButton className="ml-auto max-sm:hidden" />
+              </div>
+              <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:hidden">
+                {/* Read only, nothing inside takes the focus: the region itself is the tab stop that
               lets the keyboard scroll it (WCAG 2.1.1). Editable, its days and bars do. */}
-              <section
-                aria-label="My days"
-                tabIndex={view.canEdit ? undefined : 0}
-                className="overflow-x-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
-              >
-                <MyDayGrid view={view} today={today} />
-              </section>
-              <BoardLegend showAttention={false} zoom="day" />
-            </div>
-            <div className="sm:hidden">
-              <MyDayCards view={view} today={today} />
-            </div>
-            <div className="max-sm:hidden">
-              <MyAllocations
-                schedule={{
-                  projects: view.row.projects,
-                  leave: view.row.leave,
-                  weeks: view.weeks,
-                  canEdit: view.canEdit,
-                }}
-              />
-            </div>
-          </main>
-        )}
-      </OwnScheduleEditing>
+                <ScrollArea
+                  orientation="horizontal"
+                  viewportClassName="overscroll-x-none"
+                  viewportProps={{
+                    render: <section />,
+                    'aria-label': 'My days',
+                    tabIndex: view.canEdit ? -1 : 0,
+                  }}
+                >
+                  <MyDayGrid view={view} today={today} />
+                </ScrollArea>
+                <BoardLegend showAttention={false} zoom="day" />
+              </div>
+              <div className="sm:hidden">
+                <MyDayCards view={view} today={today} />
+              </div>
+              <div className="max-sm:hidden">
+                <MyAllocations
+                  schedule={{
+                    projects: view.row.projects,
+                    leave: view.row.leave,
+                    weeks: view.weeks,
+                    canEdit: view.canEdit,
+                  }}
+                />
+              </div>
+            </main>
+          )}
+        </OwnScheduleEditing>
+      </NowProvider>
     );
   }
 
@@ -379,13 +375,12 @@ export default function MyScheduleRoute({ loaderData }: Route.ComponentProps) {
       projectOptions={schedule.projectOptions}
       today={today}
     >
-      {(notice) => (
+      {() => (
         <main className="flex flex-col gap-4">
           <Heading>
             {schedule.employee.fullName} · {team}
             <span className="sm:hidden"> · read-only</span>
           </Heading>
-          {notice}
           <div className="flex flex-wrap items-center gap-1">
             <ZoomSwitch
               zoom="week"
@@ -402,7 +397,7 @@ export default function MyScheduleRoute({ loaderData }: Route.ComponentProps) {
             <NewOwnAllocationButton className="ml-auto max-sm:hidden" />
           </div>
           <div className="flex flex-col gap-2 max-sm:hidden">
-            <MyWeekStrip schedule={schedule} currentMonday={currentMonday} />
+            <MyWeekStrip schedule={schedule} currentMonday={currentMonday} today={today} />
             <div className="overflow-hidden rounded-lg border border-border [&>footer]:border-t-0">
               <BoardLegend showAttention={false} />
             </div>
@@ -435,69 +430,74 @@ function MyTimelineScreen({ today, timeline }: { today: string; timeline: MyTime
   const team = row.employee.team?.name ?? 'No team';
   const dayLabel = timelineDayName(date);
   return (
-    <OwnScheduleEditing
-      canEdit={canEdit}
-      employee={row.employee}
-      projectOptions={timeline.projectOptions}
-      today={today}
-    >
-      {(notice, selectTime) => (
-        <main className="flex flex-col gap-4">
-          <Heading>
-            {row.employee.fullName} · {team}
-            <span className="sm:hidden"> · read-only</span>
-          </Heading>
-          {notice}
-          <div className="flex flex-wrap items-center gap-1">
-            <ZoomSwitch zoom="timeline" from={mondayOf(date)} today={today} day={date} />
-            <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />
-            {/* One group that never splits: previous, today, next and the day they step. */}
-            <div data-day-steps className="flex items-center gap-1">
-              <Step to={nav.prev === null ? null : myTimelineHref(nav.prev)} label="Previous day">
-                <ChevronLeftIcon aria-hidden="true" />
-              </Step>
-              <Step to={nav.today === null ? null : myTimelineHref(null)}>Today</Step>
-              <Step to={nav.next === null ? null : myTimelineHref(nav.next)} label="Next day">
-                <ChevronRightIcon aria-hidden="true" />
-              </Step>
-              <span className="num mx-1 ml-2 text-[13px] whitespace-nowrap" aria-live="polite">
-                {dayLabel}
-              </span>
+    <NowProvider serverNow={timeline.now}>
+      <OwnScheduleEditing
+        canEdit={canEdit}
+        employee={row.employee}
+        projectOptions={timeline.projectOptions}
+        today={today}
+      >
+        {(selectTime) => (
+          <main className="flex flex-col gap-4">
+            <Heading>
+              {row.employee.fullName} · {team}
+              <span className="sm:hidden"> · read-only</span>
+            </Heading>
+            <div className="flex flex-wrap items-center gap-1">
+              <ZoomSwitch zoom="timeline" from={mondayOf(date)} today={today} day={date} />
+              <span aria-hidden="true" className="mx-1 h-5 w-px bg-border max-sm:hidden" />
+              {/* One group that never splits: previous, today, next and the day they step. */}
+              <div data-day-steps className="flex items-center gap-1">
+                <Step to={nav.prev === null ? null : myTimelineHref(nav.prev)} label="Previous day">
+                  <ChevronLeftIcon aria-hidden="true" />
+                </Step>
+                <Step to={nav.today === null ? null : myTimelineHref(null)}>Today</Step>
+                <Step to={nav.next === null ? null : myTimelineHref(nav.next)} label="Next day">
+                  <ChevronRightIcon aria-hidden="true" />
+                </Step>
+                <span className="num mx-1 ml-2 text-[13px] whitespace-nowrap" aria-live="polite">
+                  {dayLabel}
+                </span>
+              </div>
+              <NewOwnAllocationButton className="ml-auto max-sm:hidden" startsOn={date} />
             </div>
-            <NewOwnAllocationButton className="ml-auto max-sm:hidden" startsOn={date} />
-          </div>
-          <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:hidden">
-            {/* Read only, nothing inside takes the focus: the region itself is the tab stop that
+            <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background [--namew:248px] max-sm:hidden">
+              {/* Read only, nothing inside takes the focus: the region itself is the tab stop that
             lets the keyboard scroll it (WCAG 2.1.1). Editable, its bars do. */}
-            <section
-              aria-label="My timeline"
-              tabIndex={canEdit ? undefined : 0}
-              className="overflow-x-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset"
-            >
-              <TimelineGrid
-                data={{ date, rows: [row] }}
-                label={`My timeline for ${dayLabel}`}
-                onSelect={selectTime}
-              />
-              {nothingOn({ date, rows: [row] }) ? (
-                <p
-                  role="status"
-                  className="sticky left-0 w-max px-4 py-2.5 text-sm text-muted-foreground"
-                >
-                  No allocations on this day.
-                </p>
-              ) : null}
-            </section>
-            <TimelineLegend />
-          </div>
-          {canEdit ? null : (
-            <p className="text-xs text-muted-foreground max-sm:hidden">{READ_ONLY_NOTE}</p>
-          )}
-          <div className="sm:hidden">
-            <MyTimelineList data={timeline} />
-          </div>
-        </main>
-      )}
-    </OwnScheduleEditing>
+              <ScrollArea
+                orientation="horizontal"
+                viewportClassName="overscroll-x-none"
+                viewportProps={{
+                  render: <section />,
+                  'aria-label': 'My timeline',
+                  tabIndex: canEdit ? -1 : 0,
+                }}
+              >
+                <TimelineGrid
+                  data={{ date, rows: [row] }}
+                  label={`My timeline for ${dayLabel}`}
+                  onSelect={selectTime}
+                />
+                {nothingOn({ date, rows: [row] }) ? (
+                  <p
+                    role="status"
+                    className="sticky left-0 w-max px-4 py-2.5 text-sm text-muted-foreground"
+                  >
+                    No allocations on this day.
+                  </p>
+                ) : null}
+              </ScrollArea>
+              <TimelineLegend />
+            </div>
+            {canEdit ? null : (
+              <p className="text-xs text-muted-foreground max-sm:hidden">{READ_ONLY_NOTE}</p>
+            )}
+            <div className="sm:hidden">
+              <MyTimelineList data={timeline} />
+            </div>
+          </main>
+        )}
+      </OwnScheduleEditing>
+    </NowProvider>
   );
 }

@@ -44,6 +44,8 @@ export interface AllocationHistoryItem {
    * project and title, so the entry's own (already redacted) values name the origin.
    */
   readonly splitOf: AllocationId | null;
+  /** On the `removed` entry of a part a join took (D-20): the part it joined; `null` otherwise. */
+  readonly joinedInto: AllocationId | null;
   /** Who made the change: for a trim the user who closed the project, for an import the importer. */
   readonly changedBy: UserId;
   /** When the change was made. */
@@ -56,6 +58,11 @@ export interface HistorySpan {
   readonly endsAt: Instant;
   readonly estimateMinutes: number;
   readonly title: string | null;
+  /**
+   * Laid out by the clock (overtime D-01); present (true) only then, so history records the mode
+   * in before / after (overtime BRIEF «History») and ordinary entries read as before.
+   */
+  readonly byClock?: true;
 }
 
 /**
@@ -77,6 +84,7 @@ const spanOf = (terms: AllocationTerms | null, until: IsoDate | null): HistorySp
         ? Math.min(terms.estimateMinutes, laidOut)
         : terms.estimateMinutes,
     title: terms.title,
+    ...(terms.byClock === true ? { byClock: true as const } : {}),
   };
 };
 
@@ -214,6 +222,7 @@ export const getAllocationHistory = (allocationId: AllocationId) =>
           beforeSpan: spanOf(entry.before, until),
           afterSpan: spanOf(entry.after, until),
           splitOf: entry.splitOf,
+          joinedInto: entry.joinedInto,
           changedBy: stored.changedBy,
           changedAt: stored.createdAt,
         },

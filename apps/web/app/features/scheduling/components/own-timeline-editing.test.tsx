@@ -9,6 +9,7 @@ import userEvent from '@testing-library/user-event';
 import { createRoutesStub, data } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PATHS } from '~/shared/paths';
+import { Toaster } from '~/shared/ui/toast';
 import MyScheduleRoute from '../routes/my-schedule';
 import {
   ANNUAL,
@@ -97,8 +98,9 @@ const TABLES: Record<string, GestureStepTable> = {
   [`${DAY_COBALT}:move`]: quarterTable(DAY_COBALT, 'move', [
     step(1, at(TIMELINE_DAY, 795), at('2026-11-25', 675), { estimateMinutes: 360 }),
   ]),
+  // The run of the day shown, Tue 09:00–12:00 (planner-tracker D-11), an hour longer.
   [`${DAY_ATLAS}:end`]: quarterTable(DAY_ATLAS, 'end', [
-    step(4, at('2026-11-23', 540), at(TIMELINE_DAY, 780), { estimateMinutes: 720 }),
+    step(4, at(TIMELINE_DAY, 540), at(TIMELINE_DAY, 780), { estimateMinutes: 240 }),
   ]),
 };
 
@@ -120,13 +122,19 @@ function renderPage(loaderData: unknown, answers: Answer[] = []) {
       },
     },
   ]);
-  render(<Stub initialEntries={[PATHS.mySchedule]} />);
+  // How a change ended shows as a toast (owner, 2026-12-19): the root layout's toaster.
+  render(
+    <>
+      <Stub initialEntries={[PATHS.mySchedule]} />
+      <Toaster />
+    </>,
+  );
   return { sent };
 }
 
-/** 100 px an hour from 08:00 at x = 0: the effort timeline's axis is 08:00–18:00. */
+/** 100 px an hour from 00:00 at x = 0: the axis is 00:00–24:00. */
 const HOUR_PX = 100;
-const xAt = (hour: number, minute = 0) => ((hour - 8) * 60 + minute) * (HOUR_PX / 60);
+const xAt = (hour: number, minute = 0) => (hour * 60 + minute) * (HOUR_PX / 60);
 
 beforeEach(() => {
   stubLayout();
@@ -134,7 +142,7 @@ beforeEach(() => {
   const real = Element.prototype.getBoundingClientRect;
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     if (this.matches('[data-track], th[data-axis]')) {
-      const width = 10 * HOUR_PX;
+      const width = 24 * HOUR_PX;
       return {
         left: 0,
         right: width,
@@ -199,9 +207,8 @@ describe('own timeline with canEdit (AC-01, AC-02, AC-08, AC-14)', () => {
     expect(leave.hasAttribute('aria-keyshortcuts')).toBe(false);
     // AC-14: no read-only note on the desktop; the bars take the focus, not the region.
     expect(screen.queryByText(READ_ONLY_NOTE)).toBeNull();
-    expect(screen.getByRole('region', { name: 'My timeline' }).hasAttribute('tabindex')).toBe(
-      false,
-    );
+    // Out of the tab order: the scroll area would make it a tab stop of its own.
+    expect(screen.getByRole('region', { name: 'My timeline' }).getAttribute('tabindex')).toBe('-1');
   });
 
   it('moves a bar by 15 minutes through the board’s allocation action (AC-01)', async () => {
@@ -223,15 +230,17 @@ describe('own timeline with canEdit (AC-01, AC-02, AC-08, AC-14)', () => {
       startsOn: TIMELINE_DAY,
       startsAtMinute: '795',
     });
-    // How it ended shows above the timeline, as on the board.
+    // How it ended shows as a toast, as on the board.
     await waitFor(() =>
       expect(
-        screen.getAllByRole('status').some((el) => el.textContent?.includes('Olena Kovalenko')),
+        [...document.querySelectorAll('[data-slot="toast"]')].some((el) =>
+          el.textContent?.includes('Olena Kovalenko'),
+        ),
       ).toBe(true),
     );
   });
 
-  it('drags the right edge to change the estimate at 15 minutes (AC-02)', async () => {
+  it('drags the right edge of the day shown to change its estimate at 15 minutes (AC-02, planner-tracker D-11)', async () => {
     const { sent } = renderPage(pageData(ownTimeline()), [
       { body: { ok: true, intent: 'change', allocationId: DAY_ATLAS } },
     ]);
@@ -242,10 +251,18 @@ describe('own timeline with canEdit (AC-01, AC-02, AC-08, AC-14)', () => {
     pointer('move', handle, xAt(12, 30));
     pointer('move', handle, xAt(13));
     const preview = await screen.findByRole('region', { name: 'Change preview' });
-    await waitFor(() => expect(preview.textContent).toContain('Estimate 11h → 12h'));
+    await waitFor(() => expect(preview.textContent).toContain('Estimate 3h → 4h'));
     pointer('up', handle, xAt(13));
     await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({ kind: 'end', allocationId: DAY_ATLAS, estimateMinutes: '720' });
+    expect(sent[0]).toMatchObject({
+      kind: 'end',
+      allocationId: DAY_ATLAS,
+      detachDay: TIMELINE_DAY,
+      startsOn: TIMELINE_DAY,
+      startsAtMinute: '540',
+      estimateMinutes: '240',
+      byClock: 'false',
+    });
   });
 
   it('asks to confirm a change that touches the past, as on the board (AC-06)', async () => {
@@ -290,11 +307,13 @@ describe('own timeline with canEdit (AC-01, AC-02, AC-08, AC-14)', () => {
 });
 
 describe('own timeline selection (AC-03)', () => {
-  it('opens «New allocation» from a range on the summary row, person fixed, estimate from it', async () => {
+  it('opens «New allocation» from a range on a project row, person fixed, estimate from it', async () => {
     const { sent } = renderPage(pageData(ownTimeline()), [
       { body: { ok: true, intent: 'create', allocationId: DAY_ATLAS } },
     ]);
-    const track = summaryTrack();
+    // Not on the summary row: it is the day's status only (owner, 2026-12-18).
+    expect(summaryTrack().className).not.toContain('cursor-cell');
+    const track = projectTrack('Olena Kovalenko · Cobalt billing');
     expect(track.className).toContain('cursor-cell');
     pointer('down', track, xAt(13, 2));
     pointer('move', track, xAt(16, 28));

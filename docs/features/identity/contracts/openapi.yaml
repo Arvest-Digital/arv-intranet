@@ -1,7 +1,5 @@
-# Derived by sdlc api-forge (scenario A) from:
-#   fields + constraints  ← data-model.md (every field traces to a column, or is marked computed / catalog)
-#   error responses       ← sad.md §6 alt-branches (sequence gaps listed in api-sync-report.md, D-1)
-#   endpoint list + shape ← PRD.md §4 user stories / §5 acceptance criteria
+# The identity contract (sign-in, access list, access roles). Tables: ../data-model.md. The PRD, SAD
+# and api-sync report it was first derived from are in git history (docs/features/identity/ at ec0d17c).
 # Repo conventions (.claude/rules/openapi.md → "arv-intranet deviations"): unversioned module paths,
 # camelCase keys, envelope {error: {_tag, code, message, details?}}, cursor pages {items, hasNext, hasPrev, nextCursor}.
 # Paths (decided 2026-11-03): the existing access list stays at /users; everything new is under /identity/.

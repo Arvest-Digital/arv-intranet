@@ -125,7 +125,7 @@ describe('timeline loader (schedule-daily-view AC-21, flow 10)', () => {
       `${PATHS.timeline}?team=${TEAM_DELIVERY.id}`,
     );
     expect(screen.getByRole('link', { name: 'Back to the day view' }).getAttribute('href')).toBe(
-      `/schedule?zoom=day&team=${TEAM_DELIVERY.id}`,
+      `/schedule?team=${TEAM_DELIVERY.id}`,
     );
   });
 
@@ -170,8 +170,8 @@ describe('timeline route (AC-21)', () => {
     await screen.findByRole('table', { name: 'Timeline for Tue 24 Nov 2026, one row per person' });
     expect(screen.getByRole('heading', { level: 1, name: 'Schedule' })).toBeTruthy();
     expect(screen.getByText('Tue 24 Nov 2026')).toBeTruthy();
-    expect(screen.getByRole('columnheader', { name: /^Time of day 08:00–19:00/ })).toBeTruthy();
-    expect(screen.getByText('Booked twice', { selector: 'footer span' })).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: /^Time of day 00:00–24:00/ })).toBeTruthy();
+    expect(screen.getByText('Outside working hours', { selector: 'footer span' })).toBeTruthy();
   });
 
   it('steps one day earlier or later and back to today, keeping the filters', async () => {
@@ -204,10 +204,35 @@ describe('timeline route (AC-21)', () => {
       'true',
     );
     expect(within(zoom).getByRole('link', { name: 'Days' }).getAttribute('href')).toBe(
-      `/schedule?zoom=day&from=${W48}&team=${TEAM_DELIVERY.id}`,
+      `/schedule?from=${W48}&team=${TEAM_DELIVERY.id}`,
     );
     expect(within(zoom).getByRole('link', { name: 'Weeks' }).getAttribute('href')).toBe(
-      `/schedule?from=${W48}&team=${TEAM_DELIVERY.id}`,
+      `/schedule?zoom=week&from=${W48}&team=${TEAM_DELIVERY.id}`,
+    );
+  });
+
+  it('groups the day by project from the toolbar, keeping it on the way to the days (owner, 2026-12-19)', async () => {
+    setToday('2026-11-18');
+    await renderRoute(api(), `?date=${TIMELINE_DAY}&team=${TEAM_DELIVERY.id}`);
+    const group = await screen.findByRole('navigation', { name: 'Group schedule' });
+    expect(
+      within(group).getByRole('link', { name: 'By people' }).getAttribute('aria-current'),
+    ).toBe('true');
+    expect(document.querySelector('[data-rail-switch]')).not.toBeNull();
+    expect(within(group).getByRole('link', { name: 'By project' }).getAttribute('href')).toBe(
+      `${PATHS.timeline}?date=${TIMELINE_DAY}&team=${TEAM_DELIVERY.id}&view=project`,
+    );
+    cleanup();
+    await renderRoute(api(), `?date=${TIMELINE_DAY}&view=project`);
+    await screen.findByRole('table', { name: 'Timeline for Tue 24 Nov 2026 by project' });
+    // No day rail by project, so no switch for its colour (owner, 2026-12-19).
+    expect(document.querySelector('[data-rail-switch]')).toBeNull();
+    const zoom = screen.getByRole('navigation', { name: 'Zoom level' });
+    expect(within(zoom).getByRole('link', { name: 'Days' }).getAttribute('href')).toBe(
+      `/schedule?from=${W48}&view=project`,
+    );
+    expect(within(zoom).getByRole('link', { name: 'Day' }).getAttribute('href')).toBe(
+      `${PATHS.timeline}?date=${TIMELINE_DAY}&view=project`,
     );
   });
 
@@ -284,23 +309,24 @@ async function renderAs(permissions: string[], query: string) {
   await screen.findByRole('table');
 }
 
-/** jsdom has no layout: every track spans the 08:00–19:00 axis at 100 px an hour from x = 0. */
+/** jsdom has no layout: every track spans the 00:00–24:00 axis at 100 px an hour from x = 0. */
 function stubTracks() {
   const real = Element.prototype.getBoundingClientRect;
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     if (this.matches('[data-track], th[data-axis]')) {
-      return { left: 0, right: 1100, width: 1100, top: 0, bottom: 28, height: 28 } as DOMRect;
+      return { left: 0, right: 2400, width: 2400, top: 0, bottom: 28, height: 28 } as DOMRect;
     }
     return real.call(this);
   });
   Element.prototype.setPointerCapture = vi.fn();
 }
-const xAt = (hour: number, minute = 0) => ((hour - 8) * 60 + minute) * (100 / 60);
+const xAt = (hour: number, minute = 0) => (hour * 60 + minute) * (100 / 60);
 
 /** The track of a person's summary row. */
-const summaryTrack = (name: string) =>
+/** A row's track under a person, by its label «Sofia Lys · Atlas CRM». */
+const rowTrack = (label: string) =>
   screen
-    .getByRole('rowheader', { name: new RegExp(`^${name}(?! ·)`) })
+    .getByRole('rowheader', { name: label })
     .closest('tr')
     ?.querySelector('[data-track]') as HTMLElement;
 
@@ -317,7 +343,8 @@ describe('creating an allocation from a selected time range (AC-12)', () => {
     setToday('2026-11-18');
     stubTracks();
     await renderAs(EDITOR, `?date=${TIMELINE_DAY}`);
-    selectOn(summaryTrack('Sofia Lys'), xAt(13), xAt(16, 30));
+    // On a project row: the summary row is the day's status only (owner, 2026-12-18).
+    selectOn(rowTrack('Sofia Lys · Atlas CRM'), xAt(13), xAt(16, 30));
     const form = await screen.findByRole('dialog', { name: 'New allocation' });
     expect(within(form).getByText('Filled from your selection')).toBeTruthy();
     expect(within(form).getByLabelText('Resource').textContent).toContain('Sofia Lys');
@@ -332,7 +359,7 @@ describe('creating an allocation from a selected time range (AC-12)', () => {
     stubTracks();
     await renderAs(VIEWER, `?date=${TIMELINE_DAY}`);
     expect(screen.queryByRole('button', { name: 'New allocation' })).toBeNull();
-    selectOn(summaryTrack('Sofia Lys'), xAt(13), xAt(16, 30));
+    selectOn(rowTrack('Sofia Lys · Atlas CRM'), xAt(13), xAt(16, 30));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.querySelector('[data-selection]')).toBeNull();
   });

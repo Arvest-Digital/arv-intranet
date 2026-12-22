@@ -78,7 +78,7 @@ export function TeamList({
           <p>{listError}</p>
         </Alert>
       ) : null}
-      <div className="overflow-x-auto rounded-lg border border-border">
+      <div className="overflow-hidden rounded-lg border border-border">
         <Table aria-label="Teams">
           <TableHeader className="bg-muted/50">
             <TableRow className="hover:bg-transparent">

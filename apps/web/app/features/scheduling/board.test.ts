@@ -13,6 +13,7 @@ import {
   parseBoardParams,
   placeDays,
   projectWeekTotals,
+  todayIn,
   windowDays,
   windowLabel,
   windowNav,
@@ -89,7 +90,7 @@ describe('board params', () => {
   it('reads the window, filters and view from the URL', () => {
     expect(
       params(
-        'from=2026-11-18&weeks=4&team=01933b8e-0000-7000-8000-000000000101&project=01933b8e-0000-7000-8000-000000000501&view=project',
+        'zoom=week&from=2026-11-18&weeks=4&team=01933b8e-0000-7000-8000-000000000101&project=01933b8e-0000-7000-8000-000000000501&view=project',
       ),
     ).toEqual({
       from: '2026-11-16',
@@ -103,7 +104,7 @@ describe('board params', () => {
   });
 
   it('drops values that cannot be right and falls back to the default window', () => {
-    expect(params('from=2026-02-30&weeks=13&team=nope&view=grid&zoom=hours')).toEqual({
+    expect(params('zoom=week&from=2026-02-30&weeks=13&team=nope&view=grid')).toEqual({
       from: null,
       weeks: 12,
       team: null,
@@ -114,30 +115,50 @@ describe('board params', () => {
     });
   });
 
-  it('keeps defaults out of the URL', () => {
-    const p = params('');
-    expect(boardHref(p)).toBe('?');
-    expect(boardHref(p, { weeks: 1, view: 'project' })).toBe('?weeks=1&view=project');
+  it('keeps defaults out of the URL, and the weekly view’s zoom in it', () => {
+    const p = params('zoom=week');
+    expect(boardHref(p)).toBe('?zoom=week');
+    expect(boardHref(p, { weeks: 1, view: 'project' })).toBe('?zoom=week&weeks=1&view=project');
     expect(
-      boardHref(params('weeks=4&team=01933b8e-0000-7000-8000-000000000101'), { team: null }),
-    ).toBe('?weeks=4');
+      boardHref(params('zoom=week&weeks=4&team=01933b8e-0000-7000-8000-000000000101'), {
+        team: null,
+      }),
+    ).toBe('?zoom=week&weeks=4');
   });
 });
 
 describe('day zoom params (schedule-daily-view ADR-0001)', () => {
-  it('opens on two weeks and keeps that default out of the URL', () => {
+  it('opens on days for one week without a zoom, and keeps both out of the URL (AC-02, S-1)', () => {
+    expect(params('')).toEqual({
+      from: null,
+      weeks: 1,
+      team: null,
+      project: null,
+      view: 'people',
+      zoom: 'day',
+      free: null,
+    });
+    expect(boardHref(params(''))).toBe('?');
+    // An unknown zoom is the default one, days.
+    expect(params('zoom=hours')).toMatchObject({ zoom: 'day', weeks: 1 });
+    // The old day link still opens days.
     const p = params('zoom=day&from=2026-11-18');
-    expect(p).toMatchObject({ zoom: 'day', from: W47, weeks: 2 });
-    expect(boardHref(p)).toBe(`?zoom=day&from=${W47}`);
-    expect(boardHref(p, { weeks: 4 })).toBe(`?zoom=day&from=${W47}&weeks=4`);
-    expect(boardHref(p, { zoom: 'week', weeks: 12 })).toBe(`?from=${W47}`);
+    expect(p).toMatchObject({ zoom: 'day', from: W47, weeks: 1 });
+    expect(boardHref(p)).toBe(`?from=${W47}`);
+    expect(boardHref(p, { weeks: 4 })).toBe(`?from=${W47}&weeks=4`);
+  });
+
+  it('writes zoom=week for the weekly view, its 12 weeks left out (S-1)', () => {
+    const p = params(`from=${W47}&weeks=2`);
+    expect(boardHref(p, { zoom: 'week', weeks: 12 })).toBe(`?zoom=week&from=${W47}`);
+    expect(params(`zoom=week&from=${W47}`)).toMatchObject({ zoom: 'week', weeks: 12 });
   });
 
   it('keeps a whole number of weeks outside 1–4 for the api to refuse (AC-03)', () => {
-    expect(params('zoom=day&weeks=6').weeks).toBe(6);
-    expect(params('zoom=day&weeks=0').weeks).toBe(0);
-    expect(params('zoom=day&weeks=two').weeks).toBe(2);
-    expect(params('zoom=day&weeks=').weeks).toBe(2);
+    expect(params('weeks=6').weeks).toBe(6);
+    expect(params('weeks=0').weeks).toBe(0);
+    expect(params('weeks=two').weeks).toBe(1);
+    expect(params('weeks=').weeks).toBe(1);
   });
 
   it('labels the day window by ISO weeks and dates', () => {
@@ -186,7 +207,7 @@ describe('cell view', () => {
       ['Partly booked', '24/40', null],
       ['Fully booked', '40/40', null],
       // No day named: the note never reads allocated − capacity (working-day-lunch C2).
-      ['Overbooked', '48/40', null],
+      ['Overtime', '48/40', null],
       ['Non-working', '—', null],
       ['Incomplete record', '?', 'Capacity unknown'],
       ['Needs attention', '16/0', 'Past end date'],
@@ -208,13 +229,13 @@ describe('cell view', () => {
     const two = over(40, ['2026-11-18', '2026-11-20']);
     const three = over(36, ['2026-11-16', '2026-11-18', '2026-11-20']);
     expect([wed, fri, two, three].map((v) => [v.label, v.figure, v.note])).toEqual([
-      ['Overbooked', '40/40', 'Over on Wed'],
-      ['Overbooked', '28/40', 'Over on Fri'],
-      ['Overbooked', '40/40', 'Over on Wed, Fri'],
-      ['Overbooked', '36/40', 'Over on 3 days'],
+      ['Overtime', '40/40', 'Over on Wed'],
+      ['Overtime', '28/40', 'Over on Fri'],
+      ['Overtime', '40/40', 'Over on Wed, Fri'],
+      ['Overtime', '36/40', 'Over on 3 days'],
     ]);
-    expect(wed.description).toBe('Overbooked · 40h of 40h · Over on Wed');
-    expect(fri.description).toBe('Overbooked · 28h of 40h · Over on Fri');
+    expect(wed.description).toBe('Overtime · 40h of 40h · Over on Wed');
+    expect(fri.description).toBe('Overtime · 28h of 40h · Over on Fri');
     // Above capacity, the note still names the days (working-day-lunch C2: allocated − capacity
     // is not the hours over the threshold).
     expect(over(48, ['2026-11-18']).note).toBe('Over on Wed');
@@ -246,7 +267,7 @@ describe('cell view', () => {
       });
     const wed = over(40, [dayOver('2026-11-18', 8)]);
     expect(wed.note).toBe('Wed +8h');
-    expect(wed.description).toBe('Overbooked · 40h of 40h · Wed +8h');
+    expect(wed.description).toBe('Overtime · 40h of 40h · Wed +8h');
     expect(over(40, [dayOver('2026-11-18', 8), dayOver('2026-11-20', 2.5)]).note).toBe(
       'Wed +8h, Fri +2.5h',
     );
@@ -432,5 +453,15 @@ describe('group by project with members (own-schedule-editing T12, AC-15)', () =
     const b = quiet();
     expect(groupByProject(b.rows, { from: b.from, projects: [project(ATLAS, [])] })).toEqual([]);
     expect(groupByProject(b.rows)).toEqual([]);
+  });
+});
+
+describe('today in the company zone', () => {
+  it('is the date in that zone, not in UTC, around midnight', () => {
+    // 23:30 UTC on 21 Dec is 01:30 on 22 Dec in Kyiv (UTC+2 in winter).
+    expect(todayIn('Europe/Kyiv', new Date('2026-12-21T23:30:00Z'))).toBe('2026-12-22');
+    expect(todayIn('UTC', new Date('2026-12-21T23:30:00Z'))).toBe('2026-12-21');
+    // Summer time, UTC+3: 21:30 UTC is already the next day.
+    expect(todayIn('Europe/Kyiv', new Date('2026-06-30T21:30:00Z'))).toBe('2026-07-01');
   });
 });

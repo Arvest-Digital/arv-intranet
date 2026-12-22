@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from '~/shared/ui/dialog';
 import { Input } from '~/shared/ui/input';
+import { ScrollArea } from '~/shared/ui/scroll-area';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/shared/ui/table';
 import {
   allocations,
@@ -46,7 +47,7 @@ export function ProjectCloseDialog({
 }) {
   return (
     <Dialog open={project !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-[560px]">
+      <DialogContent className="sm:max-w-[560px]">
         {project ? (
           <ProjectCloseBody
             project={project}
@@ -260,7 +261,10 @@ function ImpactTable({
   return (
     <section className="flex flex-col gap-2" aria-label={title}>
       <h3 className="font-medium">{title}</h3>
-      <div className="max-h-60 overflow-auto rounded-lg border border-border">
+      <ScrollArea
+        className="overflow-hidden rounded-lg border border-border"
+        viewportClassName="max-h-60"
+      >
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
@@ -279,7 +283,7 @@ function ImpactTable({
             ))}
           </TableBody>
         </Table>
-      </div>
+      </ScrollArea>
     </section>
   );
 }

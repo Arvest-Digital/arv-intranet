@@ -51,6 +51,7 @@ const row: TimelineRow = {
   },
   workingHours: { startMinute: 540, endMinute: 924 },
   freeTime: [{ startMinute: 780, endMinute: 924 }],
+  dayWork: [{ startMinute: 540, endMinute: 780, project: ONE }],
   projects: [
     {
       project: ONE,
@@ -62,6 +63,7 @@ const row: TimelineRow = {
           startsAt: { date: '2026-11-30', minute: 600 },
           endsAt: { date: TUE, minute: 780 },
           estimateMinutes: 832.5,
+          byClock: false,
           pieces: [{ date: TUE, startMinute: 540, endMinute: 780, needsAttention: true }],
           allocatedPerWeek: [{ weekStart: '2026-11-30', allocated: minutesToTicks(240) }],
           needsAttention: true,
@@ -108,6 +110,7 @@ describe('presentTimeline', () => {
       },
       workingHours: { startMinute: 540, endMinute: 924 },
       freeTime: [{ startMinute: 780, endMinute: 924 }],
+      dayWork: [{ startMinute: 540, endMinute: 780, project: projectRef }],
       projects: [
         {
           project: projectRef,
@@ -119,6 +122,7 @@ describe('presentTimeline', () => {
               startsAt: { date: '2026-11-30', minute: 600 },
               endsAt: { date: TUE, minute: 780 },
               estimateMinutes: 832.5,
+              byClock: false,
               pieces: [{ date: TUE, startMinute: 540, endMinute: 780, needsAttention: true }],
               minutesPerWeek: [{ weekStart: '2026-11-30', minutes: 240 }],
               needsAttention: true,

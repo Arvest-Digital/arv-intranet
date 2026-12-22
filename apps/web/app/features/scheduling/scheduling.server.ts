@@ -6,9 +6,12 @@ import {
   AllocationHistoryPage,
   AllocationRemovalResult,
   AllocationSaveResult,
+  AllocationSplitParts,
   type AllocationTerms,
   type AllocationTermsChange,
+  AllocationTermsRemovalQuery,
   BoardByPerson,
+  type ChangeTimeEntryBody,
   DayViewByPerson,
   FreeList,
   type GestureScale,
@@ -18,9 +21,12 @@ import {
   ImportStatus,
   LayoutPreview,
   type LeaveBooking,
+  type ListedSplitPart,
+  type LogTimeBody,
   MyDayViewByPerson,
   MyScheduleByPerson,
   MyTimelineByPerson,
+  TimeLog,
   TimelineByPerson,
 } from '@arv/contracts/scheduling';
 import { PAGE_LIMIT_MAX } from '@arv/contracts/shared';
@@ -40,8 +46,11 @@ const decodeFreeList = Schema.decodeUnknownSync(FreeList);
 const decodeMySchedule = Schema.decodeUnknownSync(MyScheduleByPerson);
 const decodeSaveResult = Schema.decodeUnknownSync(AllocationSaveResult);
 const decodeRemoval = Schema.decodeUnknownSync(AllocationRemovalResult);
+const decodeSplitParts = Schema.decodeUnknownSync(AllocationSplitParts);
+const encodeRemovalQuery = Schema.encodeSync(AllocationTermsRemovalQuery);
 const decodeGestureSteps = Schema.decodeUnknownSync(GestureStepTable);
 const decodeLayoutPreview = Schema.decodeUnknownSync(LayoutPreview);
+const decodeTimeLog = Schema.decodeUnknownSync(TimeLog);
 
 const decodeHistoryPage = Schema.decodeUnknownSync(AllocationHistoryPage);
 const decodeImportStatus = Schema.decodeUnknownSync(ImportStatus);
@@ -213,10 +222,13 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
         readonly scale: GestureScale;
         readonly from: string;
         readonly weeks: number;
+        /** The views with hours: the grabbed day, whose run the table is of (planner-tracker D-11). */
+        readonly date?: string;
       },
     ): Promise<ApiResult<GestureStepTable>> {
+      const { date, ...rest } = query;
       const res = await scheduling.scheduling.allocations[':allocationId']['gesture-outcomes'].$get(
-        { param: { allocationId }, query },
+        { param: { allocationId }, query: { ...rest, ...(date === undefined ? {} : { date }) } },
       );
       if (!res.ok) return failure(res, 'Could not work out where the allocation can go');
       return { ok: true, value: decodeGestureSteps(await res.json()) };
@@ -232,31 +244,131 @@ export function schedulingGateway(api: Fetcher, sessionToken: string | null) {
         readonly startsOn: string;
         readonly startsAtMinute: number;
         readonly estimateMinutes: number;
+        readonly byClock?: boolean;
       } & (
         | { readonly employeeId: string; readonly projectId: string }
         | { readonly allocationId: string }
       ),
     ): Promise<ApiResult<LayoutPreview>> {
+      const { byClock, ...terms } = query;
       const res = await scheduling.scheduling['layout-preview'].$get({
         query: {
-          ...query,
+          ...terms,
           startsAtMinute: String(query.startsAtMinute),
           estimateMinutes: String(query.estimateMinutes),
+          // The client writes it into the query as «true» / «false».
+          ...(byClock === undefined ? {} : { byClock }),
         },
       });
       if (!res.ok) return failure(res, 'Could not work out where the allocation would end');
       return { ok: true, value: decodeLayoutPreview(await res.json()) };
     },
 
-    /** Removes an allocation whole; the chain behind it is pulled back (AC-05, AC-06). */
+    // ─── Logged time (planner-tracker D-09) ───────────────────────────────────────────────────
+
+    /** The allocation's logged time: its entries, closed minutes and running timer. */
+    async getTimeLog(allocationId: string): Promise<ApiResult<TimeLog>> {
+      const res = await scheduling.scheduling.allocations[':allocationId']['time-entries'].$get({
+        param: { allocationId },
+      });
+      if (!res.ok) return failure(res, 'Could not read the logged time');
+      return { ok: true, value: decodeTimeLog(await res.json()) };
+    },
+
+    /** Logs a span of clock time on the allocation. */
+    async logTime(allocationId: string, body: LogTimeBody): Promise<ApiResult<TimeLog>> {
+      const res = await scheduling.scheduling.allocations[':allocationId']['time-entries'].$post({
+        param: { allocationId },
+        json: body,
+      });
+      if (!res.ok) return failure(res, 'Could not log the time');
+      return { ok: true, value: decodeTimeLog(await res.json()) };
+    },
+
+    /** «+30m / +1h» once time is logged: `minutes` ending now (D-08, D-09). */
+    async logTimeUntilNow(allocationId: string, minutes: number): Promise<ApiResult<TimeLog>> {
+      const res = await scheduling.scheduling.allocations[':allocationId']['time-entries'][
+        'until-now'
+      ].$post({ param: { allocationId }, json: { minutes } });
+      if (!res.ok) return failure(res, 'Could not log the time');
+      return { ok: true, value: decodeTimeLog(await res.json()) };
+    },
+
+    /** Starts a timer on the allocation at now; the person's running one stops there. */
+    async startTimer(allocationId: string): Promise<ApiResult<TimeLog>> {
+      const res = await scheduling.scheduling.allocations[':allocationId'].timer.start.$post({
+        param: { allocationId },
+      });
+      if (!res.ok) return failure(res, 'Could not start the timer');
+      return { ok: true, value: decodeTimeLog(await res.json()) };
+    },
+
+    /** Stops the timer running on the allocation at now. */
+    async stopTimer(allocationId: string): Promise<ApiResult<TimeLog>> {
+      const res = await scheduling.scheduling.allocations[':allocationId'].timer.stop.$post({
+        param: { allocationId },
+      });
+      if (!res.ok) return failure(res, 'Could not stop the timer');
+      return { ok: true, value: decodeTimeLog(await res.json()) };
+    },
+
+    /** Changes a logged span at the version shown. */
+    async changeTimeEntry(
+      timeEntryId: string,
+      body: ChangeTimeEntryBody,
+    ): Promise<ApiResult<TimeLog>> {
+      const res = await scheduling.scheduling['time-entries'][':timeEntryId'].$patch({
+        param: { timeEntryId },
+        json: body,
+      });
+      if (!res.ok) return failure(res, 'Could not change the logged time');
+      return { ok: true, value: decodeTimeLog(await res.json()) };
+    },
+
+    /** Removes a logged span at the version shown. */
+    async removeTimeEntry(timeEntryId: string, version: number): Promise<ApiResult<TimeLog>> {
+      const res = await scheduling.scheduling['time-entries'][':timeEntryId'].$delete({
+        param: { timeEntryId },
+        query: { version: String(version) },
+      });
+      if (!res.ok) return failure(res, 'Could not remove the logged time');
+      return { ok: true, value: decodeTimeLog(await res.json()) };
+    },
+
+    /**
+     * The parts of the split an allocation belongs to, itself included, in time order
+     * (schedule-effort-allocations D-21, AC-24): what the Remove dialog's «All N parts» lists.
+     */
+    async listSplitParts(allocationId: string): Promise<ApiResult<AllocationSplitParts>> {
+      const res = await scheduling.scheduling.allocations[':allocationId']['split-parts'].$get({
+        param: { allocationId },
+      });
+      if (!res.ok) return failure(res, 'Could not read the parts of the allocation');
+      return { ok: true, value: decodeSplitParts(await res.json()) };
+    },
+
+    /**
+     * Removes an allocation whole; the chain behind it is pulled back (AC-05, AC-06). With the
+     * listed `parts` (scope `split`), every part of its split goes in the same save (D-21, AC-24),
+     * refused as a conflict when they are no longer the parts at those versions (ruling
+     * 2026-12-09).
+     */
     async removeAllocation(
       allocationId: string,
       version: number,
       confirmPast = false,
+      parts?: ReadonlyArray<ListedSplitPart>,
     ): Promise<ApiResult<AllocationRemovalResult>> {
+      // Encoded by the contract: the route's typed input is the decoded query, but `parts` travels
+      // as its string form (`{allocationId}:{version},…`).
+      const query = encodeRemovalQuery({
+        version,
+        ...(confirmPast ? { confirmPast: true } : {}),
+        ...(parts ? { scope: 'split', parts } : {}),
+      });
       const res = await scheduling.scheduling.allocations[':allocationId'].$delete({
         param: { allocationId },
-        query: { version: String(version), ...(confirmPast ? { confirmPast: true } : {}) },
+        query: query as never,
       });
       if (!res.ok) return failure(res, 'Could not remove the allocation');
       return { ok: true, value: decodeRemoval(await res.json()) };
