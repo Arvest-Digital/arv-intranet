@@ -13,6 +13,7 @@ import {
   parseBoardParams,
   placeDays,
   projectWeekTotals,
+  todayIn,
   windowDays,
   windowLabel,
   windowNav,
@@ -452,5 +453,15 @@ describe('group by project with members (own-schedule-editing T12, AC-15)', () =
     const b = quiet();
     expect(groupByProject(b.rows, { from: b.from, projects: [project(ATLAS, [])] })).toEqual([]);
     expect(groupByProject(b.rows)).toEqual([]);
+  });
+});
+
+describe('today in the company zone', () => {
+  it('is the date in that zone, not in UTC, around midnight', () => {
+    // 23:30 UTC on 21 Dec is 01:30 on 22 Dec in Kyiv (UTC+2 in winter).
+    expect(todayIn('Europe/Kyiv', new Date('2026-12-21T23:30:00Z'))).toBe('2026-12-22');
+    expect(todayIn('UTC', new Date('2026-12-21T23:30:00Z'))).toBe('2026-12-21');
+    // Summer time, UTC+3: 21:30 UTC is already the next day.
+    expect(todayIn('Europe/Kyiv', new Date('2026-06-30T21:30:00Z'))).toBe('2026-07-01');
   });
 });

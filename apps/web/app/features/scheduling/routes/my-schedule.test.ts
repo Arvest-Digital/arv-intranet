@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { createRoutesStub } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
 import { fakeApi, json } from '../../../test/fake-api';
+import { todayIn } from '../board';
 import {
   dayViewFixture,
   myDayViewAnswer,
@@ -209,7 +210,7 @@ describe('my schedule loader, own timeline (schedule-daily-view AC-30, flow 10)'
   });
 
   it('opens on today without a date, or with one that cannot be right', async () => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayIn('Europe/Kyiv');
     for (const query of ['?zoom=timeline', '?zoom=timeline&date=2026-02-30']) {
       const { fake, result } = load(timelineAnswer, query);
       await result;

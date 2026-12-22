@@ -15,6 +15,7 @@ import {
   mondayOf,
   myScheduleHref,
   parseWeekWindow,
+  todayIn,
   windowLabel,
   windowNav,
 } from '../board';
@@ -100,7 +101,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const search = new URL(request.url).searchParams;
   const api = context.cloudflare.env.API;
   const token = await getSessionToken(request);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIn(context.cloudflare.env.COMPANY_TIME_ZONE);
 
   if (search.get('zoom') === 'timeline') {
     const raw = search.get('date') ?? '';

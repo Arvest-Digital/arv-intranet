@@ -16,6 +16,7 @@ import {
   MAX_WEEKS,
   mondayOf,
   SEE_LEAVE_REASONS,
+  todayIn,
 } from '../board';
 import {
   AllocationDialog,
@@ -75,7 +76,7 @@ const boardOf = (params: TimelineParams, date: string | null, zoom: 'day' | 'wee
 export async function loader({ request, context }: Route.LoaderArgs) {
   const params = parseTimelineParams(new URL(request.url).searchParams);
   const gateway = schedulingGateway(context.cloudflare.env.API, await getSessionToken(request));
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIn(context.cloudflare.env.COMPANY_TIME_ZONE);
   const date = params.date ?? today;
 
   const timeline = await gateway.getTimeline({ ...params, date });

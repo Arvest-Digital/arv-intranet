@@ -193,6 +193,23 @@ const toIso = (time: number) => new Date(time).toISOString().slice(0, 10);
 
 export const addDays = (iso: string, days: number) => toIso(toTime(iso) + days * DAY);
 
+/**
+ * The calendar date of `now` in `timeZone` (an IANA name): the business «today» the api keeps in
+ * the company's zone, not the Worker's UTC one, so a page opened just after midnight shows the
+ * new day.
+ */
+export function todayIn(timeZone: string, now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
 /** The Monday of `iso`'s week (ISO weeks start on Monday). */
 export function mondayOf(iso: string): string {
   const dow = (new Date(toTime(iso)).getUTCDay() + 6) % 7;

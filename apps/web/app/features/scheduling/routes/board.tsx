@@ -27,6 +27,7 @@ import {
   mondayOf,
   parseBoardParams,
   SEE_LEAVE_REASONS,
+  todayIn,
 } from '../board';
 import {
   AllocationDialog,
@@ -75,7 +76,7 @@ type Gateway = ReturnType<typeof schedulingGateway>;
 export async function loader({ request, context }: Route.LoaderArgs) {
   const params = parseBoardParams(new URL(request.url).searchParams);
   const gateway = schedulingGateway(context.cloudflare.env.API, await getSessionToken(request));
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIn(context.cloudflare.env.COMPANY_TIME_ZONE);
   if (params.zoom === 'day') return dayLoader(gateway, params, today, request);
 
   const board = await gateway.getBoard(params);
