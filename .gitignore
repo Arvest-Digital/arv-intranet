@@ -33,6 +33,7 @@ node_modules
 coverage/
 playwright-report/
 test-results/
+ui-check-results/
 e2e/load/.out/
 wrangler.log
 

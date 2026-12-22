@@ -1,0 +1,4 @@
+# Working notes Claude must never stage or commit (read by .claude/hooks/guard-commit.mjs).
+# One glob per line, relative to the repo root: `*` stays inside a folder, `**` crosses folders.
+ALLOCATION-RULES.md
+docs/*-audit-*.md

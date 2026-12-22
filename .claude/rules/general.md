@@ -2,6 +2,11 @@
 
 Read `ARCHITECTURE.md` before any structural change (new module, package, layer, cross-module call, event, table). Update it in the same PR when the architecture changes.
 
+## Editing files
+
+- Change files with Edit or Write, not with `sed -i` or a python heredoc: Edit/Write go through the Biome format hook at once and show the change in review. A Stop hook formats the rest at the end of each turn, but only then.
+- Working notes listed in `.claude/no-commit` never go into git; a hook refuses a `git add`/`git commit` that would take them.
+
 ## Dependencies
 
 - Versions are pinned deliberately (TS <7 for React Router 7, Vitest 4 for the Workers vitest plugin, Effect 3). Don't bump without asking.
@@ -19,8 +24,9 @@ Read `ARCHITECTURE.md` before any structural change (new module, package, layer,
 
 ## Before committing
 
-- Run `pnpm lint && pnpm typecheck && pnpm test` (`lint` includes the module graph check). CI runs on PRs and pushes to `main`.
-- Changed a repository adapter, table or migration? Also run `pnpm test:integration` (needs docker).
+- Run `pnpm check:changed`: lint, then typecheck and the related unit tests of the changed packages and their dependents, plus the integration suites of touched modules when an adapter, route, table, migration or the api host changed (needs docker). It covers what `pnpm lint && pnpm typecheck && pnpm test` and the integration rule used to.
+- Before a PR: `pnpm check:changed --branch` (add `--e2e` when the web changed). The full suite (`pnpm lint && pnpm typecheck && pnpm test`, `pnpm test:integration`) runs when asked; CI runs on PRs and pushes to `main`.
+- After a UI change on the schedule: `/ui-check` screenshots every view in both themes.
 
 ## Git
 

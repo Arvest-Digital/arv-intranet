@@ -4,5 +4,13 @@
     "lib": ["DOM", "ES2023"],
     "types": ["node"]
   },
-  "include": ["tests", "load/seed.ts", "playwright.config.ts", "global-setup.ts", "db.ts"]
+  "include": [
+    "tests",
+    "ui-check",
+    "load/seed.ts",
+    "playwright.config.ts",
+    "playwright.ui-check.config.ts",
+    "global-setup.ts",
+    "db.ts"
+  ]
 }
