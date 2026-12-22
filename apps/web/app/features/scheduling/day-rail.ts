@@ -1,5 +1,4 @@
 import type { ProjectRef, TimelinePersonRow, TimeSpan } from '@arv/contracts/scheduling';
-import type { TimelineDay } from './timeline';
 
 // The day rail (owner ruling 2026-12-18, variant A): a person's summary row on the one-day
 // timeline draws their working window as a rail and the day's work on it by the clock, so the row
@@ -42,27 +41,20 @@ function reached(work: ReadonlyArray<TimeSpan>, limit: number): number | null {
 }
 
 /**
- * The rail of a person's day. Work is the pieces of its bars on `date` (a bar over several days
- * has one piece a day; ordinary work over the night has none in between). The work over the window
+ * The rail of a person's day. Work is the day's pieces of all their bars, as the api sends them in
+ * `dayWork` (a bar over several days has one piece a day; ordinary work over the night has none in
+ * between). The work over the window
  * is what lies past the window's length of work: on a day without capacity (a holiday, a weekend)
  * and on a leave day all of it, as the overtime rule reads (overtime D-04, D-05); never on an incomplete
  * record, whose capacity is unknown.
  */
-export function dayRail(row: TimelinePersonRow, day: TimelineDay, date: string): DayRail {
+export function dayRail(row: TimelinePersonRow): DayRail {
   const window = row.workingHours;
   const capacity = row.day.capacityMinutes;
   const away = row.day.away;
-  const work = day.projects
-    .flatMap(({ project, blocks }) =>
-      blocks.flatMap((block) =>
-        block.source.kind === 'work'
-          ? block.source.bar.pieces
-              .filter((p) => p.date === date && p.endMinute > p.startMinute)
-              .map((p) => ({ startMinute: p.startMinute, endMinute: p.endMinute, project }))
-          : [],
-      ),
-    )
-    .sort((a, b) => a.startMinute - b.startMinute);
+  // All the person's work of the day, not only the rows a project filter keeps: the rail tells
+  // how full the person's day is, as the figures do (planner-tracker D-15).
+  const work = row.dayWork;
   const booked = work.reduce((sum, w) => sum + w.endMinute - w.startMinute, 0);
 
   // Hours past the employment end need attention, not overtime.

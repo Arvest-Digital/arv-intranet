@@ -51,6 +51,7 @@ const row: TimelineRow = {
   },
   workingHours: { startMinute: 540, endMinute: 924 },
   freeTime: [{ startMinute: 780, endMinute: 924 }],
+  dayWork: [{ startMinute: 540, endMinute: 780, project: ONE }],
   projects: [
     {
       project: ONE,
@@ -109,6 +110,7 @@ describe('presentTimeline', () => {
       },
       workingHours: { startMinute: 540, endMinute: 924 },
       freeTime: [{ startMinute: 780, endMinute: 924 }],
+      dayWork: [{ startMinute: 540, endMinute: 780, project: projectRef }],
       projects: [
         {
           project: projectRef,

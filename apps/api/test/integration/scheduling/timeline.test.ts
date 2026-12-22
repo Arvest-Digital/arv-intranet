@@ -232,6 +232,11 @@ describe('GET /scheduling/timeline (AC-21, AC-22, AC-25, AC-29)', () => {
       // The window is capacity + the reserve hour (working-day-lunch ADR-0001).
       workingHours: span(540, 1080),
       freeTime: [span(780, 840), span(960, 1080)],
+      // The day's work over all projects, for the day rail (planner-tracker D-15).
+      dayWork: [
+        { ...span(540, 780), project: { id: s.atlas.id, name: 'Atlas', type: 'client' } },
+        { ...span(840, 960), project: { id: s.beacon.id, name: 'Beacon', type: 'internal' } },
+      ],
       projects: [
         {
           project: { id: s.atlas.id, name: 'Atlas', type: 'client' },

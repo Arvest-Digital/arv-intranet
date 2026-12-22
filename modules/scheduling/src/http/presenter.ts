@@ -104,7 +104,7 @@ const userRef = ({ id, name }: ChangerRef) => ({ id, name: name ?? FORMER_USER }
 /** A project as the reads carry it. */
 type ProjectInfo = AllocationBar['project'];
 
-const workProjectRef = (project: ProjectInfo) => ({
+export const workProjectRef = (project: ProjectInfo) => ({
   id: project.id,
   name: project.name,
   type: project.type,

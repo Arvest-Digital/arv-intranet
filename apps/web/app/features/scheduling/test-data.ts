@@ -905,6 +905,10 @@ export function effortTimeline(): TimelineByPerson {
         day: dayCell(date, 'partly-booked', 7, 8),
         workingHours: span(9, 17),
         freeTime: [span(12, 13)],
+        dayWork: [
+          { ...span(9, 12), project: ATLAS },
+          { ...span(13, 17), project: COBALT },
+        ],
         projects: [
           { project: ATLAS, allocations: [atlas] },
           { project: COBALT, allocations: [cobalt] },
@@ -984,6 +988,10 @@ const timelinePersonRow = (
   { blocks, overlaps: _overlaps, ...row }: TimelineRow,
 ): TimelinePersonRow => ({
   ...row,
+  dayWork: blocks
+    .filter((b) => !b.away && b.project !== null)
+    .map((b) => ({ ...b.span, project: b.project as AllocationBar['project'] }))
+    .sort((a, b) => a.startMinute - b.startMinute),
   ...personRowsOf(
     blocks.map(
       (b): BoardAllocation => ({

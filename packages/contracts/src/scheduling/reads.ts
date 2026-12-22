@@ -680,9 +680,15 @@ export const DayViewPersonRow = Schema.Struct({
 });
 export type DayViewPersonRow = typeof DayViewPersonRow.Type;
 
+/** One piece of a person's work on the timeline's day, by the clock, with its project. */
+export const DayWorkSpan = Schema.Struct({ ...TimeSpan.fields, project: ProjectRef });
+export type DayWorkSpan = typeof DayWorkSpan.Type;
+
 /**
  * OpenAPI `TimelinePersonRow` (day): the day's figures, working hours and free time as the summary,
  * then the rows. Work never overlaps under the queue (D-04), so there are no overlaps to list.
+ * `dayWork`: the day's work pieces over all the person's projects, by start, taken before a project
+ * filter narrows `projects`, so the day rail still shows the whole day (planner-tracker D-15).
  */
 export const TimelinePersonRow = Schema.Struct({
   employee: EmployeeRef,
@@ -691,6 +697,7 @@ export const TimelinePersonRow = Schema.Struct({
   day: DayCell,
   workingHours: Schema.NullOr(TimeSpan),
   freeTime: Schema.Array(TimeSpan),
+  dayWork: Schema.Array(DayWorkSpan),
   ...PersonRowsFields,
 });
 export type TimelinePersonRow = typeof TimelinePersonRow.Type;

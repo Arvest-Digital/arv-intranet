@@ -143,7 +143,7 @@ Code: `components/board-legend.tsx`, `components/timeline-grid.tsx`.
 Code: `components/name-search.tsx`, `modules/scheduling/src/application/board.ts`.
 
 - **Team** narrows the people.
-- **Project** narrows bookings, not people: on the weeks board, «Days» and «Day» all people stay (within the team filter), each with only the chosen project's row; leave rows only when the leave project itself is chosen. A person's day and week plaques, free time and overtime stay over all their work. An unknown project, or a leave project the viewer may not filter by, gives an empty list. This replaces RS AC-02.
+- **Project** narrows bookings, not people: on the weeks board, «Days» and «Day» all people stay (within the team filter), each with only the chosen project's row; leave rows only when the leave project itself is chosen. A person's day and week plaques, free time, overtime and the «Day» rail stay over all their work (the rail draws the other projects' work too, from the row's `dayWork`). An unknown project, or a leave project the viewer may not filter by, gives an empty list. This replaces RS AC-02.
 - **Search.** On the weeks board, «Days» and «Day», a field in the names column header under «People N» / «Projects N»: «Search people…» (by people: the name) or «Search projects…» (by project: the project name; for leave groups the visible name, the leave type if the viewer may see it, else «Away»).
   - Rows narrow as you type: every word must appear in the name, ignoring case and diacritics.
   - The header count is the number found; person and project figures do not change; team totals count the people found. The «Day» scale does not change.

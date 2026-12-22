@@ -17,6 +17,7 @@ import {
   buildRow,
   isLeave,
   onlyProject,
+  type PersonRows,
   visibleAllocations,
 } from './board';
 import { type DayViewCell, dayWindow, markTimeOverlaps } from './day-view';
@@ -48,7 +49,33 @@ export interface TimelineRow extends Omit<BoardRow, 'cells'> {
   readonly workingHours: TimeSpan | null;
   /** The parts of the working hours no work or leave covers (AC-21). */
   readonly freeTime: ReadonlyArray<TimeSpan>;
+  /**
+   * The day's work pieces over all the person's projects, by start: what the day rail draws. Taken
+   * before a project filter narrows the rows, as the figures are (planner-tracker D-15).
+   */
+  readonly dayWork: ReadonlyArray<DayWorkSpan>;
 }
+
+/** One piece of work on the timeline's day, by the clock, with its project. */
+export interface DayWorkSpan extends TimeSpan {
+  readonly project: ProjectInfo;
+}
+
+/** The pieces of `projects`' bars on `date`, by start; empty pieces are left out. */
+const dayWorkOf = (projects: PersonRows['projects'], date: IsoDate): DayWorkSpan[] =>
+  projects
+    .flatMap((row) =>
+      row.allocations.flatMap((bar) =>
+        bar.pieces
+          .filter((p) => p.date === date && p.endMinute > p.startMinute)
+          .map((p) => ({
+            startMinute: p.startMinute,
+            endMinute: p.endMinute,
+            project: bar.project,
+          })),
+      ),
+    )
+    .sort((a, b) => a.startMinute - b.startMinute);
 
 export interface Timeline {
   readonly date: IsoDate;
@@ -124,6 +151,7 @@ export const buildTimelineRow = (
       day: { ...figures, timeOverlap: false, workingHours: null },
       workingHours: null,
       freeTime: [],
+      dayWork: [],
       projects: [],
       leave: [],
     };
@@ -147,6 +175,7 @@ export const buildTimelineRow = (
     ...row,
     day: day ?? { ...figures, timeOverlap: false, workingHours: Option.getOrNull(hours) },
     workingHours: Option.getOrNull(hours),
+    dayWork: dayWorkOf(row.projects, date),
     freeTime: Option.match(hours, {
       onNone: () => [],
       onSome: (within) => freeSpans(within, taken),

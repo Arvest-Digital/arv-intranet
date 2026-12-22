@@ -1076,7 +1076,7 @@ function TimelineSummaryRow({
   fold: PersonFold | null;
 }) {
   const view = dayCellView(row.day);
-  const rail = dayRail(row, day, date);
+  const rail = dayRail(row);
   // The figure after the window or the last work; a day with neither (a holiday, nothing booked)
   // shows its state under the name only.
   const figureAt = rail.endMinute;

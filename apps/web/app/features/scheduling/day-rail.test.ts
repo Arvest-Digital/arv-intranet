@@ -10,7 +10,6 @@ import {
   timelineFixture,
   timelineRow,
 } from './test-data';
-import { timelineDay } from './timeline';
 
 const H = 60;
 const date = TIMELINE_DAY;
@@ -20,13 +19,22 @@ function railOf(name: string, rows = timelineFixture().rows) {
   const timeline = timelineByPerson({ date, rows });
   const row = timeline.rows.find((r) => r.employee.fullName === name);
   if (!row) throw new Error(name);
-  return dayRail(row, timelineDay(row, date), date);
+  return dayRail(row);
 }
 
 const spans = (rail: ReturnType<typeof dayRail>) =>
   rail.parts.map((p) => [p.startMinute / H, p.endMinute / H, p.kind, p.project.name]);
 
 describe('the day rail (owner ruling 2026-12-18, variant A)', () => {
+  it("draws all the person's work under a project filter, which narrows only the rows (PT D-15)", () => {
+    const timeline = timelineByPerson({ date, rows: timelineFixture().rows });
+    const row = timeline.rows.find((r) => r.employee.fullName === 'Olena Kovalenko');
+    if (!row) throw new Error('Olena');
+    const narrowed = { ...row, projects: row.projects.filter((p) => p.project.id === ATLAS.id) };
+    expect(spans(dayRail(narrowed))).toEqual(spans(dayRail(row)));
+    expect(spans(dayRail(narrowed)).map((s) => s[3])).toEqual(['Atlas CRM', 'Cobalt billing']);
+  });
+
   it('lays the work on the window by the clock; the figure goes after the window', () => {
     const rail = railOf('Olena Kovalenko');
     expect(rail.window).toEqual({ startMinute: 9 * H, endMinute: 17 * H });

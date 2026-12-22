@@ -489,6 +489,7 @@ describe('schedule-effort-allocations reads', () => {
       day: dayCell,
       workingHours: { startMinute: 540, endMinute: 1020 },
       freeTime: [],
+      dayWork: [{ startMinute: 540, endMinute: 780, project: projects[0]!.project }],
       projects,
       leave: [],
     });
@@ -575,6 +576,7 @@ describe('schedule-effort-allocations reads', () => {
       day: dayCell,
       workingHours: null,
       freeTime: [],
+      dayWork: [],
       projects,
       leave: [],
     };

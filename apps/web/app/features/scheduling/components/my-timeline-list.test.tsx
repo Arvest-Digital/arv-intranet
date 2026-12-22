@@ -137,7 +137,11 @@ describe('own timeline as a vertical list, phone (AC-30)', () => {
     } = timelineRow(1, 'Olena Kovalenko', dayCell(TIMELINE_HOLIDAY, 'non-working', 0, 0), null, []);
     renderAt(
       <MyTimelineList
-        data={{ date: TIMELINE_HOLIDAY, row: { ...row, projects: [], leave: [] }, ...READ_ONLY }}
+        data={{
+          date: TIMELINE_HOLIDAY,
+          row: { ...row, dayWork: [], projects: [], leave: [] },
+          ...READ_ONLY,
+        }}
       />,
     );
     const day = screen.getByRole('region', { name: 'My day' });
