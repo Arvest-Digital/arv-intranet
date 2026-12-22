@@ -46,7 +46,7 @@ The `Makefile` wraps these (`make` lists targets: `make dev`, `make test`, `make
 - `pnpm check:changed` — only what the uncommitted changes can break: lint, typecheck and related unit tests of affected packages, integration suites of touched modules when an adapter/route/table/migration/host changed. `--branch` (since main), `--full`, `--integration`, `--e2e`.
 - Before committing: `pnpm check:changed`; before a PR: `pnpm check:changed --branch`. Full suite (`pnpm lint && pnpm typecheck && pnpm test`, `pnpm test:integration`) when asked; CI runs it.
 - `pnpm --filter @arv/e2e ui:check` — screenshots of every schedule view in both themes on seeded data (`e2e/ui-check-results/`).
-- Project skills: `/catchup`, `/commit`, `/dispatch`, `/triage`, `/sync-rules`, `/ui-check`, `/pr` (`.claude/skills/`).
+- Project skills: `/catchup`, `/commit`, `/dispatch`, `/triage`, `/sync-rules`, `/ui-check`, `/pr` (`.claude/skills/`). Subagents: `implementer` (one task in a worktree branched from HEAD) and `reviewer` (read-only, repo rules) in `.claude/agents/`.
 - One workspace: `pnpm --filter @arv/<name> <script>`.
 - Single tests:
   - `pnpm --filter @arv/identity exec vitest run src/application/users.test.ts`

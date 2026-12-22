@@ -5,9 +5,15 @@
     "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1",
     "CLAUDE_CODE_NEW_INIT": "1"
   },
+  "worktree": {
+    "baseRef": "head"
+  },
   "permissions": {
     "allow": [
       "Bash(pnpm install)",
+      "Bash(pnpm install --frozen-lockfile)",
+      "Bash(pnpm check:changed*)",
+      "Bash(pnpm --filter @arv/e2e ui:check*)",
       "Bash(pnpm lint)",
       "Bash(pnpm format)",
       "Bash(pnpm typecheck)",
