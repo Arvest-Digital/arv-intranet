@@ -12,7 +12,7 @@ import {
   ProjectPage,
 } from './projects';
 
-// Examples from docs/features/resource-scheduling/contracts/openapi.yaml (components.examples).
+// Examples from docs/features/scheduling/contracts/openapi.yaml (components.examples).
 const project = {
   id: '01933b8e-0000-7000-8000-000000000501',
   name: 'Test Project',

@@ -13,6 +13,7 @@ ticket: "TBD"
 # 0003 — Sign in with Google OpenID Connect and keep server-side sessions in identity
 
 - **Status:** Accepted
+- **Current status:** In force (checked against the code on 2026-12-21).
 - **Date:** 2026-11-03
 - **Deciders:** dmitro.b (Architect), with Claude during the architecture-design Socratic pass
 
@@ -48,12 +49,11 @@ Repo ADR 0001 left the authentication source open (Cloudflare Access JWT, SSO, o
 - Sign-in depends on Google's availability; existing sessions keep working during a Google outage (up to their 7-day expiry).
 
 **Neutral**
-- Expired session rows accumulate slowly (~30 users); they are purged lazily, e.g. when the same user signs in again — no scheduled job is needed.
+- Expired session rows accumulate slowly (~30 users); every successful sign-in deletes all expired sessions — no scheduled job is needed.
 - A future second identity source (contractors, PRD §3 non-goal) would add a provider, not change the session model.
 
 ## Links
 
-- PRD: [[../PRD.md]] AC-01, AC-02, AC-07, AC-20, §6, §6.1, §8 Q3
-- SAD: [[../sad.md]] §2, §4, §6, §8
-- Repo ADR: [[../../../adr/0001-modular-monolith]] (open question «Authentication source» — resolved here)
-- Related ADR: [[0002-gate-every-web-page-at-the-root-with-a-server-only-session-cookie]], [[0005-check-permissions-with-one-kernel-require-permission-over-a-per-request-actor]]
+- Identity: [README](../README.md) §5, §6, §8, §9 (AC-01, AC-02, AC-07, AC-20), §10, §11
+- Repo ADR: [0001 modular monolith](../../../adr/0001-modular-monolith.md) (open question «Authentication source» — resolved here)
+- Related ADR: [0002](./0002-gate-every-web-page-at-the-root-with-a-server-only-session-cookie.md), [0005](./0005-check-permissions-with-one-kernel-require-permission-over-a-per-request-actor.md)

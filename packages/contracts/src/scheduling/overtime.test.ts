@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { LayoutPreviewQuery } from './gestures';
 import { AllocationTerms, AllocationTermsChange, AllocationTermsRuleViolations } from './writes';
 
-// Overtime (docs/features/overtime/BRIEF.md D-01, D-07; base contract 0.9.0): `byClock` on the
+// Overtime (docs/features/scheduling/decisions.md D-01, D-07; base contract 0.9.0): `byClock` on the
 // write bodies and the layout preview; a create defaults to by the clock; no midnight rule.
 const ID = '01933b8e-0000-7000-8000-000000000701';
 const terms = {

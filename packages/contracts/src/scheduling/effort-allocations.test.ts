@@ -29,7 +29,7 @@ import {
   AllocationTermsRuleViolations,
 } from './writes';
 
-// The examples of docs/features/schedule-effort-allocations/contracts/openapi.yaml
+// The examples of docs/features/scheduling/contracts/openapi.yaml
 // (components.examples), copied verbatim: the contract and these schemas must agree.
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;

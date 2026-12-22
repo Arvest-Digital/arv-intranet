@@ -23,7 +23,7 @@ import {
   weekCell,
 } from './support';
 
-// overtime end to end (docs/features/overtime/BRIEF.md): work laid out by the clock on its start
+// overtime end to end (docs/features/scheduling/decisions.md): work laid out by the clock on its start
 // day. New work is always ordinary (planner-tracker D-10), so by-clock work is seeded here. Covered here: an evening on top of a full day
 // reads Overtime on the day and names it on the week (AC-01); a shifted day by the clock stays
 // within its window and reads 5/8 (AC-02); past 24:00 the rest goes on over the next working

@@ -26,7 +26,7 @@ import {
   today,
 } from './support';
 
-// planner-tracker stage 1 end to end (docs/features/planner-tracker/BRIEF.md, T05): a booking over
+// planner-tracker stage 1 end to end (docs/features/scheduling/decisions.md, T05): a booking over
 // midnight or several days is one allocation drawn per day (D-01), any piece grabs the whole
 // booking, a day is detached on purpose (D-03), and a gesture outlines what it would move at the
 // new place while the bars stay (AC-09). Covered here: AC-01 (book by the clock over midnight),

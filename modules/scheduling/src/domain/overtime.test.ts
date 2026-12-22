@@ -16,7 +16,7 @@ import { type QueuedAllocation, type ReflowedAllocation, reflow } from './reflow
 import { isOpenByClock, type WorkCalendar } from './work-calendar';
 
 /**
- * Overtime (docs/features/overtime/BRIEF.md): laying out by the clock, at domain level. The window
+ * Overtime (docs/features/scheduling/decisions.md): laying out by the clock, at domain level. The window
  * is 09:00–18:00 (8 h of capacity plus the 60-minute reserve), Monday to Friday.
  */
 

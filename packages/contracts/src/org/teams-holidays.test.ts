@@ -10,7 +10,7 @@ import {
 } from './public-holidays';
 import { Team, TeamChange, TeamCreate, TeamPage } from './teams';
 
-// Examples from docs/features/resource-scheduling/contracts/openapi.yaml (components.examples).
+// Examples from docs/features/scheduling/contracts/openapi.yaml (components.examples).
 const team = {
   id: '01933b8e-0000-7000-8000-000000000201',
   name: 'Platform',

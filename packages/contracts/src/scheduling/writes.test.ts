@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiErrorBody } from '../shared';
 import { AllocationRuleViolations, LeaveBooking } from './writes';
 
-// Examples from docs/features/resource-scheduling/contracts/openapi.yaml (components.examples). The
+// Examples from docs/features/scheduling/contracts/openapi.yaml (components.examples). The
 // date range + interval bodies went in schedule-effort-allocations T08; their replacements are
 // covered by effort-allocations.test.ts.
 const leaveBooking = {

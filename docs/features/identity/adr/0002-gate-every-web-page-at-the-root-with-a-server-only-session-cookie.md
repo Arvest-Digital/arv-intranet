@@ -13,6 +13,7 @@ ticket: "TBD"
 # 0002 — Gate every web page at the root with a server-only session cookie
 
 - **Status:** Accepted
+- **Current status:** In force (checked against the code on 2026-12-21).
 - **Date:** 2026-11-03
 - **Deciders:** dmitro.b (Architect), with Claude during the architecture-design Socratic pass
 
@@ -50,6 +51,5 @@ The web Worker is server-rendered with React Router 7 (repo convention; a client
 
 ## Links
 
-- PRD: [[../PRD.md]] AC-01, AC-03, AC-20
-- SAD: [[../sad.md]] §4, §5, §8
-- Related ADR: [[0001-build-backend-service-and-web-frontend-surfaces]], [[0003-sign-in-with-google-oidc-and-server-side-sessions]]
+- Identity: [README](../README.md) §5, §8, §9 (AC-01, AC-03, AC-20)
+- Related ADR: [0003](./0003-sign-in-with-google-oidc-and-server-side-sessions.md)

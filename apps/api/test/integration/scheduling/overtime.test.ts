@@ -25,7 +25,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { api, resetDb, withDb } from '../../helpers';
 
 /**
- * Overtime — booking by the clock over HTTP (docs/features/overtime/BRIEF.md D-01–D-07, AC-01–AC-05,
+ * Overtime — booking by the clock over HTTP (docs/features/scheduling/decisions.md D-01–D-07, AC-01–AC-05,
  * AC-12) through the real Worker and Postgres: the `byClock` field on create and change, the
  * `by_clock` column read back into bars, details and history, the create default (D-07), work past
  * 24:00 going on over the next working day (D-07), the queue push and the employee's own schedule. Domain cases are in `modules/scheduling/src/domain/overtime.test.ts`.

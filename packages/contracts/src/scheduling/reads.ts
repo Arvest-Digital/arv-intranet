@@ -386,7 +386,7 @@ export type AllocationHistoryQuery = typeof AllocationHistoryQuery.Type;
 export const AllocationIdPath = Schema.Struct({ allocationId: Schema.UUID });
 
 // ───────────── schedule-effort-allocations (T07): start + estimate + title, project rows ─────────────
-// docs/features/schedule-effort-allocations/contracts/openapi.yaml (ADR-0001, ADR-0003). These
+// docs/features/scheduling/contracts/openapi.yaml (ADR-0001, ADR-0003). These
 // schemas sit beside the date-range + daily-interval ones above until their consumers move over:
 // T12 switches the reads to the person rows, T08 / T14 the detail and the save result. The old row,
 // bar and detail schemas are removed then.

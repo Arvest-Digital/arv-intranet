@@ -10,7 +10,7 @@ import {
 import { AllocationTermsRule, EstimateMinutes } from './writes';
 
 // The gesture outcome table with ripple, per view scale (schedule-effort-allocations T07;
-// docs/features/schedule-effort-allocations/contracts/openapi.yaml; ADR-0003). Served by T10 at
+// docs/features/scheduling/contracts/openapi.yaml; ADR-0003). Served by T10 at
 // `GET /scheduling/allocations/{id}/gesture-outcomes?kind=move|end&scale=week|day|quarter`. Read
 // only: the drop is the ordinary `updateAllocation`. It replaced the stage 2 table of
 // schedule-daily-view (ADR-0004), removed in T15.

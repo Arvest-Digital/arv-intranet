@@ -60,7 +60,7 @@ export const AllocationRuleViolations = Schema.Struct({
 export type AllocationRuleViolations = typeof AllocationRuleViolations.Type;
 
 // ───────────── schedule-effort-allocations (T07): start + estimate + title ─────────────
-// docs/features/schedule-effort-allocations/contracts/openapi.yaml (ADR-0001). Work saves carry
+// docs/features/scheduling/contracts/openapi.yaml (ADR-0001). Work saves carry
 // no overbooking or time-overlap confirmation any more (D-16, AC-18); a save that touches days
 // before today answers `scheduling.past_change_needs_confirmation` until it is re-sent with
 // `confirmPast: true` (D-09, AC-06). T08 removed the date-range bodies they replaced.

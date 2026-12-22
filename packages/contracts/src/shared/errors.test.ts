@@ -59,7 +59,7 @@ const openApiExamples = {
   },
 };
 
-// Error examples from docs/features/resource-scheduling/contracts/openapi.yaml (ADR-0010 kinds).
+// Error examples from docs/features/scheduling/contracts/openapi.yaml (ADR-0010 kinds).
 const schedulingExamples = {
   ForbiddenImport: {
     error: {

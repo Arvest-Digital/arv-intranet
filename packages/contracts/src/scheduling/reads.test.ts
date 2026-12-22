@@ -29,7 +29,7 @@ import {
   TimeSpan,
 } from './reads';
 
-// Examples from docs/features/resource-scheduling/contracts/openapi.yaml (components.examples).
+// Examples from docs/features/scheduling/contracts/openapi.yaml (components.examples).
 const changer = { id: '01933b8e-0000-7000-8000-000000000102', name: 'Test User 2' };
 const employee = {
   id: '01933b8e-0000-7000-8000-000000000301',
@@ -370,7 +370,7 @@ describe('scheduling read queries', () => {
   });
 });
 
-// Stage 1 examples from docs/features/schedule-daily-view/contracts/openapi.yaml (components.examples).
+// Stage 1 examples from docs/features/scheduling/contracts/openapi.yaml (components.examples).
 // That file is written at its S3 target; until S3 the bars keep the rate segment (api-sync-report
 // D-5), so the example's 09:00–13:00 interval travels here as 240 minutes a day. Date-times are written as they encode (`.000Z`).
 const testUser3 = { id: '01933b8e-0000-7000-8000-000000000101', name: 'Test User 3' };
@@ -641,7 +641,7 @@ describe('schedule-daily-view day window queries', () => {
   });
 });
 
-// Examples from docs/features/schedule-daily-view/contracts/openapi.yaml (`Timeline`, `MyTimeline`).
+// Examples from docs/features/scheduling/contracts/openapi.yaml (`Timeline`, `MyTimeline`).
 const timeline = {
   date: '2026-12-01',
   rows: [

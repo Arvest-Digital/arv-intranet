@@ -13,6 +13,7 @@ ticket: "TBD"
 # 0004 — Declare permissions in each module's code and collect them in the api host
 
 - **Status:** Accepted
+- **Current status:** Amended: in force, but the host unit test promised below for keys unique across modules does not exist; only `modules/identity/src/permissions.test.ts` checks identity's own keys.
 - **Date:** 2026-11-03
 - **Deciders:** dmitro.b (Architect), with Claude during the architecture-design Socratic pass
 
@@ -51,6 +52,5 @@ Each feature declares its own permissions (PRD §1), and admins pick them by pla
 
 ## Links
 
-- PRD: [[../PRD.md]] US-04, US-07, AC-09, AC-16, AC-18, §8 Q1
-- SAD: [[../sad.md]] §4, §5, §8
-- Related ADR: [[0005-check-permissions-with-one-kernel-require-permission-over-a-per-request-actor]], resource-scheduling [[../../resource-scheduling/adr/0004-resolve-permissions-into-actor-per-request]]
+- Identity: [README](../README.md) §4, §5, §9 (US-04, US-07, AC-09, AC-16, AC-18)
+- Related ADR: [0005](./0005-check-permissions-with-one-kernel-require-permission-over-a-per-request-actor.md), scheduling [RS ADR-0004](../../scheduling/adr/rs-0004-resolve-permissions-into-actor-per-request.md)

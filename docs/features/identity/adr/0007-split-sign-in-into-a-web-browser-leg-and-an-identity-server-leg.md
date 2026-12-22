@@ -13,6 +13,7 @@ ticket: "TBD"
 # 0007 — Split sign-in into a web browser leg and an identity server leg
 
 - **Status:** Accepted
+- **Current status:** In force (checked against the code on 2026-12-21).
 - **Date:** 2026-11-03
 - **Deciders:** dmitro.b (Architect), with Claude during the architecture-design Socratic pass
 
@@ -50,6 +51,5 @@ ADR-0003 chose Google OpenID Connect with server-side sessions. Browsers only re
 
 ## Links
 
-- PRD: [[../PRD.md]] AC-01, AC-02, AC-03, AC-15
-- SAD: [[../sad.md]] §5, §6, §8
-- Related ADR: [[0002-gate-every-web-page-at-the-root-with-a-server-only-session-cookie]], [[0003-sign-in-with-google-oidc-and-server-side-sessions]]
+- Identity: [README](../README.md) §5, §6, §8, §9 (AC-01, AC-02, AC-03, AC-15)
+- Related ADR: [0002](./0002-gate-every-web-page-at-the-root-with-a-server-only-session-cookie.md), [0003](./0003-sign-in-with-google-oidc-and-server-side-sessions.md)

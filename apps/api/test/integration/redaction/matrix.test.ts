@@ -27,11 +27,7 @@ import {
 import { ApiErrorBody } from '@arv/contracts/shared';
 import { Schema } from 'effect';
 import { beforeAll, describe, expect, it } from 'vitest';
-import openapi from '../../../../../docs/features/resource-scheduling/contracts/openapi.yaml?raw';
-// The schedule-daily-view delta still holds the stage 2 read `getGestureOutcomes` (T30), which the
-// base contract gets only once stage 2 ships (T27 folded stages 1 and 3). Reading both keeps every
-// read enumerated.
-import dailyViewOpenapi from '../../../../../docs/features/schedule-daily-view/contracts/openapi.yaml?raw';
+import openapi from '../../../../../docs/features/scheduling/contracts/openapi.yaml?raw';
 import { api, resetDb, withDb } from '../../helpers';
 import {
   addDays,
@@ -984,7 +980,7 @@ describe('the matrix covers every read operation of openapi.yaml', () => {
     const base = readOperations(openapi);
     expect(base).toContain('getBoard');
     expect(new Set(base).size).toBe(base.length);
-    const inContract = [...new Set([...base, ...readOperations(dailyViewOpenapi)])].sort();
+    const inContract = [...base].sort();
     expect([...Object.keys(MATRIX), ...Object.keys(NOT_YET_MOUNTED)].sort()).toEqual(inContract);
   });
 
