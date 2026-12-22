@@ -150,7 +150,7 @@
   "effortLevel": "medium",
   "showClearContextOnPlanAccept": true,
   "companyAnnouncements": [
-    "Before committing: pnpm lint && pnpm typecheck && pnpm test"
+    "Before committing: pnpm check:changed · before a PR: pnpm check:changed --branch"
   ],
   "enabledPlugins": {
     "frontend-design@claude-plugins-official": true

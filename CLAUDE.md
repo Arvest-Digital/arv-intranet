@@ -43,7 +43,10 @@ The `Makefile` wraps these (`make` lists targets: `make dev`, `make test`, `make
 - `pnpm dev` — docker Postgres + web dev server (api runs as an auxiliary worker).
 - `pnpm lint` (Biome + module graph check) · `pnpm format` · `pnpm typecheck` · `pnpm build`.
 - `pnpm test` · `pnpm test:integration` (workerd + real `arv_test` DB, needs docker) · `pnpm test:e2e` · `pnpm test:all`.
-- Before committing: `pnpm lint && pnpm typecheck && pnpm test`; also `pnpm test:integration` if a repository adapter, table or migration changed.
+- `pnpm check:changed` — only what the uncommitted changes can break: lint, typecheck and related unit tests of affected packages, integration suites of touched modules when an adapter/route/table/migration/host changed. `--branch` (since main), `--full`, `--integration`, `--e2e`.
+- Before committing: `pnpm check:changed`; before a PR: `pnpm check:changed --branch`. Full suite (`pnpm lint && pnpm typecheck && pnpm test`, `pnpm test:integration`) when asked; CI runs it.
+- `pnpm --filter @arv/e2e ui:check` — screenshots of every schedule view in both themes on seeded data (`e2e/ui-check-results/`).
+- Project skills: `/catchup`, `/commit`, `/dispatch`, `/triage`, `/sync-rules`, `/ui-check`, `/pr` (`.claude/skills/`).
 - One workspace: `pnpm --filter @arv/<name> <script>`.
 - Single tests:
   - `pnpm --filter @arv/identity exec vitest run src/application/users.test.ts`
