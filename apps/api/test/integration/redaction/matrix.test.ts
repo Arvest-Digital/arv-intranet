@@ -457,6 +457,33 @@ const expectTimelineAfterEnd = (v: Viewer, r: ResourceFixture, row: TimelineRowL
   }
 };
 
+/**
+ * A read narrowed to the sick-leave project (planner-tracker D-15, AC-29). With see-leave-reasons
+ * the filter keeps every person and narrows their bookings: no work row anywhere, and leave only
+ * where it is that sick leave, which only `other` holds. Without it the filter narrows to nothing,
+ * so whether anyone is on sick leave does not leak through who is listed.
+ */
+const expectNarrowedToSick = (
+  v: Viewer,
+  rows: ReadonlyArray<{
+    readonly employee: { readonly id: string };
+    readonly projects: ReadonlyArray<unknown>;
+    readonly leave: ReadonlyArray<{ readonly project?: { readonly id: string } | null }>;
+  }>,
+) => {
+  if (!holds(v, 'L')) return expect(rows).toEqual([]);
+  const ids = rows.map((row) => row.employee.id);
+  expect(ids).toContain(v.own.id);
+  expect(ids).toContain(f.other.id);
+  for (const row of rows) {
+    expect(row.projects).toEqual([]);
+    for (const leave of row.leave) expect(leave.project?.id).toBe(f.sick.id);
+  }
+  expect(rows.filter((row) => row.leave.length > 0).map((row) => row.employee.id)).toEqual([
+    f.other.id,
+  ]);
+};
+
 // ── the matrix: one check per read operation of openapi.yaml ────────────────────────────────
 
 type ReadCheck = (v: Viewer) => Promise<void>;
@@ -479,13 +506,11 @@ const MATRIX: Record<string, ReadCheck> = {
       expectSchedule(v, r!, row);
     }
 
-    // Narrowing by a leave project only works with see-leave-reasons (AC-29).
+    // Narrowing by a leave project only works with see-leave-reasons (AC-29, PT D-15).
     const narrowed = await get(`/scheduling/board?projectId=${f.sick.id}`, v);
     expectStatus(narrowed, 200);
     expectNoSickLeave(v, narrowed.text);
-    expect(decode(Board, narrowed.text).rows.map((row) => row.employee.id)).toEqual(
-      holds(v, 'L') ? [f.other.id] : [],
-    );
+    expectNarrowedToSick(v, decode(Board, narrowed.text).rows);
   },
 
   async getFreeList(v) {
@@ -546,16 +571,14 @@ const MATRIX: Record<string, ReadCheck> = {
       }
     }
 
-    // Narrowing by a leave project only works with see-leave-reasons (AC-01b, AC-29).
+    // Narrowing by a leave project only works with see-leave-reasons (AC-01b, AC-29, PT D-15).
     const narrowed = await get(
       `/scheduling/day-view?from=${LEAVE_MONDAY}&weeks=1&projectId=${f.sick.id}`,
       v,
     );
     expectStatus(narrowed, 200);
     expectNoSickLeave(v, narrowed.text);
-    expect(decode(DayView, narrowed.text).rows.map((row) => row.employee.id)).toEqual(
-      holds(v, 'L') ? [f.other.id] : [],
-    );
+    expectNarrowedToSick(v, decode(DayView, narrowed.text).rows);
   },
 
   // schedule-daily-view AC-04, AC-12: any resource, own row only, own leave type always shown.
@@ -597,16 +620,14 @@ const MATRIX: Record<string, ReadCheck> = {
     expect(decode(Timeline, after.text).rows).toEqual([]);
     for (const r of [v.own, f.other]) expect(after.text).not.toContain(r.late);
 
-    // Narrowing by a leave project only works with see-leave-reasons (AC-21, AC-29).
+    // Narrowing by a leave project only works with see-leave-reasons (AC-21, AC-29, PT D-15).
     const narrowed = await get(
       `/scheduling/timeline?date=${LEAVE_MONDAY}&projectId=${f.sick.id}`,
       v,
     );
     expectStatus(narrowed, 200);
     expectNoSickLeave(v, narrowed.text);
-    expect(decode(Timeline, narrowed.text).rows.map((row) => row.employee.id)).toEqual(
-      holds(v, 'L') ? [f.other.id] : [],
-    );
+    expectNarrowedToSick(v, decode(Timeline, narrowed.text).rows);
   },
 
   // schedule-daily-view AC-29, AC-30: any resource, own row only, own leave type always shown.
