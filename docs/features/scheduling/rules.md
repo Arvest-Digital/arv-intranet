@@ -138,6 +138,7 @@ Code: `domain/time-entry.ts`, `application/time-entries.ts`; table `scheduling.t
 - Rules (`scheduling.invalid_time_entry`): whole minutes (`not_whole_minutes`); end after start, across midnight allowed (`end_not_after_start`); nothing in the future (`in_the_future`); one person's entries do not overlap, a timer counting up to now (`overlaps_logged_time`); one timer per person, a new one stops the previous at now; a timer under a minute is not saved when stopped.
 - An entry is edited in place in the «Logged time» dialog; for a running timer only the start. The api also accepts an end for a running timer, which closes it.
 - When a user's save joins split parts, the joined part's logged time moves to the part that stays. Removing a booking from the Remove dialog deletes its logged time, a running timer included; the dialog says how much time goes.
+- Events (holiday, employment record, project close) do the same: a part an event joins into its neighbour hands its logged time to the part that stays; a booking an event trims to nothing loses its logged time and running timer with it. The confirmation counts do not mention the time.
 
 ## Past changes and Overtime
 

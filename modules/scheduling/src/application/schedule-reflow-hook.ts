@@ -16,7 +16,11 @@ import {
   storeEventWrites,
   withTrimAt,
 } from './allocations/events';
-import { type AllocationHistoryRepository, AllocationRepository } from './ports';
+import {
+  type AllocationHistoryRepository,
+  AllocationRepository,
+  type TimeEntryRepository,
+} from './ports';
 
 const employmentTerms = (terms: EmployeeTerms): EmploymentTerms => ({
   contractMinutes: terms.contractMinutes,
@@ -162,7 +166,12 @@ export const ScheduleReflowHookLive = Layer.effect(
   ScheduleReflowHook,
   Effect.gen(function* () {
     const context = yield* Effect.context<
-      AllocationRepository | AllocationHistoryRepository | OrgApi | ProjectsApi | Today
+      | AllocationRepository
+      | AllocationHistoryRepository
+      | TimeEntryRepository
+      | OrgApi
+      | ProjectsApi
+      | Today
     >();
     return {
       preview: (change) => previewScheduleChange(change).pipe(Effect.provide(context)),

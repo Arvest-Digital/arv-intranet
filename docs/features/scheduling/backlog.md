@@ -6,7 +6,6 @@ What is still open in scheduling: questions without a ruling, tasks not done, id
 
 | # | Question | Why it is open | Owner |
 |---|---|---|---|
-| Q-1 | **Logged time when a trim removes an allocation.** A project close or a new or earlier employment end can remove an allocation that has logged time. | `time_entries.allocation_id` references `allocations.id` with no cascade (migration `0014`), and only «Remove» deletes the time first. The trim path deletes the allocation row without touching its time, so the close or the record change likely fails with a 500. No integration test covers it. Decide: delete the time, keep it on a trimmed stub, or refuse the trim. | Owner, Tech Lead |
 | Q-2 | **Retention of logged time.** | The 12-month purge covers allocation history only; `time_entries` is kept forever. | Owner, Security Lead |
 | Q-3 | **Does anchored work return when the holiday or leave that pushed it is removed?** (PT BRIEF §7 q2) | Assumed yes: the anchor is the plan, and the code does it (settle places work at `max(anchor, end of the previous)`, events never move the anchor). Never confirmed by the owner; no test for «holiday removed → work returns». | Owner |
 | Q-4 | **Reporting or payroll of overtime hours** (OT OQ1) | Out of scope; Overtime figures are read-only. Reopen if HR asks for monthly totals. | Owner |

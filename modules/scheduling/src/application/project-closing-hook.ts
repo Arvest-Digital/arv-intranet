@@ -10,7 +10,11 @@ import { Effect, Either, Layer, Option } from 'effect';
 import { addDays, type IsoDate } from '../domain/allocation';
 import { type AllocationWrite, trimAt, type WorkAllocation } from '../domain/effort-allocation';
 import { loadEventQueues, storeEventWrites } from './allocations/events';
-import { type AllocationHistoryRepository, AllocationRepository } from './ports';
+import {
+  type AllocationHistoryRepository,
+  AllocationRepository,
+  type TimeEntryRepository,
+} from './ports';
 
 /** An allocation of the closing project and what the close does to it. */
 interface Trim {
@@ -112,7 +116,12 @@ export const ProjectClosingHookLive = Layer.effect(
   ProjectClosingHook,
   Effect.gen(function* () {
     const context = yield* Effect.context<
-      AllocationRepository | AllocationHistoryRepository | OrgApi | ProjectsApi | Today
+      | AllocationRepository
+      | AllocationHistoryRepository
+      | TimeEntryRepository
+      | OrgApi
+      | ProjectsApi
+      | Today
     >();
     return {
       preview: (projectId, closeDate) =>
