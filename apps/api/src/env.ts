@@ -26,6 +26,11 @@ export type Bindings = {
    * can sign in. Ignored unless SIGN_IN_RETURN_URL is `http://localhost`. Never set in wrangler.jsonc.
    */
   SKIP_HOSTED_DOMAIN_CHECK?: string;
+  /**
+   * Demo only: `true` skips the Google `hd` check on a deployed Worker, for a company domain that
+   * is not on Google Workspace. Verified email, company domain and access list still apply.
+   */
+  ALLOW_UNMANAGED_GOOGLE_ACCOUNTS?: string;
 };
 
 export type AppEnv = {

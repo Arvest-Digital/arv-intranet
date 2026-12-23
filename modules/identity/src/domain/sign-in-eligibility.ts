@@ -32,15 +32,20 @@ const nonEmptyString = (value: unknown): string | undefined =>
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /**
- * Whether sign-in requires Google's hosted-domain (`hd`) claim. Always `true`, except in local
- * development, where `SKIP_HOSTED_DOMAIN_CHECK` lets a personal Google account (no `hd`) sign in.
- * The skip only takes effect when the sign-in return URL is plain `http://` on a loopback host, so
- * a flag left set on a deployed Worker (always `https://` on a real host) is ignored: fail closed.
+ * Whether sign-in requires Google's hosted-domain (`hd`) claim. `true`, except:
+ * - `allowUnmanagedAccounts` (`ALLOW_UNMANAGED_GOOGLE_ACCOUNTS`, demo only): the company domain is
+ *   not on Google Workspace, so no account carries `hd`. Honoured on a deployed Worker too; the
+ *   email must still be verified, on the company domain and on the access list.
+ * - local development, where `SKIP_HOSTED_DOMAIN_CHECK` lets a personal Google account (no `hd`)
+ *   sign in. That skip only takes effect when the sign-in return URL is plain `http://` on a
+ *   loopback host, so the flag left set on a deployed Worker is ignored: fail closed.
  */
 export const requiresHostedDomain = (config: {
+  readonly allowUnmanagedAccounts?: boolean;
   readonly skipHostedDomainCheck?: boolean;
   readonly signInReturnUrl: string;
 }): boolean => {
+  if (config.allowUnmanagedAccounts === true) return false;
   if (config.skipHostedDomainCheck !== true) return true;
   if (!URL.canParse(config.signInReturnUrl)) return true;
   const url = new URL(config.signInReturnUrl);
@@ -50,7 +55,7 @@ export const requiresHostedDomain = (config: {
 /**
  * Fail closed: a missing or malformed claim refuses. Eligible only when Google says the email is
  * verified, the hosted domain (`hd`) is the company domain, and the email itself is on that domain.
- * With `requireHostedDomain: false` (local development only, see `requiresHostedDomain`) the `hd`
+ * With `requireHostedDomain: false` (demo or local development, see `requiresHostedDomain`) the `hd`
  * check is skipped; the email must still be verified and on the company domain.
  */
 export const signInEligibility = (

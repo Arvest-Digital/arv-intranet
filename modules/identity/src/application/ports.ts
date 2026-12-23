@@ -171,5 +171,10 @@ export class IdentityConfig extends Context.Tag('identity/IdentityConfig')<
      * `requiresHostedDomain`). Absent means `false`.
      */
     readonly skipHostedDomainCheck?: boolean;
+    /**
+     * `ALLOW_UNMANAGED_GOOGLE_ACCOUNTS`, demo only: skip the `hd` claim check on any Worker,
+     * because the company domain is not on Google Workspace. Absent means `false`.
+     */
+    readonly allowUnmanagedAccounts?: boolean;
   }
 >() {}

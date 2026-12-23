@@ -52,6 +52,8 @@ Repo ADR 0001 left the authentication source open (Cloudflare Access JWT, SSO, o
 - Expired session rows accumulate slowly (~30 users); every successful sign-in deletes all expired sessions — no scheduled job is needed.
 - A future second identity source (contractors, PRD §3 non-goal) would add a provider, not change the session model.
 
+**Amendment 2026-12-23 — demo without Google Workspace.** `arvest.digital` mail is not on Google Workspace (MX at a hosting provider), so no company account carries `hd` and every sign-in was refused. For the demo, `ALLOW_UNMANAGED_GOOGLE_ACCOUNTS=true` (api var) skips the `hd` check, and the `hd` hint on the authorization URL, on a deployed Worker. `email_verified`, the company email domain and the access list still apply. Cost: the company does not manage these Google accounts; a person whose mailbox is deleted keeps their Google account, so removal from the access list is the only cut-off. Exit: put the domain on Cloud Identity Free or Workspace and remove the var; AC-02 then holds as written.
+
 ## Links
 
 - Identity: [README](../README.md) §5, §6, §8, §9 (AC-01, AC-02, AC-07, AC-20), §10, §11

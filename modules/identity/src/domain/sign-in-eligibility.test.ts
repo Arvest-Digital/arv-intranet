@@ -131,4 +131,16 @@ describe('requiresHostedDomain', () => {
       expect(requiresHostedDomain({ skipHostedDomainCheck: true, signInReturnUrl })).toBe(true);
     }
   });
+
+  it('skips hd on any return URL when unmanaged accounts are allowed', () => {
+    for (const signInReturnUrl of [local, 'https://intranet.example.test/sign-in/return']) {
+      expect(requiresHostedDomain({ allowUnmanagedAccounts: true, signInReturnUrl })).toBe(false);
+    }
+    expect(
+      requiresHostedDomain({
+        allowUnmanagedAccounts: false,
+        signInReturnUrl: 'https://intranet.example.test/sign-in/return',
+      }),
+    ).toBe(true);
+  });
 });

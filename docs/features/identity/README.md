@@ -206,6 +206,7 @@ Configuration (api only; web holds none):
 | `SIGN_IN_RETURN_URL` | var | web's `/sign-in/return`, registered with Google as the redirect URI |
 | `FIRST_ADMIN_EMAIL` | var | first admin (AC-15); empty creates none |
 | `SKIP_HOSTED_DOMAIN_CHECK` | `.dev.vars` only | skips the `hd` check, honoured only when `SIGN_IN_RETURN_URL` is `http://` on `localhost`, `127.0.0.1` or `[::1]` |
+| `ALLOW_UNMANAGED_GOOGLE_ACCOUNTS` | var (demo) | `true` skips the `hd` check on a deployed Worker, while the company domain is not on Google Workspace ([ADR-0003](./adr/0003-sign-in-with-google-oidc-and-server-side-sessions.md) amendment) |
 
 Local development uses `.dev.vars` and a separate Google OAuth client; production and local never share a secret.
 

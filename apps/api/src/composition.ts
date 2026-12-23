@@ -37,6 +37,8 @@ const identityConfigFrom = (env: Bindings): IdentityConfig['Type'] => ({
   googleClientId: env.GOOGLE_CLIENT_ID ?? '',
   // Local development only; the identity module ignores it unless the return URL is localhost.
   skipHostedDomainCheck: env.SKIP_HOSTED_DOMAIN_CHECK === 'true',
+  // Demo only: the company domain is not on Google Workspace, so no account carries `hd`.
+  allowUnmanagedAccounts: env.ALLOW_UNMANAGED_GOOGLE_ACCOUNTS === 'true',
 });
 
 // provideMerge: route handlers read the catalog too (combined permissions on the access list).
