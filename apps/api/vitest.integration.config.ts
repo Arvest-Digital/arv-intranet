@@ -18,6 +18,8 @@ export default defineConfig({
           COMPANY_EMAIL_DOMAIN: 'example.test',
           FIRST_ADMIN_EMAIL: 'first-admin@example.test',
           SIGN_IN_RETURN_URL: 'https://intranet.example.test/sign-in/return',
+          // wrangler.jsonc turns it on for the demo; tests keep the strict `hd` check (AC-02).
+          ALLOW_UNMANAGED_GOOGLE_ACCOUNTS: 'false',
         },
       },
     }),

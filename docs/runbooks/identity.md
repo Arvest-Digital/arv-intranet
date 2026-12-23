@@ -27,6 +27,7 @@ All identity settings live in the api Worker (`arv-api`). The web Worker holds n
 | `SIGN_IN_RETURN_URL` | var | `https://<web host>/sign-in/return`, exactly as registered with Google | committed in `apps/api/wrangler.jsonc` `vars`, once the custom domain is known (not a secret) |
 | `FIRST_ADMIN_EMAIL` | var | company address of the first admin, or empty | `--var` at deploy time, never committed |
 | `SKIP_HOSTED_DOMAIN_CHECK` | var | `true` skips Google's `hd` check; local development only | `apps/api/.dev.vars` only, never in `wrangler.jsonc` or on a deployed Worker |
+| `ALLOW_UNMANAGED_GOOGLE_ACCOUNTS` | var | `true` skips Google's `hd` check on a deployed Worker; demo only, while `arvest.digital` is not on Google Workspace. Verified email, company domain and access list still apply | committed in `apps/api/wrangler.jsonc` `vars`; remove once the domain is on Cloud Identity Free or Workspace ([ADR-0003](../features/identity/adr/0003-sign-in-with-google-oidc-and-server-side-sessions.md) amendment) |
 
 A missing value fails closed: with no company domain every sign-in is refused, and with no first-admin address no admin is created.
 

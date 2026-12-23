@@ -16,16 +16,21 @@
     "COMPANY_EMAIL_DOMAIN": "arvest.digital",
     // Empty: no first admin is made (AC-15). Set at deploy time, never committed.
     "FIRST_ADMIN_EMAIL": "",
-    // The web's sign-in return page registered with Google; set at deploy time.
-    "SIGN_IN_RETURN_URL": "",
+    // The web's sign-in return page, exactly as registered with Google. Committed, never set with
+    // --var: a deploy resets vars to these values (docs/runbooks/identity.md).
+    "SIGN_IN_RETURN_URL": "https://arv-web.dmitrobecka.workers.dev/sign-in/return",
+    // Demo: arvest.digital mail is not on Google Workspace, so no account carries `hd`; skip that
+    // check (verified email, company domain and access list still apply). Remove once the domain
+    // is on Cloud Identity / Workspace (docs/runbooks/identity.md).
+    "ALLOW_UNMANAGED_GOOGLE_ACCOUNTS": "true",
     // Business dates ("today", weeks) are taken in this IANA zone (resource-scheduling sad §8).
     "COMPANY_TIME_ZONE": "Europe/Kyiv"
   },
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
-      // Create with: wrangler hyperdrive create arv-db --connection-string="<neon url>"
-      "id": "00000000000000000000000000000000",
+      // Created with: wrangler hyperdrive create arv-db --connection-string="<neon direct url>" --caching-disabled
+      "id": "38218e4efa094eee9d4b63c2b63d865e",
       "localConnectionString": "postgres://arv:arv@localhost:5432/arv"
     }
   ]
