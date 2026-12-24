@@ -36,6 +36,16 @@ browser → `@arv/web` (React Router 7 SSR) → service binding `API` → `@arv/
 - Git: feature branch + PR, never commit to `main`. Conventional Commits scoped by module or package, e.g. `feat(identity): add user search`, `fix(web): ...`.
 - Structural change (module, package, layer, cross-module call, event, table)? Read `ARCHITECTURE.md` first and update it in the same PR.
 
+## Pull requests
+
+- Platform: GitHub, `gh` CLI (not glab). Base `main`. Open with `/pr` after the user has pushed the branch; Claude never pushes (`git push` is denied).
+- Branch names: `feature/<slug>`, `fix/<slug>`, `docs/<slug>`, `chore/<slug>`; worktree branches of subagents are merged into the current branch, not opened as PRs.
+- Title: one Conventional Commit for the whole branch, `type(scope): …`, scope = main module, under ~90 characters.
+- Body in English, in the shape of `.github/pull_request_template.md`: `## Summary` (one sentence + `Area | What changed | Rules` table), `## Release` if needed, `## Test plan` (`[x]` only for what ran green, with numbers), `## Not in this PR`. Link the issue with `Closes #N` when there is one.
+- Draft first (`gh pr create --draft`) until checks and review are green; `gh pr ready` after.
+- Review before merge: `/code-review` and the project's `/security-review` on the branch; findings are saved to `docs/features/<slug>/_review/review-<date>.md` and fixed in a separate pass (see `.claude/rules/review.md`).
+- Merge is a human decision: `gh pr merge` asks for confirmation, `main` is branch-protected. Claude creates PRs without asking, never merges unasked.
+
 ## Commands
 
 The `Makefile` wraps these (`make` lists targets: `make dev`, `make test`, `make migrate`, `make check`, …); `package.json` scripts stay the source of truth.
@@ -46,7 +56,7 @@ The `Makefile` wraps these (`make` lists targets: `make dev`, `make test`, `make
 - `pnpm check:changed` — only what the uncommitted changes can break: lint, typecheck and related unit tests of affected packages, integration suites of touched modules when an adapter/route/table/migration/host changed. `--branch` (since main), `--full`, `--integration`, `--e2e`.
 - Before committing: `pnpm check:changed`; before a PR: `pnpm check:changed --branch`. Full suite (`pnpm lint && pnpm typecheck && pnpm test`, `pnpm test:integration`) when asked; CI runs it.
 - `pnpm --filter @arv/e2e ui:check` — screenshots of every schedule view in both themes on seeded data (`e2e/ui-check-results/`).
-- Project skills: `/catchup`, `/commit`, `/dispatch`, `/triage`, `/sync-rules`, `/ui-check`, `/pr` (`.claude/skills/`). Subagents: `implementer` (one task in a worktree branched from HEAD) and `reviewer` (read-only, repo rules) in `.claude/agents/`.
+- Project skills: `/catchup`, `/commit`, `/dispatch`, `/triage`, `/sync-rules`, `/ui-check`, `/pr`, `/review-branch`, `/apply-review` (`.claude/skills/`). `/security-review` is overridden by `.claude/commands/security-review.md` with the project's rules ARV-S1…S10. Subagents: `implementer` (one task in a worktree branched from HEAD) and `reviewer` (read-only, repo rules) in `.claude/agents/`.
 - One workspace: `pnpm --filter @arv/<name> <script>`.
 - Single tests:
   - `pnpm --filter @arv/identity exec vitest run src/application/users.test.ts`
