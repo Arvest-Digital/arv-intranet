@@ -38,6 +38,8 @@ test-results/
 ui-check-results/
 e2e/load/.out/
 wrangler.log
+# Behavioural eval runs (`pnpm eval:agents`, evals/README.md)
+evals/results/
 
 # SDLC plugin (per-developer)
 .claude/*.local.md

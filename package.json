@@ -29,7 +29,9 @@
     "db:status": "pnpm --filter @arv/migrations db:status",
     "db:studio": "pnpm --filter @arv/migrations db:studio",
     "deploy": "turbo run deploy",
-    "eval:lint": "node --disable-warning=ExperimentalWarning evals/lint-agents.mts"
+    "eval:lint": "node --disable-warning=ExperimentalWarning evals/lint-agents.mts",
+    "eval:agents": "node --disable-warning=ExperimentalWarning evals/agents.eval.mts",
+    "eval": "pnpm eval:lint && pnpm eval:agents"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.15",
