@@ -57,6 +57,7 @@ The `Makefile` wraps these (`make` lists targets: `make dev`, `make test`, `make
 - Before committing: `pnpm check:changed`; before a PR: `pnpm check:changed --branch`. Full suite (`pnpm lint && pnpm typecheck && pnpm test`, `pnpm test:integration`) when asked; CI runs it.
 - `pnpm --filter @arv/e2e ui:check` — screenshots of every schedule view in both themes on seeded data (`e2e/ui-check-results/`).
 - Project skills: `/catchup`, `/commit`, `/dispatch`, `/triage`, `/sync-rules`, `/ui-check`, `/pr`, `/review-branch`, `/apply-review` (`.claude/skills/`). `/security-review` is overridden by `.claude/commands/security-review.md` with the project's rules ARV-S1…S10. Subagents: `implementer` (one task in a worktree branched from HEAD) and `reviewer` (read-only, repo rules) in `.claude/agents/`.
+- Worktrees: in a new worktree run `pnpm worktree:setup` (own web/e2e ports and `arv_wt_<name>` / `arv_test_wt_<name>` DBs in `.worktree.env`, install, migrate); `pnpm worktree:drop` before `git worktree remove`. `.worktreeinclude` lists the gitignored files copied into new worktrees. One Postgres container for all checkouts: `pnpm db:up`, never `docker compose up` inside a worktree. See `docs/worktrees.md`.
 - One workspace: `pnpm --filter @arv/<name> <script>`.
 - Single tests:
   - `pnpm --filter @arv/identity exec vitest run src/application/users.test.ts`
