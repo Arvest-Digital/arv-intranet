@@ -17,6 +17,8 @@ CLAUDE.local.md
 .env
 .env.local
 .env.*.local
+# Per-worktree ports and databases, written by `pnpm worktree:setup` (docs/worktrees.md)
+.worktree.env
 
 # Build
 build/
@@ -36,6 +38,8 @@ test-results/
 ui-check-results/
 e2e/load/.out/
 wrangler.log
+# Behavioural eval runs (`pnpm eval:agents`, evals/README.md)
+evals/results/
 
 # SDLC plugin (per-developer)
 .claude/*.local.md

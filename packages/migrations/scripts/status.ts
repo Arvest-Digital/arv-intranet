@@ -7,7 +7,8 @@
  * than the latest applied one.
  */
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
 import pg from 'pg';
 
 type JournalEntry = { tag: string; when: number };
@@ -15,7 +16,11 @@ type JournalEntry = { tag: string; when: number };
 type Applied = { hash: string; created_at: string };
 type Status = 'Ran' | 'Pending' | 'Skipped' | 'Changed' | 'Missing file';
 
-const connectionString = process.env.DATABASE_URL ?? 'postgres://arv:arv@localhost:5432/arv';
+// A git worktree's own dev database (`pnpm worktree:setup`, docs/worktrees.md), as drizzle.config.ts.
+const worktreeEnvFile = new URL('../../../.worktree.env', import.meta.url);
+const worktree = existsSync(worktreeEnvFile) ? parseEnv(readFileSync(worktreeEnvFile, 'utf8')) : {};
+const connectionString =
+  process.env.DATABASE_URL ?? worktree.DATABASE_URL ?? 'postgres://arv:arv@localhost:5432/arv';
 const migrationsDir = new URL('../drizzle/', import.meta.url);
 
 const journal: { entries: JournalEntry[] } = JSON.parse(

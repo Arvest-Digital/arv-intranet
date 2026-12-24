@@ -10,7 +10,7 @@ You implement one task in the arv-intranet repository, in a git worktree of your
 ## Start
 
 1. `git log --oneline -3` and `git status`. The worktree branches from the parent session's `HEAD` (`worktree.baseRef: head`). If the brief names a commit or branch to start from and `HEAD` is not it, run `git merge --ff-only <it>`. If that fails, stop and report; never `reset --hard`.
-2. `pnpm install --frozen-lockfile` if `node_modules` is missing.
+2. `pnpm worktree:setup` (docs/worktrees.md): own web/e2e ports and `arv_wt_*` / `arv_test_wt_*` databases in `.worktree.env`, install, migrate — so `check:changed` integration and e2e never touch the shared `arv_test` that parallel tasks wipe. If it fails (docker down), say so in the report and do not run integration or e2e. Leave the databases: the caller runs `pnpm worktree:drop` when it removes the worktree.
 3. Read the task fully, then what it cites: `docs/features/<feature>/` (`rules.md`, `views.md`, `access.md`, ADRs, `decisions.md` for decision ids), and `ARCHITECTURE.md` if the task touches structure. `CLAUDE.md` and `.claude/rules/` apply as they would to the main session.
 
 ## Work
