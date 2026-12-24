@@ -12,6 +12,7 @@
  * the next free one.
  */
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { basename, join } from 'node:path';
@@ -34,12 +35,16 @@ if (command !== 'setup' && command !== 'drop') {
 }
 
 const PG = 'postgres://arv:arv@localhost:5432';
-const slug = basename(root)
+// Folder name for readability plus a hash of the absolute path, so two worktrees whose names
+// reduce to the same string (`…-t31` / `…-t32` cut at 30, `fix-login` / `fix_login`, non-latin
+// names) never share databases (review 2026-12-24 #1). Longest name: 12 + 30 + 1 + 8 = 51 < 63.
+const slug = `${basename(root)
   .toLowerCase()
   .replace(/[^a-z0-9]+/g, '_')
-  .slice(0, 40);
-const devDb = `arv_wt_${slug}`;
-const testDb = `arv_test_wt_${slug}`;
+  .slice(0, 30)}_${createHash('sha256').update(root).digest('hex').slice(0, 8)}`;
+// Only names this script can produce; `drop` refuses anything else (never `arv` / `arv_test`).
+const ownDb = /^arv(_test)?_wt_[a-z0-9_]+$/;
+const dbName = (url: string | undefined) => url?.slice(url.lastIndexOf('/') + 1);
 
 const psql = (sql: string) => {
   const r = compose(
@@ -51,8 +56,21 @@ const psql = (sql: string) => {
 const dbExists = (name: string) =>
   psql(`SELECT 1 FROM pg_database WHERE datname = '${name}'`).out === '1';
 
+const readEnv = (file: string) =>
+  existsSync(file) ? (parseEnv(readFileSync(file, 'utf8')) as Record<string, string>) : {};
+const current = readEnv(envFile);
+
 if (command === 'drop') {
-  for (const db of [devDb, testDb]) {
+  // The names setup wrote down, not recomputed: a recomputed name could be another worktree's.
+  if (!existsSync(envFile)) {
+    console.log('no .worktree.env: nothing to drop');
+    process.exit(0);
+  }
+  for (const db of [dbName(current.DATABASE_URL), dbName(current.TEST_DATABASE_URL)]) {
+    if (!db || !ownDb.test(db)) {
+      console.log(`skipped ${db ?? '(missing)'}: not a worktree database`);
+      continue;
+    }
     const r = psql(`DROP DATABASE IF EXISTS "${db}" WITH (FORCE)`);
     console.log(r.ok ? `dropped ${db}` : `could not drop ${db}: ${r.err}`);
   }
@@ -63,8 +81,11 @@ if (command === 'drop') {
 
 // --- setup ---
 
-const readEnv = (file: string) =>
-  existsSync(file) ? (parseEnv(readFileSync(file, 'utf8')) as Record<string, string>) : {};
+// Running setup again keeps the names already written (a file from before the path hash too).
+const writtenDev = dbName(current.DATABASE_URL);
+const writtenTest = dbName(current.TEST_DATABASE_URL);
+const devDb = writtenDev && ownDb.test(writtenDev) ? writtenDev : `arv_wt_${slug}`;
+const testDb = writtenTest && ownDb.test(writtenTest) ? writtenTest : `arv_test_wt_${slug}`;
 
 const portFree = (port: number) =>
   new Promise<boolean>((resolve) => {
@@ -100,7 +121,6 @@ const pickPorts = async () => {
   throw new Error('no free port slot in 5210-5299');
 };
 
-const current = readEnv(envFile);
 const ports = current.ARV_DEV_PORT
   ? { dev: Number(current.ARV_DEV_PORT), e2e: Number(current.ARV_E2E_PORT) }
   : await pickPorts();

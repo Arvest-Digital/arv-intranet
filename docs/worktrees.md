@@ -27,7 +27,9 @@ machine's ports and the docker Postgres. Without setup they collide like this:
    - picks a port slot from the worktree's folder name, skipping ports that are in use or written
      down by another worktree: web `52xx`, e2e `53xx`;
    - writes `.worktree.env` (gitignored) with `ARV_DEV_PORT`, `ARV_E2E_PORT`, `DATABASE_URL`
-     (`arv_wt_<name>`) and `TEST_DATABASE_URL` (`arv_test_wt_<name>`);
+     (`arv_wt_<name>_<hash>`) and `TEST_DATABASE_URL` (`arv_test_wt_<name>_<hash>`), where
+     `<name>` is the folder name cut to 30 characters and `<hash>` 8 hex characters of the
+     worktree's absolute path, so two worktrees never share a database;
    - starts the shared Postgres and creates both databases. The dev DB is a copy of `arv` when
      nobody is connected to `arv`, otherwise empty;
    - runs `pnpm install --frozen-lockfile` and `pnpm db:migrate` on the worktree's dev DB.
@@ -57,8 +59,11 @@ in `SIGN_IN_RETURN_URL`; e2e and integration tests do not need it (sessions are 
 Inside the worktree, before removing it:
 
 ```sh
-pnpm worktree:drop        # drops arv_wt_<name> and arv_test_wt_<name>, deletes .worktree.env
+pnpm worktree:drop        # drops the two DBs named in .worktree.env, deletes the file
 ```
+
+`drop` takes the names from `.worktree.env`, never recomputes them, and drops only `arv_wt_*` /
+`arv_test_wt_*` databases.
 
 Then, from the main checkout:
 
