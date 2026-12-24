@@ -17,6 +17,8 @@ CLAUDE.local.md
 .env
 .env.local
 .env.*.local
+# Per-worktree ports and databases, written by `pnpm worktree:setup` (docs/worktrees.md)
+.worktree.env
 
 # Build
 build/
