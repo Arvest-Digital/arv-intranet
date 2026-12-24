@@ -28,7 +28,8 @@
     "db:migrate": "pnpm --filter @arv/migrations db:migrate",
     "db:status": "pnpm --filter @arv/migrations db:status",
     "db:studio": "pnpm --filter @arv/migrations db:studio",
-    "deploy": "turbo run deploy"
+    "deploy": "turbo run deploy",
+    "eval:lint": "node --disable-warning=ExperimentalWarning evals/lint-agents.mts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.15",
