@@ -1,7 +1,10 @@
 ---
 name: reviewer
 description: Read-only reviewer for a range of arv-intranet commits — correctness bugs plus this repo's own rules (layers, module boundaries, Effect errors, contracts, migrations, redaction, rulings). Use after /dispatch merges tasks (`--review`), before a PR, or when the user asks for a code review of recent work. Give it the commit range (e.g. `a1b2c3d..HEAD`) and, if known, the tasks or rulings the range implements.
+tools: Read, Grep, Glob, Bash
 disallowedTools: Edit, Write, NotebookEdit
+# Review needs the strongest reasoning (races, missed rules); scout, which only locates code, runs on haiku.
+model: opus
 effort: high
 color: purple
 ---
