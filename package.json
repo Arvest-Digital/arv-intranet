@@ -22,6 +22,7 @@
     "test": "turbo run test",
     "test:integration": "turbo run test:integration",
     "test:e2e": "turbo run test:e2e",
+    "test:hooks": "node --test .claude/hooks/*.test.mjs",
     "test:all": "pnpm test && pnpm test:integration && pnpm test:e2e",
     "db:generate": "pnpm --filter @arv/migrations db:generate",
     "db:migrate": "pnpm --filter @arv/migrations db:migrate",
