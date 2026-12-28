@@ -24,6 +24,8 @@
     "test:e2e": "turbo run test:e2e",
     "test:hooks": "node --test .claude/hooks/*.test.mjs",
     "test:ci-fixer": "node --disable-warning=ExperimentalWarning --test scripts/ci-fixer/*.test.mts",
+    "release:next": "node --disable-warning=ExperimentalWarning scripts/next-version.mts",
+    "test:release": "node --disable-warning=ExperimentalWarning --test scripts/next-version.test.mts",
     "test:all": "pnpm test && pnpm test:integration && pnpm test:e2e",
     "db:generate": "pnpm --filter @arv/migrations db:generate",
     "db:migrate": "pnpm --filter @arv/migrations db:migrate",

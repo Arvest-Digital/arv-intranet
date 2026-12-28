@@ -54,7 +54,7 @@ browser → `@arv/web` (React Router 7 SSR) → service binding `API` → `@arv/
 - Draft first (`gh pr create --draft`) until checks and review are green; `gh pr ready` after.
 - Review before merge: code review and the project's security review (ARV-S1…S10) on the branch; findings are saved to `docs/features/<slug>/_review/review-<date>.md` and fixed in a separate pass (see `.claude/rules/review.md`). Priorities: [Review guidelines](#review-guidelines) below.
 - Merge is a human decision: agents create PRs without asking and never merge unasked. `main` is not branch-protected yet (its rulesets are disabled), so a red CI does not block a merge — it blocks the release.
-- Release: a merge on `main` that raises `version` in `package.json` (with its `CHANGELOG.md` section) deploys production, then tags and publishes the GitHub Release (`.github/workflows/release.yml` → `deploy.yml`, `docs/runbooks/release.md`). The merge is the human gate; agents never tag, push or merge unasked.
+- Release: a merge on `main` that raises `version` in `package.json` (with its `CHANGELOG.md` section) deploys production, then tags and publishes the GitHub Release (`.github/workflows/release.yml` → `deploy.yml`, `docs/runbooks/release.md`). `pnpm release:next` computes that version from the Conventional Commits since the last tag; `/release` prepares the PR. The merge is the human gate; agents never tag, push or merge unasked.
 - CI fixer: a failed CI on a PR from this repo runs headless Claude, which proposes a draft PR into that branch (`.github/workflows/ci-fixer.yml`, `docs/ci-fixer.md`). Its guards are `scripts/ci-fixer/`; every new attack becomes a case in `pnpm test:ci-fixer`.
 
 ## Commands
@@ -78,7 +78,7 @@ The `Makefile` wraps these (`make` lists targets: `make dev`, `make test`, `make
 
 ## Claude Code tooling
 
-- Project skills: `/catchup`, `/commit`, `/dispatch`, `/triage`, `/sync-rules`, `/ui-check`, `/pr` (opens the PR), `/review-branch` (pass 1 of review: findings to a file), `/apply-review` (pass 2: a fresh agent fixes them) in `.claude/skills/`. `/security-review` is overridden by `.claude/commands/security-review.md` with the project's rules ARV-S1…S10.
+- Project skills: `/catchup`, `/commit`, `/dispatch`, `/triage`, `/sync-rules`, `/ui-check`, `/pr` (opens the PR), `/review-branch` (pass 1 of review: findings to a file), `/apply-review` (pass 2: a fresh agent fixes them), `/release` (prepares the release PR: version from `pnpm release:next`, CHANGELOG, release notes) in `.claude/skills/`. `/security-review` is overridden by `.claude/commands/security-review.md` with the project's rules ARV-S1…S10.
 - Subagents in `.claude/agents/`: `implementer` (one task in a worktree branched from HEAD), `reviewer` (read-only, repo rules, opus) and `scout` (read-only «where does X live / what will this touch», haiku, project memory in `.claude/agent-memory/scout/`).
 - MCP servers for the project: `.mcp.json` (`arv-browser` headless Playwright for local UI checks, `context7` docs).
 - Agent evals: `pnpm eval:lint` — subagent and hook contract, no model, runs in CI; `pnpm eval:agents [case]` — behavioural evals of `reviewer`/`scout` on the real model (opt-in, ~$0.30); `pnpm eval` = both. See `evals/README.md`. `pnpm test:hooks` tests the hooks; a PreToolUse hook (`.claude/hooks/check-boundaries.mjs`) refuses an edit that adds a forbidden import — fix the import, don't route around it.
