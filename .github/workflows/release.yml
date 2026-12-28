@@ -1,0 +1,79 @@
+name: Release
+
+# The merge of a release PR is the one human gate. A push on main whose package.json version has
+# no vX.Y.Z tag yet is a release: deploy it (deploy.yml runs the whole CI first), then tag that
+# commit and publish a GitHub Release with the version's CHANGELOG section. A merge that does not
+# raise the version releases nothing. A failed deploy leaves no tag, so the next merge retries.
+# Steps: docs/runbooks/release.md.
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      release: ${{ steps.check.outputs.release }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Is this version released yet?
+        id: check
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then
+            echo "v$version is already tagged: nothing to release"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! grep -q "^## \[$version\]" CHANGELOG.md; then
+            echo "::error::package.json says $version, but CHANGELOG.md has no «## [$version]» section"
+            exit 1
+          fi
+          echo "releasing v$version"
+          echo "release=true" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: detect
+    if: needs.detect.outputs.release == 'true'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      version: ${{ needs.detect.outputs.version }}
+    secrets: inherit
+
+  publish:
+    needs: [detect, deploy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.detect.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Notes from CHANGELOG.md
+        run: |
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on && /^\[[^]]+\]: / { next }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          printf '\nFor employees: [docs/release-notes.md](%s/%s/blob/v%s/docs/release-notes.md)\n' \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$VERSION" >> notes.md
+      # Creates the tag on the deployed commit together with the release.
+      - name: Tag and publish
+        run: |
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md

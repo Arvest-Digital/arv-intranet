@@ -45,6 +45,9 @@ browser → `@arv/web` (React Router 7 SSR) → service binding `API` → `@arv/
 - Draft first (`gh pr create --draft`) until checks and review are green; `gh pr ready` after.
 - Review before merge: `/code-review` and the project's `/security-review` on the branch; findings are saved to `docs/features/<slug>/_review/review-<date>.md` and fixed in a separate pass (see `.claude/rules/review.md`).
 - Merge is a human decision: `gh pr merge` asks for confirmation, `main` is branch-protected. Claude creates PRs without asking, never merges unasked.
+- Review priorities (P0 blocks the merge, P1 before leaving draft, P2 owner decides) are in `AGENTS.md` `## Review guidelines`, shared with other review tools.
+- Release: a merge on `main` that raises `version` in `package.json` (with its `CHANGELOG.md` section) deploys production, then tags and publishes the GitHub Release (`.github/workflows/release.yml` → `deploy.yml`, `docs/runbooks/release.md`). The merge is the human gate; Claude never tags, pushes or merges unasked.
+- CI fixer: a failed CI on a PR from this repo runs headless Claude, which proposes a draft PR into that branch (`.github/workflows/ci-fixer.yml`, `docs/ci-fixer.md`). Its guards are `scripts/ci-fixer/`; every new attack becomes a case in `pnpm test:ci-fixer`.
 
 ## Commands
 

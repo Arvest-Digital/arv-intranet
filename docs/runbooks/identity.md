@@ -83,7 +83,7 @@ Order matters: migrate, then api, then web. The web calls api endpoints that mus
    - Once an admin exists: `pnpm --filter @arv/api deploy`.
 4. [ ] Deploy the web: `pnpm --filter @arv/web deploy`.
 
-`pnpm deploy` runs steps 3 and 4 in order, without the `--var`.
+`pnpm deploy` runs steps 3 and 4 in order, without the `--var`. Once an admin exists, a release PR merged on `main` does steps 1–4 in CI ([release runbook](release.md)).
 
 ## After the deploy
 

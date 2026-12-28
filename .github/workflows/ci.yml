@@ -4,9 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  # deploy.yml runs the whole suite on the tagged commit before it deploys.
+  workflow_call:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # github.workflow is the caller's name when deploy.yml or release.yml calls this file, so a
+  # release's CI never cancels (or is cancelled by) the plain CI run of the same push.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -72,6 +76,8 @@ jobs:
           node-version: 22
       # Dependency-free script: no `pnpm install`.
       - run: pnpm eval:lint
+      # Guards of the CI fixer: known attacks stay blocked, benign logs and patches pass.
+      - run: pnpm test:ci-fixer
 
   # Seeded k6 load test: identity's latency targets at 100 users and 50 access roles
   # (PRD §6 Capacity headroom, sad §10 Scenario 2c). k6 exits non-zero on a crossed threshold.
