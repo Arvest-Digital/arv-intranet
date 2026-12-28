@@ -36,7 +36,7 @@ The order is the one in the [identity runbook](identity.md#deploy-checklist): mi
 
 ## Release
 
-1. On a branch (`chore/release-vX.Y.Z`): raise `version` in the root `package.json` by semver from what merged since the last tag (`git log vA.B.C..main --oneline`: any `feat` → MINOR, only `fix` → PATCH, a breaking contract change → MAJOR). Move `[Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - <date>`, update the compare links at the bottom, and add the employee-facing part to `docs/release-notes.md`.
+1. Run `/release` in Claude Code. It does this step for you: `pnpm release:next` computes the version from the Conventional Commits since the last tag (breaking → MAJOR, MINOR while 0.x; any `feat` → MINOR; else PATCH), and the skill, on a branch `chore/release-vX.Y.Z`, raises `version` in the root `package.json`, moves `[Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - <date>` with curated entries, updates the compare links, adds the employee-facing part to `docs/release-notes.md` and commits `chore(release): X.Y.Z`. By hand it is the same edits; `pnpm release:next` prints the version and the commits grouped by section.
 2. In the PR's `## Release` section, list what the workflow does not do: steps of a feature runbook (for example [scheduling-release.md](scheduling-release.md)) such as backfills, data fixes or project members, and whether they go before or after the merge.
 3. Review and merge the PR. That starts **Release** on `main`; watch it with `gh run watch` or the Actions tab.
 4. When it is green, the GitHub Release `vX.Y.Z` exists. Do the checks under [After the deploy](identity.md#after-the-deploy) and the feature runbook's smoke check.
