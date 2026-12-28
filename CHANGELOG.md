@@ -15,6 +15,9 @@ User-facing notes for each release are in [docs/release-notes.md](docs/release-n
   (CI, Neon migrations, api, then web, smoke check), then tags it and publishes a GitHub Release
   from `CHANGELOG.md`; a pushed `vX.Y.Z` tag redeploys by hand.
 - `AGENTS.md` review guidelines (P0/P1/P2) shared by every review tool.
+- CI fixer: when CI fails on a pull request, headless Claude proposes a draft fix into that
+  branch, behind a log check before the model, a fixed tool list and a patch check after it,
+  with regression tests of the guards in CI.
 
 ## [0.1.0] - 2026-12-24
 

@@ -9,6 +9,7 @@ What lives where. **The code is the source of truth**: when a doc and the code d
 | [`adr/`](adr/) | Repo-wide architecture decisions |
 | [`runbooks/`](runbooks/) | Deploy and release steps: [release](runbooks/release.md), [identity](runbooks/identity.md), [scheduling release](runbooks/scheduling-release.md) |
 | [`worktrees.md`](worktrees.md) | Running git worktrees side by side: own ports and databases (`pnpm worktree:setup`) |
+| [`ci-fixer.md`](ci-fixer.md) | Headless Claude that proposes a draft fix when a PR's CI fails, and the layers that keep it safe |
 | [`findings.md`](findings.md) | Open owner findings (UI notes, bugs) |
 | [`blockers.md`](blockers.md) | Decisions the owner still has to make |
 
