@@ -19,11 +19,11 @@ node_modules: package.json pnpm-lock.yaml
 dev: node_modules ## Start Postgres and the web dev server (api runs alongside)
 	pnpm dev
 
-up: ## Start Postgres (docker)
-	docker compose up -d --wait
+up: ## Start Postgres (docker; one container shared with every worktree)
+	pnpm db:up
 
-down: ## Stop Postgres
-	docker compose down
+down: ## Stop Postgres (also for every worktree)
+	node --disable-warning=ExperimentalWarning scripts/compose.mts down
 
 test: node_modules ## Unit tests
 	pnpm test

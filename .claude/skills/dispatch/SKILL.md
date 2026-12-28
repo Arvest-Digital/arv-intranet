@@ -38,5 +38,5 @@ echo "## Worktrees"; git worktree list
    - fix its `important` findings yourself and commit them; list the `minor` ones for the user;
    - then run the `simplify` skill on the same range, in this session;
    - run `pnpm check:changed --base $START` again after both.
-8. **Clean up.** For each task: `git worktree remove <path>`, then `git branch -d <agent-branch>`. If git says the worktree is locked by a running agent, wait for that agent to end, then `git worktree unlock <path>` and remove it. Finish with `git worktree prune`. Never `rm -rf` a worktree.
+8. **Clean up.** For each task: if the worktree has a `.worktree.env`, `pnpm worktree:drop` inside it first (drops its `arv_wt_*` / `arv_test_wt_*` databases); then `git worktree remove <path>`, then `git branch -d <agent-branch>`. If git says the worktree is locked by a running agent, wait for that agent to end, then `git worktree unlock <path>` and remove it. Finish with `git worktree prune`. Never `rm -rf` a worktree.
 9. **Report**: one line per task (done / blocked, its commits), decisions the agents took on their own, open questions, and what can run next.

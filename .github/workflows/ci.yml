@@ -59,6 +59,20 @@ jobs:
           path: e2e/playwright-report
           retention-days: 7
 
+  # Contract of the Claude Code subagents and their settings (evals/README.md). No model call and
+  # no secrets; the behavioural evals (`pnpm eval:agents`) are not run in CI.
+  agents-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Dependency-free script: no `pnpm install`.
+      - run: pnpm eval:lint
+
   # Seeded k6 load test: identity's latency targets at 100 users and 50 access roles
   # (PRD §6 Capacity headroom, sad §10 Scenario 2c). k6 exits non-zero on a crossed threshold.
   load:

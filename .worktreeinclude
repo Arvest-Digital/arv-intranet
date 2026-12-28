@@ -1,0 +1,9 @@
+# Gitignored files Claude Code copies from the main checkout into every new worktree
+# (gitignore syntax). Dependencies, ports and databases are not copied: run
+# `pnpm worktree:setup` in the worktree (docs/worktrees.md).
+# Never list .worktree.env: each worktree writes its own.
+
+# Root env (README › Getting started: cp .env.example .env)
+.env
+# api secrets for `pnpm dev` (Google OAuth); integration and e2e pass their own placeholders
+apps/api/.dev.vars

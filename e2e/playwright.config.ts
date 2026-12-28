@@ -1,7 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { TEST_DATABASE_URL } from './db';
-
-const PORT = 5175;
+import { E2E_PORT as PORT, TEST_DATABASE_URL } from './db';
 
 export default defineConfig({
   testDir: './tests',

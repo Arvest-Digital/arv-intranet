@@ -6,6 +6,7 @@ Read `ARCHITECTURE.md` before any structural change (new module, package, layer,
 
 - Change files with Edit or Write, not with `sed -i` or a python heredoc: Edit/Write go through the Biome format hook at once and show the change in review. A Stop hook formats the rest at the end of each turn, but only then.
 - Working notes listed in `.claude/no-commit` never go into git; a hook refuses a `git add`/`git commit` that would take them.
+- A PreToolUse hook (`.claude/hooks/check-boundaries.mjs`) lints every Write/Edit of a `.ts`/`.tsx`/`.mts` file before it lands, with the repo's Biome and only `style/noRestrictedImports` — the layer and web overrides in `biome.json`. An edit that adds a forbidden import is refused with the rule's message and what to import instead; fix the import, don't route the edit around the hook. It lets the edit through on its own errors. Tests: `pnpm test:hooks`.
 
 ## Dependencies
 

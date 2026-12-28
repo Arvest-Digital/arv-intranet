@@ -20,6 +20,7 @@
  *   e2e          only with --e2e; a hint is printed when the web app changed
  */
 import { spawnSync } from 'node:child_process';
+import { compose } from './compose.mts';
 
 const root = new URL('..', import.meta.url).pathname;
 const args = process.argv.slice(2);
@@ -121,7 +122,8 @@ if (flag('--no-integration')) {
     note: 'no adapter, route, table, migration or host change',
   });
 } else {
-  const db = spawnSync('docker', ['compose', 'up', '-d', '--wait'], { cwd: root, stdio: 'ignore' });
+  // The main checkout's compose file: from a worktree, its own copy would start a second Postgres.
+  const db = compose(['up', '-d', '--wait'], 'ignore');
   if (db.status !== 0) {
     results.push({
       step: 'integration',

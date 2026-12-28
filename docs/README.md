@@ -8,6 +8,7 @@ What lives where. **The code is the source of truth**: when a doc and the code d
 | [`features/identity/`](features/identity/README.md) | Sign-in, sessions, access list, access roles, permissions: overview, data model, ADRs, the API contract |
 | [`adr/`](adr/) | Repo-wide architecture decisions |
 | [`runbooks/`](runbooks/) | Deploy and release steps: [identity](runbooks/identity.md), [scheduling release](runbooks/scheduling-release.md) |
+| [`worktrees.md`](worktrees.md) | Running git worktrees side by side: own ports and databases (`pnpm worktree:setup`) |
 | [`findings.md`](findings.md) | Open owner findings (UI notes, bugs) |
 | [`blockers.md`](blockers.md) | Decisions the owner still has to make |
 
