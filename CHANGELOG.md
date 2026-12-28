@@ -19,6 +19,11 @@ User-facing notes for each release are in [docs/release-notes.md](docs/release-n
   branch, behind a log check before the model, a fixed tool list and a patch check after it,
   with regression tests of the guards in CI.
 
+### Changed
+
+- `AGENTS.md` is the one instruction file for every coding agent and reviewer; `CLAUDE.md`
+  imports it (`@AGENTS.md`), so Claude Code, Codex and Copilot read the same rules.
+
 ## [0.1.0] - 2026-12-24
 
 First release. A modular monolith on Cloudflare Workers (`@arv/web` SSR → `@arv/api` →
