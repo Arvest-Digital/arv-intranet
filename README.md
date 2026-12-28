@@ -455,6 +455,7 @@ Run `pnpm format` before committing; CI runs `pnpm lint`. Non-null assertions (`
    ```
 
 4. Set the secrets and vars listed in the [identity runbook](docs/runbooks/identity.md) (Google client, first admin), then run `pnpm deploy`. Turbo deploys the api before web, because web's service binding needs `arv-api` to exist.
+5. After the first deploy, releases go out by tag: a `vX.Y.Z` tag pushed on `main` runs CI, migrates Neon and deploys api, then web ([release runbook](docs/runbooks/release.md)).
 
 For a breaking contract change, deploy an API that accepts both the old and new shapes first, then deploy web.
 

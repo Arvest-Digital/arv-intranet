@@ -45,6 +45,7 @@ browser → `@arv/web` (React Router 7 SSR) → service binding `API` → `@arv/
 - Draft first (`gh pr create --draft`) until checks and review are green; `gh pr ready` after.
 - Review before merge: `/code-review` and the project's `/security-review` on the branch; findings are saved to `docs/features/<slug>/_review/review-<date>.md` and fixed in a separate pass (see `.claude/rules/review.md`).
 - Merge is a human decision: `gh pr merge` asks for confirmation, `main` is branch-protected. Claude creates PRs without asking, never merges unasked.
+- Release: a `vX.Y.Z` tag pushed on `main` deploys production (`.github/workflows/deploy.yml`, `docs/runbooks/release.md`). Tagging is a human step; Claude never tags or pushes.
 
 ## Commands
 

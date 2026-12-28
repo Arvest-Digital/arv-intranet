@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # deploy.yml runs the whole suite on the tagged commit before it deploys.
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.ref }}
