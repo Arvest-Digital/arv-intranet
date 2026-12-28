@@ -6,13 +6,24 @@ import pg from 'pg';
 
 /**
  * Runs `fn` with a DB client on the test Hyperdrive binding (for setup/assertions).
- * Not closed explicitly, same as in the Worker (see `DatabaseLive`).
+ * Clients are reused, not closed: workerd keeps every socket open until the test file ends (and
+ * closing one rejects with "socket has been closed"), so a client per call runs a long file out of
+ * Postgres connections. Overlapping calls still get a client each.
  */
 export async function withDb<A>(fn: (db: ReturnType<typeof createDb>) => Promise<A>) {
-  const client = new pg.Client({ connectionString: env.HYPERDRIVE.connectionString });
-  await client.connect();
-  return fn(createDb(client));
+  let client = idleClients.pop();
+  if (!client) {
+    client = new pg.Client({ connectionString: env.HYPERDRIVE.connectionString });
+    await client.connect();
+  }
+  try {
+    return await fn(createDb(client));
+  } finally {
+    idleClients.push(client);
+  }
 }
+
+const idleClients: pg.Client[] = [];
 
 export const resetDb = () => withDb(resetDatabase);
 
