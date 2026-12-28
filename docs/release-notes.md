@@ -3,6 +3,12 @@
 What is new in the intranet, newest release first. The detailed list for engineers is
 in [CHANGELOG.md](../CHANGELOG.md).
 
+## v0.1.1 — 2026-12-28
+
+Nothing changes in the intranet itself. Updates now reach you through a checked, automatic
+release: every version is tested in full before it goes live, and each one is listed on the
+project's GitHub releases page.
+
 ## v0.1.0 — 2026-12-24
 
 The first version of the intranet. It replaces the planning spreadsheet with a shared

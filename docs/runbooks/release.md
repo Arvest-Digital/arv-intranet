@@ -62,6 +62,7 @@ Tags created by `release.yml` use the workflow's token, which by GitHub's rule s
 ## When it fails
 
 - **Before `Migrate Neon`:** nothing changed in production and no tag exists. Fix on a branch and merge; the next merge on `main` with the same version releases it.
+- **Re-running an old Release run** («Re-run failed jobs») reuses its first `detect` result. If that version has been tagged since on another commit, `deploy.yml` stops before `Migrate Neon` (`v… is already released at …`). Don't re-run it: raise the version in a new PR.
 - **At `Migrate Neon`:** use the `db-migration-recovery` skill. There is no schema rollback; fix forward with a new migration.
 - **At `Deploy api` or `Deploy web`:** the database is already migrated. Migrations are additive, so the old Workers keep running. Re-run the failed jobs from the Actions tab once the cause is fixed, or deploy by hand in the same order.
 - **At `Smoke check`:** the new Workers are live, no tag yet. Open the site; if sign-in is broken, roll back with `wrangler rollback` in `apps/web` and `apps/api` (web first), then investigate.

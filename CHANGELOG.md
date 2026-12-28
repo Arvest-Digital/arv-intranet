@@ -9,6 +9,10 @@ User-facing notes for each release are in [docs/release-notes.md](docs/release-n
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-28
+
+No change for employees: the way releases are built, checked and shipped.
+
 ### Added
 
 - Release by merge: a merge on `main` that raises the `package.json` version deploys production
@@ -18,6 +22,11 @@ User-facing notes for each release are in [docs/release-notes.md](docs/release-n
 - CI fixer: when CI fails on a pull request, headless Claude proposes a draft fix into that
   branch, behind a log check before the model, a fixed tool list and a patch check after it,
   with regression tests of the guards in CI.
+
+### Fixed
+
+- Re-running an old Release run no longer deploys `main` under a version that was tagged since
+  on another commit; the deploy stops before the migrations.
 
 ## [0.1.0] - 2026-12-24
 
@@ -123,5 +132,6 @@ Postgres) with three business areas: identity, scheduling and org/projects.
   company domain and access list still apply); remove it once the domain is on Google
   Workspace or Cloud Identity (#12).
 
-[Unreleased]: https://github.com/Arvest-Digital/arv-intranet/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Arvest-Digital/arv-intranet/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/Arvest-Digital/arv-intranet/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Arvest-Digital/arv-intranet/releases/tag/v0.1.0
