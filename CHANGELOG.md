@@ -9,6 +9,13 @@ User-facing notes for each release are in [docs/release-notes.md](docs/release-n
 
 ## [Unreleased]
 
+### Added
+
+- Release by merge: a merge on `main` that raises the `package.json` version deploys production
+  (CI, Neon migrations, api, then web, smoke check), then tags it and publishes a GitHub Release
+  from `CHANGELOG.md`; a pushed `vX.Y.Z` tag redeploys by hand.
+- `AGENTS.md` review guidelines (P0/P1/P2) shared by every review tool.
+
 ## [0.1.0] - 2026-12-24
 
 First release. A modular monolith on Cloudflare Workers (`@arv/web` SSR → `@arv/api` →

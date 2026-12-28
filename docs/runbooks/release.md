@@ -1,14 +1,15 @@
-# Release runbook — deploy by tag
+# Release runbook
 
-Production deploys when a person pushes a version tag (`vX.Y.Z`) on a commit of `main`. `.github/workflows/deploy.yml` then runs the whole CI on that commit and, only if it is green, migrates Neon, deploys the api, deploys the web and checks the sign-in page. The order is the one in the [identity runbook](identity.md#deploy-checklist): migrate, api, web.
+A release is one pull request that raises `version` in the root `package.json`. Merging it is the one human gate: `.github/workflows/release.yml` sees a version with no `vX.Y.Z` tag yet, runs `deploy.yml` (the whole CI on that commit, then migrate Neon, deploy the api, deploy the web, smoke-check sign-in), and only after a green deploy tags the commit and publishes a GitHub Release with the version's `CHANGELOG.md` section. A merge that does not raise the version releases nothing.
 
-Claude never tags or pushes (`git push` is denied); the tag is the human decision.
+The order is the one in the [identity runbook](identity.md#deploy-checklist): migrate, api, web. Claude prepares the release PR; it never merges, tags or pushes on its own.
 
 ## Contents
 
 - [One-time setup](#one-time-setup)
 - [Release](#release)
-- [What the workflow checks](#what-the-workflow-checks)
+- [Redeploy or release by hand](#redeploy-or-release-by-hand)
+- [What the workflows check](#what-the-workflows-check)
 - [When it fails](#when-it-fails)
 
 ## One-time setup
@@ -35,30 +36,33 @@ Claude never tags or pushes (`git push` is denied); the tag is the human decisio
 
 ## Release
 
-1. On a branch: bump `version` in the root `package.json`, move `[Unreleased]` in `CHANGELOG.md` under the new version, add `docs/release-notes.md`. Merge the PR.
-2. Read the PR's `## Release` section and any feature runbook it links (for example [scheduling-release.md](scheduling-release.md)). Steps the workflow does not do (backfills, data fixes, project members) are still done by hand, before or after the tag as that runbook says.
-3. Tag the merge commit on `main` and push the tag:
+1. On a branch (`chore/release-vX.Y.Z`): raise `version` in the root `package.json` by semver from what merged since the last tag (`git log vA.B.C..main --oneline`: any `feat` → MINOR, only `fix` → PATCH, a breaking contract change → MAJOR). Move `[Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - <date>`, update the compare links at the bottom, and add the employee-facing part to `docs/release-notes.md`.
+2. In the PR's `## Release` section, list what the workflow does not do: steps of a feature runbook (for example [scheduling-release.md](scheduling-release.md)) such as backfills, data fixes or project members, and whether they go before or after the merge.
+3. Review and merge the PR. That starts **Release** on `main`; watch it with `gh run watch` or the Actions tab.
+4. When it is green, the GitHub Release `vX.Y.Z` exists. Do the checks under [After the deploy](identity.md#after-the-deploy) and the feature runbook's smoke check.
 
-   ```sh
-   git switch main && git pull
-   git tag -a v0.2.0 -m "v0.2.0"
-   git push origin v0.2.0
-   ```
+## Redeploy or release by hand
 
-4. Watch the run: `gh run watch` or the Actions tab, workflow **Deploy**.
-5. Do the checks under [After the deploy](identity.md#after-the-deploy) and the feature runbook's smoke check.
+A `vX.Y.Z` tag pushed by a person runs `deploy.yml` on its own (no GitHub Release is made): to redeploy a released version, or to release when the workflow on `main` can't be used. The tag must equal the `package.json` version of that commit.
 
-## What the workflow checks
+```sh
+git switch main && git pull
+git tag -a v0.2.0 -m "v0.2.0"
+git push origin v0.2.0
+```
 
-- The tagged commit is on `main`, and the tag equals `v` + the root `package.json` version.
-- The whole CI (`ci.yml`: lint, typecheck, unit, integration, e2e, agents lint) passes on that commit. A red CI deploys nothing.
-- `pnpm db:status` after `pnpm db:migrate` shows nothing pending, changed or skipped.
-- `$PRODUCTION_URL/sign-in` answers 200 within a minute of the web deploy.
-- One deploy runs at a time; a second tag waits, it does not cancel the first.
+Tags created by `release.yml` use the workflow's token, which by GitHub's rule starts no other workflow, so a release never deploys twice.
+
+## What the workflows check
+
+- `release.yml`: the version has no tag yet and `CHANGELOG.md` has a `## [X.Y.Z]` section; otherwise it fails before deploying.
+- `deploy.yml`: the commit is on `main` and its `package.json` version equals the release; the whole CI (`ci.yml`: lint, typecheck, unit, integration, e2e, agents lint) passes on it; `pnpm db:status` after `pnpm db:migrate` shows nothing pending, changed or skipped; `$PRODUCTION_URL/sign-in` answers 200 within a minute of the web deploy.
+- One deploy and one release run at a time; a second one waits, it does not cancel the first.
 
 ## When it fails
 
-- **Before `Migrate Neon`:** nothing changed in production. Fix on a branch, merge, bump the version and tag again; never move a tag that was pushed.
+- **Before `Migrate Neon`:** nothing changed in production and no tag exists. Fix on a branch and merge; the next merge on `main` with the same version releases it.
 - **At `Migrate Neon`:** use the `db-migration-recovery` skill. There is no schema rollback; fix forward with a new migration.
-- **At `Deploy api` or `Deploy web`:** the database is already migrated. Migrations are additive, so the old Workers keep running. Re-run the failed job from the Actions tab once the cause is fixed, or deploy by hand in the same order.
-- **At `Smoke check`:** the new Workers are live. Open the site; if sign-in is broken, roll back with `wrangler rollback` in `apps/web` and `apps/api` (web first), then investigate.
+- **At `Deploy api` or `Deploy web`:** the database is already migrated. Migrations are additive, so the old Workers keep running. Re-run the failed jobs from the Actions tab once the cause is fixed, or deploy by hand in the same order.
+- **At `Smoke check`:** the new Workers are live, no tag yet. Open the site; if sign-in is broken, roll back with `wrangler rollback` in `apps/web` and `apps/api` (web first), then investigate.
+- **At `Tag and publish`:** production is deployed. Re-run the job; never move a tag that was pushed.

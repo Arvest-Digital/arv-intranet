@@ -8,7 +8,9 @@ on:
   workflow_call:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # github.workflow is the caller's name when deploy.yml or release.yml calls this file, so a
+  # release's CI never cancels (or is cancelled by) the plain CI run of the same push.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
