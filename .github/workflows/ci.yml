@@ -52,6 +52,9 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      # ADR-0003 time budget, measured alone: in the parallel `pnpm test` every workspace shares
+      # the runner's CPUs and the timing says more about the machine than the code.
+      - run: pnpm --filter @arv/scheduling test:budget
       - run: pnpm test:integration
 
       - run: pnpm --filter @arv/e2e exec playwright install --with-deps chromium

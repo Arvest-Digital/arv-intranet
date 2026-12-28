@@ -307,39 +307,51 @@ describe('workGestureOutcomes — end (right-edge resize)', () => {
  * ADR-0003 / T10 budget: a 4-week table in ≤ 150 ms locally. Since planner-tracker D-07 an
  * ordinary move steps through every hour of every open day (685 positions instead of 166), and
  * run alone this chain takes about 145 ms (move) on a laptop, after memoising the date arithmetic
- * and the daily share; the resize steps are unchanged. `pnpm test` runs every workspace in parallel, which
- * can slow it several times over, so the suite checks the budget with that headroom; set
- * `GESTURE_BUDGET_MS=150` to check the bare budget when running this file alone.
+ * and the daily share; the resize steps are unchanged.
+ *
+ * The time is only measured when `GESTURE_BUDGET_MS` is set. `pnpm test` runs every workspace in
+ * parallel and, on a CI runner, slowed this chain 5–7× (664–1029 ms best of five), so it checks
+ * the table's shape only; CI measures the time in its own step with nothing else running
+ * (`pnpm --filter @arv/scheduling test:budget`, 600 ms: the budget with headroom for slower
+ * hardware). Set `GESTURE_BUDGET_MS=150` to check the bare budget on a laptop.
  */
-const BUDGET_MS = Number(process.env.GESTURE_BUDGET_MS ?? 600);
+const BUDGET_MS = Number(process.env.GESTURE_BUDGET_MS);
 
 describe('workGestureOutcomes — budget (ADR-0003: ≤ 150 ms for a 4-week table)', () => {
-  it('computes the hour-scale table of a 40-allocation contiguous chain in time', () => {
-    // 40 back-to-back working days from Monday: every step ripples the whole chain behind it.
-    const days: string[] = [];
-    for (let d = new Date(`${MON}T00:00:00Z`); days.length < 40; d.setUTCDate(d.getUTCDate() + 1)) {
-      if (d.getUTCDay() % 6 !== 0) days.push(d.toISOString().slice(0, 10));
-    }
-    const chain = days.map((date, i) => work(100 + i, date, 8 * H));
-    const head = chain[0] as WorkAllocation;
-    const window = { from: MON, to: '2026-11-29' };
+  // 40 back-to-back working days from Monday: every step ripples the whole chain behind it.
+  const days: string[] = [];
+  for (let d = new Date(`${MON}T00:00:00Z`); days.length < 40; d.setUTCDate(d.getUTCDate() + 1)) {
+    if (d.getUTCDay() % 6 !== 0) days.push(d.toISOString().slice(0, 10));
+  }
+  const chain = days.map((date, i) => work(100 + i, date, 8 * H));
+  const head = chain[0] as WorkAllocation;
+  const window = { from: MON, to: '2026-11-29' };
+  const compute = (kind: 'move' | 'end') => () =>
+    workGestureOutcomes({
+      queue: chain,
+      allocation: head,
+      kind,
+      scale: 'day',
+      window,
+      ctx: ctx(),
+    });
+
+  it('computes the hour-scale table of a 40-allocation contiguous chain', () => {
     for (const kind of ['move', 'end'] as const) {
-      const compute = () =>
-        workGestureOutcomes({
-          queue: chain,
-          allocation: head,
-          kind,
-          scale: 'day',
-          window,
-          ctx: ctx(),
-        });
-      const steps = compute();
+      const steps = compute(kind)();
       expect(steps.length).toBeGreaterThan(150);
       expect(steps.length).toBeLessThanOrEqual(700);
+    }
+  });
+
+  it.runIf(Number.isFinite(BUDGET_MS))('computes the table in time', () => {
+    for (const kind of ['move', 'end'] as const) {
+      const run = compute(kind);
+      const steps = run();
       // The best of five warm runs: the cost of the computation, not of a busy test machine.
       const runs = [0, 1, 2, 3, 4].map(() => {
         const started = performance.now();
-        compute();
+        run();
         return performance.now() - started;
       });
       expect(Math.min(...runs), `${kind}: ${steps.length} steps`).toBeLessThan(BUDGET_MS);

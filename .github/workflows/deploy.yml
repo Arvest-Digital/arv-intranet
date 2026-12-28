@@ -40,6 +40,7 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       # A tag push names the version in the tag; release.yml passes it as an input.
       EXPECTED_VERSION: ${{ inputs.version || github.ref_name }}
+      FROM_RELEASE: ${{ inputs.version && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,6 +55,14 @@ jobs:
           version="$(node -p "require('./package.json').version")"
           if [ "v${EXPECTED_VERSION#v}" != "v$version" ]; then
             echo "::error::release ${EXPECTED_VERSION} does not match package.json version $version"
+            exit 1
+          fi
+          # «Re-run failed jobs» on an old Release run reuses its detect output, which said the
+          # version was not released yet. If the tag exists by now on another commit, this commit
+          # is not that release: stop before touching production.
+          tagged="$(git rev-parse -q --verify "refs/tags/v$version^{commit}" || true)"
+          if [ "$FROM_RELEASE" = "true" ] && [ -n "$tagged" ] && [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "::error::v$version is already released at $tagged; $GITHUB_SHA is not it. Re-running an old Release run? Raise the version instead."
             exit 1
           fi
 
