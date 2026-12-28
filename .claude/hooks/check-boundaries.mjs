@@ -159,7 +159,7 @@ function check(payload) {
   return [
     `Blocked: this edit breaks the import boundaries of ${rel} (biome.json, ${RULE}).`,
     ...found.map((v) => `- line ${v.line}: ${v.source} — ${v.message}`),
-    `Instead: ${advice} See CLAUDE.md «Dependency rules» and ARCHITECTURE.md.`,
+    `Instead: ${advice} See AGENTS.md «Dependency rules» and ARCHITECTURE.md.`,
   ].join('\n');
 }
 

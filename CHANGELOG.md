@@ -9,6 +9,11 @@ User-facing notes for each release are in [docs/release-notes.md](docs/release-n
 
 ## [Unreleased]
 
+### Changed
+
+- `AGENTS.md` is the one instruction file for every coding agent and reviewer; `CLAUDE.md`
+  imports it (`@AGENTS.md`), so Claude Code, Codex and Copilot read the same rules.
+
 ## [0.1.1] - 2026-12-28
 
 No change for employees: the way releases are built, checked and shipped.

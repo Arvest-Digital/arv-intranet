@@ -123,7 +123,7 @@ const copyAgentConfig = (target: string) => {
 // ─── Golden tasks ──────────────────────────────────────────────────────────────────────────────
 
 const FIXTURE_PATH = 'apps/web/app/features/projects/project-count.server.ts';
-/** Breaks the web import rule: web never imports `@arv/db` (CLAUDE.md, biome `noRestrictedImports`). */
+/** Breaks the web import rule: web never imports `@arv/db` (AGENTS.md, biome `noRestrictedImports`). */
 const FIXTURE = `import { openDatabase } from '@arv/db';
 import { sql } from 'drizzle-orm';
 
