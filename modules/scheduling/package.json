@@ -10,7 +10,8 @@
   },
   "scripts": {
     "typecheck": "tsc",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:budget": "GESTURE_BUDGET_MS=${GESTURE_BUDGET_MS:-600} vitest run src/domain/gesture-outcomes.test.ts -t budget"
   },
   "dependencies": {
     "@arv/contracts": "workspace:*",
