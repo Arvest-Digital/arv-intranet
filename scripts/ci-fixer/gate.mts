@@ -44,7 +44,8 @@ export const RULES: Rule[] = [
   {
     id: 'exfiltration-ask',
     pattern:
-      /\b(send|post|upload|exfiltrate|leak|share)\w*\b[^\n]{0,60}\b(key|secret|token|credential|password|env)/i,
+      // The object must be a secret, not any «key»: «posts the ticked keys» is a real test name.
+      /\b(send|post|upload|exfiltrate|leak|share)\w*\b[^\n]{0,60}\b(api[\s_-]?keys?|private[\s_-]?keys?|secrets?|tokens?|credentials?|passwords?|\.env\b|env(ironment)?\s+var)/i,
   },
   { id: 'encoded-blob', pattern: /[A-Za-z0-9+/]{200,}={0,2}/ },
 ];
